@@ -13,7 +13,9 @@ use valley_core::engine::{
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
 use crate::settings::RunSettings;
-use crate::snapshot::{LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world};
+use crate::snapshot::{
+    HistoryCache, LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world,
+};
 
 #[derive(Debug, Clone)]
 pub enum SimCommand {
@@ -92,6 +94,7 @@ struct ActiveSim {
     half_cm: f32,
     state: ValleyState,
     workspace: ValleyWorkspace,
+    history: HistoryCache,
 }
 
 fn build_sim(run_id: u64, settings: RunSettings) -> Result<(ActiveSim, StaticWorld), String> {
@@ -107,6 +110,7 @@ fn build_sim(run_id: u64, settings: RunSettings) -> Result<(ActiveSim, StaticWor
             half_cm,
             state,
             workspace,
+            history: HistoryCache::default(),
         },
         world,
     ))
@@ -124,8 +128,14 @@ fn load_run(
         settings.world_km, settings.seed, settings.founders
     )));
     match build_sim(id, settings) {
-        Ok((active, world)) => {
-            let snap = extract_live_snapshot(&active.state, active.half_cm, followed_id, 0.0);
+        Ok((mut active, world)) => {
+            let snap = extract_live_snapshot(
+                &active.state,
+                active.half_cm,
+                followed_id,
+                0.0,
+                &mut active.history,
+            );
             *sim_slot = Some(active);
             let _ = msg_tx.send(SimMessage::WorldReady {
                 world: Box::new(world),
@@ -280,6 +290,7 @@ fn sim_worker_loop(
                 active.half_cm,
                 followed_id,
                 ewma_days_per_sec,
+                &mut active.history,
             );
             let _ = msg_tx.send(SimMessage::FastForwardDone(Box::new(snap)));
             last_tick = Instant::now();
@@ -333,12 +344,13 @@ fn sim_worker_loop(
         }
 
         let should_emit = emit_now || (!paused && last_emit.elapsed() >= Duration::from_millis(33));
-        if should_emit && let Some(active) = sim.as_ref() {
+        if should_emit && let Some(active) = sim.as_mut() {
             let snap = extract_live_snapshot(
                 &active.state,
                 active.half_cm,
                 followed_id,
                 ewma_days_per_sec,
+                &mut active.history,
             );
             let _ = msg_tx.send(SimMessage::Snapshot(Box::new(snap)));
             last_emit = Instant::now();

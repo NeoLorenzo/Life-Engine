@@ -8,12 +8,13 @@ use glam::Vec3;
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{DaySummary, DeathCause, ValleyState};
-use valley_core::food::{carried_by_food, carried_kcal};
+use valley_core::food::carried_by_food;
 use valley_core::growth::{age_milli, age_years};
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
 use valley_core::places::{CropClass, capacity_of};
 use valley_core::routes::NavMap;
+use valley_core::skills::knows;
 use valley_core::stores::{store_days, store_kcal};
 use valley_core::tasks::{ActionReason, RoutePath, TaskKind, load_kg, load_of, position_at_map};
 use valley_core::terrain::{DIRT, STONE};
@@ -119,6 +120,8 @@ pub struct PersonSnap {
     pub walking: bool,
     pub route: Option<RouteMotion>,
     pub store_kcal: i64,
+    pub sex: Sex,
+    pub age_years: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -214,6 +217,7 @@ pub struct TieEdge {
 pub struct SkillPoint {
     pub id: usize,
     pub group_id: Option<usize>,
+    pub age_years: f32,
     pub forage: f32,
     pub wood: f32,
     pub craft: f32,
@@ -225,10 +229,11 @@ pub struct MacroDay {
     // Macroeconomy
     pub store_gini: f64,
     pub swapped_wood: f64,
-    pub axe_sales: f64,
     pub buffer_days: f64,
-    pub top_group_share: f64,
-    pub group_hhi: f64,
+    pub gift_kcal: f64,
+    pub refusals: f64,
+    /// Axes made so far with each technique.
+    pub cum_axes: [f64; 3],
     // Food & Survival
     pub eaten_berries: f64,
     pub eaten_nuts: f64,
@@ -240,14 +245,31 @@ pub struct MacroDay {
     pub energy_min: f64,
     pub energy_median: f64,
     pub energy_max: f64,
+    pub gathered_pp: f64,
+    pub spent_pp: f64,
+    pub hungry: f64,
     // Demographics & Settlements
     pub alive: f64,
     pub under_15: f64,
     pub adults: f64,
     pub cum_births: f64,
     pub cum_deaths: f64,
+    pub cum_starved: f64,
+    pub cum_thirst: f64,
+    pub cum_illness: f64,
+    pub paired: f64,
+    pub pregnant: f64,
     pub groups: f64,
     pub huts_whole: f64,
+    // Work & Time
+    /// Hours a person: sleep, rest, walk, food, wood, logs and tools.
+    pub hours: [f64; 6],
+    pub wood_gathered: f64,
+    pub wood_burned: f64,
+    pub cold_sleep_pct: f64,
+    pub wood_on_land: f64,
+    /// Living people who know each axe technique.
+    pub known: [f64; 3],
 }
 
 /// Live simulation frame snapshot sent from the sim thread to the UI/GPU thread.
@@ -282,7 +304,6 @@ pub struct LiveSnapshot {
     pub history: Vec<MacroDay>,
     pub latest_gini: f64,
     pub latest_buffer_days: f64,
-    pub latest_hhi: f64,
     pub latest_top_share: f64,
     pub total_swaps: i64,
     pub total_axe_sales: i64,
@@ -657,155 +678,171 @@ fn way_polyline(
     pts
 }
 
-fn build_macro_history(state: &ValleyState) -> Vec<MacroDay> {
-    let mut out = Vec::with_capacity(state.days.len() + 1);
-    let mut cum_births = 0.0;
-    let mut cum_deaths = 0.0;
-    for d in &state.days {
-        cum_births += d.births as f64;
-        cum_deaths += d.deaths as f64;
-        out.push(macro_day_from_summary(d, cum_births, cum_deaths));
-    }
-    // Append a live partial point for the current day when at least one person is alive.
-    let living_stores: Vec<f64> = state
-        .foragers
-        .iter()
-        .filter(|p| p.alive)
-        .map(|p| store_kcal(&p.store) as f64)
-        .collect();
-    let living_energy: Vec<f64> = state
-        .foragers
-        .iter()
-        .filter(|p| p.alive)
-        .map(|p| p.energy_kcal.0 as f64)
-        .collect();
-    let (e_min, e_med, e_max) = min_median_max(&living_energy);
-    let mut group_sizes = Vec::new();
-    let mut grouped = 0usize;
-    for g in &state.groups {
-        if g.dissolved_minute.is_some() {
-            continue;
+/// Finished days, each summarised once, so a long run does not redo its whole past every frame.
+#[derive(Debug, Default)]
+pub struct HistoryCache {
+    days: Vec<MacroDay>,
+}
+
+impl HistoryCache {
+    /// All finished days plus a live point for the day in progress.
+    fn history(&mut self, state: &ValleyState) -> Vec<MacroDay> {
+        for d in &state.days[self.days.len()..] {
+            let before = self.days.last().copied().unwrap_or_default();
+            self.days.push(finished_day(state, d, &before));
         }
-        let n = g
-            .members
-            .iter()
-            .filter(|&&id| state.foragers.get(id).is_some_and(|p| p.alive))
-            .count();
-        if n > 0 {
-            group_sizes.push(n);
-            grouped += n;
+        let before = self.days.last().copied().unwrap_or_default();
+        let mut out = Vec::with_capacity(self.days.len() + 1);
+        out.extend_from_slice(&self.days);
+        out.push(live_day(state, &before));
+        out
+    }
+}
+
+/// Running totals after `d`, whether `d` is finished or still going.
+fn add_totals(before: &MacroDay, d: &DaySummary) -> MacroDay {
+    let mut cum_axes = before.cum_axes;
+    for (n, made) in cum_axes.iter_mut().zip(&d.axes_made_by_technique) {
+        *n += *made as f64;
+    }
+    MacroDay {
+        cum_axes,
+        cum_births: before.cum_births + d.births as f64,
+        cum_deaths: before.cum_deaths + d.deaths as f64,
+        cum_starved: before.cum_starved + d.starvation_deaths as f64,
+        cum_thirst: before.cum_thirst + d.dehydration_deaths as f64,
+        cum_illness: before.cum_illness + d.illness_deaths as f64,
+        ..MacroDay::default()
+    }
+}
+
+/// People whose body energy would run out within about a week without food.
+fn hungry(energy_kcal: &[f64]) -> f64 {
+    energy_kcal.iter().filter(|&&e| e < 15_000.0).count() as f64
+}
+
+fn count_knowers(known: impl Iterator<Item = u32>) -> [f64; 3] {
+    let mut out = [0.0; 3];
+    for mask in known {
+        for (technique, n) in out.iter_mut().enumerate() {
+            *n += f64::from(u8::from(knows(mask, technique)));
         }
     }
-    let living = living_stores.len();
-    let loners = living.saturating_sub(grouped);
-    let conc = group_concentration(&group_sizes, loners);
-    let stored_sum: f64 = living_stores.iter().sum();
-    let daily_burn = (living as f64 * 2_200.0).max(state.today.spent_kcal as f64);
-    let u15 = state
-        .foragers
+    out
+}
+
+/// Levels right now. Daily totals stay at zero; charts leave this point out of those.
+fn live_day(state: &ValleyState, before: &MacroDay) -> MacroDay {
+    let alive: Vec<_> = state.foragers.iter().filter(|p| p.alive).collect();
+    let stores: Vec<f64> = alive.iter().map(|p| store_kcal(&p.store) as f64).collect();
+    let energy: Vec<f64> = alive.iter().map(|p| p.energy_kcal.0 as f64).collect();
+    let (energy_min, energy_median, energy_max) = min_median_max(&energy);
+    let living = alive.len() as f64;
+    let stored: f64 = stores.iter().sum();
+    let under_15 = alive
         .iter()
-        .filter(|p| {
-            p.alive && age_years(age_milli(&state.config, p.birth_minute, state.minute)) < 15
-        })
+        .filter(|p| age_years(age_milli(&state.config, p.birth_minute, state.minute)) < 15)
         .count() as f64;
-    let food_on_land: i64 = state
-        .food_stock
+    let plants: i64 = state.food_stock.iter().map(|&v| i64::from(v.max(0))).sum();
+    let groups = state
+        .groups
         .iter()
-        .map(|&v| i64::from(v.max(0)))
-        .sum::<i64>()
-        + state.fish_kcal.max(0);
-    let food_in_bodies: f64 = state
-        .foragers
-        .iter()
-        .filter(|p| p.alive)
-        .map(|p| (p.energy_kcal.0 as f64).max(0.0) + carried_kcal(&p.carried) as f64)
-        .sum();
+        .filter(|g| g.dissolved_minute.is_none())
+        .filter(|g| alive.iter().any(|p| p.group_id == Some(g.id)))
+        .count();
     let whole_huts = state
         .huts
         .iter()
         .filter(|h| h.abandoned_minute.is_none() && h.logs >= state.config.hut_logs)
-        .count() as f64;
-
-    out.push(MacroDay {
+        .count();
+    MacroDay {
         day: state.minute.0 as f64 / valley_core::units::MINUTES_PER_DAY as f64,
-        store_gini: gini_coefficient(&living_stores),
-        swapped_wood: state.today.swapped_wood as f64,
-        axe_sales: state.today.axes_sold as f64,
-        buffer_days: buffer_days(stored_sum, daily_burn),
-        top_group_share: conc.top_group_share,
-        group_hhi: conc.hhi,
-        eaten_berries: state.today.eaten.eaten_berries_kcal as f64,
-        eaten_nuts: state.today.eaten.eaten_nuts_kcal as f64,
-        eaten_store: state.today.eaten.eaten_store_kcal as f64,
-        eaten_fish: state.today.eaten.eaten_fish_kcal as f64,
-        food_on_land: food_on_land as f64,
-        food_in_stores: stored_sum,
-        food_in_bodies,
-        energy_min: e_min,
-        energy_median: e_med,
-        energy_max: e_max,
-        alive: living as f64,
-        under_15: u15,
-        adults: (living as f64 - u15).max(0.0),
-        cum_births: cum_births + state.today.births as f64,
-        cum_deaths: cum_deaths + state.today.deaths as f64,
-        groups: group_sizes.len() as f64,
-        huts_whole: whole_huts,
-    });
-    out
+        store_gini: gini_coefficient(&stores),
+        buffer_days: buffer_days(
+            stored,
+            (living * 2_200.0).max(state.today.spent_kcal as f64),
+        ),
+        food_on_land: (plants + state.fish_kcal.max(0)) as f64,
+        food_in_stores: stored,
+        food_in_bodies: energy.iter().map(|e| e.max(0.0)).sum(),
+        energy_min,
+        energy_median,
+        energy_max,
+        hungry: hungry(&energy),
+        alive: living,
+        under_15,
+        adults: living - under_15,
+        groups: groups as f64,
+        huts_whole: whole_huts as f64,
+        known: count_knowers(alive.iter().map(|p| p.known)),
+        ..add_totals(before, &state.today)
+    }
 }
 
-fn macro_day_from_summary(d: &DaySummary, cum_births: f64, cum_deaths: f64) -> MacroDay {
-    let store_vals: Vec<f64> = d
-        .store_kcal_by_id
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| d.end_energy_kcal.get(*i).is_some_and(|&e| e > 0))
-        .map(|(_, &s)| s.max(0) as f64)
-        .collect();
-    let energy_vals: Vec<f64> = d
-        .end_energy_kcal
-        .iter()
-        .copied()
-        .filter(|&e| e > 0)
-        .map(|e| e as f64)
-        .collect();
-    let (e_min, e_med, e_max) = min_median_max(&energy_vals);
-    let u15 = (d.living_by_age[0] + d.living_by_age[1]) as f64;
-    let alive = d.alive as f64;
-    // Approximate concentration from groups_standing + loners when full per-group history isn't stored.
-    let units = (d.groups_standing + d.loners).max(1) as f64;
-    let approx_hhi = (1.0 / units).clamp(0.0, 1.0);
-    let approx_top = if d.groups_standing > 0 && alive > 0.0 {
-        ((alive - d.loners as f64) / (d.groups_standing as f64) / alive).clamp(0.0, 1.0)
-    } else {
-        approx_hhi
+fn finished_day(state: &ValleyState, d: &DaySummary, before: &MacroDay) -> MacroDay {
+    let end = (d.day + 1) * valley_core::units::MINUTES_PER_DAY;
+    // The per-person lists keep the dead, so ask who was alive when the day ended.
+    let was_alive = |id: &usize| {
+        state
+            .foragers
+            .get(*id)
+            .is_some_and(|p| p.death_minute.is_none_or(|m| m.0 > end))
     };
+    let of_living = |list: &[i64]| -> Vec<f64> {
+        (0..list.len())
+            .filter(was_alive)
+            .map(|id| list[id].max(0) as f64)
+            .collect()
+    };
+    let energy = of_living(&d.end_energy_kcal);
+    let stores = of_living(&d.store_kcal_by_id);
+    let stored: f64 = stores.iter().sum();
+    let (energy_min, energy_median, energy_max) = min_median_max(&energy);
+    let sum = |list: &[i64]| list.iter().sum::<i64>() as f64;
+    let alive = d.alive as f64;
+    let people = alive.max(1.0);
+    let under_15 = (d.living_by_age[0] + d.living_by_age[1]) as f64;
+    let s = &d.seconds;
+    let hours = [s.sleep, s.rest, s.walk, s.forage, s.gather, s.cut + s.make]
+        .map(|secs| secs as f64 / 3_600.0 / people);
     MacroDay {
         day: (d.day + 1) as f64,
-        store_gini: gini_coefficient(&store_vals),
+        store_gini: gini_coefficient(&stores),
         swapped_wood: d.swapped_wood as f64,
-        axe_sales: d.axes_sold as f64,
-        buffer_days: buffer_days(d.stored_kcal as f64, d.spent_kcal.max(1) as f64),
-        top_group_share: approx_top,
-        group_hhi: approx_hhi,
+        buffer_days: buffer_days(stored, d.spent_kcal.max(1) as f64),
+        gift_kcal: sum(&d.gift_kcal_given_by_id),
+        refusals: sum(&d.refusals_made_by_id),
         eaten_berries: d.eaten.eaten_berries_kcal as f64,
         eaten_nuts: d.eaten.eaten_nuts_kcal as f64,
         eaten_store: d.eaten.eaten_store_kcal as f64,
         eaten_fish: d.eaten.eaten_fish_kcal as f64,
         food_on_land: (d.bush_stock_kcal + d.hazel_stock_kcal + d.fish_kcal).max(0) as f64,
-        food_in_stores: d.stored_kcal.max(0) as f64,
-        food_in_bodies: (energy_vals.iter().sum::<f64>() + d.carried_kcal.max(0) as f64).max(0.0),
-        energy_min: e_min,
-        energy_median: e_med,
-        energy_max: e_max,
+        food_in_stores: stored,
+        food_in_bodies: energy.iter().sum(),
+        energy_min,
+        energy_median,
+        energy_max,
+        gathered_pp: d.gathered_kcal as f64 / people,
+        spent_pp: d.spent_kcal as f64 / people,
+        hungry: hungry(&energy),
         alive,
-        under_15: u15,
-        adults: (alive - u15).max(0.0),
-        cum_births,
-        cum_deaths,
+        under_15,
+        adults: alive - under_15,
+        paired: d.paired as f64,
+        pregnant: d.pregnant as f64,
         groups: d.groups_standing as f64,
         huts_whole: d.huts_whole as f64,
+        hours,
+        wood_gathered: d.gathered_wood as f64,
+        wood_burned: d.burned_wood as f64,
+        cold_sleep_pct: 100.0 * d.cold_sleep_minutes as f64 / d.sleep_minutes.max(1) as f64,
+        wood_on_land: d.wood_stock as f64,
+        known: count_knowers(
+            (0..d.known_by_id.len())
+                .filter(was_alive)
+                .map(|id| d.known_by_id[id]),
+        ),
+        ..add_totals(before, d)
     }
 }
 
@@ -814,6 +851,7 @@ pub fn extract_live_snapshot(
     half_cm: f32,
     followed_id: Option<usize>,
     actual_days_per_sec: f64,
+    history: &mut HistoryCache,
 ) -> LiveSnapshot {
     let mesh = &state.nav.mesh;
     let minute = state.minute;
@@ -914,11 +952,14 @@ pub fn extract_live_snapshot(
             walking,
             route,
             store_kcal: sk,
+            sex: p.nature.sex,
+            age_years: am as f32 / 1_000.0,
         });
 
         skill_points.push(SkillPoint {
             id: p.id,
             group_id: p.group_id,
+            age_years: am as f32 / 1_000.0,
             forage: p.skills.forage_skill.max(0) as f32,
             wood: p.skills.wood_skill.max(0) as f32,
             craft: p.skills.craft_skill.max(0) as f32,
@@ -1085,7 +1126,7 @@ pub fn extract_live_snapshot(
         .and_then(|id| state.foragers.get(id))
         .map(|p| extract_followed_detail(state, half_cm, p));
 
-    let history = build_macro_history(state);
+    let history = history.history(state);
     let last_m = history.last().copied().unwrap_or_default();
     let conc = group_concentration(&group_sizes, loners);
     let births_total = state
@@ -1122,7 +1163,6 @@ pub fn extract_live_snapshot(
         history,
         latest_gini: last_m.store_gini,
         latest_buffer_days: last_m.buffer_days,
-        latest_hhi: conc.hhi,
         latest_top_share: conc.top_group_share,
         total_swaps: state.totals.swapped_kcal,
         total_axe_sales: state.totals.axe_sales,

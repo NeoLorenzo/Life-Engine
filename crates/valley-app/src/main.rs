@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod camera;
+mod charts;
 mod geometry;
 mod metrics;
 mod renderer;
@@ -19,7 +20,7 @@ use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu::PowerPreference;
 
 use crate::settings::RunSettings;
-use crate::ui::{InitialPanel, ScreenshotConfig, ValleyApp};
+use crate::ui::{AnalyticsTab, DEFAULT_PANEL_HEIGHT, InitialPanel, ScreenshotConfig, ValleyApp};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -50,9 +51,12 @@ struct Cli {
     /// Optional hour of day (0..=23) to advance to for `--screenshot` (defaults to 12:00 daylight when omitted).
     #[arg(long)]
     hour: Option<u32>,
-    /// Optional panel to open at startup (`macro` or `person`).
+    /// Optional panel to open at startup (`macro`, `food`, `people`, `work`, `skills` or `person`).
     #[arg(long)]
     open_panel: Option<String>,
+    /// Analytics pane height for `--screenshot`.
+    #[arg(long, default_value_t = DEFAULT_PANEL_HEIGHT)]
+    panel_height: f32,
     /// Optional playback speed preset index (0..=7, e.g. 4 = `1 day/s`) for `--screenshot`.
     #[arg(long)]
     speed_idx: Option<usize>,
@@ -82,7 +86,11 @@ fn main() -> eframe::Result<()> {
     settings = settings.clamped();
 
     let open_panel = match cli.open_panel.as_deref() {
-        Some("macro") => InitialPanel::Macro,
+        Some("macro") => InitialPanel::Analytics(AnalyticsTab::Macroeconomy),
+        Some("food") => InitialPanel::Analytics(AnalyticsTab::FoodSurvival),
+        Some("people") => InitialPanel::Analytics(AnalyticsTab::Demographics),
+        Some("work") => InitialPanel::Analytics(AnalyticsTab::WorkTime),
+        Some("skills") => InitialPanel::Analytics(AnalyticsTab::SkillsRelations),
         Some("person") => InitialPanel::Person,
         _ => InitialPanel::None,
     };
@@ -92,6 +100,7 @@ fn main() -> eframe::Result<()> {
         sim_days: cli.sim_days,
         hour: cli.hour,
         open_panel,
+        panel_height: cli.panel_height,
         speed_idx: cli.speed_idx,
         camp_closeup: cli.camp_closeup,
     });

@@ -11,11 +11,13 @@ use eframe::egui::{
     TextureOptions, Ui, Vec2,
 };
 use eframe::egui_wgpu;
-use egui_plot::{Bar, BarChart, FilledArea, Legend, Line, Plot, PlotPoints};
 use glam::{Vec2 as GVec2, Vec3};
 use valley_core::units::MINUTES_PER_DAY;
 
 use crate::camera::Camera;
+use crate::charts::{
+    draw_demographics_tab, draw_food_tab, draw_macro_tab, draw_skills_relations_tab, draw_work_tab,
+};
 use crate::renderer::{
     FrameScratch, SizedValleyCallback, ValleyGpuState, build_frame_data, build_terrain_upload,
     interpolated_person_pos,
@@ -31,10 +33,10 @@ use crate::snapshot::{
 // Crisp slate/charcoal dark mode palette (comfortable at both night and daylight).
 const PANEL_BG: Color32 = Color32::from_rgb(20, 24, 30);
 const CARD_BG: Color32 = Color32::from_rgb(27, 32, 40);
-const CARD_INNER: Color32 = Color32::from_rgb(33, 39, 49);
-const BORDER_COL: Color32 = Color32::from_rgb(56, 66, 82);
-const INK_MAIN: Color32 = Color32::from_rgb(226, 232, 240);
-const INK_MUTED: Color32 = Color32::from_rgb(148, 160, 178);
+pub const CARD_INNER: Color32 = Color32::from_rgb(33, 39, 49);
+pub const BORDER_COL: Color32 = Color32::from_rgb(56, 66, 82);
+pub const INK_MAIN: Color32 = Color32::from_rgb(226, 232, 240);
+pub const INK_MUTED: Color32 = Color32::from_rgb(148, 160, 178);
 const ACCENT_TEAL: Color32 = Color32::from_rgb(66, 188, 200);
 const ACCENT_TERRA: Color32 = Color32::from_rgb(232, 134, 88);
 const ACCENT_OCHRE: Color32 = Color32::from_rgb(236, 190, 76);
@@ -59,13 +61,14 @@ pub enum AnalyticsTab {
     Macroeconomy,
     FoodSurvival,
     Demographics,
+    WorkTime,
     SkillsRelations,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitialPanel {
     None,
-    Macro,
+    Analytics(AnalyticsTab),
     Person,
 }
 
@@ -74,6 +77,7 @@ pub struct ScreenshotConfig {
     pub sim_days: u32,
     pub hour: Option<u32>,
     pub open_panel: InitialPanel,
+    pub panel_height: f32,
     pub speed_idx: Option<usize>,
     pub camp_closeup: bool,
 }
@@ -111,6 +115,7 @@ pub struct ValleyApp {
     show_new_run_modal: bool,
     draft_settings: RunSettings,
     active_settings: RunSettings,
+    panel_height: f32,
     frame_scratch: FrameScratch,
     screenshot: Option<ScreenshotState>,
 }
@@ -144,11 +149,14 @@ impl ValleyApp {
         );
 
         let (show_person, show_analytics, tab) = match screenshot.as_ref().map(|s| s.open_panel) {
-            Some(InitialPanel::Macro) => (false, true, AnalyticsTab::Macroeconomy),
+            Some(InitialPanel::Analytics(tab)) => (false, true, tab),
             Some(InitialPanel::Person) => (true, false, AnalyticsTab::Macroeconomy),
             _ => (false, false, AnalyticsTab::Macroeconomy),
         };
 
+        let panel_height = screenshot
+            .as_ref()
+            .map_or(DEFAULT_PANEL_HEIGHT, |s| s.panel_height);
         let ss_state = screenshot.map(|cfg| ScreenshotState {
             cfg,
             ff_sent: false,
@@ -182,6 +190,7 @@ impl ValleyApp {
             show_new_run_modal: false,
             draft_settings: initial_settings,
             active_settings: initial_settings,
+            panel_height,
             frame_scratch: FrameScratch::default(),
             screenshot: ss_state,
         }
@@ -868,9 +877,7 @@ impl ValleyApp {
         if !self.show_analytics_panel {
             return;
         }
-        Panel::bottom("analytics-panel")
-            .default_size(255.0)
-            .resizable(true)
+        analytics_panel(ui.available_height(), self.panel_height)
             .frame(
                 UiFrame::new()
                     .fill(PANEL_BG)
@@ -878,11 +885,13 @@ impl ValleyApp {
                     .stroke(Stroke::new(1.0, BORDER_COL)),
             )
             .show(ui, |ui| {
+                fill_panel(ui);
                 ui.horizontal(|ui| {
                     for (tab, label) in [
                         (AnalyticsTab::Macroeconomy, "Macroeconomy"),
                         (AnalyticsTab::FoodSurvival, "Food & Survival"),
                         (AnalyticsTab::Demographics, "People & Demographics"),
+                        (AnalyticsTab::WorkTime, "Work & Time"),
                         (AnalyticsTab::SkillsRelations, "Skills & Relationships"),
                     ] {
                         if ui
@@ -917,6 +926,10 @@ impl ValleyApp {
                         }
                         AnalyticsTab::Demographics => {
                             draw_demographics_tab(ui, snap);
+                            (None, None)
+                        }
+                        AnalyticsTab::WorkTime => {
+                            draw_work_tab(ui, snap);
                             (None, None)
                         }
                         AnalyticsTab::SkillsRelations => {
@@ -1182,502 +1195,19 @@ impl eframe::App for ValleyApp {
     }
 }
 
-fn draw_macro_tab(ui: &mut Ui, snap: &LiveSnapshot) {
-    ui.horizontal(|ui| {
-        kpi_chip(
-            ui,
-            "Store Gini",
-            &format!("{:.3}", snap.latest_gini),
-            ACCENT_TERRA,
-        );
-        kpi_chip(
-            ui,
-            "Buffer Days",
-            &format!("{:.1} d", snap.latest_buffer_days),
-            ACCENT_TEAL,
-        );
-        kpi_chip(
-            ui,
-            "Swapped",
-            &format!("{} kcal", snap.total_swaps),
-            ACCENT_OCHRE,
-        );
-        kpi_chip(
-            ui,
-            "Axe Sales",
-            &format!("{}", snap.total_axe_sales),
-            ACCENT_PLUM,
-        );
-        kpi_chip(
-            ui,
-            "Top Camp",
-            &format!("{:.0}%", snap.latest_top_share * 100.0),
-            ACCENT_MOSS,
-        );
-        kpi_chip(ui, "HHI", &format!("{:.2}", snap.latest_hhi), ACCENT_COBALT);
-        kpi_chip(
-            ui,
-            "Stored",
-            &format!("{}k kcal", snap.total_stored_kcal / 1_000),
-            INK_MAIN,
-        );
-    });
-    ui.add_space(4.0);
-    let h = &snap.history;
-    let w = (ui.available_width() / 4.0 - 10.0).max(160.0);
-    let ch = (ui.available_height() - 6.0).max(120.0);
-    ui.horizontal(|ui| {
-        Plot::new("plot-gini")
-            .width(w)
-            .height(ch)
-            .legend(Legend::default())
-            .show(ui, |p| {
-                let pts: PlotPoints<'_> = h.iter().map(|m| [m.day, m.store_gini]).collect();
-                p.line(
-                    Line::new("Store Gini (0-1)", pts)
-                        .color(ACCENT_TERRA)
-                        .width(2.0),
-                );
-            });
-        Plot::new("plot-barter")
-            .width(w)
-            .height(ch)
-            .legend(Legend::default())
-            .show(ui, |p| {
-                let wood_bars: Vec<Bar> = h
-                    .iter()
-                    .map(|m| {
-                        Bar::new(m.day, m.swapped_wood)
-                            .width(0.6)
-                            .fill(ACCENT_OCHRE)
-                    })
-                    .collect();
-                p.bar_chart(BarChart::new("Wood swaps (kg)", wood_bars).color(ACCENT_OCHRE));
-                let axe_pts: PlotPoints<'_> = h.iter().map(|m| [m.day, m.axe_sales]).collect();
-                p.line(
-                    Line::new("Axe sales", axe_pts)
-                        .color(ACCENT_PLUM)
-                        .width(2.0),
-                );
-            });
-        Plot::new("plot-buffer")
-            .width(w)
-            .height(ch)
-            .legend(Legend::default())
-            .show(ui, |p| {
-                let pts: PlotPoints<'_> = h.iter().map(|m| [m.day, m.buffer_days]).collect();
-                p.line(Line::new("Buffer days", pts).color(ACCENT_TEAL).width(2.0));
-            });
-        Plot::new("plot-conc")
-            .width(w)
-            .height(ch)
-            .legend(Legend::default())
-            .show(ui, |p| {
-                let top_pts: PlotPoints<'_> =
-                    h.iter().map(|m| [m.day, m.top_group_share]).collect();
-                let hhi_pts: PlotPoints<'_> = h.iter().map(|m| [m.day, m.group_hhi]).collect();
-                p.line(
-                    Line::new("Top camp share", top_pts)
-                        .color(ACCENT_MOSS)
-                        .width(2.0),
-                );
-                p.line(
-                    Line::new("Camp HHI", hhi_pts)
-                        .color(ACCENT_COBALT)
-                        .width(1.8),
-                );
-            });
-    });
+pub const DEFAULT_PANEL_HEIGHT: f32 = 400.0;
+
+fn analytics_panel(window_h: f32, default_h: f32) -> Panel {
+    Panel::bottom("analytics-panel")
+        .default_size(default_h)
+        .size_range(140.0..=(window_h * 0.85).max(140.0))
+        .resizable(true)
 }
 
-fn draw_food_tab(ui: &mut Ui, snap: &LiveSnapshot) {
-    let h = &snap.history;
-    let w = (ui.available_width() / 3.0 - 10.0).max(200.0);
-    let ch = (ui.available_height() - 6.0).max(130.0);
-    let xs: Vec<f64> = h.iter().map(|m| m.day).collect();
-    let e_min: Vec<f64> = h.iter().map(|m| m.energy_min / 1_000.0).collect();
-    let e_max: Vec<f64> = h.iter().map(|m| m.energy_max / 1_000.0).collect();
-
-    ui.horizontal(|ui| {
-        Plot::new("plot-eaten")
-            .width(w)
-            .height(ch)
-            .legend(Legend::default())
-            .show(ui, |p| {
-                p.line(
-                    Line::new(
-                        "Berries",
-                        h.iter()
-                            .map(|m| [m.day, m.eaten_berries])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_RUST)
-                    .width(1.8),
-                );
-                p.line(
-                    Line::new(
-                        "Fresh nuts",
-                        h.iter()
-                            .map(|m| [m.day, m.eaten_nuts])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_OCHRE)
-                    .width(1.8),
-                );
-                p.line(
-                    Line::new(
-                        "Stored nuts",
-                        h.iter()
-                            .map(|m| [m.day, m.eaten_store])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_TERRA)
-                    .width(1.8),
-                );
-                p.line(
-                    Line::new(
-                        "Fish",
-                        h.iter()
-                            .map(|m| [m.day, m.eaten_fish])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_TEAL)
-                    .width(1.8),
-                );
-            });
-        Plot::new("plot-stocks")
-            .width(w)
-            .height(ch)
-            .legend(Legend::default())
-            .show(ui, |p| {
-                p.line(
-                    Line::new(
-                        "Land (M kcal)",
-                        h.iter()
-                            .map(|m| [m.day, m.food_on_land / 1e6])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_MOSS)
-                    .width(1.8),
-                );
-                p.line(
-                    Line::new(
-                        "Stores (M kcal)",
-                        h.iter()
-                            .map(|m| [m.day, m.food_in_stores / 1e6])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_TERRA)
-                    .width(1.8),
-                );
-                p.line(
-                    Line::new(
-                        "Bodies (M kcal)",
-                        h.iter()
-                            .map(|m| [m.day, m.food_in_bodies / 1e6])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_COBALT)
-                    .width(1.8),
-                );
-            });
-        Plot::new("plot-energy-band")
-            .width(w)
-            .height(ch)
-            .legend(Legend::default())
-            .show(ui, |p| {
-                if !xs.is_empty() {
-                    p.add(
-                        FilledArea::new("Min-Max (k kcal)", &xs, &e_min, &e_max)
-                            .fill_color(Color32::from_rgba_unmultiplied(66, 188, 200, 44))
-                            .stroke(Stroke::new(
-                                1.0,
-                                Color32::from_rgba_unmultiplied(66, 188, 200, 130),
-                            )),
-                    );
-                }
-                p.line(
-                    Line::new(
-                        "Median reserve (k kcal)",
-                        h.iter()
-                            .map(|m| [m.day, m.energy_median / 1_000.0])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_TEAL)
-                    .width(2.2),
-                );
-            });
-    });
-}
-
-fn draw_demographics_tab(ui: &mut Ui, snap: &LiveSnapshot) {
-    let h = &snap.history;
-    let w = (ui.available_width() / 3.0 - 10.0).max(200.0);
-    let ch = (ui.available_height() - 6.0).max(130.0);
-    ui.horizontal(|ui| {
-        Plot::new("plot-pop")
-            .width(w)
-            .height(ch)
-            .legend(Legend::default())
-            .show(ui, |p| {
-                p.line(
-                    Line::new(
-                        "Living",
-                        h.iter()
-                            .map(|m| [m.day, m.alive])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(INK_MAIN)
-                    .width(2.2),
-                );
-                p.line(
-                    Line::new(
-                        "Adults",
-                        h.iter()
-                            .map(|m| [m.day, m.adults])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_TEAL)
-                    .width(1.6),
-                );
-                p.line(
-                    Line::new(
-                        "Under 15",
-                        h.iter()
-                            .map(|m| [m.day, m.under_15])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_OCHRE)
-                    .width(1.6),
-                );
-            });
-        Plot::new("plot-bd")
-            .width(w)
-            .height(ch)
-            .legend(Legend::default())
-            .show(ui, |p| {
-                p.line(
-                    Line::new(
-                        "Cum. births",
-                        h.iter()
-                            .map(|m| [m.day, m.cum_births])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_MOSS)
-                    .width(2.0),
-                );
-                p.line(
-                    Line::new(
-                        "Cum. deaths",
-                        h.iter()
-                            .map(|m| [m.day, m.cum_deaths])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_RUST)
-                    .width(2.0),
-                );
-            });
-        Plot::new("plot-settlements")
-            .width(w)
-            .height(ch)
-            .legend(Legend::default())
-            .show(ui, |p| {
-                p.line(
-                    Line::new(
-                        "Groups",
-                        h.iter()
-                            .map(|m| [m.day, m.groups])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_COBALT)
-                    .width(2.0),
-                );
-                p.line(
-                    Line::new(
-                        "Whole huts",
-                        h.iter()
-                            .map(|m| [m.day, m.huts_whole])
-                            .collect::<PlotPoints<'_>>(),
-                    )
-                    .color(ACCENT_TERRA)
-                    .width(2.0),
-                );
-            });
-    });
-}
-
-fn draw_skills_relations_tab(
-    ui: &mut Ui,
-    snap: &LiveSnapshot,
-    followed_id: Option<usize>,
-) -> Option<usize> {
-    let mut picked: Option<usize> = None;
-    let total_w = ui.available_width();
-    let ch = (ui.available_height() - 6.0).max(160.0);
-    let half_w = (total_w * 0.5 - 10.0).max(200.0);
-
-    ui.horizontal(|ui| {
-        // 1. Interactive Skill Triangle (ternary barycentric: Foraging / Wood / Craft)
-        let (tri_rect, tri_resp) = ui.allocate_exact_size(Vec2::new(half_w, ch), Sense::click());
-        let tp = ui.painter_at(tri_rect);
-        tp.rect_filled(tri_rect, CornerRadius::same(4), CARD_INNER);
-        tp.rect_stroke(
-            tri_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0, BORDER_COL),
-            StrokeKind::Inside,
-        );
-        let pad = 26.0;
-        let top = Pos2::new(tri_rect.center().x, tri_rect.top() + pad);
-        let side = (tri_rect.height() - pad * 2.0) * 1.15;
-        let bl = Pos2::new(
-            tri_rect.center().x - side * 0.5,
-            tri_rect.bottom() - pad + 4.0,
-        );
-        let br = Pos2::new(
-            tri_rect.center().x + side * 0.5,
-            tri_rect.bottom() - pad + 4.0,
-        );
-        tp.line_segment([top, bl], Stroke::new(1.2, BORDER_COL));
-        tp.line_segment([bl, br], Stroke::new(1.2, BORDER_COL));
-        tp.line_segment([br, top], Stroke::new(1.2, BORDER_COL));
-        tp.text(
-            top + Vec2::new(0.0, -10.0),
-            Align2::CENTER_CENTER,
-            "Craft",
-            FontId::proportional(11.0),
-            INK_MAIN,
-        );
-        tp.text(
-            bl + Vec2::new(-8.0, 10.0),
-            Align2::LEFT_CENTER,
-            "Foraging",
-            FontId::proportional(11.0),
-            INK_MAIN,
-        );
-        tp.text(
-            br + Vec2::new(8.0, 10.0),
-            Align2::RIGHT_CENTER,
-            "Wood",
-            FontId::proportional(11.0),
-            INK_MAIN,
-        );
-        tp.text(
-            tri_rect.left_top() + Vec2::new(8.0, 8.0),
-            Align2::LEFT_TOP,
-            "Skill Triangle (click dot)",
-            FontId::proportional(11.0),
-            INK_MUTED,
-        );
-
-        let click_pos = if tri_resp.clicked() {
-            tri_resp.interact_pointer_pos()
-        } else {
-            None
-        };
-        let mut best_tri: Option<(usize, f32)> = None;
-        for sp in &snap.skill_points {
-            let sum = (sp.forage + sp.wood + sp.craft).max(1.0);
-            let wf = sp.forage / sum;
-            let ww = sp.wood / sum;
-            let wc = sp.craft / sum;
-            let x = bl.x * wf + br.x * ww + top.x * wc;
-            let y = bl.y * wf + br.y * ww + top.y * wc;
-            let pos = Pos2::new(x, y);
-            let [r, g, b] = group_rgb_u8(sp.group_id);
-            let is_sel = followed_id == Some(sp.id);
-            tp.circle_filled(
-                pos,
-                if is_sel { 5.5 } else { 3.8 },
-                Color32::from_rgb(r, g, b),
-            );
-            if is_sel {
-                tp.circle_stroke(pos, 7.0, Stroke::new(1.6, Color32::from_rgb(245, 195, 45)));
-            }
-            if let Some(cp) = click_pos {
-                let d2 = cp.distance_sq(pos);
-                if d2 <= 144.0 && best_tri.is_none_or(|(_, bd)| d2 < bd) {
-                    best_tri = Some((sp.id, d2));
-                }
-            }
-        }
-        if let Some((id, _)) = best_tri {
-            picked = Some(id);
-        }
-
-        // 2. Interactive Relationship Circle Graph grouped by camp
-        let (rel_rect, rel_resp) = ui.allocate_exact_size(Vec2::new(half_w, ch), Sense::click());
-        let rp = ui.painter_at(rel_rect);
-        rp.rect_filled(rel_rect, CornerRadius::same(4), CARD_INNER);
-        rp.rect_stroke(
-            rel_rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0, BORDER_COL),
-            StrokeKind::Inside,
-        );
-        rp.text(
-            rel_rect.left_top() + Vec2::new(8.0, 8.0),
-            Align2::LEFT_TOP,
-            "Relationship Graph (grouped by camp)",
-            FontId::proportional(11.0),
-            INK_MUTED,
-        );
-
-        let mut ordered = snap.persons.clone();
-        ordered.sort_by_key(|p| (p.group_id.unwrap_or(usize::MAX), p.id));
-        let n = ordered.len().max(1);
-        let radius = (rel_rect.width().min(rel_rect.height()) * 0.40).max(20.0);
-        let center = rel_rect.center() + Vec2::new(0.0, 6.0);
-        let mut node_pos = std::collections::BTreeMap::new();
-        for (i, p) in ordered.iter().enumerate() {
-            let angle = (i as f32 / n as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-            let pos = center + Vec2::new(angle.cos() * radius, angle.sin() * radius);
-            node_pos.insert(p.id, pos);
-        }
-        for edge in &snap.tie_edges {
-            if let (Some(&a), Some(&b)) = (node_pos.get(&edge.a), node_pos.get(&edge.b)) {
-                let thick = (0.6 + (edge.familiarity as f32 / 180.0)).clamp(0.6, 3.2);
-                let g_t = (edge.grievance as f32 / 100.0).clamp(0.0, 1.0);
-                let col = Color32::from_rgba_unmultiplied(
-                    (70.0 + 165.0 * g_t) as u8,
-                    (125.0 - 75.0 * g_t) as u8,
-                    (130.0 - 85.0 * g_t) as u8,
-                    if g_t > 0.2 { 190 } else { 110 },
-                );
-                rp.line_segment([a, b], Stroke::new(thick, col));
-            }
-        }
-        let rel_click = if rel_resp.clicked() {
-            rel_resp.interact_pointer_pos()
-        } else {
-            None
-        };
-        let mut best_rel: Option<(usize, f32)> = None;
-        for p in &ordered {
-            let pos = node_pos[&p.id];
-            let [r, g, b] = group_rgb_u8(p.group_id);
-            let is_sel = followed_id == Some(p.id);
-            rp.circle_filled(
-                pos,
-                if is_sel { 5.8 } else { 4.0 },
-                Color32::from_rgb(r, g, b),
-            );
-            if is_sel {
-                rp.circle_stroke(pos, 7.5, Stroke::new(1.6, Color32::from_rgb(245, 195, 45)));
-            }
-            if let Some(cp) = rel_click {
-                let d2 = cp.distance_sq(pos);
-                if d2 <= 144.0 && best_rel.is_none_or(|(_, bd)| d2 < bd) {
-                    best_rel = Some((p.id, d2));
-                }
-            }
-        }
-        if let Some((id, _)) = best_rel {
-            picked = Some(id);
-        }
-    });
-
-    picked
+/// egui remembers a panel at the size its contents took up, so contents even a pixel short of the
+/// dragged size shrink the panel again on every frame. Claim all of it first.
+fn fill_panel(ui: &mut Ui) {
+    ui.set_min_size(ui.available_size());
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1829,20 +1359,6 @@ fn signed_bar_row(ui: &mut Ui, label: &str, val: f32) {
     });
 }
 
-fn kpi_chip(ui: &mut Ui, label: &str, value: &str, accent: Color32) {
-    UiFrame::new()
-        .fill(CARD_INNER)
-        .corner_radius(CornerRadius::same(4))
-        .stroke(Stroke::new(1.0, BORDER_COL))
-        .inner_margin(Margin::symmetric(8, 3))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(label).small().color(INK_MUTED));
-                ui.label(RichText::new(value).small().strong().color(accent));
-            });
-        });
-}
-
 fn apply_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
     style.visuals = egui::Visuals::dark();
@@ -1869,4 +1385,54 @@ fn apply_theme(ctx: &egui::Context) {
     style.visuals.selection.stroke = Stroke::new(1.0, ACCENT_TEAL);
     ctx.set_style_of(egui::Theme::Dark, style);
     ctx.set_theme(egui::Theme::Dark);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs one headless frame and returns the analytics panel's height.
+    fn frame(ctx: &egui::Context, events: Vec<egui::Event>) -> f32 {
+        let mut height = 0.0;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| {
+            let shown =
+                analytics_panel(ui.available_height(), DEFAULT_PANEL_HEIGHT).show(ui, |ui| {
+                    fill_panel(ui);
+                    // Contents that stop short of the bottom, as the charts did.
+                    ui.allocate_space(ui.available_size() - Vec2::new(0.0, 6.0));
+                });
+            height = shown.response.rect.height();
+        });
+        height
+    }
+
+    #[test]
+    fn analytics_panel_keeps_the_height_it_was_dragged_to() {
+        let ctx = egui::Context::default();
+        let start = frame(&ctx, vec![]);
+        frame(&ctx, vec![]);
+        let edge = Pos2::new(700.0, 900.0 - start);
+        let target = Pos2::new(700.0, 900.0 - 520.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&ctx, vec![egui::Event::PointerMoved(edge)]);
+        frame(&ctx, vec![button(edge, true)]);
+        frame(&ctx, vec![egui::Event::PointerMoved(target)]);
+        frame(&ctx, vec![button(target, false)]);
+        let dragged = frame(&ctx, vec![]);
+        assert!((dragged - 520.0).abs() < 8.0, "dragged to {dragged}");
+        for _ in 0..200 {
+            frame(&ctx, vec![]);
+        }
+        assert_eq!(frame(&ctx, vec![]), dragged);
+    }
 }
