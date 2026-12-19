@@ -37,7 +37,7 @@ const MSAA_SAMPLES: u32 = 4;
 const UNIFORM_FLOATS: usize = 248;
 const MAX_CAMPS: usize = 32;
 const SHADOW_MAP_PX: u32 = 4096;
-const MESH_COUNT: usize = 19 + PARTS.len();
+const MESH_COUNT: usize = 18 + PARTS.len();
 
 #[repr(usize)]
 #[derive(Clone, Copy)]
@@ -60,9 +60,8 @@ enum MeshSlot {
     Stump = 15,
     Grass = 16,
     Fern = 17,
-    DeadWood = 18,
     /// First of the body parts, in the order of [`PARTS`].
-    Person = 19,
+    Person = 18,
 }
 
 struct GpuMesh {
@@ -703,7 +702,6 @@ impl ValleyGpuState {
             ("mesh-stump", flora::stump()),
             ("mesh-grass", flora::grass_tuft()),
             ("mesh-fern", flora::fern()),
-            ("mesh-dead-wood", flora::dead_wood()),
         ];
         models.extend(PARTS.map(|p| ("mesh-body-part", part_mesh(p))));
         let meshes: Vec<GpuMesh> = models.into_iter().map(|(l, d)| upload(l, d)).collect();
@@ -1750,20 +1748,13 @@ impl FrameScratch {
         // The same greens and browns as the ground in `valley.wgsl`.
         let winter = Vec3::new(0.50, 0.45, 0.30);
         let (lush, dry) = (Vec3::new(0.36, 0.47, 0.20), Vec3::new(0.55, 0.53, 0.29));
-        let mut sets = [
-            (MeshSlot::Grass, Vec::new()),
-            (MeshSlot::Fern, Vec::new()),
-            (MeshSlot::Outcrop, Vec::new()),
-            (MeshSlot::DeadWood, Vec::new()),
-        ];
+        let mut sets = [(MeshSlot::Grass, Vec::new()), (MeshSlot::Fern, Vec::new())];
         let around = Vec2::new(key.1 as f32, key.2 as f32) * 10.0;
         for plant in ground_cover(&world.nav, world.half_cm, around, &clear) {
             let vary = (plant.yaw * 7.0).fract();
             let (set, color, size) = match plant.kind {
                 Cover::Grass => (0, mix(lush, dry, vary), plant.scale),
                 Cover::Fern => (1, mix(Vec3::new(0.30, 0.44, 0.17), lush, vary), plant.scale),
-                Cover::Stone => (2, Vec3::ONE, plant.scale * 0.22),
-                Cover::DeadWood => (3, Vec3::ONE, plant.scale),
             };
             let color = mix(winter, color, 0.3 + 0.7 * leaf) * tint;
             let m = Mat4::from_scale_rotation_translation(

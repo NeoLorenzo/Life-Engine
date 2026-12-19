@@ -457,40 +457,6 @@ pub fn stump() -> ModelMeshData {
     m
 }
 
-pub fn dead_wood() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    let v = Vec3::new;
-    let grey = [0.40, 0.34, 0.28];
-    m.push_pole(
-        v(-1.1, 0.06, 0.0),
-        v(1.0, 0.10, 0.15),
-        0.075,
-        0.045,
-        6,
-        grey,
-        0.0,
-    );
-    m.push_pole(
-        v(0.1, 0.08, 0.05),
-        v(0.7, 0.32, -0.45),
-        0.035,
-        0.012,
-        4,
-        grey,
-        0.0,
-    );
-    m.push_pole(
-        v(-0.4, 0.07, 0.0),
-        v(-0.75, 0.25, 0.40),
-        0.03,
-        0.010,
-        4,
-        grey,
-        0.0,
-    );
-    m
-}
-
 /// Bilberry clump, about 0.7 m, with berries that the shader shows only in fruit.
 pub fn berry_bush() -> ModelMeshData {
     let mut m = ModelMeshData::default();

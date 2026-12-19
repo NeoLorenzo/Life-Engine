@@ -372,13 +372,12 @@ pub fn grow_woodland(
     wood
 }
 
-/// Small plants close to the camera's target: grass, ferns, heather and fallen wood.
+/// Ground cover close to the camera's target. Nothing here may look like something people gather:
+/// sticks and stones are drawn only where the simulation has them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cover {
     Grass,
     Fern,
-    Stone,
-    DeadWood,
 }
 
 pub struct CoverPlant {
@@ -430,11 +429,8 @@ pub fn ground_cover(
             let lush = value_noise(p / 17.0, 31);
             let r = roll(4);
             let kind = match ground {
-                STONE if r < 0.10 => Cover::Stone,
-                STONE if r < 0.30 => Cover::Grass,
+                STONE if r < 0.20 => Cover::Grass,
                 STONE => continue,
-                _ if r < 0.010 => Cover::DeadWood,
-                _ if r < 0.022 => Cover::Stone,
                 _ if r < 0.03 + 0.20 * smoothstep(0.5, 0.8, lush) => Cover::Fern,
                 _ if r < 0.45 + 0.4 * lush => Cover::Grass,
                 _ => continue,
