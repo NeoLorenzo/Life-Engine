@@ -156,11 +156,12 @@ Branched from `main` (`8e0c982`). Step 20 not started.
 
 ### Moving People, Woodland, Terrain & Analytics (`living-valley-visuals`)
 
-Branched from `polish-visuals-and-camps` (`a37e50c`). Viewer only: `valley-core` is untouched.
+Branched from `polish-visuals-and-camps` (`a37e50c`). The viewer work left `valley-core` untouched; the decision fixes below change it.
 
 - **Analytics:** the pane keeps the height it is dragged to (regression test in `ui.rs`). The skill triangle is replaced by three independent skill strips plus skill by age. Five tabs of charts (`charts.rs`), with a new Work & Time tab.
 - **People (`people.rs`):** 12 jointed parts and a looping movement per `TaskKind`, with props. Workers move between the plants of their place; walkers face along their route; carried children ride on the carrier's back. The engine gives one point per place or hut, so positions within a few metres of it are the viewer's. The animation clock is wall-clock time and stops with the run.
-- **Land (`landscape.rs`, `flora.rs`, `valley.wgsl`):** smooth ground with procedural grass, soil and stone, hills past the edge, sky, sun shadows, reflective water, small plants near the camera. Stands show one tree per `logs_per_tree` logs, and felled ones as stumps.
+- **Land (`landscape.rs`, `flora.rs`, `valley.wgsl`):** smooth ground with procedural grass, soil and stone, hills past the edge, sky, sun shadows, reflective water, grass and ferns near the camera. Stands show one tree per `logs_per_tree` logs, and felled ones as stumps.
 - **Woodland is scenery:** people cannot use it, and the engine does not know about it. It leaves glades round every real place, gives way to camps, and can be hidden with `Woods`. Zoomed out, coloured dots mark people.
 - **Capture flags:** `--watch <task>`, `--distance`, `--pitch`, `--anim-time`, `--play-frames`, `--panel-height`.
-- **Realism review of the simulation:** [docs/REALISM_REVIEW_2026-12-19.md](docs/REALISM_REVIEW_2026-12-19.md). Nothing from it is implemented; each fix needs a delta spec and approval.
+- **Decision fixes (`forager.rs`, approved without a spec):** nobody trades wood for food while their own store holds some; doubt ranks untried water last but no longer rules it out; puddles below `fish_min_area_m2` are not fished. 21 of 24 fingerprints re-pinned; `together_2` no longer swaps.
+- **Realism review and decision audit:** [docs/REALISM_REVIEW_2026-12-19.md](docs/REALISM_REVIEW_2026-12-19.md). Awaiting approval: [docs/DELTA_SPEC_JUDGEMENT_AND_FAMILY.md](docs/DELTA_SPEC_JUDGEMENT_AND_FAMILY.md) and [docs/DELTA_SPEC_REAL_LAND.md](docs/DELTA_SPEC_REAL_LAND.md).
