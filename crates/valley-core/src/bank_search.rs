@@ -39,6 +39,8 @@ pub struct BodyBox {
     pub x1: i32,
     pub y1: i32,
     pub height: i32,
+    /// Water surface, which anyone standing on its bank can judge by eye.
+    pub area_m2: i64,
 }
 
 /// Complete bank index across all water bodies and per individual `body_id`.
@@ -91,6 +93,7 @@ fn index_banks_inner(
                 x1: tree.x1,
                 y1: tree.y1,
                 height: tree.height,
+                area_m2: 0,
             });
             bodies.insert(id, tree);
         }
@@ -851,6 +854,14 @@ pub fn body_box(nav: &NavMap, body_id: i32) -> Option<(i32, i32, i32, i32, i32)>
     let idx = boxes.binary_search_by_key(&body_id, |b| b.id).ok()?;
     let b = boxes[idx];
     Some((b.x0, b.y0, b.x1, b.y1, b.height))
+}
+
+/// Whether a water body is plainly too small to hold fish worth trying for.
+pub fn is_puddle(nav: &NavMap, config: &ValleyConfig, body_id: i32) -> bool {
+    let boxes = &nav.bank_index.body_boxes;
+    boxes
+        .binary_search_by_key(&body_id, |b| b.id)
+        .is_ok_and(|idx| boxes[idx].area_m2 < i64::from(config.fish_min_area_m2))
 }
 
 /// Single-lookup distance and minute lower bounds for fishing body `body_id` (reuses `from_height`).

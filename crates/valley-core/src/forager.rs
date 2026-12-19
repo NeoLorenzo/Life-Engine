@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::axes::{HutPlan, sale_price, worth_to};
-use crate::bank_search::{body_box, body_distance_bound, nearest_banks_scratch};
+use crate::bank_search::{body_box, body_distance_bound, is_puddle, nearest_banks_scratch};
 use crate::body::water_thresholds_ref;
 pub use crate::calendar::{is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
@@ -904,6 +904,16 @@ const fn ceil_div(num: i128, den: i128) -> i64 {
     }
 }
 
+/// The hourly catch a person expects from water they have never fished. Doubt lowers it, so a
+/// cautious person tries known food first, but never below what makes the attempt worthwhile:
+/// doubt ranks untried water last, it does not rule it out.
+fn untried_fish_rate(person: &Forager) -> i32 {
+    let full = person.skills.fish_rate;
+    let doubted = (i128::from(full) * i128::from(person.nature.expected_stock_per_mille.0))
+        .div_euclid(1_000) as i32;
+    doubted.max(full.min(person.nature.rates.pick_kcal_per_hour.0 + 1))
+}
+
 /// Best remembered food source by one hour's expected food after the walk.
 pub fn food_goal(view: &ForagerView<'_>, for_store: bool, to_pay: bool) -> Option<TaskChoice> {
     let speed = walk_speed(view.config, view.person) * 60;
@@ -1048,9 +1058,8 @@ fn food_goal_body(
                     .div_euclid(i128::from(mem.capacity)) as i32
             }
             Some(_) => 0,
-            None => (i128::from(person.skills.fish_rate)
-                * i128::from(person.nature.expected_stock_per_mille.0))
-            .div_euclid(1_000) as i32,
+            None if is_puddle(view.nav, view.config, body_id) => 0,
+            None => untried_fish_rate(person),
         }
     };
 
@@ -1741,9 +1750,7 @@ fn food_goal_body(
     {
         let least = floor.max(best_score);
         let known_bodies = person.memory.known_banks.known_body_set();
-        let unfished = (i128::from(person.skills.fish_rate)
-            * i128::from(person.nature.expected_stock_per_mille.0))
-        .div_euclid(1_000) as i32;
+        let unfished = untried_fish_rate(person);
         let mut top_rate = unfished;
         for &body_id in person.fish_memory.keys() {
             if known_bodies.contains(&body_id) {
@@ -2617,7 +2624,9 @@ pub fn choose_work(config: &ValleyConfig, person: &Forager, minute: Minute) -> W
     let terms = known_terms(config, person.heard_terms, minute);
     let carried = carried_kcal(&person.carried);
     if person.hungry {
+        // Nobody hauls wood to buy food while their own store still holds some.
         if let Some(kcal_per_wood) = terms
+            && store_kcal(&person.store) == 0
             && selling_pays(
                 person.skills.forage_rate,
                 person.skills.wood_rate,

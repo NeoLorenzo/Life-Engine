@@ -927,7 +927,15 @@ pub fn build_nav_from_mesh(
     let slots = compute_slots(&mesh);
     let (access_banks, bank_chunks, bank_chunk_slots, bank_slot_by_halfedge) =
         build_access_banks(config, terrain, &mesh, chunk_cm, chunk_cells);
-    let bank_index = index_banks_with_slots(&access_banks, &mesh, &bank_slot_by_halfedge);
+    let mut bank_index = index_banks_with_slots(&access_banks, &mesh, &bank_slot_by_halfedge);
+    for body in &terrain.water.bodies {
+        if let Ok(idx) = bank_index
+            .body_boxes
+            .binary_search_by_key(&body.id, |b| b.id)
+        {
+            bank_index.body_boxes[idx].area_m2 = body.area_m2;
+        }
+    }
     let body_grid = build_body_grid(&bank_index);
     let mut min_s_by_halfedge = vec![0u32; mesh.triangles * 3];
     let mut edge_mx2 = vec![0i32; mesh.triangles * 3];

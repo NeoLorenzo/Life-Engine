@@ -5,15 +5,17 @@ use valley_core::calendar::{last_window_start_minute, minute_of_day};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
-    DeathCause, ValleyEvent, ValleyState, advance_valley, clone_valley, create_valley,
+    DeathCause, TripGoal, ValleyEvent, ValleyState, advance_valley, clone_valley, create_valley,
     release_routes, step_valley,
 };
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
+use valley_core::forager::{Good, Work, choose_work, decide_task};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::places::crop_of;
 use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, TaskKind};
-use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
+use valley_core::trade::HeardTerms;
+use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
 use valley_core::view::PlaceKind;
 
 fn flat_at(minute: i64, founders: i32, scattered: bool) -> ValleyState {
@@ -437,4 +439,98 @@ fn fires_groups_and_swaps_integrate_cleanly_in_engine_loop() {
     assert_eq!(after_kcal, before_kcal);
     // Keep unused Ml import honest via explicit dehydration check.
     assert!(swapped.foragers[1].water_deficit_ml >= Ml::ZERO);
+}
+
+#[test]
+fn hungry_person_eats_their_own_store_before_trading_wood_for_food() {
+    let mut s = flat_at(600, 2, false);
+    s.food_stock.fill(0);
+    let p = &mut s.foragers[0];
+    p.memory.place_stock.fill(0);
+    p.memory.known_places.fill(0);
+    p.memory.place_checked_minute.fill(600);
+    p.position = p.hearth;
+    p.store = vec![FoodLot::new(FoodKind::Nuts, Kcal(60_000), Minute(500))];
+    p.energy_kcal = Kcal(p.nature.hungry_below_kcal.0 - 500);
+    p.hungry = true;
+    p.wood = p.nature.wood_stock_target;
+    // Wood sells for far more food than this person could pick in the same time.
+    p.heard_terms = Some(HeardTerms {
+        kcal_per_wood: 1_000,
+        minute: Minute(590),
+    });
+    assert_eq!(
+        decide_task(&s.local_view_of(0, Minute(600))).kind,
+        TaskKind::EatStore
+    );
+    // A trade trip already under way is dropped for the food at home too.
+    s.foragers[0].trip = Some(TripGoal {
+        goal_spare_wood: 200,
+    });
+    assert_eq!(
+        decide_task(&s.local_view_of(0, Minute(600))).kind,
+        TaskKind::EatStore
+    );
+    // Without a store, selling wood is still the better way to eat.
+    s.foragers[0].store.clear();
+    assert!(matches!(
+        choose_work(&s.config, &s.foragers[0], Minute(600)),
+        Work::Do {
+            good: Good::Wood,
+            for_trade: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn hungry_cautious_person_tries_untried_water_when_it_could_feed_them() {
+    let config = ValleyConfig {
+        founders: 1,
+        ..ValleyConfig::default()
+    };
+    let mut s = create_valley(config).expect("create valley");
+    let p = &mut s.foragers[0];
+    p.memory.own_knowledge().fill_all();
+    for &bank in &s.nav.access_banks {
+        p.memory.known_banks.learn_in(&s.nav, bank);
+    }
+    p.nature.expected_stock_per_mille = PerMille(s.config.openness_expect_rule.low);
+    p.energy_kcal = Kcal(p.nature.hungry_below_kcal.0 - 500);
+    p.hungry = true;
+    assert!(p.fish_memory.is_empty());
+    assert!(
+        p.skills.fish_rate > p.nature.rates.pick_kcal_per_hour.0,
+        "full water would feed them"
+    );
+    let choice = decide_task(&s.local_view_of(0, Minute(600)));
+    assert_eq!(choice.reason, ActionReason::Fishing);
+}
+
+#[test]
+fn hungry_person_does_not_fish_in_puddles() {
+    let config = ValleyConfig {
+        founders: 1,
+        ..ValleyConfig::default()
+    };
+    let mut s = create_valley(config).expect("create valley");
+    let puddles: Vec<i32> = s
+        .fish
+        .iter()
+        .filter(|f| f.capacity == 0)
+        .map(|f| f.body_id)
+        .collect();
+    assert!(!puddles.is_empty());
+    let p = &mut s.foragers[0];
+    p.memory.known_banks.clear();
+    p.memory.own_knowledge().fill_all();
+    for &bank in &s.nav.access_banks {
+        if puddles.binary_search(&bank.body_id).is_ok() {
+            p.memory.known_banks.learn_in(&s.nav, bank);
+        }
+    }
+    p.energy_kcal = Kcal(p.nature.hungry_below_kcal.0 - 500);
+    p.hungry = true;
+    let choice = decide_task(&s.local_view_of(0, Minute(600)));
+    assert_ne!(choice.reason, ActionReason::Fishing);
 }
