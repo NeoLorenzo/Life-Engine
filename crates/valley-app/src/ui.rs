@@ -19,7 +19,7 @@ use crate::charts::{
     draw_demographics_tab, draw_food_tab, draw_macro_tab, draw_skills_relations_tab, draw_work_tab,
 };
 use crate::renderer::{
-    FrameScratch, SizedValleyCallback, ValleyGpuState, build_frame_data, build_terrain_upload,
+    FrameScratch, Scenery, SizedValleyCallback, ValleyGpuState, build_frame_data,
     interpolated_person_pos,
 };
 use crate::season::{crop_name, group_rgb_u8, season_name};
@@ -80,6 +80,13 @@ pub struct ScreenshotConfig {
     pub panel_height: f32,
     pub speed_idx: Option<usize>,
     pub camp_closeup: bool,
+    /// Frame someone doing this task.
+    pub watch: Option<String>,
+    pub distance: Option<f32>,
+    pub pitch: Option<f32>,
+    /// Moment on the animation clock.
+    pub anim_s: f32,
+    pub play_frames: u32,
 }
 
 struct ScreenshotState {
@@ -95,7 +102,11 @@ pub struct ValleyApp {
     sim: SimHandle,
     target_is_srgb: bool,
     world: Option<StaticWorld>,
-    terrain_upload: Option<Arc<Vec<f32>>>,
+    /// Waiting to be sent to the GPU.
+    scenery: Option<Scenery>,
+    show_woods: bool,
+    /// Clock for movement in the scene. Stops with the simulation.
+    anim_s: f32,
     minimap_tex: Option<TextureHandle>,
     snap: Option<LiveSnapshot>,
     status_text: String,
@@ -106,7 +117,6 @@ pub struct ValleyApp {
     display_minute: f64,
     last_snap_minute: i64,
     last_frame_time: Instant,
-    start_time: Instant,
     fps_ewma: f32,
     followed_id: Option<usize>,
     show_person_panel: bool,
@@ -154,6 +164,7 @@ impl ValleyApp {
             _ => (false, false, AnalyticsTab::Macroeconomy),
         };
 
+        let anim_s = screenshot.as_ref().map_or(0.0, |s| s.anim_s);
         let panel_height = screenshot
             .as_ref()
             .map_or(DEFAULT_PANEL_HEIGHT, |s| s.panel_height);
@@ -170,7 +181,9 @@ impl ValleyApp {
             sim,
             target_is_srgb,
             world: None,
-            terrain_upload: None,
+            scenery: None,
+            show_woods: true,
+            anim_s,
             minimap_tex: None,
             snap: None,
             status_text: "Initializing valley simulation...".to_string(),
@@ -181,7 +194,6 @@ impl ValleyApp {
             display_minute: 0.0,
             last_snap_minute: 0,
             last_frame_time: Instant::now(),
-            start_time: Instant::now(),
             fps_ewma: 60.0,
             followed_id: None,
             show_person_panel: show_person,
@@ -205,7 +217,10 @@ impl ValleyApp {
                     self.error_text = None;
                     self.status_text.clear();
                     self.camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
-                    self.terrain_upload = Some(build_terrain_upload(&world));
+                    self.scenery = Some(Scenery {
+                        terrain: Arc::clone(&world.terrain),
+                        woodland: Arc::clone(&world.woodland),
+                    });
                     let img = ColorImage::from_rgba_unmultiplied(
                         [MINIMAP_SIZE, MINIMAP_SIZE],
                         &world.minimap_rgba,
@@ -316,6 +331,26 @@ impl ValleyApp {
                             self.camera.pitch = 0.52;
                             self.camera.yaw = 0.42;
                         }
+                        if let Some(task) = &ss.cfg.watch {
+                            let found = snapshot.persons.iter().find(|p| {
+                                task_label(p.task).to_lowercase().contains(task.as_str())
+                            });
+                            if found.is_none() {
+                                eprintln!("Nobody is doing '{task}' then");
+                            }
+                            if let Some(p) = found {
+                                self.followed_id = Some(p.id);
+                                self.camera.focus_closeup(Vec3::from_array(p.world_pos));
+                                self.camera.distance = 12.0;
+                                self.camera.follow_lock = true;
+                            }
+                        }
+                        self.camera.distance = ss.cfg.distance.unwrap_or(self.camera.distance);
+                        self.camera.pitch = ss.cfg.pitch.unwrap_or(self.camera.pitch);
+                        if ss.cfg.play_frames > 0 {
+                            self.paused = false;
+                            self.sim.send(SimCommand::SetPaused(false));
+                        }
                         ss.ff_done = true;
                         ss.settle_frames = 0;
                     }
@@ -382,7 +417,7 @@ impl ValleyApp {
         }
 
         ss.settle_frames += 1;
-        if ss.settle_frames >= 5 && !ss.request_sent {
+        if ss.settle_frames >= 30 + ss.cfg.play_frames && !ss.request_sent {
             ss.request_sent = true;
             let slot = Arc::clone(&ss.captured);
             let ctx_cb = ctx.clone();
@@ -526,6 +561,11 @@ impl ValleyApp {
                         if self.followed_id.is_some() {
                             ui.toggle_value(&mut self.camera.follow_lock, "Lock");
                         }
+                        ui.toggle_value(&mut self.show_woods, "Woods")
+                            .on_hover_text(
+                                "Background woodland. It is scenery: people gather only from the \
+                             thickets, stands and outcrops in its clearings.",
+                            );
                         ui.toggle_value(&mut self.show_person_panel, "Person");
                         ui.toggle_value(&mut self.show_analytics_panel, "Analytics");
                     });
@@ -977,8 +1017,9 @@ impl ValleyApp {
             && let Some(snap) = &self.snap
             && let Some(person) = snap.persons.iter().find(|p| p.id == fid)
         {
-            let target =
-                interpolated_person_pos(person, &snap.persons, self.display_minute, !fast_mode);
+            let target = self.frame_scratch.drawn_pos(fid).unwrap_or_else(|| {
+                interpolated_person_pos(person, &snap.persons, self.display_minute, !fast_mode)
+            });
             self.camera.target = self.camera.target.lerp(target, 0.22);
         }
 
@@ -1009,8 +1050,9 @@ impl ValleyApp {
                 let local_click = GVec2::new(click.x - rect.left(), click.y - rect.top());
                 let vp_size = GVec2::new(rect.width(), rect.height());
                 let candidates = snap.persons.iter().map(|p| {
-                    let wp =
-                        interpolated_person_pos(p, &snap.persons, self.display_minute, !fast_mode);
+                    let wp = self.frame_scratch.drawn_pos(p.id).unwrap_or_else(|| {
+                        interpolated_person_pos(p, &snap.persons, self.display_minute, !fast_mode)
+                    });
                     (p.id, wp + Vec3::new(0.0, 1.0, 0.0))
                 });
                 let pick = self
@@ -1028,19 +1070,19 @@ impl ValleyApp {
             let width_px = (rect.width() * ppp).round().max(1.0) as u32;
             let height_px = (rect.height() * ppp).round().max(1.0) as u32;
             let aspect = rect.width() / rect.height().max(1.0);
-            let time_sec = self.start_time.elapsed().as_secs_f32();
-            let terrain_upload = self.terrain_upload.take();
+            let scenery = self.scenery.take();
             let frame_data = build_frame_data(
                 world,
-                terrain_upload,
+                scenery,
                 snap,
                 &self.camera,
                 aspect,
                 self.display_minute,
                 fast_mode,
                 self.followed_id,
-                time_sec,
+                self.anim_s,
                 self.target_is_srgb,
+                self.show_woods,
                 &mut self.frame_scratch,
             );
             let cb = egui_wgpu::Callback::new_paint_callback(
@@ -1052,6 +1094,25 @@ impl ValleyApp {
                 },
             );
             ui.painter().add(cb);
+
+            // From high up the trees hide people, so mark where everyone is.
+            if self.camera.distance > 350.0 {
+                let size = GVec2::new(rect.width(), rect.height());
+                let painter = ui.painter().with_clip_rect(rect);
+                for p in &snap.persons {
+                    let pos = self.frame_scratch.drawn_pos(p.id);
+                    let at = pos.unwrap_or(Vec3::from_array(p.world_pos));
+                    if let Some((px, _)) = self.camera.project_to_screen(at, size) {
+                        let [r, g, b] = group_rgb_u8(p.group_id);
+                        painter.circle(
+                            rect.min + Vec2::new(px.x, px.y),
+                            3.5,
+                            Color32::from_rgb(r, g, b),
+                            Stroke::new(1.2, Color32::WHITE),
+                        );
+                    }
+                }
+            }
 
             // Draw interactive minimap overlay in bottom-left corner.
             draw_minimap(
@@ -1172,6 +1233,9 @@ impl eframe::App for ValleyApp {
         self.handle_screenshot_driver(&ctx);
         self.handle_shortcuts(&ctx, dt);
 
+        if !self.paused {
+            self.anim_s += dt;
+        }
         // Smooth sub-day minute interpolation between background snapshots.
         let speed = SPEED_PRESETS[self.speed_idx].1;
         if !self.paused && speed < MINUTES_PER_DAY as f64 && self.snap.is_some() {

@@ -1,0 +1,596 @@
+//! Plant meshes. Crowns are lumpy, smooth-shaded and darker underneath; the shader breaks up their
+//! outline close to the camera.
+//!
+//! `NEAR` meshes are for the few hundred metres round the camera, `FAR` ones for everything beyond.
+
+use std::f32::consts::{PI, TAU};
+
+use glam::Vec3;
+
+use crate::geometry::ModelMeshData;
+use crate::season::{BIRCH_TRUNK, TRUNK_BROWN, visual_hash01};
+
+/// Material kinds read by the shader. Others are described in `geometry.rs`.
+pub const LEAF: f32 = 3.0;
+pub const NEEDLE: f32 = 5.0;
+pub const BLADE: f32 = 6.0;
+
+const PINE_BARK: [f32; 3] = [0.56, 0.35, 0.22];
+const PINE_BARK_LOW: [f32; 3] = [0.36, 0.27, 0.21];
+const PINE_GREEN: [f32; 3] = [0.23, 0.34, 0.21];
+const WHITE: [f32; 3] = [1.0; 3];
+
+fn scaled(c: [f32; 3], k: f32) -> [f32; 3] {
+    c.map(|v| v * k)
+}
+
+struct Crown {
+    center: Vec3,
+    radii: Vec3,
+    /// Segments round and rings from bottom to top.
+    grid: (usize, usize),
+    lumps: f32,
+    color: [f32; 3],
+    kind: f32,
+    seed: u32,
+}
+
+fn push_crown(m: &mut ModelMeshData, c: Crown) {
+    let (segs, rings) = c.grid;
+    let at = |s: usize, r: usize| {
+        let s = s % segs;
+        let pole = r == 0 || r == rings;
+        let cell = if pole { r * 97 } else { r * 97 + s + 1 };
+        let bump = 1.0 + c.lumps * (visual_hash01(c.seed.wrapping_mul(7_919) ^ cell as u32) - 0.5);
+        let lat = (r as f32 / rings as f32 - 0.5) * PI;
+        let lon = (s as f32 + 0.5 * (r % 2) as f32) / segs as f32 * TAU;
+        let dir = Vec3::new(lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin());
+        let normal = (dir / c.radii).normalize_or(Vec3::Y);
+        let shade = 0.62 + 0.38 * (dir.y * 0.5 + 0.5) + 0.25 * (bump - 1.0);
+        (
+            c.center + dir * c.radii * bump,
+            normal,
+            scaled(c.color, shade),
+        )
+    };
+    for r in 0..rings {
+        for s in 0..segs {
+            let odd = r % 2 == 1;
+            let [a, b, d, e] = [at(s, r), at(s + 1, r), at(s, r + 1), at(s + 1, r + 1)];
+            let tris = if odd {
+                [[a, d, e], [a, e, b]]
+            } else {
+                [[a, d, b], [b, d, e]]
+            };
+            for (i, t) in tris.into_iter().enumerate() {
+                // Skip the triangles that collapse at the poles.
+                let flat = if odd { i == 1 } else { i == 0 };
+                if (r == 0 && flat) || (r + 1 == rings && !flat) {
+                    continue;
+                }
+                for (p, n, col) in t {
+                    push_vertex(m, p, n, col, c.kind);
+                }
+            }
+        }
+    }
+}
+
+fn push_vertex(m: &mut ModelMeshData, p: Vec3, n: Vec3, c: [f32; 3], kind: f32) {
+    m.floats
+        .extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, c[0], c[1], c[2], kind]);
+}
+
+/// Scots pine, about 13 m: a bare reddish trunk under a broken, flat-topped crown.
+pub fn pine_near() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let v = Vec3::new;
+    m.push_pole(
+        v(0.0, -0.5, 0.0),
+        v(0.05, 4.5, 0.0),
+        0.24,
+        0.17,
+        7,
+        PINE_BARK_LOW,
+        0.0,
+    );
+    m.push_pole(
+        v(0.05, 4.5, 0.0),
+        v(-0.08, 9.0, 0.1),
+        0.17,
+        0.11,
+        6,
+        PINE_BARK,
+        0.0,
+    );
+    m.push_pole(
+        v(-0.08, 9.0, 0.1),
+        v(0.05, 12.0, 0.0),
+        0.11,
+        0.04,
+        5,
+        PINE_BARK,
+        0.0,
+    );
+    for (i, (from, tip, r)) in [
+        (6.6, v(1.9, 7.6, 0.6), 1.15),
+        (7.3, v(-1.8, 8.3, 0.9), 1.25),
+        (8.0, v(0.3, 8.9, -1.9), 1.30),
+        (8.7, v(1.5, 10.0, 1.0), 1.35),
+        (9.2, v(-1.2, 10.6, -0.7), 1.40),
+        (10.0, v(0.2, 11.9, 0.1), 1.55),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        m.push_pole(v(0.0, from, 0.0), tip, 0.07, 0.03, 4, PINE_BARK, 0.0);
+        push_crown(
+            &mut m,
+            Crown {
+                center: tip + v(0.0, 0.15, 0.0),
+                radii: v(r, r * 0.58, r),
+                grid: (9, 6),
+                lumps: 0.5,
+                color: scaled(PINE_GREEN, 0.9 + 0.04 * i as f32),
+                kind: NEEDLE,
+                seed: 11 + i as u32,
+            },
+        );
+    }
+    m
+}
+
+pub fn pine_far() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let v = Vec3::new;
+    m.push_pole(
+        v(0.0, -0.5, 0.0),
+        v(0.0, 9.0, 0.0),
+        0.22,
+        0.14,
+        3,
+        PINE_BARK,
+        0.0,
+    );
+    push_crown(
+        &mut m,
+        Crown {
+            center: v(0.0, 9.8, 0.0),
+            radii: v(2.4, 2.5, 2.4),
+            grid: (5, 3),
+            lumps: 0.4,
+            color: scaled(PINE_GREEN, 0.95),
+            kind: NEEDLE,
+            seed: 3,
+        },
+    );
+    m
+}
+
+/// Silver birch, about 11 m, with drooping outer sprays.
+pub fn birch_near() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let v = Vec3::new;
+    let twig = [0.36, 0.27, 0.24];
+    m.push_pole(
+        v(0.0, -0.5, 0.0),
+        v(0.1, 4.2, 0.05),
+        0.16,
+        0.11,
+        7,
+        BIRCH_TRUNK,
+        0.0,
+    );
+    m.push_pole(
+        v(0.1, 4.2, 0.05),
+        v(-0.05, 10.4, 0.0),
+        0.11,
+        0.02,
+        5,
+        BIRCH_TRUNK,
+        0.0,
+    );
+    for y in [0.6, 1.5, 2.3, 3.4] {
+        let side = if y as i32 % 2 == 0 { 0.10 } else { -0.10 };
+        m.push_blob(
+            v(side, y, 0.07),
+            0.06,
+            0.035,
+            0.06,
+            5,
+            2,
+            [0.16, 0.14, 0.13],
+            0.0,
+        );
+    }
+    for (i, (from, tip, r)) in [
+        (3.6, v(1.35, 5.4, 0.5), 1.0),
+        (4.2, v(-1.25, 5.9, 0.7), 1.05),
+        (4.9, v(0.2, 6.4, -1.35), 1.05),
+        (5.7, v(1.0, 7.6, -0.4), 1.1),
+        (6.4, v(-0.8, 8.2, -0.3), 1.05),
+        (7.2, v(0.15, 9.0, 0.55), 1.05),
+        (8.2, v(0.0, 10.2, 0.0), 0.8),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        m.push_pole(v(0.05, from, 0.0), tip, 0.05, 0.012, 4, twig, 0.0);
+        for k in 0..3 {
+            let a = (i * 3 + k) as f32 * 2.1;
+            let end = tip + v(a.cos() * r * 0.9, 0.35 - 0.4 * k as f32, a.sin() * r * 0.9);
+            m.push_pole(
+                tip * 0.8 + v(0.0, from * 0.2, 0.0),
+                end,
+                0.018,
+                0.005,
+                3,
+                twig,
+                0.0,
+            );
+        }
+        push_crown(
+            &mut m,
+            Crown {
+                center: tip,
+                radii: v(r * 1.25, r * 1.45, r * 1.25),
+                grid: (9, 6),
+                lumps: 0.45,
+                color: scaled(WHITE, 0.94 + 0.03 * (i % 3) as f32),
+                kind: LEAF,
+                seed: 40 + i as u32,
+            },
+        );
+    }
+    m
+}
+
+pub fn birch_far() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let v = Vec3::new;
+    m.push_pole(
+        v(0.0, -0.5, 0.0),
+        v(0.0, 5.5, 0.0),
+        0.15,
+        0.10,
+        3,
+        BIRCH_TRUNK,
+        0.0,
+    );
+    push_crown(
+        &mut m,
+        Crown {
+            center: v(0.0, 7.4, 0.0),
+            radii: v(1.9, 3.4, 1.9),
+            grid: (5, 3),
+            lumps: 0.4,
+            color: WHITE,
+            kind: LEAF,
+            seed: 5,
+        },
+    );
+    m
+}
+
+/// A spreading broadleaf, about 12 m.
+pub fn broadleaf_near() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let v = Vec3::new;
+    let bark = [0.34, 0.29, 0.24];
+    m.push_pole(
+        v(0.0, -0.5, 0.0),
+        v(0.0, 3.2, 0.0),
+        0.36,
+        0.26,
+        8,
+        bark,
+        0.0,
+    );
+    for (i, (tip, r)) in [
+        (v(2.5, 5.8, 0.6), 1.9),
+        (v(-2.3, 6.1, 1.0), 1.9),
+        (v(0.2, 6.2, -2.4), 1.9),
+        (v(0.5, 6.3, 2.5), 1.8),
+        (v(1.2, 8.6, -0.5), 2.1),
+        (v(-1.0, 9.0, 0.4), 2.1),
+        (v(0.1, 10.3, 0.2), 1.6),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        m.push_pole(v(0.0, 2.9, 0.0), tip, 0.16, 0.04, 5, bark, 0.0);
+        for k in 0..3 {
+            let a = (i * 3 + k) as f32 * 2.1;
+            let end = tip + v(a.cos() * r * 0.85, 0.5, a.sin() * r * 0.85);
+            m.push_pole(
+                tip * 0.85 + v(0.0, 0.5, 0.0),
+                end,
+                0.035,
+                0.008,
+                3,
+                bark,
+                0.0,
+            );
+        }
+        push_crown(
+            &mut m,
+            Crown {
+                center: tip,
+                radii: v(r, r * 0.8, r),
+                grid: (10, 7),
+                lumps: 0.42,
+                color: scaled(WHITE, 0.80 + 0.03 * (i % 4) as f32),
+                kind: LEAF,
+                seed: 80 + i as u32,
+            },
+        );
+    }
+    m
+}
+
+pub fn broadleaf_far() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let v = Vec3::new;
+    m.push_pole(
+        v(0.0, -0.5, 0.0),
+        v(0.0, 4.5, 0.0),
+        0.34,
+        0.24,
+        3,
+        [0.34, 0.29, 0.24],
+        0.0,
+    );
+    push_crown(
+        &mut m,
+        Crown {
+            center: v(0.0, 7.6, 0.0),
+            radii: v(3.6, 3.7, 3.6),
+            grid: (6, 3),
+            lumps: 0.4,
+            color: scaled(WHITE, 0.86),
+            kind: LEAF,
+            seed: 9,
+        },
+    );
+    m
+}
+
+/// Narrow upright leaves fanning from a point. Normals point up so that a tuft is lit like the turf.
+struct Tuft {
+    blades: usize,
+    height: f32,
+    spread: f32,
+    width: f32,
+    color: [f32; 3],
+    kind: f32,
+}
+
+fn push_tuft(m: &mut ModelMeshData, t: Tuft) {
+    for i in 0..t.blades {
+        let h = |k: u32| visual_hash01(i as u32 * 131 + k);
+        let a = (i as f32 + h(1)) / t.blades as f32 * TAU;
+        let out = Vec3::new(a.cos(), 0.0, a.sin());
+        let side = Vec3::new(-a.sin(), 0.0, a.cos()) * t.width * 0.5;
+        let tall = t.height * (0.6 + 0.4 * h(2));
+        let base = out * t.spread * 0.35 * h(3);
+        let mid = base + out * t.spread * 0.35 + Vec3::Y * tall * 0.65;
+        let tip = base + out * t.spread * (0.7 + 0.3 * h(4)) + Vec3::Y * tall;
+        let n = (Vec3::Y + out * 0.35).normalize();
+        let (low, high) = (scaled(t.color, 0.55), scaled(t.color, 1.05));
+        for (p, c) in [
+            (base - side, low),
+            (mid - side, high),
+            (base + side, low),
+            (base + side, low),
+            (mid - side, high),
+            (mid + side, high),
+            (mid - side, high),
+            (tip, high),
+            (mid + side, high),
+        ] {
+            push_vertex(m, p, n, c, t.kind);
+        }
+    }
+}
+
+pub fn reeds() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    push_tuft(
+        &mut m,
+        Tuft {
+            blades: 12,
+            height: 2.0,
+            spread: 0.8,
+            width: 0.06,
+            color: [0.52, 0.52, 0.30],
+            kind: BLADE,
+        },
+    );
+    m
+}
+
+pub fn grass_tuft() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    push_tuft(
+        &mut m,
+        Tuft {
+            blades: 9,
+            height: 0.36,
+            spread: 0.30,
+            width: 0.035,
+            color: WHITE,
+            kind: LEAF,
+        },
+    );
+    m
+}
+
+pub fn fern() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    push_tuft(
+        &mut m,
+        Tuft {
+            blades: 15,
+            height: 0.50,
+            spread: 0.72,
+            width: 0.085,
+            color: WHITE,
+            kind: LEAF,
+        },
+    );
+    m
+}
+
+pub fn stump() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let v = Vec3::new;
+    m.push_pole(
+        v(0.0, -0.4, 0.0),
+        v(0.0, 0.42, 0.0),
+        0.24,
+        0.17,
+        8,
+        TRUNK_BROWN,
+        0.0,
+    );
+    m.push_cone(v(0.0, 0.42, 0.0), 0.165, 0.13, 8, [0.80, 0.66, 0.45], 0.0);
+    m
+}
+
+pub fn dead_wood() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let v = Vec3::new;
+    let grey = [0.40, 0.34, 0.28];
+    m.push_pole(
+        v(-1.1, 0.06, 0.0),
+        v(1.0, 0.10, 0.15),
+        0.075,
+        0.045,
+        6,
+        grey,
+        0.0,
+    );
+    m.push_pole(
+        v(0.1, 0.08, 0.05),
+        v(0.7, 0.32, -0.45),
+        0.035,
+        0.012,
+        4,
+        grey,
+        0.0,
+    );
+    m.push_pole(
+        v(-0.4, 0.07, 0.0),
+        v(-0.75, 0.25, 0.40),
+        0.03,
+        0.010,
+        4,
+        grey,
+        0.0,
+    );
+    m
+}
+
+/// Bilberry clump, about 0.7 m, with berries that the shader shows only in fruit.
+pub fn berry_bush() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let v = Vec3::new;
+    for (i, (p, r)) in [
+        (v(0.0, 0.36, 0.0), 0.52),
+        (v(0.46, 0.27, 0.26), 0.40),
+        (v(-0.42, 0.26, -0.20), 0.40),
+        (v(-0.14, 0.24, 0.44), 0.36),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        push_crown(
+            &mut m,
+            Crown {
+                center: p,
+                radii: v(r, r * 0.62, r),
+                grid: (10, 7),
+                lumps: 0.45,
+                color: scaled(WHITE, 0.9 + 0.03 * i as f32),
+                kind: LEAF,
+                seed: 120 + i as u32,
+            },
+        );
+    }
+    for i in 0..16u32 {
+        let a = i as f32 * 2.4;
+        let r = 0.16 + 0.42 * visual_hash01(i * 17);
+        let p = v(a.cos() * r, 0.70 - 0.55 * r, a.sin() * r);
+        m.push_blob(p, 0.035, 0.035, 0.035, 5, 3, [0.40, 0.12, 0.34], 4.0);
+    }
+    m
+}
+
+/// A bush too far away to show leaves. Hazel stretches it.
+pub fn bush_far() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    push_crown(
+        &mut m,
+        Crown {
+            center: Vec3::new(0.0, 0.32, 0.0),
+            radii: Vec3::new(0.68, 0.42, 0.68),
+            grid: (5, 3),
+            lumps: 0.4,
+            color: scaled(WHITE, 0.9),
+            kind: LEAF,
+            seed: 21,
+        },
+    );
+    m
+}
+
+/// Hazel, about 3.5 m: a fan of stems from one stool, with nuts shown in season.
+pub fn hazel() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let v = Vec3::new;
+    for i in 0..8u32 {
+        let a = i as f32 * TAU / 8.0 + visual_hash01(i) * 0.6;
+        let lean = if i == 0 {
+            0.1
+        } else {
+            0.65 + 0.55 * visual_hash01(i + 50)
+        };
+        let tall = 2.5 + 0.9 * visual_hash01(i + 90);
+        let dir = v(a.cos(), 0.0, a.sin());
+        let mid = dir * lean * 0.4 + Vec3::Y * tall * 0.55;
+        let tip = dir * lean + Vec3::Y * tall;
+        m.push_pole(
+            dir * 0.1 - Vec3::Y * 0.2,
+            mid,
+            0.05,
+            0.035,
+            5,
+            TRUNK_BROWN,
+            0.0,
+        );
+        m.push_pole(mid, tip + Vec3::Y * 0.3, 0.035, 0.010, 4, TRUNK_BROWN, 0.0);
+        for k in 0..2u32 {
+            let b = a + 1.0 - 2.0 * k as f32;
+            let end = mid + v(b.cos() * 0.7, 0.6, b.sin() * 0.7);
+            m.push_pole(mid, end, 0.018, 0.006, 3, TRUNK_BROWN, 0.0);
+        }
+        push_crown(
+            &mut m,
+            Crown {
+                center: tip,
+                radii: v(0.68, 0.60, 0.68),
+                grid: (9, 6),
+                lumps: 0.5,
+                color: scaled(WHITE, 0.86 + 0.12 * visual_hash01(i + 7)),
+                kind: LEAF,
+                seed: 160 + i,
+            },
+        );
+        for k in 0..3u32 {
+            let b = a + k as f32 * 2.1;
+            let nut = tip + v(b.cos() * 0.55, -0.30, b.sin() * 0.55);
+            m.push_blob(nut, 0.05, 0.05, 0.05, 5, 3, [0.66, 0.50, 0.26], 4.0);
+        }
+    }
+    m
+}

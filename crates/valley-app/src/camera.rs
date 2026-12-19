@@ -7,7 +7,7 @@
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
-pub const MIN_DISTANCE: f32 = 12.0;
+pub const MIN_DISTANCE: f32 = 4.0;
 pub const MAX_DISTANCE_FACTOR: f32 = 2.0;
 pub const MIN_PITCH: f32 = 0.09; // ~5 deg above horizon
 pub const MAX_PITCH: f32 = 1.50; // ~86 deg near zenith

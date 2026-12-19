@@ -2,18 +2,28 @@
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,
-    eye_pos: vec4<f32>,        // xyz = camera eye, w = time_sec
+    eye_pos: vec4<f32>,        // xyz = camera eye, w = animation clock in seconds
     sun_dir: vec4<f32>,        // xyz = toward sun, w = sun_intensity
     sun_color: vec4<f32>,      // xyz = sun rgb, w = fog_density
-    sky_color: vec4<f32>,      // xyz = clear/fog sky rgb, w = encode_srgb (0 or 1)
-    ambient_sky: vec4<f32>,    // xyz = hemisphere upper, w = water_gloss
-    ambient_ground: vec4<f32>, // xyz = hemisphere lower, w = light_factor
+    sky_color: vec4<f32>,      // xyz = horizon and fog rgb, w = encode_srgb (0 or 1)
+    ambient_sky: vec4<f32>,    // xyz = hemisphere upper
+    ambient_ground: vec4<f32>, // xyz = hemisphere lower, w = daylight 0..1
     grass_tint: vec4<f32>,     // xyz = seasonal grass rgb multiplier, w = num_fires
     fire_lights: array<vec4<f32>, 8>, // xyz = world pos, w = intensity
+    light_vp: mat4x4<f32>,     // world to shadow map
+    inv_vp: mat4x4<f32>,
+    target_pos: vec4<f32>,     // xyz = camera target, w = camera distance
+    leaf: vec4<f32>,           // xyz = deciduous leaf rgb, w = share of leaves out
+    misc: vec4<f32>,           // number of camps, shadow strength, shadow texel (m), valley half size (m)
+    camps: array<vec4<f32>, 32>, // xyz = hearth, w = camp radius
 };
 
 @group(0) @binding(0)
 var<uniform> u: SceneUniforms;
+@group(1) @binding(0)
+var shadow_map: texture_depth_2d;
+@group(1) @binding(1)
+var shadow_sampler: sampler_comparison;
 
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let clamped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -27,16 +37,21 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return pow(clamped, vec3<f32>(2.2));
 }
 
-fn finish_color(linear_rgb: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
-    let dist = distance(world_pos, u.eye_pos.xyz);
-    let fog_t = 1.0 - exp(-u.sun_color.w * dist);
-    let fogged = mix(linear_rgb, srgb_to_linear(u.sky_color.xyz), clamp(fog_t, 0.0, 0.88));
-    // Gentle Reinhard-like highlight shoulder so flames and sun glints stay crisp.
-    let mapped = fogged / (vec3<f32>(1.0) + max(fogged - vec3<f32>(0.85), vec3<f32>(0.0)) * 0.45);
+// Highlight shoulder, then the encoding the target needs.
+fn tone(linear_rgb: vec3<f32>) -> vec3<f32> {
+    let x = linear_rgb * 1.55;
+    let mapped = x * (1.0 + x * 0.20) / (1.0 + x * 0.55);
     if (u.sky_color.w > 0.5) {
         return linear_to_srgb(mapped);
     }
     return clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn finish_color(linear_rgb: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
+    let dist = distance(world_pos, u.eye_pos.xyz);
+    let fog_t = 1.0 - exp(-u.sun_color.w * dist);
+    let haze = srgb_to_linear(u.sky_color.xyz);
+    return tone(mix(linear_rgb, haze, clamp(fog_t, 0.0, 0.94)));
 }
 
 fn campfire_glow(world_pos: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
@@ -46,11 +61,119 @@ fn campfire_glow(world_pos: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
         let f = u.fire_lights[i];
         let to_f = f.xyz - world_pos;
         let d2 = dot(to_f, to_f) + 3.5;
-        let atten = f.w / (1.0 + d2 * 0.018);
+        let atten = f.w / (1.0 + d2 * 0.030);
         let ndl = max(dot(normal, normalize(to_f)), 0.18);
-        glow = glow + vec3<f32>(1.0, 0.54, 0.18) * (atten * ndl);
+        glow = glow + vec3<f32>(1.0, 0.46, 0.14) * (atten * ndl);
     }
     return glow;
+}
+
+// ----------------------------------------------------------------------------
+// Noise
+// ----------------------------------------------------------------------------
+
+fn hash_cell(p: vec2<f32>) -> f32 {
+    let q = vec2<u32>(vec2<i32>(p));
+    var h = (q.x * 0x9e3779b1u) ^ (q.y * 0x85ebca77u);
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    h = h ^ (h >> 15u);
+    return f32(h) / 4294967295.0;
+}
+
+fn noise(p: vec2<f32>) -> f32 {
+    let c = floor(p);
+    let f = p - c;
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = mix(hash_cell(c), hash_cell(c + vec2<f32>(1.0, 0.0)), w.x);
+    let b = mix(hash_cell(c + vec2<f32>(0.0, 1.0)), hash_cell(c + vec2<f32>(1.0, 1.0)), w.x);
+    return mix(a, b, w.y);
+}
+
+fn fbm(p: vec2<f32>) -> f32 {
+    return noise(p) * 0.55 + noise(p * 2.13 + 17.0) * 0.28 + noise(p * 4.37 + 51.0) * 0.17;
+}
+
+fn noise3(p: vec3<f32>) -> f32 {
+    let z = floor(p.y);
+    let f = p.y - z;
+    let a = noise(p.xz + z * vec2<f32>(37.0, 91.0));
+    let b = noise(p.xz + (z + 1.0) * vec2<f32>(37.0, 91.0));
+    return mix(a, b, f * f * (3.0 - 2.0 * f));
+}
+
+// ----------------------------------------------------------------------------
+// Light
+// ----------------------------------------------------------------------------
+
+/// 1 in sun, 0 in shade. Fades out at the edge of the shadow map.
+fn sun_visible(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
+    let texel = 1.0 / 4096.0;
+    let lifted = world_pos + normal * u.misc.z * 1.6;
+    let clip = u.light_vp * vec4<f32>(lifted, 1.0);
+    let uv = vec2<f32>(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
+    let edge = max(abs(clip.x), abs(clip.y));
+    var lit = 0.0;
+    for (var i = 0; i < 4; i = i + 1) {
+        let o = vec2<f32>(f32(i & 1) - 0.5, f32(i >> 1u) - 0.5) * 1.5 * texel;
+        lit = lit + textureSampleCompareLevel(shadow_map, shadow_sampler, uv + o, clip.z);
+    }
+    lit = lit * 0.25;
+    let inside = (1.0 - smoothstep(0.85, 0.98, edge)) * u.misc.y;
+    return mix(1.0, lit, inside);
+}
+
+fn ambient_at(n: vec3<f32>) -> vec3<f32> {
+    let hemi = n.y * 0.5 + 0.5;
+    return mix(srgb_to_linear(u.ambient_ground.xyz), srgb_to_linear(u.ambient_sky.xyz), hemi);
+}
+
+fn sun_light() -> vec3<f32> {
+    return srgb_to_linear(u.sun_color.xyz) * u.sun_dir.w;
+}
+
+/// Sky radiance in a direction: pale at the horizon, deeper overhead, with thin cloud.
+fn sky_at(dir: vec3<f32>) -> vec3<f32> {
+    let horizon = srgb_to_linear(u.sky_color.xyz);
+    let zenith = horizon * vec3<f32>(0.34, 0.52, 0.86);
+    let up = max(dir.y, 0.0);
+    var c = mix(horizon, zenith, pow(up, 0.55));
+    let toward = max(dot(dir, normalize(u.sun_dir.xyz)), 0.0);
+    let above = smoothstep(-0.10, 0.03, u.sun_dir.y);
+    let day = u.ambient_ground.w;
+    if (up > 0.02) {
+        let p = dir.xz / (up + 0.12) * 1.1 + vec2<f32>(u.eye_pos.w * 0.004, 0.0);
+        let cloud = smoothstep(0.50, 0.80, fbm(p)) * smoothstep(0.02, 0.22, up);
+        c = mix(c, (horizon * 0.5 + sun_light() * 0.28) * (0.25 + 0.75 * day), cloud * 0.65);
+    }
+    c = c + srgb_to_linear(u.sun_color.xyz) * above
+        * (pow(toward, 24.0) * 0.16 + smoothstep(0.99965, 0.99985, toward) * 6.0);
+    return c;
+}
+
+// ============================================================================
+// Sky
+// ============================================================================
+
+struct SkyOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vs_sky(@builtin(vertex_index) idx: u32) -> SkyOut {
+    var out: SkyOut;
+    let p = vec2<f32>(f32(idx & 1u) * 4.0 - 1.0, f32(idx >> 1u) * 4.0 - 1.0);
+    out.clip_pos = vec4<f32>(p, 1.0, 1.0);
+    out.ndc = p;
+    return out;
+}
+
+@fragment
+fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
+    let far = u.inv_vp * vec4<f32>(in.ndc, 1.0, 1.0);
+    let dir = normalize(far.xyz / far.w - u.eye_pos.xyz);
+    return vec4<f32>(tone(sky_at(dir)), 1.0);
 }
 
 // ============================================================================
@@ -60,7 +183,8 @@ fn campfire_glow(world_pos: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
 struct TerrainIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) color: vec3<f32>,
+    // Land: x = bare soil share, y = stone share, z = tree cover. Water: x = depth in metres.
+    @location(2) paint: vec3<f32>,
     @location(3) kind: f32,
 };
 
@@ -68,7 +192,7 @@ struct TerrainOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) color: vec3<f32>,
+    @location(2) paint: vec3<f32>,
     @location(3) kind: f32,
 };
 
@@ -78,41 +202,107 @@ fn vs_terrain(in: TerrainIn) -> TerrainOut {
     out.world_pos = in.pos;
     out.clip_pos = u.view_proj * vec4<f32>(in.pos, 1.0);
     out.normal = in.normal;
-    out.color = in.color;
+    out.paint = in.paint;
     out.kind = in.kind;
     return out;
 }
 
+fn ground_albedo(p: vec2<f32>, paint: vec3<f32>, n: vec3<f32>, near: f32, eye_d: f32) -> vec3<f32> {
+    let broad = fbm(p / 95.0);
+    let mid = fbm(p / 14.0 + 7.0);
+    let fine = mix(0.5, noise(p * 0.9), near * 0.8 + 0.2);
+    let grain = mix(0.5, noise(p * 6.0), near);
+
+    let lush = vec3<f32>(0.33, 0.44, 0.19);
+    let dry = vec3<f32>(0.50, 0.49, 0.27);
+    let moss = vec3<f32>(0.25, 0.34, 0.15);
+    let heath = vec3<f32>(0.38, 0.32, 0.23);
+    let winter = vec3<f32>(0.45, 0.41, 0.28);
+    let litter = vec3<f32>(0.30, 0.25, 0.16);
+    let soil = vec3<f32>(0.41, 0.33, 0.23);
+    let rock = vec3<f32>(0.52, 0.51, 0.48);
+
+    var c = mix(lush, dry, smoothstep(0.38, 0.66, broad * 0.6 + mid * 0.4));
+    c = mix(c, moss, smoothstep(0.52, 0.70, fbm(p / 27.0 + 31.0)) * 0.7);
+    c = mix(c, winter, (1.0 - u.leaf.w) * 0.62);
+    c = c * u.grass_tint.xyz;
+    let shade = smoothstep(0.25, 0.75, paint.z + (mid - 0.5) * 0.6);
+    c = mix(c, mix(litter, moss, smoothstep(0.35, 0.65, fine * 0.5 + mid * 0.5) * 0.75), shade * 0.72);
+
+    // Far woods are painted on: the tops of trees too distant to draw.
+    let canopy = mix(vec3<f32>(0.21, 0.27, 0.16), u.leaf.xyz * 0.72, 0.30 + 0.4 * noise(p / 9.0));
+    let outside = smoothstep(0.0, 250.0, max(abs(p.x), abs(p.y)) - u.misc.w);
+    c = mix(c, canopy * (0.62 + 0.6 * noise(p / 6.0 + 3.0)),
+        smoothstep(0.30, 0.60, paint.z) * max(outside, smoothstep(900.0, 2600.0, eye_d) * 0.6));
+
+    let steep = smoothstep(0.10, 0.30, 1.0 - n.y);
+    let bare = smoothstep(0.30, 0.80, paint.x + steep + (mid - 0.5) * 0.9);
+    c = mix(c, mix(heath, soil, smoothstep(0.35, 0.65, fine)), bare * 0.75);
+    let stone = smoothstep(0.35, 0.75, paint.y + steep * 0.4 + (mid - 0.5) * 0.8 + (fine - 0.5) * 0.4);
+    let lichen = mix(rock, vec3<f32>(0.44, 0.45, 0.34), smoothstep(0.45, 0.7, fbm(p / 3.0)));
+    c = mix(c, lichen, stone * 0.85);
+
+    // Ground worn bare round the hearths.
+    let count = i32(u.misc.x + 0.5);
+    for (var i = 0; i < count; i = i + 1) {
+        let camp = u.camps[i];
+        let d = distance(p, camp.xz) + (mid - 0.5) * 7.0 + (fine - 0.5) * 2.5;
+        let worn = 1.0 - smoothstep(camp.w * 0.25, camp.w * 0.95, d);
+        c = mix(c, vec3<f32>(0.44, 0.37, 0.27), worn * 0.85);
+    }
+    return c * (0.86 + 0.20 * fine + 0.12 * (grain - 0.5) + 0.10 * (broad - 0.5));
+}
+
 @fragment
 fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
-    let base_srgb = select(in.color, in.color * u.grass_tint.xyz, in.kind < 0.5);
-    let albedo = srgb_to_linear(base_srgb);
+    let p = in.world_pos.xz;
+    let eye_d = distance(u.eye_pos.xyz, in.world_pos);
     var n = normalize(in.normal);
     let sun_l = normalize(u.sun_dir.xyz);
     let view_v = normalize(u.eye_pos.xyz - in.world_pos);
-    let hemi = n.y * 0.5 + 0.5;
-    let ambient = mix(srgb_to_linear(u.ambient_ground.xyz), srgb_to_linear(u.ambient_sky.xyz), hemi);
-    var lit = albedo * (ambient + campfire_glow(in.world_pos, n));
 
-    if (in.kind > 1.5) {
-        // Subtle animated ripple perturbation for lake & river water.
+    if (in.kind > 1.0) {
         let t = u.eye_pos.w;
-        let wx = sin(in.world_pos.x * 0.22 + t * 1.1) * 0.035;
-        let wz = cos(in.world_pos.z * 0.19 - t * 0.85) * 0.035;
-        n = normalize(vec3<f32>(n.x + wx, n.y, n.z + wz));
-        let ndl = max(dot(n, sun_l), 0.0);
-        let half_v = normalize(sun_l + view_v);
-        let spec = pow(max(dot(n, half_v), 0.0), 64.0) * u.sun_dir.w * 0.9;
-        let fresnel = pow(1.0 - max(dot(n, view_v), 0.0), 3.0) * 0.45;
-        let sky_lin = srgb_to_linear(u.sky_color.xyz);
-        lit = lit + albedo * srgb_to_linear(u.sun_color.xyz) * (ndl * u.sun_dir.w * 0.72);
-        lit = mix(lit, sky_lin * (0.45 + 0.55 * u.ambient_ground.w), fresnel);
-        lit = lit + srgb_to_linear(u.sun_color.xyz) * spec;
-    } else {
-        let ndl = max(dot(n, sun_l), 0.0);
-        lit = lit + albedo * srgb_to_linear(u.sun_color.xyz) * (ndl * u.sun_dir.w);
+        let calm = 1.0 - smoothstep(80.0, 1500.0, eye_d);
+        let a = p * 0.55 + vec2<f32>(t * 0.35, t * 0.22);
+        let b = p * 1.7 - vec2<f32>(t * 0.5, -t * 0.31);
+        let e = 0.35;
+        let h0 = noise(a) + noise(b) * 0.4;
+        let hx = noise(a + vec2<f32>(e, 0.0)) + noise(b + vec2<f32>(e, 0.0)) * 0.4;
+        let hz = noise(a + vec2<f32>(0.0, e)) + noise(b + vec2<f32>(0.0, e)) * 0.4;
+        let k = 0.10 * calm + 0.012;
+        n = normalize(vec3<f32>((h0 - hx) * k / e, 1.0, (h0 - hz) * k / e));
+
+        let depth = in.paint.x + (noise(p * 0.35) - 0.5) * 0.12;
+        let deep = srgb_to_linear(vec3<f32>(0.10, 0.21, 0.23));
+        let bed = srgb_to_linear(vec3<f32>(0.31, 0.34, 0.26));
+        let body = mix(bed, deep, 1.0 - exp(-max(depth + 0.25, 0.0) * 1.5));
+        let sun = sun_visible(in.world_pos, vec3<f32>(0.0, 1.0, 0.0));
+        var c = body * (ambient_at(n) + sun_light() * max(sun_l.y, 0.0) * sun * 0.8
+            + campfire_glow(in.world_pos, n));
+        let ndv = max(dot(n, view_v), 0.0);
+        let fresnel = 0.05 + 0.95 * pow(1.0 - ndv, 4.0);
+        var r = reflect(-view_v, n);
+        r.y = abs(r.y);
+        c = mix(c, sky_at(normalize(r)) * 0.85, fresnel);
+        let spec = pow(max(dot(n, normalize(sun_l + view_v)), 0.0), 220.0) * sun;
+        c = c + sun_light() * spec * 0.9;
+        return vec4<f32>(finish_color(c, in.world_pos), 1.0);
     }
 
+    let near = 1.0 - smoothstep(40.0, 260.0, eye_d);
+    if (near > 0.0) {
+        let e = 0.25;
+        let q = p * 1.6;
+        let h0 = noise(q) + noise(q * 3.1) * 0.35;
+        let hx = noise(q + vec2<f32>(e, 0.0)) + noise((q + vec2<f32>(e, 0.0)) * 3.1) * 0.35;
+        let hz = noise(q + vec2<f32>(0.0, e)) + noise((q + vec2<f32>(0.0, e)) * 3.1) * 0.35;
+        n = normalize(n + vec3<f32>(h0 - hx, 0.0, h0 - hz) * 0.45 * near);
+    }
+    let albedo = srgb_to_linear(ground_albedo(p, in.paint, normalize(in.normal), near, eye_d));
+    let sun = sun_visible(in.world_pos, normalize(in.normal));
+    let lit = albedo * (ambient_at(n) + sun_light() * max(dot(n, sun_l), 0.0) * sun
+        + campfire_glow(in.world_pos, n));
     return vec4<f32>(finish_color(lit, in.world_pos), 1.0);
 }
 
@@ -141,11 +331,22 @@ struct ModelOut {
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
     @location(3) mat_kind: f32,
+    // Placed models: berries showing. Scenery plants: share of leaves out.
     @location(4) flags: f32,
+    @location(5) foliage: f32,
 };
 
-@vertex
-fn vs_instanced(in: ModelIn, inst: InstanceIn) -> ModelOut {
+const HIDDEN: vec4<f32> = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+
+fn sway(world_pos: vec3<f32>, height: f32) -> vec3<f32> {
+    let t = u.eye_pos.w;
+    let a = sin(t * 1.3 + world_pos.x * 0.11 + world_pos.z * 0.07);
+    let b = sin(t * 2.9 + world_pos.x * 0.7 + world_pos.z * 0.5);
+    let k = min(height * height * 0.0016, 0.22);
+    return world_pos + vec3<f32>(a * k + b * k * 0.25, 0.0, b * k * 0.3);
+}
+
+fn instance_world(in: ModelIn, inst: InstanceIn) -> vec3<f32> {
     let model = mat4x4<f32>(inst.col0, inst.col1, inst.col2, inst.col3);
     var local_pos = in.pos;
     // Slight warm flicker on emissive campfire flame tips (keep ember bed steady).
@@ -154,44 +355,164 @@ fn vs_instanced(in: ModelIn, inst: InstanceIn) -> ModelOut {
         local_pos.y = local_pos.y * (0.90 + 0.18 * sin(phase));
         local_pos.x = local_pos.x + 0.03 * sin(phase * 1.3);
     }
-    let world_pos = (model * vec4<f32>(local_pos, 1.0)).xyz;
-    let normal = normalize((model * vec4<f32>(in.normal, 0.0)).xyz);
+    return (model * vec4<f32>(local_pos, 1.0)).xyz;
+}
+
+@vertex
+fn vs_instanced(in: ModelIn, inst: InstanceIn) -> ModelOut {
+    let model = mat4x4<f32>(inst.col0, inst.col1, inst.col2, inst.col3);
+    let world_pos = instance_world(in, inst);
     var out: ModelOut;
     out.clip_pos = u.view_proj * vec4<f32>(world_pos, 1.0);
     out.world_pos = world_pos;
-    out.normal = normal;
+    out.normal = normalize((model * vec4<f32>(in.normal, 0.0)).xyz);
     out.color = select(in.color, in.color * inst.inst_color.xyz, in.mat_kind > 1.5 && in.mat_kind < 3.5);
     out.mat_kind = in.mat_kind;
     out.flags = inst.inst_color.w;
+    out.foliage = select(0.0, 1.0, (in.mat_kind > 2.5 && in.mat_kind < 3.5 && inst.inst_color.w >= 0.0)
+        || (in.mat_kind > 4.5 && in.mat_kind < 5.5));
     return out;
+}
+
+@vertex
+fn vs_instanced_shadow(in: ModelIn, inst: InstanceIn) -> @builtin(position) vec4<f32> {
+    if (in.mat_kind > 1.5 && in.mat_kind < 2.5) {
+        return HIDDEN;
+    }
+    return u.light_vp * vec4<f32>(instance_world(in, inst), 1.0);
+}
+
+fn lit_model(albedo: vec3<f32>, n: vec3<f32>, in: ModelOut) -> vec3<f32> {
+    let sun_l = normalize(u.sun_dir.xyz);
+    let sun = sun_visible(in.world_pos, n);
+    // Leaves let some light through, so their shaded side is not black.
+    let wrap = in.foliage * 0.35;
+    let ndl = max((dot(n, sun_l) + wrap) / (1.0 + wrap), 0.0);
+    return albedo * (ambient_at(n) + sun_light() * ndl * mix(sun, 1.0, wrap * 0.4)
+        + campfire_glow(in.world_pos, n));
 }
 
 @fragment
 fn fs_instanced(in: ModelOut) -> @location(0) vec4<f32> {
-    // Hide berry spheres outside fruiting window / empty thickets.
-    if (in.mat_kind > 3.5 && in.flags < 0.5) {
+    // Berries and nuts show only in fruit.
+    if (in.mat_kind > 3.5 && in.mat_kind < 4.5 && in.flags < 0.5) {
         discard;
     }
     if (in.mat_kind > 1.5 && in.mat_kind < 2.5) {
         // Emissive flame or selection ring.
-        let em = srgb_to_linear(in.color) * 1.6;
+        let em = srgb_to_linear(in.color) * 1.15;
         return vec4<f32>(finish_color(em, in.world_pos), 1.0);
     }
-    let albedo = srgb_to_linear(in.color);
-    let n = normalize(in.normal);
-    let sun_l = normalize(u.sun_dir.xyz);
-    let view_v = normalize(u.eye_pos.xyz - in.world_pos);
-    let ndl = max(dot(n, sun_l), 0.0);
-    let hemi = n.y * 0.5 + 0.5;
-    let ambient = mix(srgb_to_linear(u.ambient_ground.xyz), srgb_to_linear(u.ambient_sky.xyz), hemi);
-    // Subtle rim highlight so low-poly people/trees pop cleanly against terrain.
-    let rim = pow(1.0 - max(dot(n, view_v), 0.0), 3.0) * 0.14 * (0.35 + 0.65 * u.ambient_ground.w);
-    let lit = albedo * (
-        ambient * 1.05
-        + srgb_to_linear(u.sun_color.xyz) * (ndl * u.sun_dir.w)
-        + campfire_glow(in.world_pos, n)
-    ) + srgb_to_linear(u.sky_color.xyz) * rim;
-    return vec4<f32>(finish_color(lit, in.world_pos), 1.0);
+    var n = normalize(in.normal);
+    var albedo = srgb_to_linear(in.color);
+    if (in.foliage > 0.5) {
+        let eye_d = distance(u.eye_pos.xyz, in.world_pos);
+        let near = 1.0 - smoothstep(60.0, 180.0, eye_d);
+        // Distant crowns thin out too when the leaves are down.
+        let bare = select(0.0, 1.0 - u.leaf.w, in.mat_kind < 3.5);
+        if (bare > 0.02 && noise3(in.world_pos * 1.9) < bare * 0.56 * (1.0 - near)) {
+            discard;
+        }
+        if (near > 0.0) {
+            // Break smooth crowns into leaves: mottled, ragged at the outline, thin out of season.
+            let fine = noise3(in.world_pos * 17.0);
+            let leaf = noise3(in.world_pos * 8.0 + 3.0);
+            let clump = noise3(in.world_pos * 2.6 + 9.0);
+            let speck = smoothstep(0.22, 0.78, fine * 0.45 + leaf * 0.40 + clump * 0.15);
+            let view_v = normalize(u.eye_pos.xyz - in.world_pos);
+            let rim = 1.0 - abs(dot(n, view_v));
+            let cover = select(1.0, u.leaf.w, in.mat_kind < 3.5);
+            let gap = (0.07 + 0.75 * rim * rim * rim + 0.62 * (1.0 - cover)) * near;
+            if (speck < gap) {
+                discard;
+            }
+            albedo = albedo * mix(1.0, 0.42 + 0.85 * speck + 0.25 * clump, near);
+            n = normalize(n + (vec3<f32>(leaf, fine, 1.0 - leaf) - 0.5) * 1.3 * near);
+        }
+    }
+    return vec4<f32>(finish_color(lit_model(albedo, n, in), in.world_pos), 1.0);
+}
+
+// ============================================================================
+// Background woodland
+// ============================================================================
+
+struct PlantIn {
+    @location(4) place: vec4<f32>, // xyz = foot, w = yaw
+    @location(5) shape: vec4<f32>, // width scale, height scale, kind, tint 0..1
+};
+
+/// Plants give way to camps and to whatever the camera is looking at.
+fn plant_hidden(plant: PlantIn) -> bool {
+    let foot = plant.place.xyz;
+    let count = i32(u.misc.x + 0.5);
+    for (var i = 0; i < count; i = i + 1) {
+        if (distance(foot.xz, u.camps[i].xz) < u.camps[i].w + 7.0) {
+            return true;
+        }
+    }
+    if (u.target_pos.w > 160.0) {
+        return false;
+    }
+    let along = u.eye_pos.xyz - u.target_pos.xyz;
+    let t = clamp(dot(foot.xz - u.target_pos.xz, along.xz) / max(dot(along.xz, along.xz), 0.01), 0.0, 1.1);
+    let nearest = u.target_pos.xyz + along * t;
+    let top = foot.y + 14.0 * plant.shape.y;
+    let reach = 5.0 + 0.22 * u.target_pos.w * (1.0 - 0.6 * t);
+    return distance(foot.xz, nearest.xz) < reach && top > nearest.y - 2.0;
+}
+
+fn plant_world(in: ModelIn, plant: PlantIn) -> vec3<f32> {
+    let s = sin(plant.place.w);
+    let c = cos(plant.place.w);
+    let l = in.pos * plant.shape.xyx;
+    let w = plant.place.xyz + vec3<f32>(c * l.x + s * l.z, l.y, c * l.z - s * l.x);
+    return sway(w, l.y);
+}
+
+@vertex
+fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
+    var out: ModelOut;
+    if (plant_hidden(plant)) {
+        out.clip_pos = HIDDEN;
+        return out;
+    }
+    let s = sin(plant.place.w);
+    let c = cos(plant.place.w);
+    let n = in.normal / plant.shape.xyx;
+    out.world_pos = plant_world(in, plant);
+    out.clip_pos = u.view_proj * vec4<f32>(out.world_pos, 1.0);
+    out.normal = normalize(vec3<f32>(c * n.x + s * n.z, n.y, c * n.z - s * n.x));
+    out.mat_kind = in.mat_kind;
+    out.flags = u.leaf.w;
+    out.foliage = 0.0;
+    var color = in.color;
+    let tint = plant.shape.w;
+    if (in.mat_kind > 2.5 && in.mat_kind < 3.5) {
+        // No two trees turn at quite the same time.
+        // Some stay green, some turn russet.
+        let autumn = clamp((u.leaf.x - u.leaf.y) * 6.0, 0.0, 1.0) * u.leaf.w;
+        var leaf = mix(u.leaf.xyz, vec3<f32>(0.42, 0.50, 0.22), autumn * smoothstep(0.55, 0.15, tint));
+        leaf = mix(leaf, vec3<f32>(0.62, 0.37, 0.17), autumn * smoothstep(0.65, 0.95, tint) * 0.8);
+        let mottled = leaf * (vec3<f32>(0.84, 0.88, 0.84) + vec3<f32>(0.34, 0.22, 0.18) * tint);
+        color = color * mottled;
+        out.foliage = 1.0;
+    } else if (in.mat_kind > 4.5 && in.mat_kind < 5.5) {
+        color = color * (vec3<f32>(0.82, 0.86, 0.86) + vec3<f32>(0.36, 0.28, 0.22) * tint);
+        out.foliage = 1.0;
+    } else if (in.mat_kind > 5.5) {
+        color = mix(color, color * vec3<f32>(0.75, 1.02, 0.62), u.leaf.w);
+    }
+    out.color = color;
+    return out;
+}
+
+@vertex
+fn vs_plant_shadow(in: ModelIn, plant: PlantIn) -> @builtin(position) vec4<f32> {
+    if (plant_hidden(plant)) {
+        return HIDDEN;
+    }
+    return u.light_vp * vec4<f32>(plant_world(in, plant), 1.0);
 }
 
 // ============================================================================

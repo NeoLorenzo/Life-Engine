@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{DaySummary, DeathCause, ValleyState};
@@ -22,22 +22,13 @@ use valley_core::units::PointCm;
 use valley_core::view::PlaceKind;
 
 use crate::camera::Camera;
+use crate::landscape::{Glade, Woodland, build_terrain, grow_woodland};
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
+use crate::people::Carrying;
 use crate::season::{SkyParams, visual_hash01};
 
 /// Minimap texture resolution (baked once per run).
 pub const MINIMAP_SIZE: usize = 256;
-
-/// One static terrain or water triangle vertex in centered world metres.
-#[derive(Debug, Clone, Copy)]
-pub struct RawTri {
-    pub p0: [f32; 3],
-    pub p1: [f32; 3],
-    pub p2: [f32; 3],
-    pub color: [f32; 3],
-    /// `0.0` = grass (tinted by season), `1.0` = dirt/stone/outside, `2.0` = water.
-    pub kind: f32,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct PlaceSubInstance {
@@ -67,7 +58,10 @@ pub struct StaticWorld {
     pub sky: SkyParams,
     /// Immutable navigation mesh shared zero-copy from `ValleyState` for terrain draping.
     pub nav: Arc<NavMap>,
-    pub triangles: Vec<RawTri>,
+    /// Ground and water vertices, uploaded once.
+    pub terrain: Arc<Vec<f32>>,
+    /// Scenery only: nobody can gather from it.
+    pub woodland: Arc<Woodland>,
     pub places: Vec<PlaceStatic>,
     pub minimap_rgba: Vec<u8>,
 }
@@ -101,6 +95,21 @@ impl RouteMotion {
         }
         self.points.last().map(|(p, _)| *p)
     }
+
+    /// Direction of travel, looking a little ahead so that corners are turned smoothly.
+    pub fn heading(&self, display_minute: f64) -> Option<Vec3> {
+        let from = Vec3::from_array(self.sample(display_minute)?);
+        let ahead = Vec3::from_array(self.sample(display_minute + 0.08)?);
+        let mut way = ahead - from;
+        if way.length() < 0.05 {
+            let [.., a, b] = self.points.as_slice() else {
+                return None;
+            };
+            way = Vec3::from_array(b.0) - Vec3::from_array(a.0);
+        }
+        way.y = 0.0;
+        way.try_normalize()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -118,6 +127,9 @@ pub struct PersonSnap {
     pub weight_kg: i32,
     pub carried_by: Option<usize>,
     pub walking: bool,
+    /// The place being worked, if any.
+    pub place_id: Option<usize>,
+    pub carrying: Carrying,
     pub route: Option<RouteMotion>,
     pub store_kcal: i64,
     pub sex: Sex,
@@ -318,120 +330,13 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
 
     let mut h_sum = 0.0_f64;
     let mut h_count = 0_usize;
-    let mut triangles = Vec::with_capacity(mesh.triangles);
-    let tri_ground = &state.nav.ground;
-
-    for t in 0..mesh.triangles {
-        let i0 = mesh.tv[3 * t] as usize;
-        let i1 = mesh.tv[3 * t + 1] as usize;
-        let i2 = mesh.tv[3 * t + 2] as usize;
-
-        let area = mesh.area[t];
-        let is_water = area == LAKE_AREA || area == RIVER_AREA;
-
-        let p0 = Camera::cm_to_world(mesh.vx[i0], mesh.vh[i0], mesh.vy[i0], half_cm);
-        let p1 = Camera::cm_to_world(mesh.vx[i1], mesh.vh[i1], mesh.vy[i1], half_cm);
-        let p2 = Camera::cm_to_world(mesh.vx[i2], mesh.vh[i2], mesh.vy[i2], half_cm);
-
-        if !is_water {
-            h_sum += (p0.y + p1.y + p2.y) as f64;
-            h_count += 3;
+    for t in (0..mesh.triangles).filter(|&t| mesh.area[t] == GROUND_AREA) {
+        for k in 0..3 {
+            h_sum += f64::from(mesh.vh[mesh.tv[3 * t + k] as usize]) * 0.01;
+            h_count += 1;
         }
-
-        let (color, kind) = if is_water {
-            let avg_depth_m =
-                ((mesh.vdepth[i0] + mesh.vdepth[i1] + mesh.vdepth[i2]) as f32 / 3.0) * 0.01;
-            let dt = (avg_depth_m / 4.2).clamp(0.0, 1.0);
-            let col = [
-                lerp(
-                    crate::season::WATER_SHALLOW[0],
-                    crate::season::WATER_DEEP[0],
-                    dt,
-                ),
-                lerp(
-                    crate::season::WATER_SHALLOW[1],
-                    crate::season::WATER_DEEP[1],
-                    dt,
-                ),
-                lerp(
-                    crate::season::WATER_SHALLOW[2],
-                    crate::season::WATER_DEEP[2],
-                    dt,
-                ),
-            ];
-            (col, 2.0)
-        } else {
-            let g = tri_ground.get(t).copied().unwrap_or(mesh.ground[t]);
-            let jitter = (visual_hash01(t as u32) - 0.5) * 0.06;
-            match g {
-                DIRT => (tint_jitter(crate::season::DIRT_BASE, jitter), 1.0),
-                STONE => (tint_jitter(crate::season::STONE_BASE, jitter), 1.0),
-                _ => (tint_jitter(crate::season::GRASS_BASE, jitter), 0.0),
-            }
-        };
-
-        triangles.push(RawTri {
-            p0: p0.to_array(),
-            p1: p1.to_array(),
-            p2: p2.to_array(),
-            color,
-            kind,
-        });
     }
-
-    let mean_height_m = if h_count > 0 {
-        (h_sum / h_count as f64) as f32
-    } else {
-        0.0
-    };
-
-    // Add outer landscape skirt apron so horizon looks grounded from low camera pitches.
-    let half_m = valley_size_m * 0.5;
-    let outer_m = valley_size_m * 3.5;
-    let skirt_y = mean_height_m - 2.0;
-    let skirt_col = crate::season::OUTSIDE_BASE;
-    let skirt_quads = [
-        (
-            [-outer_m, skirt_y, -outer_m],
-            [outer_m, skirt_y, -outer_m],
-            [outer_m, skirt_y, -half_m],
-            [-outer_m, skirt_y, -half_m],
-        ),
-        (
-            [-outer_m, skirt_y, half_m],
-            [outer_m, skirt_y, half_m],
-            [outer_m, skirt_y, outer_m],
-            [-outer_m, skirt_y, outer_m],
-        ),
-        (
-            [-outer_m, skirt_y, -half_m],
-            [-half_m, skirt_y, -half_m],
-            [-half_m, skirt_y, half_m],
-            [-outer_m, skirt_y, half_m],
-        ),
-        (
-            [half_m, skirt_y, -half_m],
-            [outer_m, skirt_y, -half_m],
-            [outer_m, skirt_y, half_m],
-            [half_m, skirt_y, half_m],
-        ),
-    ];
-    for (a, b, c, d) in skirt_quads {
-        triangles.push(RawTri {
-            p0: a,
-            p1: c,
-            p2: b,
-            color: skirt_col,
-            kind: 1.0,
-        });
-        triangles.push(RawTri {
-            p0: a,
-            p1: d,
-            p2: c,
-            color: skirt_col,
-            kind: 1.0,
-        });
-    }
+    let mean_height_m = (h_sum / h_count.max(1) as f64) as f32;
 
     let pt = &state.layout.places;
     let mut places = Vec::with_capacity(pt.count);
@@ -442,16 +347,19 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
         let radius_m = (pt.radius_cm[id] as f32 * 0.01).max(1.5);
         let is_birch = visual_hash01((id as u32).wrapping_mul(37_199) ^ state.config.seed) > 0.48;
         let sub_count = match kind {
-            PlaceKind::BerryThicket => 4usize,
-            PlaceKind::HazelThicket => 4usize,
-            PlaceKind::WoodStand => 5usize,
-            PlaceKind::StoneOutcrop => 3usize,
+            PlaceKind::BerryThicket => 15usize,
+            PlaceKind::HazelThicket => 11,
+            // As many trees as the stand holds in logs.
+            PlaceKind::WoodStand => {
+                (state.config.stand_logs / state.config.logs_per_tree.max(1)).clamp(1, 40) as usize
+            }
+            PlaceKind::StoneOutcrop => 5,
         };
         let max_spread_m = match kind {
-            PlaceKind::WoodStand => radius_m * 0.48,
-            PlaceKind::HazelThicket => radius_m * 0.42,
-            PlaceKind::BerryThicket => radius_m * 0.42,
-            PlaceKind::StoneOutcrop => radius_m * 0.38,
+            PlaceKind::WoodStand => radius_m * 0.75,
+            PlaceKind::HazelThicket => radius_m * 0.60,
+            PlaceKind::BerryThicket => radius_m * 0.62,
+            PlaceKind::StoneOutcrop => radius_m * 0.50,
         };
         let mut sub_instances = Vec::with_capacity(sub_count);
         for si in 0..sub_count {
@@ -459,17 +367,11 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
                 .wrapping_mul(16_645)
                 .wrapping_add((si as u32).wrapping_mul(1_013_904))
                 ^ state.config.seed;
-            let (ox_m, oz_m) = if si == 0 {
-                (0.0, 0.0)
-            } else {
-                let ang = (si as f32 / (sub_count - 1) as f32) * std::f32::consts::TAU
-                    + visual_hash01(hash_base ^ 0x2c1b) * 1.1;
-                let r_frac = 0.48 + 0.50 * visual_hash01(hash_base ^ 0x9e37);
-                (
-                    ang.cos() * max_spread_m * r_frac,
-                    ang.sin() * max_spread_m * r_frac,
-                )
-            };
+            // Evenly filled disc, in order round its centre so that neighbours in the list are close.
+            let ang = si as f32 / sub_count as f32 * std::f32::consts::TAU
+                + visual_hash01(hash_base ^ 0x2c1b) * 0.5;
+            let r_m = max_spread_m * (0.12 + 0.88 * visual_hash01(hash_base ^ 0x9e37)).sqrt();
+            let (ox_m, oz_m) = (ang.cos() * r_m, ang.sin() * r_m);
             let sx_cm = (pt.x[id] as f32 + ox_m * 100.0).round() as i32;
             let sy_cm = (pt.y[id] as f32 + oz_m * 100.0).round() as i32;
             let sh_cm = mesh_height(mesh, sx_cm, sy_cm);
@@ -483,12 +385,8 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
                 PlaceKind::StoneOutcrop => (0.78 + sv * 0.46, 0.72 + sv * 0.42),
             };
             let sub_birch = if kind == PlaceKind::WoodStand {
-                if si == 0 {
-                    is_birch
-                } else {
-                    let mix = visual_hash01(hash_base ^ 0x11c7);
-                    if is_birch { mix > 0.25 } else { mix > 0.78 }
-                }
+                let mix = visual_hash01(hash_base ^ 0x11c7);
+                if is_birch { mix > 0.25 } else { mix > 0.78 }
             } else {
                 is_birch
             };
@@ -508,6 +406,21 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
     }
 
     let minimap_rgba = bake_minimap(state, size_cm);
+    let glades: Vec<Glade> = (0..pt.count)
+        .map(|id| Glade {
+            center: Vec2::new(places[id].world_pos[0], places[id].world_pos[2]),
+            radius: pt.radius_cm[id] as f32 * 0.01 * 0.8 + 3.0,
+        })
+        .collect();
+    let seed = state.config.seed;
+    let terrain = Arc::new(build_terrain(&state.nav, half_cm, mean_height_m, seed));
+    let woodland = Arc::new(grow_woodland(
+        &state.nav,
+        half_cm,
+        mean_height_m,
+        &glades,
+        seed,
+    ));
 
     StaticWorld {
         run_id,
@@ -517,7 +430,8 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
         hut_logs_max: state.config.hut_logs.max(1),
         sky: SkyParams::from_config(&state.config),
         nav: Arc::clone(&state.nav),
-        triangles,
+        terrain,
+        woodland,
         places,
         minimap_rgba,
     }
@@ -588,6 +502,20 @@ pub fn triangle_normal_world(mesh: &GroundMesh, half_cm: f32, x_cm: i32, y_cm: i
         n = -n;
     }
     n.to_array()
+}
+
+/// Direction of the nearest open water within a few metres.
+fn toward_water(mesh: &GroundMesh, x_cm: i32, y_cm: i32) -> Option<[f32; 2]> {
+    [100.0_f32, 250.0, 500.0, 900.0].into_iter().find_map(|r| {
+        let wet: Vec2 = (0..16)
+            .map(|i| Vec2::from_angle(i as f32 / 16.0 * std::f32::consts::TAU))
+            .filter(|d| {
+                let (x, y) = (x_cm + (d.x * r) as i32, y_cm + (d.y * r) as i32);
+                triangle_at(mesh, x, y).is_some_and(|t| mesh.area[t] != GROUND_AREA)
+            })
+            .sum();
+        wet.try_normalize().map(|d| d.to_array())
+    })
 }
 
 /// Push a ground-hugging polyline segment subdivided every ~10 m with exact `mesh_height + lift_cm`.
@@ -937,6 +865,7 @@ pub fn extract_live_snapshot(
             None => (None, None, false, None, [0.0, 1.0]),
         };
 
+        let load = load_of(&p.task_actor());
         persons.push(PersonSnap {
             id: p.id,
             world_pos,
@@ -950,6 +879,13 @@ pub fn extract_live_snapshot(
             weight_kg: p.nature.weight_kg.0,
             carried_by,
             walking,
+            place_id: p.task.as_ref().and_then(|t| t.place_id),
+            carrying: Carrying {
+                wood: load.wood.0 > 0,
+                log: load.log > 0,
+                food: load.berries_kcal.0 + load.nuts_kcal.0 + load.fish_kcal.0 > 0,
+                axe: p.axe.is_some(),
+            },
             route,
             store_kcal: sk,
             sex: p.nature.sex,
@@ -1067,7 +1003,11 @@ pub fn extract_live_snapshot(
         let py_cm = (p.world_pos[2] * 100.0 + half_cm).round() as i32;
         p.ground_normal = triangle_normal_world(mesh, half_cm, px_cm, py_cm);
 
-        if let Some((hpos, door_dir)) = hut_door_by_builder.get(&p.id)
+        if matches!(p.task, Some(TaskKind::Fish | TaskKind::Drink)) {
+            if let Some(dir) = toward_water(mesh, px_cm, py_cm) {
+                p.facing_xz = dir;
+            }
+        } else if let Some((hpos, door_dir)) = hut_door_by_builder.get(&p.id)
             && Vec3::from_array(p.world_pos).distance_squared(Vec3::from_array(*hpos)) < 2.25
         {
             p.shelter_door_dir = Some(*door_dir);
@@ -1108,11 +1048,9 @@ pub fn extract_live_snapshot(
                 (state.food_stock[id] as f32 / cap).clamp(0.0, 1.0)
             }
             PlaceKind::WoodStand => {
-                let w_cap = state.config.stand_wood_kg.0.max(1) as f32;
-                let l_cap = state.config.stand_logs.max(1) as f32;
-                let wf = state.wood_stock[id] as f32 / w_cap;
-                let lf = state.log_stock[id] as f32 / l_cap;
-                (0.45 * wf + 0.55 * lf).clamp(0.0, 1.0)
+                // Standing trees. Firewood lies on the ground, so it does not change how they look.
+                let cap = state.config.stand_logs.max(1) as f32;
+                (state.log_stock[id] as f32 / cap).clamp(0.0, 1.0)
             }
             PlaceKind::StoneOutcrop => {
                 let cap = state.config.outcrop_stones.max(1) as f32;
@@ -1329,20 +1267,6 @@ fn extract_followed_detail(
         active_route_line,
         remembered_ways,
     }
-}
-
-#[inline]
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-#[inline]
-fn tint_jitter(base: [f32; 3], delta: f32) -> [f32; 3] {
-    [
-        (base[0] + delta).clamp(0.0, 1.0),
-        (base[1] + delta * 0.9).clamp(0.0, 1.0),
-        (base[2] + delta * 0.7).clamp(0.0, 1.0),
-    ]
 }
 
 pub fn age_label(sex: Sex, age_milli: i32) -> &'static str {

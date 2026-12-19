@@ -23,14 +23,7 @@ pub const DAY_SKY: [f32; 3] = rgb_u32(0x7f_a6_b8);
 pub const WINTER_SKY: [f32; 3] = rgb_u32(0x9a_aa_b2);
 pub const LOW_SUN_GLOW: [f32; 3] = rgb_u32(0xd9_9a_6a);
 
-// Ground and entity base colours matching `valleyScene.ts`.
-pub const GRASS_BASE: [f32; 3] = rgb_u32(0x4f_7a_42);
-pub const DIRT_BASE: [f32; 3] = rgb_u32(0x78_5b_3b);
-pub const STONE_BASE: [f32; 3] = rgb_u32(0x85_82_7a);
-pub const OUTSIDE_BASE: [f32; 3] = rgb_u32(0x3e_61_36);
-pub const WATER_DEEP: [f32; 3] = rgb_u32(0x2e_5d_78);
-pub const WATER_SHALLOW: [f32; 3] = rgb_u32(0x5c_93_a8);
-pub const PINE_CROWN: [f32; 3] = rgb_u32(0x2a_62_36);
+// Entity base colours matching `valleyScene.ts`.
 pub const TRUNK_BROWN: [f32; 3] = rgb_u32(0x5a_3d_26);
 pub const BIRCH_TRUNK: [f32; 3] = rgb_u32(0xd8_d2_c8);
 pub const BERRY_RED: [f32; 3] = rgb_u32(0xc8_24_3f);
@@ -227,7 +220,7 @@ pub struct LeafPalette {
 
 pub const BILBERRY: LeafPalette = LeafPalette {
     fresh: rgb_u32(0x5f_9a_45),
-    summer: rgb_u32(0x2f_7a_3c),
+    summer: rgb_u32(0x4b_6e_36),
     turning: rgb_u32(0xa8_40_2e),
     brown: rgb_u32(0x7a_4a_30),
     bare: rgb_u32(0x55_60_3e),
@@ -246,9 +239,9 @@ pub const HAZEL: LeafPalette = LeafPalette {
 pub const BIRCH: LeafPalette = LeafPalette {
     fresh: rgb_u32(0x8c_bf_55),
     summer: rgb_u32(0x4f_8a_3a),
-    turning: rgb_u32(0xd4_b2_3a),
+    turning: rgb_u32(0xb8_98_40),
     brown: rgb_u32(0x9a_7a_40),
-    bare: rgb_u32(0x85_7c_74),
+    bare: rgb_u32(0x6a_5e_56),
     bare_scale: 0.45,
 };
 
@@ -349,7 +342,7 @@ pub fn atmosphere_at(sky: SkyParams, minute: f64) -> AtmosphereState {
     // Sun colour warms near horizon, crisp pale gold at high noon.
     let noon_sun = lerp3([0.96, 0.93, 0.88], [1.0, 0.96, 0.88], sun.summer);
     let sun_color = lerp3(noon_sun, [1.0, 0.62, 0.34], sun.low_sun * 0.85);
-    let sun_intensity = 0.06 + 1.05 * sun.light * (0.45 + 0.55 * sun.up.clamp(0.0, 1.0));
+    let sun_intensity = 0.06 + 1.50 * sun.light * (0.45 + 0.55 * sun.up.clamp(0.0, 1.0));
 
     let ambient_sky = lerp3(
         [0.12, 0.16, 0.26],

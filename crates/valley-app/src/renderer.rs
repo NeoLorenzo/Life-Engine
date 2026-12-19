@@ -4,6 +4,7 @@
 //! (sized cleanly to the viewport rect), resolves to a single-sample texture, and
 //! blits directly into egui's render pass with zero stretching or UI bleed.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bytemuck::cast_slice;
@@ -11,25 +12,32 @@ use eframe::egui::PaintCallbackInfo;
 use eframe::egui_wgpu::{CallbackResources, CallbackTrait, RenderState, ScreenDescriptor};
 use eframe::wgpu;
 use eframe::wgpu::util::DeviceExt;
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use valley_core::mesh::{GroundMesh, mesh_height};
 use valley_core::tasks::TaskKind;
 use valley_core::view::PlaceKind;
 
 use crate::camera::Camera;
+use crate::flora;
 use crate::geometry::{
     INSTANCE_FLOATS, LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, ModelMeshData,
-    TERRAIN_FLOATS_PER_VERT, append_draped_ring, build_terrain_vertices, mesh_berry_thicket,
-    mesh_birch_tree, mesh_flame, mesh_hazel_thicket, mesh_hearth, mesh_hut_stage1, mesh_hut_stage2,
-    mesh_hut_stage3, mesh_hut_stage4, mesh_nut_store, mesh_person, mesh_pine_tree,
-    mesh_stone_outcrop, push_instance, push_line_segment, terrain_basis,
+    TERRAIN_FLOATS_PER_VERT, append_draped_ring, mesh_flame, mesh_hearth, mesh_hut_stage1,
+    mesh_hut_stage2, mesh_hut_stage3, mesh_hut_stage4, mesh_nut_store, mesh_stone_outcrop,
+    push_instance, push_line_segment, terrain_basis,
 };
-use crate::season::{atmosphere_at, group_rgb_f32};
-use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
+use crate::landscape::{
+    COVER_RADIUS_M, Cover, PLANT_FLOATS, PLANT_KINDS, Plant, Woodland, ground_cover,
+};
+use crate::people::{Animator, PARTS, lie_down, part_mesh, place_parts, work_spot};
+use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32};
+use crate::snapshot::{LiveSnapshot, PersonSnap, PlaceStatic, StaticWorld};
 
 const MSAA_SAMPLES: u32 = 4;
-const UNIFORM_FLOATS: usize = 16 + 4 * 7 + 4 * 8; // mat4 + 7 vec4 + 8 fire vec4 = 76 floats (304 B)
-const MESH_COUNT: usize = 13;
+/// Layout in `SceneUniforms`: 244 floats up to the end of the camps.
+const UNIFORM_FLOATS: usize = 248;
+const MAX_CAMPS: usize = 32;
+const SHADOW_MAP_PX: u32 = 4096;
+const MESH_COUNT: usize = 19 + PARTS.len();
 
 #[repr(usize)]
 #[derive(Clone, Copy)]
@@ -46,7 +54,15 @@ enum MeshSlot {
     Hearth = 9,
     Flame = 10,
     NutStore = 11,
-    Person = 12,
+    PineFar = 12,
+    BirchFar = 13,
+    BushFar = 14,
+    Stump = 15,
+    Grass = 16,
+    Fern = 17,
+    DeadWood = 18,
+    /// First of the body parts, in the order of [`PARTS`].
+    Person = 19,
 }
 
 struct GpuMesh {
@@ -72,12 +88,21 @@ pub struct ValleyGpuState {
     uniform_bind_group: wgpu::BindGroup,
     terrain_pipeline: wgpu::RenderPipeline,
     instanced_pipeline: wgpu::RenderPipeline,
+    plant_pipeline: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
+    instanced_shadow_pipeline: wgpu::RenderPipeline,
+    plant_shadow_pipeline: wgpu::RenderPipeline,
+    shadow_view: wgpu::TextureView,
+    shadow_bind_group: wgpu::BindGroup,
+    /// Near meshes of every plant, then far ones.
+    plant_meshes: Vec<GpuMesh>,
+    plant_vb: Option<wgpu::Buffer>,
     line_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
     blit_layout: wgpu::BindGroupLayout,
     blit_sampler: wgpu::Sampler,
-    meshes: [GpuMesh; MESH_COUNT],
+    meshes: Vec<GpuMesh>,
     terrain_vb: Option<wgpu::Buffer>,
     terrain_vert_count: u32,
     loaded_run_id: u64,
@@ -101,6 +126,17 @@ pub struct FrameScratch {
     cached_ring_verts: Vec<f32>,
     person_pos: Vec<Vec3>,
     person_slot_by_id: Vec<usize>,
+    animator: Animator,
+    cover_key: (u64, i32, i32, i32),
+    cover: Vec<(MeshSlot, Vec<f32>)>,
+}
+
+impl FrameScratch {
+    /// Where a person was last drawn, which for someone at work is beside a plant of their place.
+    pub fn drawn_pos(&self, id: usize) -> Option<Vec3> {
+        let slot = *self.person_slot_by_id.get(id)?;
+        self.person_pos.get(slot).copied()
+    }
 }
 
 impl Default for FrameScratch {
@@ -115,14 +151,27 @@ impl Default for FrameScratch {
             cached_ring_verts: Vec::new(),
             person_pos: Vec::new(),
             person_slot_by_id: Vec::new(),
+            animator: Animator::default(),
+            cover_key: (0, 0, 0, 0),
+            cover: Vec::new(),
         }
     }
 }
 
+/// Static buffers sent to the GPU once per run.
+#[derive(Clone)]
+pub struct Scenery {
+    pub terrain: Arc<Vec<f32>>,
+    pub woodland: Arc<Woodland>,
+}
+
+/// One instanced draw: index into `plant_meshes`, first instance, count.
+type PlantDraw = (usize, u32, u32);
+
 /// CPU-prepared frame payload handed to `ValleySceneCallback`.
 pub struct FrameDrawData {
     pub run_id: u64,
-    pub terrain_upload: Option<Arc<Vec<f32>>>,
+    pub scenery: Option<Scenery>,
     pub uniforms: [f32; UNIFORM_FLOATS],
     pub clear_color: [f64; 3],
     pub instances: Vec<f32>,
@@ -131,6 +180,9 @@ pub struct FrameDrawData {
     pub line_vert_count: u32,
     pub overlay_verts: Vec<f32>,
     pub overlay_vert_count: u32,
+    plant_draws: Vec<PlantDraw>,
+    plant_shadow_draws: Vec<PlantDraw>,
+    cast_shadows: bool,
 }
 
 impl ValleyGpuState {
@@ -173,8 +225,73 @@ impl ValleyGpuState {
             }],
         });
 
+        let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("valley-shadow-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let shadow_view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("valley-shadow-map"),
+                size: wgpu::Extent3d {
+                    width: SHADOW_MAP_PX,
+                    height: SHADOW_MAP_PX,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("valley-shadow-sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("valley-shadow-bg"),
+            layout: &shadow_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
+        });
+
         let scene_pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("valley-scene-layout"),
+            bind_group_layouts: &[Some(&uniform_layout), Some(&shadow_layout)],
+            immediate_size: 0,
+        });
+        let shadow_pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("valley-shadow-pass-layout"),
             bind_group_layouts: &[Some(&uniform_layout)],
             immediate_size: 0,
         });
@@ -304,39 +421,107 @@ impl ValleyGpuState {
             cache: None,
         });
 
-        let instanced_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("valley-instanced-pipeline"),
-            layout: Some(&scene_pipe_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_instanced"),
-                buffers: &[Some(model_vert_layout), Some(instance_layout)],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_instanced"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil,
-            multisample: wgpu::MultisampleState {
-                count: MSAA_SAMPLES,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            multiview_mask: None,
-            cache: None,
-        });
+        let plant_layout = wgpu::VertexBufferLayout {
+            array_stride: (PLANT_FLOATS * 4) as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 0,
+                    shader_location: 4,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Float32x4,
+                    offset: 16,
+                    shader_location: 5,
+                },
+            ],
+        };
+        // Solid geometry drawn into the scene, two-sided because leaves and blades are single sheets.
+        let solid_pipeline =
+            |label: &str, vs: &str, fs: &str, buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&scene_pipe_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(vs),
+                        buffers,
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(fs),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: target_format,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: depth_stencil.clone(),
+                    multisample: wgpu::MultisampleState {
+                        count: MSAA_SAMPLES,
+                        mask: !0,
+                        alpha_to_coverage_enabled: false,
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        let model_buffers = [Some(model_vert_layout.clone()), Some(instance_layout)];
+        let plant_buffers = [Some(model_vert_layout), Some(plant_layout)];
+        let instanced_pipeline = solid_pipeline(
+            "valley-instanced-pipeline",
+            "vs_instanced",
+            "fs_instanced",
+            &model_buffers,
+        );
+        let plant_pipeline = solid_pipeline(
+            "valley-plant-pipeline",
+            "vs_plant",
+            "fs_instanced",
+            &plant_buffers,
+        );
+        let sky_pipeline = solid_pipeline("valley-sky-pipeline", "vs_sky", "fs_sky", &[]);
+
+        let shadow_pipeline =
+            |label: &str, vs: &str, buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&shadow_pipe_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(vs),
+                        buffers,
+                        compilation_options: Default::default(),
+                    },
+                    fragment: None,
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        bias: wgpu::DepthBiasState {
+                            constant: 2,
+                            slope_scale: 1.5,
+                            clamp: 0.0,
+                        },
+                        ..depth_stencil.clone().expect("depth is on")
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        let instanced_shadow_pipeline = shadow_pipeline(
+            "valley-instanced-shadow-pipeline",
+            "vs_instanced_shadow",
+            &model_buffers,
+        );
+        let plant_shadow_pipeline = shadow_pipeline(
+            "valley-plant-shadow-pipeline",
+            "vs_plant_shadow",
+            &plant_buffers,
+        );
 
         let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("valley-line-pipeline"),
@@ -499,21 +684,42 @@ impl ValleyGpuState {
             }
         };
 
-        let meshes = [
-            upload("mesh-berry", mesh_berry_thicket()),
-            upload("mesh-hazel", mesh_hazel_thicket()),
-            upload("mesh-pine", mesh_pine_tree()),
-            upload("mesh-birch", mesh_birch_tree()),
-            upload("mesh-outcrop", mesh_stone_outcrop()),
-            upload("mesh-hut-stage1", mesh_hut_stage1()),
-            upload("mesh-hut-stage2", mesh_hut_stage2()),
-            upload("mesh-hut-stage3", mesh_hut_stage3()),
-            upload("mesh-hut-stage4", mesh_hut_stage4()),
-            upload("mesh-hearth", mesh_hearth()),
-            upload("mesh-flame", mesh_flame()),
-            upload("mesh-nut-store", mesh_nut_store()),
-            upload("mesh-person", mesh_person()),
+        let mut models = vec![
+            ("mesh-berry", flora::berry_bush()),
+            ("mesh-hazel", flora::hazel()),
+            ("mesh-pine", flora::pine_near()),
+            ("mesh-birch", flora::birch_near()),
+            ("mesh-outcrop", mesh_stone_outcrop()),
+            ("mesh-hut-stage1", mesh_hut_stage1()),
+            ("mesh-hut-stage2", mesh_hut_stage2()),
+            ("mesh-hut-stage3", mesh_hut_stage3()),
+            ("mesh-hut-stage4", mesh_hut_stage4()),
+            ("mesh-hearth", mesh_hearth()),
+            ("mesh-flame", mesh_flame()),
+            ("mesh-nut-store", mesh_nut_store()),
+            ("mesh-pine-far", flora::pine_far()),
+            ("mesh-birch-far", flora::birch_far()),
+            ("mesh-bush-far", flora::bush_far()),
+            ("mesh-stump", flora::stump()),
+            ("mesh-grass", flora::grass_tuft()),
+            ("mesh-fern", flora::fern()),
+            ("mesh-dead-wood", flora::dead_wood()),
         ];
+        models.extend(PARTS.map(|p| ("mesh-body-part", part_mesh(p))));
+        let meshes: Vec<GpuMesh> = models.into_iter().map(|(l, d)| upload(l, d)).collect();
+        assert_eq!(meshes.len(), MESH_COUNT);
+        let plant_meshes = [
+            flora::pine_near(),
+            flora::birch_near(),
+            flora::broadleaf_near(),
+            flora::reeds(),
+            flora::pine_far(),
+            flora::birch_far(),
+            flora::broadleaf_far(),
+            flora::reeds(),
+        ]
+        .map(|d| upload("mesh-plant", d))
+        .into();
 
         let init_inst_bytes = 512 * 1024;
         let instance_vb = device.create_buffer(&wgpu::BufferDescriptor {
@@ -545,6 +751,14 @@ impl ValleyGpuState {
             uniform_bind_group,
             terrain_pipeline,
             instanced_pipeline,
+            plant_pipeline,
+            sky_pipeline,
+            instanced_shadow_pipeline,
+            plant_shadow_pipeline,
+            shadow_view,
+            shadow_bind_group,
+            plant_meshes,
+            plant_vb: None,
             line_pipeline,
             overlay_pipeline,
             blit_pipeline,
@@ -659,6 +873,30 @@ pub struct SizedValleyCallback {
     pub data: Arc<FrameDrawData>,
 }
 
+impl SizedValleyCallback {
+    fn draw_models(&self, gpu: &ValleyGpuState, rpass: &mut wgpu::RenderPass<'_>) {
+        rpass.set_vertex_buffer(1, gpu.instance_vb.slice(..));
+        for (mesh, &(first, count)) in gpu.meshes.iter().zip(&self.data.mesh_ranges) {
+            if count > 0 {
+                rpass.set_vertex_buffer(0, mesh.vb.slice(..));
+                rpass.draw(0..mesh.vert_count, first..first + count);
+            }
+        }
+    }
+}
+
+fn draw_plants(gpu: &ValleyGpuState, rpass: &mut wgpu::RenderPass<'_>, draws: &[PlantDraw]) {
+    let Some(vb) = &gpu.plant_vb else {
+        return;
+    };
+    rpass.set_vertex_buffer(1, vb.slice(..));
+    for &(mesh, first, count) in draws {
+        let mesh = &gpu.plant_meshes[mesh];
+        rpass.set_vertex_buffer(0, mesh.vb.slice(..));
+        rpass.draw(0..mesh.vert_count, first..first + count);
+    }
+}
+
 impl CallbackTrait for SizedValleyCallback {
     fn prepare(
         &self,
@@ -675,16 +913,19 @@ impl CallbackTrait for SizedValleyCallback {
         gpu.ensure_offscreen(device, self.width_px, self.height_px);
 
         if gpu.loaded_run_id != self.data.run_id
-            && let Some(verts) = &self.data.terrain_upload
-            && !verts.is_empty()
+            && let Some(scenery) = &self.data.scenery
         {
-            let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("valley-terrain-vb"),
-                contents: cast_slice(verts),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            gpu.terrain_vb = Some(vb);
-            gpu.terrain_vert_count = (verts.len() / TERRAIN_FLOATS_PER_VERT) as u32;
+            let upload = |label: &str, floats: &[f32]| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: cast_slice(floats),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+            };
+            gpu.terrain_vb = Some(upload("valley-terrain-vb", &scenery.terrain));
+            gpu.terrain_vert_count = (scenery.terrain.len() / TERRAIN_FLOATS_PER_VERT) as u32;
+            let plants = &scenery.woodland.instances;
+            gpu.plant_vb = (!plants.is_empty()).then(|| upload("valley-plant-vb", plants));
             gpu.loaded_run_id = self.data.run_id;
         }
 
@@ -750,6 +991,31 @@ impl CallbackTrait for SizedValleyCallback {
 
         {
             let mut rpass = egui_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("valley-shadow-pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &gpu.shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if self.data.cast_shadows {
+                rpass.set_bind_group(0, &gpu.uniform_bind_group, &[]);
+                rpass.set_pipeline(&gpu.instanced_shadow_pipeline);
+                self.draw_models(gpu, &mut rpass);
+                rpass.set_pipeline(&gpu.plant_shadow_pipeline);
+                draw_plants(gpu, &mut rpass, &self.data.plant_shadow_draws);
+            }
+        }
+
+        {
+            let mut rpass = egui_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("valley-3d-offscreen-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &offscreen.msaa_color_view,
@@ -774,6 +1040,7 @@ impl CallbackTrait for SizedValleyCallback {
             });
 
             rpass.set_bind_group(0, &gpu.uniform_bind_group, &[]);
+            rpass.set_bind_group(1, &gpu.shadow_bind_group, &[]);
 
             if let Some(tvb) = &gpu.terrain_vb
                 && gpu.terrain_vert_count > 0
@@ -783,18 +1050,14 @@ impl CallbackTrait for SizedValleyCallback {
                 rpass.draw(0..gpu.terrain_vert_count, 0..1);
             }
 
-            if !inst_bytes.is_empty() {
-                rpass.set_pipeline(&gpu.instanced_pipeline);
-                rpass.set_vertex_buffer(1, gpu.instance_vb.slice(..));
-                for (slot, &(first, count)) in self.data.mesh_ranges.iter().enumerate() {
-                    if count == 0 {
-                        continue;
-                    }
-                    let mesh = &gpu.meshes[slot];
-                    rpass.set_vertex_buffer(0, mesh.vb.slice(..));
-                    rpass.draw(0..mesh.vert_count, first..first + count);
-                }
-            }
+            rpass.set_pipeline(&gpu.instanced_pipeline);
+            self.draw_models(gpu, &mut rpass);
+            rpass.set_pipeline(&gpu.plant_pipeline);
+            draw_plants(gpu, &mut rpass, &self.data.plant_draws);
+
+            // Last of the solids, so that only open sky is shaded.
+            rpass.set_pipeline(&gpu.sky_pipeline);
+            rpass.draw(0..3, 0..1);
 
             if self.data.overlay_vert_count >= 3 {
                 rpass.set_pipeline(&gpu.overlay_pipeline);
@@ -876,7 +1139,7 @@ fn sample_ground_height_m(mesh: &GroundMesh, half_cm: f32, wx: f32, wz: f32) -> 
 #[allow(clippy::too_many_arguments)]
 pub fn build_frame_data(
     world: &StaticWorld,
-    terrain_upload: Option<Arc<Vec<f32>>>,
+    scenery: Option<Scenery>,
     snap: &LiveSnapshot,
     camera: &Camera,
     aspect: f32,
@@ -885,6 +1148,7 @@ pub fn build_frame_data(
     followed_id: Option<usize>,
     time_sec: f32,
     target_is_srgb: bool,
+    show_woods: bool,
     scratch: &mut FrameScratch,
 ) -> FrameDrawData {
     let atmo = atmosphere_at(world.sky, display_minute);
@@ -910,7 +1174,7 @@ pub fn build_frame_data(
     uniforms[0..16].copy_from_slice(&vp.to_cols_array());
     uniforms[16..20].copy_from_slice(&[eye.x, eye.y, eye.z, time_sec]);
     uniforms[20..24].copy_from_slice(&[sun_dir.x, sun_dir.y, sun_dir.z, atmo.sun_intensity]);
-    let fog_density = (0.000072 + 0.000065 * (1.0 - atmo.sun.light)).clamp(0.00005, 0.00022);
+    let fog_density = 0.000050 + 0.000060 * (1.0 - atmo.sun.light);
     uniforms[24..28].copy_from_slice(&[
         atmo.sun_color[0],
         atmo.sun_color[1],
@@ -948,6 +1212,57 @@ pub fn build_frame_data(
         uniforms[base..base + 4].copy_from_slice(&[pos.x, pos.y, pos.z, fire_boost * inten]);
     }
 
+    let light = SunCamera::new(sun_dir, camera);
+    uniforms[76..92].copy_from_slice(&light.view_proj.to_cols_array());
+    uniforms[92..108].copy_from_slice(&vp.inverse().to_cols_array());
+    let look = camera.target;
+    uniforms[108..112].copy_from_slice(&[look.x, look.y, look.z, camera.distance]);
+    let leaf = atmo.birch;
+    uniforms[112..116].copy_from_slice(&[leaf.color[0], leaf.color[1], leaf.color[2], leaf.cover]);
+    let camps = snap.groups.len().min(MAX_CAMPS);
+    uniforms[116..120].copy_from_slice(&[
+        camps as f32,
+        light.strength,
+        light.texel_m,
+        world.valley_size_m * 0.5,
+    ]);
+    for (i, g) in snap.groups.iter().take(MAX_CAMPS).enumerate() {
+        let [x, y, z] = g.flag_pos;
+        let base = 120 + i * 4;
+        uniforms[base..base + 4].copy_from_slice(&[x, y, z, camp_ring_radius_m(g, snap)]);
+    }
+
+    let mut plant_draws = Vec::new();
+    let mut plant_shadow_draws = Vec::new();
+    if show_woods {
+        let frustum = frustum_planes(vp);
+        for chunk in &world.woodland.chunks {
+            let seen = frustum
+                .iter()
+                .all(|p| p.truncate().dot(chunk.center) + p.w > -chunk.radius);
+            let eye_d = chunk.center.distance(eye);
+            let near = eye_d < chunk.radius + 110.0;
+            let shades = light.strength > 0.0
+                && (chunk.center - look).length() < light.radius * 1.3 + chunk.radius;
+            for (kind, &(first, count)) in chunk.ranges.iter().enumerate() {
+                if count == 0 {
+                    continue;
+                }
+                let far_mesh = kind + PLANT_KINDS;
+                if seen && (kind != Plant::Reed as usize || eye_d < 900.0) {
+                    plant_draws.push((if near { kind } else { far_mesh }, first, count));
+                }
+                if shades && kind != Plant::Reed as usize {
+                    let detailed = light.radius < 220.0;
+                    let mesh = if detailed { kind } else { far_mesh };
+                    plant_shadow_draws.push((mesh, first, count));
+                }
+            }
+        }
+        // Nearest first, so that hidden crowns are rejected early.
+        plant_draws.sort_by_key(|d| d.0 >= PLANT_KINDS);
+    }
+
     // Clear reusable buckets while keeping allocated capacity across frames.
     for b in &mut scratch.buckets {
         b.clear();
@@ -959,111 +1274,74 @@ pub fn build_frame_data(
     let target = camera.target;
     let place_draw_dist = (camera.distance * 2.4).clamp(900.0, world.valley_size_m * 1.5);
     let place_draw_d2 = place_draw_dist * place_draw_dist;
-    let grove_lod_d2 = 420.0_f32 * 420.0_f32;
+    let full = |d2: f32| d2 <= 260.0 * 260.0;
 
     for (idx, place) in world.places.iter().enumerate() {
         let p = Vec3::from_array(place.world_pos);
-        let dx = p.x - target.x;
-        let dz = p.z - target.z;
-        let d2 = dx * dx + dz * dz;
+        let d2 = p.distance_squared(target).min(p.distance_squared(eye));
         if d2 > place_draw_d2 {
             continue;
         }
         let fill = snap.place_fill.get(idx).copied().unwrap_or(1.0);
-        let full_grove = d2 <= grove_lod_d2;
-        let lod_mul = if full_grove { 1.0 } else { 1.45 };
-        let sub_slice = if full_grove {
-            place.sub_instances.as_slice()
-        } else {
-            &place.sub_instances[..place.sub_instances.len().min(1)]
-        };
-        let show_berries = if snap.berries_in_season && fill > 0.05 {
-            1.0
-        } else {
-            0.0
-        };
-        let show_nuts = if snap.hazel_in_season && fill > 0.05 {
-            1.0
-        } else {
-            0.0
-        };
+        let near = full(d2);
+        // Bushes are too small to tell apart from afar: draw fewer, larger clumps.
+        let sparse = d2 > 900.0 * 900.0 && place.kind != PlaceKind::WoodStand;
+        let (step, lod_mul) = if sparse { (4, 1.8) } else { (1, 1.0) };
+        let fruit = |ripe: bool| f32::from(u8::from(ripe && fill > 0.05));
+        let standing = standing_trees(place, fill);
 
-        for sub in sub_slice {
-            let sp = Vec3::from_array(sub.world_pos);
-            let rot = Quat::from_rotation_y(sub.yaw_rad);
-            match place.kind {
-                PlaceKind::BerryThicket => {
-                    let s_xz = sub.scale_xz
-                        * lod_mul
-                        * (0.65 + 0.35 * atmo.bilberry.scale)
-                        * (0.72 + 0.28 * fill);
-                    let s_y = sub.scale_y * (0.62 + 0.38 * atmo.bilberry.scale);
-                    let m =
-                        Mat4::from_scale_rotation_translation(Vec3::new(s_xz, s_y, s_xz), rot, sp);
-                    push_instance(
-                        &mut scratch.buckets[MeshSlot::Berry as usize],
-                        m,
-                        atmo.bilberry.color,
-                        show_berries,
-                    );
+        for (i, sub) in place.sub_instances.iter().enumerate().step_by(step) {
+            let leaf = match place.kind {
+                PlaceKind::BerryThicket => atmo.bilberry,
+                PlaceKind::HazelThicket => atmo.hazel,
+                _ => atmo.birch,
+            };
+            let (slot, color, flags) = match place.kind {
+                PlaceKind::BerryThicket if near => {
+                    (MeshSlot::Berry, leaf.color, fruit(snap.berries_in_season))
                 }
-                PlaceKind::HazelThicket => {
-                    let s_xz = sub.scale_xz
-                        * lod_mul
-                        * (0.65 + 0.35 * atmo.hazel.scale)
-                        * (0.74 + 0.26 * fill);
-                    let s_y = sub.scale_y * (0.72 + 0.28 * atmo.hazel.scale);
-                    let m =
-                        Mat4::from_scale_rotation_translation(Vec3::new(s_xz, s_y, s_xz), rot, sp);
-                    push_instance(
-                        &mut scratch.buckets[MeshSlot::Hazel as usize],
-                        m,
-                        atmo.hazel.color,
-                        show_nuts,
-                    );
+                PlaceKind::HazelThicket if near => {
+                    (MeshSlot::Hazel, leaf.color, fruit(snap.hazel_in_season))
                 }
+                PlaceKind::BerryThicket | PlaceKind::HazelThicket => {
+                    (MeshSlot::BushFar, leaf.color, 0.0)
+                }
+                PlaceKind::WoodStand if i >= standing && near => (MeshSlot::Stump, [1.0; 3], 0.0),
+                PlaceKind::WoodStand if i >= standing => continue,
                 PlaceKind::WoodStand => {
-                    let stock_s = 0.78 + 0.26 * fill;
-                    let sx = sub.scale_xz * lod_mul * stock_s;
-                    let sy = sub.scale_y * stock_s;
-                    if sub.is_birch {
-                        let b_sx = sx * (0.68 + 0.32 * atmo.birch.scale);
-                        let b_sy = sy * (0.82 + 0.18 * atmo.birch.scale);
-                        let m = Mat4::from_scale_rotation_translation(
-                            Vec3::new(b_sx, b_sy, b_sx),
-                            rot,
-                            sp,
-                        );
-                        push_instance(
-                            &mut scratch.buckets[MeshSlot::Birch as usize],
-                            m,
-                            atmo.birch.color,
-                            0.0,
-                        );
-                    } else {
-                        let m =
-                            Mat4::from_scale_rotation_translation(Vec3::new(sx, sy, sx), rot, sp);
-                        push_instance(
-                            &mut scratch.buckets[MeshSlot::Pine as usize],
-                            m,
-                            [1.0, 1.0, 1.0],
-                            0.0,
-                        );
-                    }
+                    let slot = match (sub.is_birch, near) {
+                        (true, true) => MeshSlot::Birch,
+                        (true, false) => MeshSlot::BirchFar,
+                        (false, true) => MeshSlot::Pine,
+                        (false, false) => MeshSlot::PineFar,
+                    };
+                    (slot, leaf.color, 0.0)
                 }
-                PlaceKind::StoneOutcrop => {
-                    let stock_s = 0.65 + 0.38 * fill;
-                    let sx = sub.scale_xz * lod_mul * stock_s;
-                    let sy = sub.scale_y * stock_s;
-                    let m = Mat4::from_scale_rotation_translation(Vec3::new(sx, sy, sx), rot, sp);
-                    push_instance(
-                        &mut scratch.buckets[MeshSlot::Outcrop as usize],
-                        m,
-                        [1.0, 1.0, 1.0],
-                        0.0,
-                    );
-                }
-            }
+                PlaceKind::StoneOutcrop => (MeshSlot::Outcrop, [1.0; 3], 0.0),
+            };
+            let (wide, tall) = match place.kind {
+                PlaceKind::StoneOutcrop => (0.65 + 0.38 * fill, 0.65 + 0.38 * fill),
+                PlaceKind::HazelThicket if !near => (1.5, 4.2),
+                _ => (1.0, 1.0),
+            };
+            let m = Mat4::from_scale_rotation_translation(
+                Vec3::new(
+                    sub.scale_xz * wide * lod_mul,
+                    sub.scale_y * tall * lod_mul,
+                    sub.scale_xz * wide * lod_mul,
+                ),
+                Quat::from_rotation_y(sub.yaw_rad),
+                Vec3::from_array(sub.world_pos),
+            );
+            push_instance(&mut scratch.buckets[slot as usize], m, color, flags);
+        }
+    }
+
+    if camera.distance < COVER_RADIUS_M * 2.0 {
+        scratch.refresh_cover(world, snap, target, &atmo);
+        let FrameScratch { buckets, cover, .. } = scratch;
+        for (slot, floats) in cover {
+            buckets[*slot as usize].extend_from_slice(floats);
         }
     }
 
@@ -1084,6 +1362,9 @@ pub fn build_frame_data(
         }
     }
     if !ring_key_matches {
+        if scratch.cached_ring_run_id != world.run_id {
+            scratch.animator.clear();
+        }
         scratch.cached_ring_run_id = world.run_id;
         scratch.cached_ring_key.clear();
         scratch.cached_ring_verts.clear();
@@ -1172,27 +1453,6 @@ pub fn build_frame_data(
         scratch.person_slot_by_id[p.id] = i;
     }
     let allow_smooth = !fast_mode;
-    scratch.person_pos.clear();
-    scratch.person_pos.reserve(snap.persons.len());
-    for p in &snap.persons {
-        let base_pos = if allow_smooth
-            && let Some(r) = &p.route
-            && let Some(pt) = r.sample(display_minute)
-        {
-            Vec3::from_array(pt)
-        } else {
-            Vec3::from_array(p.world_pos)
-        };
-        scratch.person_pos.push(base_pos);
-    }
-    for (i, p) in snap.persons.iter().enumerate() {
-        if let Some(cid) = p.carried_by
-            && let Some(&cslot) = scratch.person_slot_by_id.get(cid)
-            && cslot != usize::MAX
-        {
-            scratch.person_pos[i] = scratch.person_pos[cslot] + Vec3::new(0.28, 0.72, -0.14);
-        }
-    }
 
     // People + hearth nut stores. NEVER swap characters to Sims diamonds at 1 day/s!
     // Exact 1:1 real-metre scale up close (<= 80 m), gentle boost only at wide valley overview.
@@ -1203,19 +1463,42 @@ pub fn build_frame_data(
     };
     let mut followed_pos: Option<Vec3> = None;
 
+    let mut crowd = BTreeMap::new();
+    let stances: Vec<Stance> = snap
+        .persons
+        .iter()
+        .map(|p| {
+            stance(
+                world,
+                snap,
+                p,
+                display_minute,
+                allow_smooth,
+                time_sec,
+                &mut crowd,
+            )
+        })
+        .collect();
+    scratch.person_pos.clear();
+    scratch.person_pos.extend(stances.iter().map(|s| s.pos));
+
     for (i, person) in snap.persons.iter().enumerate() {
-        let p = scratch.person_pos[i];
-        let draw_pos = if person.task != Some(TaskKind::Sleep)
-            && !person.walking
-            && person.carried_by.is_none()
-            && let Some(dd) = person.shelter_door_dir
+        let Stance {
+            pos,
+            facing,
+            moving,
+        } = stances[i];
+        let mut draw_pos = pos;
+        let mut facing = facing;
+        if let Some(carrier) = person.carried_by
+            && let Some(&slot) = scratch.person_slot_by_id.get(carrier)
+            && slot != usize::MAX
         {
-            let wx = p.x + dd[0] * 1.95;
-            let wz = p.z + dd[2] * 1.95;
-            Vec3::new(wx, sample_ground_height_m(mesh, world.half_cm, wx, wz), wz)
-        } else {
-            p
-        };
+            let up = snap.persons[slot].height_cm as f32 / 170.0 * person_visual_boost;
+            facing = stances[slot].facing;
+            draw_pos = stances[slot].pos + Vec3::Y * (0.98 * up) - facing * (0.21 * up);
+            scratch.person_pos[i] = draw_pos;
+        }
         let col = group_rgb_f32(person.group_id);
 
         if followed_id == Some(person.id) {
@@ -1265,63 +1548,33 @@ pub fn build_frame_data(
             );
         }
 
-        let h_scale = (person.height_cm as f32 / 170.0).clamp(0.38, 1.16) * person_visual_boost;
-        let w_scale =
-            (person.weight_kg as f32 / 64.0).cbrt().clamp(0.62, 1.22) * person_visual_boost;
-        let carried_shrink = if person.carried_by.is_some() {
-            0.62
-        } else {
-            1.0
-        };
-        let scale = Vec3::new(
-            w_scale * carried_shrink,
-            h_scale * carried_shrink,
-            w_scale * carried_shrink,
-        );
-
-        let pm = if person.task == Some(TaskKind::Sleep) {
-            // Lying HORIZONTALLY on the ground / inside shelter mat, conformed to polygon normal.
+        let h_scale = (person.height_cm as f32 / 170.0).clamp(0.30, 1.16) * person_visual_boost;
+        // Weight for height: someone starving is thinner, not shorter.
+        let build =
+            (person.weight_kg as f32 / 64.0).sqrt() / (person.height_cm as f32 / 170.0).sqrt();
+        let w_scale = h_scale * build.clamp(0.78, 1.20);
+        let scale = Mat4::from_scale(Vec3::new(w_scale, h_scale, w_scale));
+        let root = if person.task == Some(TaskKind::Sleep) {
             let n = Vec3::from_array(person.ground_normal).normalize_or(Vec3::Y);
-            let fwd_hint = person
-                .shelter_door_dir
-                .map(Vec3::from_array)
-                .unwrap_or_else(|| Vec3::new(person.facing_xz[0], 0.0, person.facing_xz[1]));
-            let basis = terrain_basis(n, fwd_hint);
-            // Local +Y (feet -> head) rotated onto -Z (head toward closed rear gable, feet toward fire).
-            let lie_rot =
-                Quat::from_mat3(&basis) * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-            // Shift torso center onto mat midpoint along the shelter axis + lift back off ground.
-            let center_shift = (basis * Vec3::Z) * (0.65 * h_scale * carried_shrink)
-                + n * (0.14 * w_scale * carried_shrink + 0.03);
-            Mat4::from_scale_rotation_translation(scale, lie_rot, p + center_shift)
+            let lying = lie_down(Quat::from_mat3(&terrain_basis(n, facing)));
+            Mat4::from_rotation_translation(lying, draw_pos + n * (0.21 * w_scale))
+                * scale
+                * Mat4::from_translation(Vec3::Y * -0.95)
         } else {
-            let fwd_hint = Vec3::new(person.facing_xz[0], 0.0, person.facing_xz[1]);
-            let yaw = fwd_hint.x.atan2(fwd_hint.z);
-            let pitch = match person.task {
-                Some(TaskKind::Pick | TaskKind::Nuts | TaskKind::Gather) => 0.34,
-                Some(
-                    TaskKind::Rest
-                    | TaskKind::Drink
-                    | TaskKind::Make
-                    | TaskKind::Store
-                    | TaskKind::EatStore,
-                ) => 0.20,
-                _ => 0.0,
-            };
-            let bob = if person.walking && allow_smooth {
-                (time_sec * 8.0 + person.id as f32).sin().abs() * 0.10 * person_visual_boost
-            } else {
-                0.0
-            };
-            let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
-            Mat4::from_scale_rotation_translation(scale, rot, draw_pos + Vec3::new(0.0, bob, 0.0))
+            let yaw = Quat::from_rotation_y(facing.x.atan2(facing.z));
+            Mat4::from_rotation_translation(yaw, draw_pos) * scale
         };
-        push_instance(
-            &mut scratch.buckets[MeshSlot::Person as usize],
-            pm,
-            col,
-            0.0,
-        );
+        let with = person.carrying;
+        let pose = scratch
+            .animator
+            .pose(person.id, person.task, moving, time_sec, with);
+        // Children have larger heads for their height.
+        let head = 1.0 + 0.55 * (1.0 - person.height_cm as f32 / 160.0).clamp(0.0, 0.6);
+        let buckets = &mut scratch.buckets;
+        place_parts(&pose, root, person.task, moving, with, head, |part, m| {
+            let slot = MeshSlot::Person as usize + part as usize;
+            push_instance(&mut buckets[slot], m, col, -1.0);
+        });
     }
 
     // Flatten instance buckets into one contiguous GPU buffer.
@@ -1407,7 +1660,7 @@ pub fn build_frame_data(
     // `to_vec()` matches exact GPU size; `copy` is ~400 KB memcpy (~25 us on DDR5).
     FrameDrawData {
         run_id: world.run_id,
-        terrain_upload,
+        scenery,
         uniforms,
         clear_color,
         instances: scratch.instances.clone(),
@@ -1416,7 +1669,213 @@ pub fn build_frame_data(
         line_vert_count,
         overlay_verts: scratch.overlay_verts.clone(),
         overlay_vert_count,
+        plant_draws,
+        plant_shadow_draws,
+        cast_shadows: light.strength > 0.0,
     }
+}
+
+/// Orthographic view from the sun over what the camera is looking at.
+struct SunCamera {
+    view_proj: Mat4,
+    radius: f32,
+    texel_m: f32,
+    /// Shadows fade out as the sun sets.
+    strength: f32,
+}
+
+impl SunCamera {
+    fn new(sun: Vec3, camera: &Camera) -> Self {
+        let radius = (camera.distance * 1.15).clamp(45.0, 1_700.0);
+        let texel_m = radius * 2.0 / SHADOW_MAP_PX as f32;
+        let right = Vec3::Y.cross(sun).normalize_or(Vec3::X);
+        let up = sun.cross(right);
+        let snap = |v: f32| (v / texel_m).round() * texel_m;
+        let reach = radius / sun.y.max(0.10) + 120.0;
+        let rows = [
+            (right / radius).extend(-snap(right.dot(camera.target)) / radius),
+            (up / radius).extend(-snap(up.dot(camera.target)) / radius),
+            (-sun / (2.0 * reach)).extend(0.5 + sun.dot(camera.target) / (2.0 * reach)),
+            Vec4::W,
+        ];
+        Self {
+            view_proj: Mat4::from_cols(rows[0], rows[1], rows[2], rows[3]).transpose(),
+            radius,
+            texel_m,
+            strength: ((sun.y - 0.02) / 0.08).clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// Planes of the view volume, pointing inward.
+fn frustum_planes(vp: Mat4) -> [Vec4; 5] {
+    let [x, y, z, w] = [0, 1, 2, 3].map(|i| vp.row(i));
+    [w + x, w - x, w + y, w - y, z].map(|p| p / p.truncate().length())
+}
+
+/// How many of a stand's trees have not been felled.
+fn standing_trees(place: &PlaceStatic, fill: f32) -> usize {
+    (fill * place.sub_instances.len() as f32).ceil() as usize
+}
+
+impl FrameScratch {
+    /// Regrows the small plants round the camera's target when it has moved or the season turned.
+    fn refresh_cover(
+        &mut self,
+        world: &StaticWorld,
+        snap: &LiveSnapshot,
+        target: Vec3,
+        atmo: &AtmosphereState,
+    ) {
+        let leaf = atmo.hazel.cover;
+        let key = (
+            world.run_id,
+            (target.x / 10.0).round() as i32,
+            (target.z / 10.0).round() as i32,
+            (leaf * 16.0) as i32,
+        );
+        if self.cover_key == key {
+            return;
+        }
+        self.cover_key = key;
+        let flat = |p: [f32; 3]| Vec2::new(p[0], p[2]);
+        let clear: Vec<Vec2> = snap
+            .groups
+            .iter()
+            .map(|g| flat(g.flag_pos))
+            .chain(snap.huts.iter().map(|h| flat(h.world_pos)))
+            .collect();
+        let mix = |a: Vec3, b: Vec3, t: f32| a + (b - a) * t;
+        let tint = Vec3::from_array(atmo.grass_tint);
+        // The same greens and browns as the ground in `valley.wgsl`.
+        let winter = Vec3::new(0.50, 0.45, 0.30);
+        let (lush, dry) = (Vec3::new(0.36, 0.47, 0.20), Vec3::new(0.55, 0.53, 0.29));
+        let mut sets = [
+            (MeshSlot::Grass, Vec::new()),
+            (MeshSlot::Fern, Vec::new()),
+            (MeshSlot::Outcrop, Vec::new()),
+            (MeshSlot::DeadWood, Vec::new()),
+        ];
+        let around = Vec2::new(key.1 as f32, key.2 as f32) * 10.0;
+        for plant in ground_cover(&world.nav, world.half_cm, around, &clear) {
+            let vary = (plant.yaw * 7.0).fract();
+            let (set, color, size) = match plant.kind {
+                Cover::Grass => (0, mix(lush, dry, vary), plant.scale),
+                Cover::Fern => (1, mix(Vec3::new(0.30, 0.44, 0.17), lush, vary), plant.scale),
+                Cover::Stone => (2, Vec3::ONE, plant.scale * 0.22),
+                Cover::DeadWood => (3, Vec3::ONE, plant.scale),
+            };
+            let color = mix(winter, color, 0.3 + 0.7 * leaf) * tint;
+            let m = Mat4::from_scale_rotation_translation(
+                Vec3::splat(size),
+                Quat::from_rotation_y(plant.yaw),
+                plant.pos - Vec3::Y * 0.04,
+            );
+            push_instance(&mut sets[set].1, m, color.to_array(), -1.0);
+        }
+        self.cover = sets.into();
+    }
+}
+
+/// Where a figure stands, which way it faces and whether it is on the move.
+#[derive(Clone, Copy)]
+struct Stance {
+    pos: Vec3,
+    facing: Vec3,
+    moving: bool,
+}
+
+/// The engine gives one point per place, hut or bank. This spreads people out around it: workers to
+/// the plants of their place, everyone else side by side.
+fn stance(
+    world: &StaticWorld,
+    snap: &LiveSnapshot,
+    person: &PersonSnap,
+    display_minute: f64,
+    allow_smooth: bool,
+    time_sec: f32,
+    crowd: &mut BTreeMap<(i32, i32), usize>,
+) -> Stance {
+    let on_ground = |p: Vec3| {
+        Vec3::new(
+            p.x,
+            sample_ground_height_m(&world.nav.mesh, world.half_cm, p.x, p.z),
+            p.z,
+        )
+    };
+    let base = Vec3::from_array(person.world_pos);
+    let facing = Vec3::new(person.facing_xz[0], 0.0, person.facing_xz[1]).normalize_or(Vec3::Z);
+    let still = |pos: Vec3, facing: Vec3| Stance {
+        pos: on_ground(pos),
+        facing,
+        moving: false,
+    };
+    if let Some(route) = &person.route {
+        let here = route.sample(display_minute).filter(|_| allow_smooth);
+        return Stance {
+            pos: on_ground(here.map_or(base, Vec3::from_array)),
+            facing: route.heading(display_minute).unwrap_or(facing),
+            moving: person.walking,
+        };
+    }
+    if matches!(
+        person.task,
+        Some(TaskKind::Pick | TaskKind::Nuts | TaskKind::Gather | TaskKind::Cut)
+    ) && let Some(id) = person.place_id
+        && let Some(place) = world.places.get(id)
+    {
+        let reach = match person.task {
+            Some(TaskKind::Pick) => 0.80,
+            Some(TaskKind::Nuts) => 1.15,
+            Some(TaskKind::Cut) => 0.95,
+            _ => 1.5,
+        };
+        let upright = match place.kind {
+            PlaceKind::WoodStand => standing_trees(place, snap.place_fill[id]).max(1),
+            _ => place.sub_instances.len(),
+        };
+        let plants: Vec<(Vec3, f32)> = place.sub_instances[..upright]
+            .iter()
+            .map(|s| (Vec3::from_array(s.world_pos), reach * s.scale_xz.max(0.9)))
+            .collect();
+        if let Some((pos, face, moving)) = work_spot(&plants, person.id, time_sec) {
+            let facing = Vec3::new(face.x, 0.0, face.z).normalize_or(Vec3::Z);
+            return Stance {
+                pos: on_ground(pos),
+                facing,
+                moving,
+            };
+        }
+    }
+
+    // 0, 1, -1, 2, -2 ... places to the side of whoever is already here.
+    let spot = ((base.x * 2.0).round() as i32, (base.z * 2.0).round() as i32);
+    let rank = crowd.entry(spot).or_insert(0);
+    let k = *rank;
+    *rank += 1;
+    let side = (k.div_ceil(2) as f32) * if k % 2 == 1 { 1.0 } else { -1.0 };
+    let asleep = person.task == Some(TaskKind::Sleep);
+    let hearth = snap
+        .groups
+        .iter()
+        .map(|g| Vec3::from_array(g.flag_pos))
+        .find(|f| f.distance_squared(base) < 1.5 * 1.5);
+    if let Some(door) = person.shelter_door_dir {
+        let door = Vec3::from_array(door);
+        let across = Vec3::Y.cross(door).normalize_or(Vec3::X);
+        return if asleep {
+            still(base + across * side * 0.48, door)
+        } else {
+            still(base + door * 2.3 + across * side * 0.95, facing)
+        };
+    }
+    if let Some(fire) = hearth {
+        let a = k as f32 * 2.4;
+        let out = Vec3::new(a.sin(), 0.0, a.cos());
+        return still(fire + out * if asleep { 2.5 } else { 1.8 }, -out);
+    }
+    let across = Vec3::Y.cross(facing).normalize_or(Vec3::X);
+    still(base + across * side * 0.95, facing)
 }
 
 fn camp_ring_radius_m(g: &crate::snapshot::GroupSnap, snap: &LiveSnapshot) -> f32 {
@@ -1434,9 +1893,4 @@ fn camp_ring_radius_m(g: &crate::snapshot::GroupSnap, snap: &LiveSnapshot) -> f3
         }
     }
     max_d
-}
-
-/// Convert a `StaticWorld`'s triangles into a flat GPU-uploadable vertex buffer once per run.
-pub fn build_terrain_upload(world: &StaticWorld) -> Arc<Vec<f32>> {
-    Arc::new(build_terrain_vertices(&world.triangles))
 }

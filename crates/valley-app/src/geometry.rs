@@ -8,11 +8,9 @@ use glam::{Mat3, Mat4, Vec3};
 use valley_core::mesh::{GroundMesh, mesh_height};
 
 use crate::season::{
-    BERRY_RED, BIRCH_TRUNK, EMBER_DARK, EMBER_GLOW, FIREWOOD_BROWN, FLAME_ORANGE, HAIR_DARK,
-    HUT_LOG, LEATHER_DARK, NUT_BROWN, PINE_CROWN, ROCK_GREY, SHELTER_MAT, SHELTER_RIDGE,
-    SHELTER_THATCH, SHELTER_THATCH_ALT, SKIN_TONE, TRUNK_BROWN,
+    EMBER_DARK, EMBER_GLOW, FIREWOOD_BROWN, FLAME_ORANGE, HUT_LOG, LEATHER_DARK, NUT_BROWN,
+    ROCK_GREY, SHELTER_MAT, SHELTER_RIDGE, SHELTER_THATCH, SHELTER_THATCH_ALT, TRUNK_BROWN,
 };
-use crate::snapshot::RawTri;
 
 /// Stride: 10 floats (`pos[3], normal[3], color[3], kind[1]`) = 40 bytes.
 pub const TERRAIN_FLOATS_PER_VERT: usize = 10;
@@ -23,6 +21,7 @@ pub const TERRAIN_FLOATS_PER_VERT: usize = 10;
 /// - `2.0` = emissive campfire flame (flickers, ignores shadows)
 /// - `3.0` = tinted by `instance.color` (people tunics, camp rings, markers, seasonal canopies)
 /// - `4.0` = fruiting berries (visible only when `flags > 0.5`)
+/// - `5.0` = evergreen needles, `6.0` = reed blades
 pub const MODEL_FLOATS_PER_VERT: usize = 10;
 /// Stride: 20 floats (`model[16], color[3], flags[1]`) = 80 bytes per instance.
 pub const INSTANCE_FLOATS: usize = 20;
@@ -266,36 +265,6 @@ pub fn terrain_basis(normal: Vec3, forward_hint: Vec3) -> Mat3 {
     Mat3::from_cols(right, up, fwd)
 }
 
-/// Convert `RawTri` heightfield/water triangles into flat-shaded GPU vertices (`+Y` normals enforced).
-pub fn build_terrain_vertices(triangles: &[RawTri]) -> Vec<f32> {
-    let mut floats = Vec::with_capacity(triangles.len() * 3 * TERRAIN_FLOATS_PER_VERT);
-    for tri in triangles {
-        let p0 = Vec3::from_array(tri.p0);
-        let mut p1 = Vec3::from_array(tri.p1);
-        let mut p2 = Vec3::from_array(tri.p2);
-        let mut n = (p1 - p0).cross(p2 - p0).normalize_or(Vec3::Y);
-        if n.y < 0.0 {
-            std::mem::swap(&mut p1, &mut p2);
-            n = -n;
-        }
-        for p in [p0, p1, p2] {
-            floats.extend_from_slice(&[
-                p.x,
-                p.y,
-                p.z,
-                n.x,
-                n.y,
-                n.z,
-                tri.color[0],
-                tri.color[1],
-                tri.color[2],
-                tri.kind,
-            ]);
-        }
-    }
-    floats
-}
-
 /// Pack a model matrix + RGB color + float flags into `INSTANCE_FLOATS` floats.
 #[inline]
 pub fn push_instance(out: &mut Vec<f32>, transform: Mat4, color: [f32; 3], flags: f32) {
@@ -374,240 +343,6 @@ pub fn append_draped_ring(
             out.extend_from_slice(&[p[0], p[1], p[2], color[0], color[1], color[2], color[3]]);
         }
     }
-}
-
-/// Bilberry bush cluster (~0.9–1.25 m tall real scale, woody basal twigs + red berries when fruiting).
-pub fn mesh_berry_thicket() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    // Subtle dark woody stems sunk slightly so bushes never float on slopes.
-    for (ox, oz) in [(0.0, 0.0), (0.55, 0.35), (-0.52, -0.28)] {
-        m.push_cylinder(
-            Vec3::new(ox, -0.18, oz),
-            0.05,
-            0.03,
-            0.42,
-            5,
-            TRUNK_BROWN,
-            0.0,
-        );
-    }
-    m.push_blob(
-        Vec3::new(0.0, 0.48, 0.0),
-        0.78,
-        0.52,
-        0.72,
-        7,
-        4,
-        [1.0, 1.0, 1.0],
-        3.0,
-    );
-    m.push_blob(
-        Vec3::new(0.62, 0.36, 0.36),
-        0.56,
-        0.38,
-        0.52,
-        6,
-        3,
-        [0.92, 0.96, 0.90],
-        3.0,
-    );
-    m.push_blob(
-        Vec3::new(-0.56, 0.34, -0.28),
-        0.54,
-        0.36,
-        0.50,
-        6,
-        3,
-        [0.95, 0.95, 0.92],
-        3.0,
-    );
-    m.push_blob(
-        Vec3::new(-0.18, 0.32, 0.56),
-        0.48,
-        0.32,
-        0.45,
-        6,
-        3,
-        [0.90, 0.94, 0.88],
-        3.0,
-    );
-    // Visible berries only when `flags > 0.5`.
-    for (x, y, z) in [
-        (0.38, 0.72, 0.48),
-        (-0.32, 0.78, 0.34),
-        (0.14, 0.86, -0.32),
-        (-0.62, 0.54, -0.10),
-        (0.72, 0.56, 0.22),
-        (0.02, 0.70, 0.64),
-        (-0.16, 0.52, 0.82),
-    ] {
-        m.push_blob(Vec3::new(x, y, z), 0.08, 0.08, 0.08, 5, 2, BERRY_RED, 4.0);
-    }
-    m
-}
-
-/// Hazel shrub clump (~2.2–3.0 m tall real scale): multi-stem woody fan + airy seasonal leaf crowns.
-pub fn mesh_hazel_thicket() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    let stems = [
-        (Vec3::new(-0.14, -0.20, 0.02), Vec3::new(-0.58, 1.95, 0.14)),
-        (Vec3::new(0.16, -0.20, 0.12), Vec3::new(0.62, 2.05, 0.42)),
-        (
-            Vec3::new(-0.04, -0.20, -0.16),
-            Vec3::new(-0.18, 2.15, -0.62),
-        ),
-        (Vec3::new(0.08, -0.20, -0.10), Vec3::new(0.45, 1.85, -0.44)),
-        (Vec3::new(0.0, -0.20, 0.0), Vec3::new(0.04, 2.35, 0.06)),
-    ];
-    for (base, tip) in stems {
-        m.push_pole(base, tip, 0.065, 0.032, 5, TRUNK_BROWN, 0.0);
-        m.push_blob(
-            tip + Vec3::new(0.0, 0.12, 0.0),
-            0.68,
-            0.62,
-            0.64,
-            6,
-            3,
-            [0.96, 0.99, 0.93],
-            3.0,
-        );
-    }
-    m.push_blob(
-        Vec3::new(0.0, 2.52, 0.0),
-        0.78,
-        0.58,
-        0.74,
-        6,
-        3,
-        [1.0, 1.0, 1.0],
-        3.0,
-    );
-    m
-}
-
-/// Slender Scots pine (~10.2 m tall real scale): tapered bark trunk + 4 tiered conifer whorls.
-pub fn mesh_pine_tree() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    m.push_cylinder(
-        Vec3::new(0.0, -0.45, 0.0),
-        0.21,
-        0.07,
-        6.2,
-        6,
-        TRUNK_BROWN,
-        0.0,
-    );
-    // Subtle root flare grounded into slopes.
-    m.push_cylinder(
-        Vec3::new(0.0, -0.45, 0.0),
-        0.30,
-        0.20,
-        0.9,
-        6,
-        TRUNK_BROWN,
-        0.0,
-    );
-    m.push_cone(Vec3::new(0.0, 3.3, 0.0), 1.95, 2.7, 7, PINE_CROWN, 0.0);
-    m.push_cone(
-        Vec3::new(0.0, 4.9, 0.0),
-        1.62,
-        2.5,
-        7,
-        [
-            PINE_CROWN[0] * 1.10,
-            PINE_CROWN[1] * 1.08,
-            PINE_CROWN[2] * 1.04,
-        ],
-        0.0,
-    );
-    m.push_cone(
-        Vec3::new(0.0, 6.4, 0.0),
-        1.24,
-        2.3,
-        6,
-        [
-            PINE_CROWN[0] * 1.20,
-            PINE_CROWN[1] * 1.18,
-            PINE_CROWN[2] * 1.09,
-        ],
-        0.0,
-    );
-    m.push_cone(
-        Vec3::new(0.0, 7.8, 0.0),
-        0.82,
-        2.35,
-        6,
-        [
-            PINE_CROWN[0] * 1.30,
-            PINE_CROWN[1] * 1.26,
-            PINE_CROWN[2] * 1.14,
-        ],
-        0.0,
-    );
-    m
-}
-
-/// Slender silver birch (~9.6 m tall real scale): pale bark trunk, fork limbs, airy ovoid foliage.
-pub fn mesh_birch_tree() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    m.push_cylinder(
-        Vec3::new(0.0, -0.45, 0.0),
-        0.16,
-        0.06,
-        6.6,
-        6,
-        BIRCH_TRUNK,
-        0.0,
-    );
-    m.push_pole(
-        Vec3::new(0.0, 4.1, 0.0),
-        Vec3::new(0.75, 6.1, 0.42),
-        0.06,
-        0.025,
-        5,
-        BIRCH_TRUNK,
-        0.0,
-    );
-    m.push_pole(
-        Vec3::new(0.0, 4.4, 0.0),
-        Vec3::new(-0.68, 6.3, -0.38),
-        0.055,
-        0.025,
-        5,
-        BIRCH_TRUNK,
-        0.0,
-    );
-    m.push_blob(
-        Vec3::new(0.0, 7.15, 0.0),
-        1.45,
-        2.05,
-        1.35,
-        7,
-        4,
-        [1.0, 1.0, 1.0],
-        3.0,
-    );
-    m.push_blob(
-        Vec3::new(0.85, 6.15, 0.48),
-        1.05,
-        1.25,
-        0.95,
-        6,
-        3,
-        [0.95, 0.96, 0.92],
-        3.0,
-    );
-    m.push_blob(
-        Vec3::new(-0.78, 6.25, -0.40),
-        0.98,
-        1.15,
-        0.92,
-        6,
-        3,
-        [0.92, 0.95, 0.90],
-        3.0,
-    );
-    m
 }
 
 /// Low angular stone outcrop boulders (~0.6–1.45 m tall, deeply anchored into ground).
@@ -961,15 +696,21 @@ pub fn mesh_hearth() -> ModelMeshData {
 /// Realistic campfire flame (~0.52 m tall emissive flame, flickers smoothly in shader).
 pub fn mesh_flame() -> ModelMeshData {
     let mut m = ModelMeshData::default();
-    m.push_cone(Vec3::new(0.0, 0.08, 0.0), 0.18, 0.50, 6, FLAME_ORANGE, 2.0);
-    m.push_cone(
-        Vec3::new(0.0, 0.09, 0.0),
-        0.10,
-        0.34,
-        5,
-        [1.0, 0.88, 0.45],
-        2.0,
-    );
+    // Tongues of different heights leaning together, hottest in the middle.
+    for (x, z, r, tall, color) in [
+        (0.00, 0.00, 0.085, 0.46, [1.0, 0.72, 0.28]),
+        (0.10, 0.03, 0.070, 0.36, FLAME_ORANGE),
+        (-0.09, 0.06, 0.070, 0.40, FLAME_ORANGE),
+        (0.02, -0.11, 0.065, 0.32, [0.92, 0.40, 0.12]),
+        (-0.06, -0.06, 0.055, 0.27, [0.92, 0.40, 0.12]),
+        (0.07, 0.11, 0.050, 0.22, [0.92, 0.40, 0.12]),
+    ] {
+        let foot = Vec3::new(x, 0.06, z);
+        let waist = foot + Vec3::new(x * 0.1, tall * 0.35, z * 0.1);
+        let tip = Vec3::new(x * 0.5, 0.06 + tall, z * 0.5);
+        m.push_pole(foot, waist, r * 0.6, r, 6, color, 2.0);
+        m.push_pole(waist, tip, r, 0.0, 6, color, 2.0);
+    }
     m
 }
 
@@ -994,125 +735,6 @@ pub fn mesh_nut_store() -> ModelMeshData {
         0.18,
         6,
         SHELTER_MAT,
-        0.0,
-    );
-    m
-}
-
-/// Refined low-poly human figure (~1.70 m tall unit mesh facing `+Z`; scaled by `height_cm` & `weight_kg`).
-pub fn mesh_person() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    // Boots/feet grounded at y = 0.
-    m.push_box(
-        Vec3::new(-0.10, 0.045, 0.04),
-        Vec3::new(0.065, 0.045, 0.11),
-        LEATHER_DARK,
-        0.0,
-    );
-    m.push_box(
-        Vec3::new(0.10, 0.045, 0.04),
-        Vec3::new(0.065, 0.045, 0.11),
-        LEATHER_DARK,
-        0.0,
-    );
-    // Tapered legs.
-    m.push_pole(
-        Vec3::new(-0.10, 0.07, 0.0),
-        Vec3::new(-0.095, 0.78, 0.0),
-        0.065,
-        0.088,
-        5,
-        [0.34, 0.27, 0.21],
-        0.0,
-    );
-    m.push_pole(
-        Vec3::new(0.10, 0.07, 0.0),
-        Vec3::new(0.095, 0.78, 0.0),
-        0.065,
-        0.088,
-        5,
-        [0.34, 0.27, 0.21],
-        0.0,
-    );
-    // Tapered tunic torso tinted by `instance.color` (`mat_kind = 3.0`).
-    m.push_cylinder(
-        Vec3::new(0.0, 0.68, 0.0),
-        0.22,
-        0.18,
-        0.64,
-        7,
-        [1.0, 1.0, 1.0],
-        3.0,
-    );
-    // Shoulder cap for strong silhouette.
-    m.push_blob(
-        Vec3::new(0.0, 1.26, 0.0),
-        0.23,
-        0.09,
-        0.14,
-        6,
-        2,
-        [1.0, 1.0, 1.0],
-        3.0,
-    );
-    // Leather waist belt.
-    m.push_cylinder(
-        Vec3::new(0.0, 0.87, 0.0),
-        0.215,
-        0.205,
-        0.07,
-        7,
-        LEATHER_DARK,
-        0.0,
-    );
-    // Naturally angled arms + hands.
-    m.push_pole(
-        Vec3::new(-0.21, 1.26, 0.0),
-        Vec3::new(-0.28, 0.77, 0.04),
-        0.060,
-        0.046,
-        5,
-        SKIN_TONE,
-        0.0,
-    );
-    m.push_pole(
-        Vec3::new(0.21, 1.26, 0.0),
-        Vec3::new(0.28, 0.77, 0.04),
-        0.060,
-        0.046,
-        5,
-        SKIN_TONE,
-        0.0,
-    );
-    // Neck.
-    m.push_cylinder(
-        Vec3::new(0.0, 1.31, 0.0),
-        0.062,
-        0.056,
-        0.11,
-        5,
-        SKIN_TONE,
-        0.0,
-    );
-    // Head + dark back hair cap so facing direction (`+Z`) reads standing or lying down.
-    m.push_blob(
-        Vec3::new(0.0, 1.54, 0.0),
-        0.135,
-        0.16,
-        0.14,
-        6,
-        3,
-        SKIN_TONE,
-        0.0,
-    );
-    m.push_blob(
-        Vec3::new(0.0, 1.57, -0.04),
-        0.142,
-        0.145,
-        0.125,
-        6,
-        3,
-        HAIR_DARK,
         0.0,
     );
     m

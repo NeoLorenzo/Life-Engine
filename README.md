@@ -21,7 +21,9 @@ Launches directly into the canonical Life 19 run (`seed 20260813`, 40 founders, 
 cargo run --release -p valley-app
 ```
 
-Optional CLI flags: `--seed`, `--days-per-year`, `--world-km`, `--founders`, `--scattered`, `--width`, `--height`, and headless capture verification (`--screenshot out.png --sim-days 30 --hour 12 --open-panel macro|person --camp-closeup --speed-idx 4`).
+Optional CLI flags: `--seed`, `--days-per-year`, `--world-km`, `--founders`, `--scattered`, `--width`, `--height`, and headless capture verification (`--screenshot out.png --sim-days 30 --hour 12 --open-panel macro|food|people|work|skills|person --camp-closeup --watch walking --distance 6 --speed-idx 4`; see `--help`).
+
+People move according to their task. The woodland between the thickets, stands and outcrops is scenery that nobody can use; the `Woods` button hides it.
 
 Controls: `Space` play/pause · `.` step +1 min · `LMB drag` / `WASD` / Arrows pan · `RMB drag` / `Q`/`E` orbit · scroll zoom · click person to inspect/follow · `F` lock camera · `R` reset camera.
 

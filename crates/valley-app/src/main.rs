@@ -3,8 +3,11 @@
 
 mod camera;
 mod charts;
+mod flora;
 mod geometry;
+mod landscape;
 mod metrics;
+mod people;
 mod renderer;
 mod season;
 mod settings;
@@ -63,6 +66,21 @@ struct Cli {
     /// Frame the active camp close-up when capturing `--screenshot`.
     #[arg(long, default_value_t = false)]
     camp_closeup: bool,
+    /// Follow someone doing this task in `--screenshot` (e.g. `walk`, `berries`, `sleep`).
+    #[arg(long)]
+    watch: Option<String>,
+    /// Camera distance in metres for `--screenshot`.
+    #[arg(long)]
+    distance: Option<f32>,
+    /// Camera pitch in radians for `--screenshot`.
+    #[arg(long)]
+    pitch: Option<f32>,
+    /// Let the run play for this many frames before taking `--screenshot`.
+    #[arg(long, default_value_t = 0)]
+    play_frames: u32,
+    /// Second on the animation clock for `--screenshot`.
+    #[arg(long, default_value_t = 5.0)]
+    anim_time: f32,
 }
 
 fn main() -> eframe::Result<()> {
@@ -103,6 +121,11 @@ fn main() -> eframe::Result<()> {
         panel_height: cli.panel_height,
         speed_idx: cli.speed_idx,
         camp_closeup: cli.camp_closeup,
+        watch: cli.watch,
+        distance: cli.distance,
+        pitch: cli.pitch,
+        anim_s: cli.anim_time,
+        play_frames: cli.play_frames,
     });
 
     let mut wgpu_cfg = WgpuConfiguration::default();
