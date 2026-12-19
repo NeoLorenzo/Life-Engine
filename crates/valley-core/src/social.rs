@@ -4,9 +4,324 @@
 use std::sync::Arc;
 
 use crate::config::ValleyConfig;
-use crate::geometry::{distance_sq, ring_offset};
+use crate::geometry::{distance_sq, distance_sq_xy, isqrt_u64, ring_offset};
+use crate::mesh::{GroundMesh, footprint_slope_and_spread};
+use crate::places::{PlaceTable, SpatialIndex, for_each_place_within};
 use crate::routes::{Knowledge, NavMap, circle_walkable, route_triangle};
 use crate::units::{Cm, Kg, Minute, PointCm};
+
+/// Hard horizontal clearance (cm) kept between a campfire flag and every resource place disk.
+pub const CAMP_PLACE_CLEARANCE_CM: i32 = 300;
+/// Hard horizontal clearance (cm) kept between a hut center and every resource place disk.
+pub const HUT_PLACE_CLEARANCE_CM: i32 = 250;
+/// Hard clearance (cm) from water/shoreline for a campfire flag.
+pub const CAMP_SHORE_CLEARANCE_CM: i32 = 300;
+/// Hard clearance (cm) from water/shoreline for a hut site.
+pub const HUT_SHORE_CLEARANCE_CM: i32 = 250;
+/// Minimum distance (cm) kept between two active group campfires.
+pub const CAMP_MIN_SEPARATION_CM: i32 = 2_400;
+/// Minimum safety clearance (cm) from a campfire flag to any hut center.
+pub const HUT_FIRE_CLEARANCE_CM: i32 = 450;
+/// Preferred minimum spacing (cm) between distinct huts.
+pub const HUT_MIN_SPACING_CM: i32 = 420;
+/// Fallback minimum spacing (cm) used only when a very crowded camp fills the preferred annulus.
+pub const HUT_MIN_SPACING_FALLBACK_CM: i32 = 320;
+
+/// Exact 1024-scaled integer unit circle directions (32 compass steps, zero floating point).
+const DIR32: [(i32, i32); 32] = [
+    (1024, 0),
+    (1004, 200),
+    (946, 392),
+    (851, 569),
+    (724, 724),
+    (569, 851),
+    (392, 946),
+    (200, 1004),
+    (0, 1024),
+    (-200, 1004),
+    (-392, 946),
+    (-569, 851),
+    (-724, 724),
+    (-851, 569),
+    (-946, 392),
+    (-1004, 200),
+    (-1024, 0),
+    (-1004, -200),
+    (-946, -392),
+    (-851, -569),
+    (-724, -724),
+    (-569, -851),
+    (-392, -946),
+    (-200, -1004),
+    (0, -1024),
+    (200, -1004),
+    (392, -946),
+    (569, -851),
+    (724, -724),
+    (851, -569),
+    (946, -392),
+    (1004, -200),
+];
+
+#[inline]
+fn mix_u32(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+/// Largest logical place radius configured for this valley (cm).
+#[inline]
+pub fn max_place_radius_cm(config: &ValleyConfig) -> i32 {
+    config
+        .thicket_radius_cm
+        .0
+        .max(config.hazel_thicket_radius_cm.0)
+        .max(config.stand_radius_cm.0)
+        .max(config.outcrop_radius_cm.0)
+}
+
+/// Returns `true` when `point` lies outside every resource place's disk plus `margin_cm`.
+pub fn clear_of_places(
+    places: &PlaceTable,
+    place_index: &SpatialIndex,
+    max_place_r_cm: i32,
+    point: PointCm,
+    margin_cm: i32,
+) -> bool {
+    let query_r = max_place_r_cm.saturating_add(margin_cm.max(0));
+    let mut clear = true;
+    for_each_place_within(places, place_index, point.x.0, point.y.0, query_r, |id| {
+        if !clear {
+            return;
+        }
+        let min_d = i64::from(places.radius_cm[id]) + i64::from(margin_cm.max(0));
+        let min_sq = (min_d * min_d) as u64;
+        if distance_sq_xy(point.x.0, point.y.0, places.x[id], places.y[id]) < min_sq {
+            clear = false;
+        }
+    });
+    clear
+}
+
+#[inline]
+fn camp_site_score(slope_pm: i32, spread_cm: i32, dist_cm: i32) -> i64 {
+    let steep_pen = if slope_pm > 250 {
+        50_000
+    } else if slope_pm > 150 {
+        8_000
+    } else {
+        0
+    };
+    steep_pen + i64::from(slope_pm) * 20 + i64::from(spread_cm) * 5 + i64::from(dist_cm / 100) * 40
+}
+
+/// Searches walkable ground around `anchor` for a clear, flat campfire site outside all resource
+/// places (plus clearance), away from water/shoreline, and separated from active campfires.
+#[allow(clippy::too_many_arguments)]
+pub fn choose_camp_flag(
+    config: &ValleyConfig,
+    mesh: &GroundMesh,
+    places: &PlaceTable,
+    place_index: &SpatialIndex,
+    max_place_r_cm: i32,
+    anchor: PointCm,
+    active_flags: &[PointCm],
+    extra_ok: &dyn Fn(PointCm) -> bool,
+) -> Option<PointCm> {
+    let limit = config.valley_size_cm.0;
+    let margin = CAMP_SHORE_CLEARANCE_CM;
+    let min_sep_sq = (i64::from(CAMP_MIN_SEPARATION_CM) * i64::from(CAMP_MIN_SEPARATION_CM)) as u64;
+    let rings: [i32; 11] = [
+        0, 400, 800, 1_200, 1_600, 2_000, 2_500, 3_000, 3_600, 4_200, 5_000,
+    ];
+    let mut best: Option<(i64, u64, PointCm)> = None;
+    let dir_offset =
+        (mix_u32((anchor.x.0 as u32) ^ (anchor.y.0 as u32).rotate_left(13)) & 31) as usize;
+
+    for radius in rings {
+        let step = if radius == 0 { 32 } else { 2 };
+        let mut d_idx = 0usize;
+        while d_idx < 32 {
+            let (dx_u, dy_u) = DIR32[(d_idx + dir_offset) & 31];
+            let p = if radius == 0 {
+                PointCm::new(
+                    Cm(anchor.x.0.clamp(margin, limit - margin)),
+                    Cm(anchor.y.0.clamp(margin, limit - margin)),
+                )
+            } else {
+                PointCm::new(
+                    Cm(anchor.x.0 + ((i64::from(radius) * i64::from(dx_u)) / 1024) as i32),
+                    Cm(anchor.y.0 + ((i64::from(radius) * i64::from(dy_u)) / 1024) as i32),
+                )
+            };
+            d_idx += step;
+
+            if p.x.0 < margin || p.y.0 < margin || p.x.0 > limit - margin || p.y.0 > limit - margin
+            {
+                continue;
+            }
+            if active_flags
+                .iter()
+                .any(|&other| distance_sq(p, other) < min_sep_sq)
+            {
+                continue;
+            }
+            if !circle_walkable(mesh, p, Cm(CAMP_SHORE_CLEARANCE_CM)) {
+                continue;
+            }
+            if !clear_of_places(
+                places,
+                place_index,
+                max_place_r_cm,
+                p,
+                CAMP_PLACE_CLEARANCE_CM,
+            ) {
+                continue;
+            }
+            let Some((slope_pm, spread_cm)) =
+                footprint_slope_and_spread(mesh, p, Cm(CAMP_SHORE_CLEARANCE_CM))
+            else {
+                continue;
+            };
+            if !extra_ok(p) {
+                continue;
+            }
+            let d_sq = distance_sq(p, anchor);
+            let dist_cm = isqrt_u64(d_sq) as i32;
+            let score = camp_site_score(slope_pm, spread_cm, dist_cm);
+            let better = match best {
+                None => true,
+                Some((bs, bd, bp)) => (score, d_sq, p.y.0, p.x.0) < (bs, bd, bp.y.0, bp.x.0),
+            };
+            if better {
+                best = Some((score, d_sq, p));
+            }
+        }
+    }
+    best.map(|(_, _, p)| p)
+}
+
+/// Chooses an organic, clear, low-slope hut/hearth site near `flag` (5–18 m preferred),
+/// avoiding water/shoreline, all resource places, the campfire safety zone, and other huts.
+#[allow(clippy::too_many_arguments)]
+pub fn choose_hut_site(
+    config: &ValleyConfig,
+    mesh: &GroundMesh,
+    places: &PlaceTable,
+    place_index: &SpatialIndex,
+    max_place_r_cm: i32,
+    flag: PointCm,
+    group_id: usize,
+    slot_seed: usize,
+    existing_hearths: &[PointCm],
+    can_route: &dyn Fn(PointCm) -> bool,
+) -> Option<PointCm> {
+    let limit = config.valley_size_cm.0;
+    let margin = HUT_SHORE_CLEARANCE_CM;
+    let fire_clear_sq =
+        (i64::from(HUT_FIRE_CLEARANCE_CM) * i64::from(HUT_FIRE_CLEARANCE_CM)) as u64;
+    let seed_base = mix_u32(
+        (flag.x.0 as u32)
+            ^ (flag.y.0 as u32).rotate_left(11)
+            ^ (group_id as u32).wrapping_mul(0x9e37_79b9)
+            ^ (slot_seed as u32).wrapping_mul(0x85eb_ca6b),
+    );
+    // Slot-specific preferred distance in [520..=980] cm so huts cluster organically right around
+    // the warmth of the campfire (within talking distance across camp) rather than a rigid circle.
+    let pref_r_cm = 520 + (seed_base % 461) as i32;
+    let rot_off = ((seed_base >> 12) & 31) as usize;
+
+    let passes: [(&[i32], i32); 3] = [
+        (&[540, 680, 820, 960, 1_120, 1_320], HUT_MIN_SPACING_CM),
+        (&[1_480, 1_750, 2_100], HUT_MIN_SPACING_CM),
+        (
+            &[560, 900, 1_300, 1_750, 2_300, 3_000],
+            HUT_MIN_SPACING_FALLBACK_CM,
+        ),
+    ];
+
+    for (radii, spacing_cm) in passes {
+        let min_hut_sq = (i64::from(spacing_cm) * i64::from(spacing_cm)) as u64;
+        let mut cands: Vec<(i64, u64, PointCm)> = Vec::new();
+        for (ri, &base_r) in radii.iter().enumerate() {
+            for d_step in 0..16usize {
+                let d_idx = ((d_step * 2) + ((ri * 3 + rot_off) & 31)) & 31;
+                let h = mix_u32(seed_base ^ ((ri as u32) << 8) ^ (d_step as u32));
+                let jitter_r = (h % 261) as i32 - 130;
+                let r = (base_r + jitter_r).max(HUT_FIRE_CLEARANCE_CM + 40);
+                let (ux, uy) = DIR32[d_idx];
+                let p = PointCm::new(
+                    Cm(flag.x.0 + ((i64::from(r) * i64::from(ux)) / 1024) as i32),
+                    Cm(flag.y.0 + ((i64::from(r) * i64::from(uy)) / 1024) as i32),
+                );
+                if p.x.0 < margin
+                    || p.y.0 < margin
+                    || p.x.0 > limit - margin
+                    || p.y.0 > limit - margin
+                {
+                    continue;
+                }
+                let d_fire_sq = distance_sq(p, flag);
+                if d_fire_sq < fire_clear_sq {
+                    continue;
+                }
+                if existing_hearths
+                    .iter()
+                    .any(|&other| distance_sq(p, other) < min_hut_sq)
+                {
+                    continue;
+                }
+                if !circle_walkable(mesh, p, Cm(HUT_SHORE_CLEARANCE_CM)) {
+                    continue;
+                }
+                if !clear_of_places(
+                    places,
+                    place_index,
+                    max_place_r_cm,
+                    p,
+                    HUT_PLACE_CLEARANCE_CM,
+                ) {
+                    continue;
+                }
+                let Some((slope_pm, spread_cm)) = footprint_slope_and_spread(mesh, p, Cm(200))
+                else {
+                    continue;
+                };
+                let dist_cm = isqrt_u64(d_fire_sq) as i32;
+                let r_diff_m = (dist_cm - pref_r_cm).abs() / 100;
+                let steep_pen = if slope_pm > 200 {
+                    40_000
+                } else if slope_pm > 120 {
+                    4_000
+                } else {
+                    0
+                };
+                let outer_pen = if dist_cm > 1_250 {
+                    2_000 + i64::from((dist_cm - 1_250) / 2)
+                } else {
+                    0
+                };
+                let score = steep_pen
+                    + outer_pen
+                    + i64::from(slope_pm) * 30
+                    + i64::from(spread_cm) * 8
+                    + i64::from(r_diff_m) * 110
+                    + i64::from(dist_cm / 100) * 18;
+                cands.push((score, d_fire_sq, p));
+            }
+        }
+        cands.sort_unstable_by_key(|&(score, d_sq, p)| (score, d_sq, p.y.0, p.x.0));
+        for (_, _, p) in cands {
+            if can_route(p) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
 
 /// A group: its flag, founding/dissolution minutes, members in join order, hearth slots, and shared fire.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,39 +469,25 @@ pub fn starting_groups(
     vec![group]
 }
 
-fn available_slot(
-    config: &ValleyConfig,
-    nav: &NavMap,
-    group: &Group,
-    forager_id: usize,
-    can_route: &dyn Fn(usize, PointCm) -> bool,
-) -> Option<usize> {
-    let maximum_ring = (i64::from(config.perception_radius_cm.0) + i64::from(config.hut_ring_cm.0)
-        - 1)
-    .div_euclid(i64::from(config.hut_ring_cm.0));
-    let maximum_slots = (4 * maximum_ring * (maximum_ring + 1)) as usize;
-    for slot in 0..maximum_slots {
-        if group.hearth_slots.contains(&slot) {
-            continue;
-        }
-        let point = hearth_around(config, group.flag, slot);
-        if circle_walkable(&nav.mesh, point, Cm(100)) && can_route(forager_id, point) {
-            return Some(slot);
-        }
-    }
-    None
+fn next_slot_id(group: &Group) -> usize {
+    group
+        .hearth_slots
+        .iter()
+        .copied()
+        .max()
+        .map_or(0, |s| s + 1)
 }
 
-fn join_one(
-    config: &ValleyConfig,
+fn join_one_at(
     group: &mut Group,
     member: &mut SocialMember,
     minute: Minute,
     slot: usize,
+    hearth: PointCm,
 ) {
     member.group_id = Some(group.id);
     member.joined_minute = Some(minute);
-    member.hearth = hearth_around(config, group.flag, slot);
+    member.hearth = hearth;
     group.hearth_slots.push(slot);
     group.members.push(member.id);
     group.given.push(0);
@@ -195,38 +496,41 @@ fn join_one(
     }
 }
 
-fn join_family(
-    config: &ValleyConfig,
+fn join_family_at(
     group: &mut Group,
     members: &mut [SocialMember],
     parent_idx: usize,
     minute: Minute,
     slot: usize,
+    hearth: PointCm,
     children_at_home: &[usize],
 ) -> Vec<usize> {
-    join_one(config, group, &mut members[parent_idx], minute, slot);
+    join_one_at(group, &mut members[parent_idx], minute, slot, hearth);
     let mut joined = Vec::new();
     for &child_id in children_at_home {
         if let Some(child_idx) = members
             .iter()
             .position(|m| m.id == child_id && m.group_id.is_none())
         {
-            join_one(config, group, &mut members[child_idx], minute, slot);
+            join_one_at(group, &mut members[child_idx], minute, slot, hearth);
             joined.push(child_id);
         }
     }
     joined
 }
 
-/// Family and routing queries injected into [`meet`] so `social` stays decoupled from Stage F `kin`/`engine`.
+/// Family, place, and routing queries injected into [`meet`] so `social` stays decoupled from Stage F `kin`/`engine`.
 pub struct MeetHooks<'a> {
     pub lives_with_parent: &'a dyn Fn(usize) -> bool,
     pub children_at_home: &'a dyn Fn(usize) -> Vec<usize>,
     pub can_route: &'a dyn Fn(usize, PointCm) -> bool,
+    pub places: &'a PlaceTable,
+    pub place_index: &'a SpatialIndex,
+    pub max_place_radius_cm: i32,
 }
 
 /// An ungrouped person meets the nearest living person within talking distance recorded at `minute`,
-/// either joining their group or founding a new group at their midpoint.
+/// either joining their group or founding a new group on clear, flat walkable ground nearby.
 pub fn meet(
     config: &ValleyConfig,
     nav: &NavMap,
@@ -263,16 +567,36 @@ pub fn meet(
     let other_id = nearest_other(forager_id, forager_pos, &seen, config.talk_radius_cm)?;
     let other_idx = members.iter().position(|m| m.id == other_id)?;
 
+    let mut existing_hearths: Vec<PointCm> = members
+        .iter()
+        .filter(|m| m.alive && m.group_id.is_some())
+        .map(|m| m.hearth)
+        .collect();
+
     if let Some(group_id) = members[other_idx].group_id {
-        let slot = available_slot(config, nav, &groups[group_id], forager_id, hooks.can_route)?;
-        let kids = (hooks.children_at_home)(forager_id);
-        let children = join_family(
+        let slot = next_slot_id(&groups[group_id]);
+        let flag = groups[group_id].flag;
+        let can_forager_route = |p: PointCm| (hooks.can_route)(forager_id, p);
+        let hearth = choose_hut_site(
             config,
+            &nav.mesh,
+            hooks.places,
+            hooks.place_index,
+            hooks.max_place_radius_cm,
+            flag,
+            group_id,
+            slot,
+            &existing_hearths,
+            &can_forager_route,
+        )?;
+        let kids = (hooks.children_at_home)(forager_id);
+        let children = join_family_at(
             &mut groups[group_id],
             members,
             forager_idx,
             minute,
             slot,
+            hearth,
             &kids,
         );
         return Some(GroupEvent::Join(JoinEvent {
@@ -290,38 +614,81 @@ pub fn meet(
         .get(other_id)
         .copied()
         .flatten()?;
-    let flag = PointCm::new(
+    let midpoint = PointCm::new(
         Cm((forager_pos.x.0 + observed.x.0).div_euclid(2)),
         Cm((forager_pos.y.0 + observed.y.0).div_euclid(2)),
     );
-    if !circle_walkable(&nav.mesh, flag, Cm(100))
-        || route_triangle(nav, &members[forager_idx].knowledge, flag, None).is_none()
-        || route_triangle(nav, &members[other_idx].knowledge, flag, None).is_none()
-    {
-        return None;
-    }
+    let active_flags: Vec<PointCm> = groups
+        .iter()
+        .filter(|g| g.dissolved_minute.is_none())
+        .map(|g| g.flag)
+        .collect();
+    let k_a = &members[forager_idx].knowledge;
+    let k_b = &members[other_idx].knowledge;
+    let both_know = |p: PointCm| {
+        route_triangle(nav, k_a, p, None).is_some() && route_triangle(nav, k_b, p, None).is_some()
+    };
+    let flag = choose_camp_flag(
+        config,
+        &nav.mesh,
+        hooks.places,
+        hooks.place_index,
+        hooks.max_place_radius_cm,
+        midpoint,
+        &active_flags,
+        &both_know,
+    )?;
 
-    let mut group = new_group(groups.len(), flag, minute);
-    let first_slot = available_slot(config, nav, &group, forager_id, hooks.can_route)?;
-    group.hearth_slots.push(first_slot);
-    let other_slot = available_slot(config, nav, &group, other_id, hooks.can_route)?;
-    group.hearth_slots.clear();
+    let group_id = groups.len();
+    let mut group = new_group(group_id, flag, minute);
+    let can_forager_route = |p: PointCm| (hooks.can_route)(forager_id, p);
+    let first_hearth = choose_hut_site(
+        config,
+        &nav.mesh,
+        hooks.places,
+        hooks.place_index,
+        hooks.max_place_radius_cm,
+        flag,
+        group_id,
+        0,
+        &existing_hearths,
+        &can_forager_route,
+    )?;
+    existing_hearths.push(first_hearth);
+    let can_other_route = |p: PointCm| (hooks.can_route)(other_id, p);
+    let other_hearth = choose_hut_site(
+        config,
+        &nav.mesh,
+        hooks.places,
+        hooks.place_index,
+        hooks.max_place_radius_cm,
+        flag,
+        group_id,
+        1,
+        &existing_hearths,
+        &can_other_route,
+    )?;
 
     let kids_a = (hooks.children_at_home)(forager_id);
     let kids_b = (hooks.children_at_home)(other_id);
-    let mut children = join_family(
-        config,
+    let mut children = join_family_at(
         &mut group,
         members,
         forager_idx,
         minute,
-        first_slot,
+        0,
+        first_hearth,
         &kids_a,
     );
-    children.extend(join_family(
-        config, &mut group, members, other_idx, minute, other_slot, &kids_b,
+    children.extend(join_family_at(
+        &mut group,
+        members,
+        other_idx,
+        minute,
+        1,
+        other_hearth,
+        &kids_b,
     ));
-    let group_id = group.id;
     let hearths = [members[forager_idx].hearth, members[other_idx].hearth];
     groups.push(group);
 
@@ -448,12 +815,15 @@ mod tests {
             lives_with_parent: &no_parent,
             children_at_home: &no_kids,
             can_route: &always_route,
+            places: &layout.places,
+            place_index: &layout.place_index,
+            max_place_radius_cm: max_place_radius_cm(&c),
         };
 
         // Nobody seen yet -> no group founded.
         assert!(meet(&c, &nav, &mut groups, &mut members, 0, Minute(600), &hooks).is_none());
 
-        // Person 0 sees person 1 -> founds group 0 at midpoint without moving either person.
+        // Person 0 sees person 1 -> founds group 0 on clear walkable ground without moving either person.
         let m1_pos = members[1].position;
         members[0].met_minute[1] = 600;
         members[0].met_position[1] = Some(m1_pos);
@@ -462,8 +832,25 @@ mod tests {
         match founded {
             GroupEvent::Found(f) => {
                 assert_eq!(f.group_id, 0);
-                assert_eq!(f.flag, PointCm::new(Cm(40_500), Cm(40_000)));
+                assert!(clear_of_places(
+                    &layout.places,
+                    &layout.place_index,
+                    max_place_radius_cm(&c),
+                    f.flag,
+                    CAMP_PLACE_CLEARANCE_CM
+                ));
+                assert!(distance(f.flag, PointCm::new(Cm(40_500), Cm(40_000))).0 <= 5_000);
                 assert_eq!(f.founder_ids, [0, 1]);
+                for h in f.hearths {
+                    assert!(clear_of_places(
+                        &layout.places,
+                        &layout.place_index,
+                        max_place_radius_cm(&c),
+                        h,
+                        HUT_PLACE_CLEARANCE_CM
+                    ));
+                    assert!(distance(h, f.flag).0 >= HUT_FIRE_CLEARANCE_CM);
+                }
             }
             other => panic!("expected Found, got {other:?}"),
         }
@@ -495,5 +882,146 @@ mod tests {
         assert_eq!(members[0].group_id, None);
         assert_eq!(members[0].hearth, saved_hearth);
         assert_eq!(groups[0].dissolved_minute, Some(Minute(700)));
+    }
+
+    #[test]
+    fn campfires_and_huts_avoid_all_place_kinds_prefer_flat_ground_and_cluster_organically() {
+        use crate::layout::build_index_slice;
+        use crate::places::build_places;
+        use crate::view::PlaceKind;
+
+        let mut c = ValleyConfig::flat_land();
+        c.valley_size_cm = Cm(80_000);
+        c.thicket_radius_cm = Cm(1_200);
+        c.hazel_thicket_radius_cm = Cm(2_000);
+        c.stand_radius_cm = Cm(1_500);
+        c.outcrop_radius_cm = Cm(1_000);
+        let layout = generate_layout(&c).expect("layout");
+        let mut nav = nav_from_layout(&c, &layout);
+        let max_r = max_place_radius_cm(&c);
+
+        // Place one obstacle of each kind directly over the meeting spot (40000, 40000).
+        let center = PointCm::new(Cm(40_000), Cm(40_000));
+        let sites_per_kind = [
+            vec![center],                               // BerryThicket
+            vec![PointCm::new(Cm(40_400), Cm(40_200))], // HazelThicket
+            vec![PointCm::new(Cm(39_400), Cm(39_600))], // WoodStand
+            vec![PointCm::new(Cm(40_200), Cm(39_500))], // StoneOutcrop
+        ];
+        let places = build_places(
+            &c,
+            [
+                &sites_per_kind[0],
+                &sites_per_kind[1],
+                &sites_per_kind[2],
+                &sites_per_kind[3],
+            ],
+        );
+        let place_index = build_index_slice(
+            &places.x,
+            &places.y,
+            c.chunk_cm,
+            c.valley_size_cm,
+            0,
+            places.count,
+        );
+        assert_eq!(places.kind[0], PlaceKind::BerryThicket);
+        assert_eq!(places.kind[1], PlaceKind::HazelThicket);
+        assert_eq!(places.kind[2], PlaceKind::WoodStand);
+        assert_eq!(places.kind[3], PlaceKind::StoneOutcrop);
+
+        // Sculpt a steep ridge east of center (x > 40_000) so west is flat and east is steep.
+        for v in 0..nav.mesh.vx.len() {
+            let x = nav.mesh.vx[v];
+            if x > 40_000 {
+                nav.mesh.vh[v] = ((x - 40_000) * 35) / 100; // ~35% slope
+            } else {
+                nav.mesh.vh[v] = 0;
+            }
+        }
+
+        let flag = choose_camp_flag(
+            &c,
+            &nav.mesh,
+            &places,
+            &place_index,
+            max_r,
+            center,
+            &[],
+            &|_| true,
+        )
+        .expect("found clear flat camp");
+        assert!(clear_of_places(
+            &places,
+            &place_index,
+            max_r,
+            flag,
+            CAMP_PLACE_CLEARANCE_CM
+        ));
+        assert!(
+            circle_walkable(&nav.mesh, flag, Cm(CAMP_SHORE_CLEARANCE_CM)),
+            "campfire must stay on walkable dry ground"
+        );
+        // Must strongly prefer flat west terrain over the steep 35% east ridge.
+        assert!(
+            flag.x.0 <= 40_000,
+            "expected camp on flat west ground, got x={}",
+            flag.x.0
+        );
+
+        // Now place 8 huts around `flag` on flat terrain with obstacles nearby; verify:
+        // - no hut overlaps any place + clearance margin
+        // - no hut overlaps campfire safety zone or another hut
+        // - huts stay on flat side rather than climbing the steep east slope
+        // - radii vary organically (NOT all identical fixed circle radius)
+        let mut hearths = Vec::new();
+        for slot in 0..8usize {
+            let h = choose_hut_site(
+                &c,
+                &nav.mesh,
+                &places,
+                &place_index,
+                max_r,
+                flag,
+                0,
+                slot,
+                &hearths,
+                &|_| true,
+            )
+            .expect("hut site");
+            assert!(clear_of_places(
+                &places,
+                &place_index,
+                max_r,
+                h,
+                HUT_PLACE_CLEARANCE_CM
+            ));
+            assert!(circle_walkable(&nav.mesh, h, Cm(HUT_SHORE_CLEARANCE_CM)));
+            let df = distance(h, flag).0;
+            assert!(
+                (HUT_FIRE_CLEARANCE_CM..=1_900).contains(&df),
+                "hut too far/close to fire: {df} cm"
+            );
+            for &prev in &hearths {
+                assert!(
+                    distance(h, prev).0 >= HUT_MIN_SPACING_CM,
+                    "huts overlap: {} cm",
+                    distance(h, prev).0
+                );
+            }
+            assert!(
+                h.x.0 <= 40_100,
+                "expected hut on flat ground rather than 35% east slope, got x={}",
+                h.x.0
+            );
+            hearths.push(h);
+        }
+        let dists: Vec<i32> = hearths.iter().map(|&h| distance(h, flag).0).collect();
+        let min_d = *dists.iter().min().unwrap();
+        let max_d = *dists.iter().max().unwrap();
+        assert!(
+            max_d - min_d >= 150,
+            "expected organic varying distances from fire, got {dists:?}"
+        );
     }
 }

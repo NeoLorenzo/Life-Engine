@@ -2,15 +2,18 @@
 //! the background simulation thread and the egui/wgpu rendering thread.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use glam::Vec3;
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{DaySummary, DeathCause, ValleyState};
 use valley_core::food::{carried_by_food, carried_kcal};
 use valley_core::growth::{age_milli, age_years};
-use valley_core::mesh::{GROUND_AREA, LAKE_AREA, RIVER_AREA, mesh_height};
+use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
 use valley_core::places::{CropClass, capacity_of};
+use valley_core::routes::NavMap;
 use valley_core::stores::{store_days, store_kcal};
 use valley_core::tasks::{ActionReason, RoutePath, TaskKind, load_kg, load_of, position_at_map};
 use valley_core::terrain::{DIRT, STONE};
@@ -36,22 +39,33 @@ pub struct RawTri {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub struct PlaceSubInstance {
+    pub world_pos: [f32; 3],
+    pub yaw_rad: f32,
+    pub scale_xz: f32,
+    pub scale_y: f32,
+    /// Used for wood stands so groves can mix pine and birch cleanly.
+    pub is_birch: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct PlaceStatic {
     pub kind: PlaceKind,
     pub world_pos: [f32; 3],
-    pub radius_m: f32,
-    /// Deterministic birch vs pine choice for wood stands (`true` = birch).
-    pub is_birch: bool,
-    pub yaw_rad: f32,
+    /// Precomputed natural sub-plant offsets sampled onto the exact terrain surface.
+    pub sub_instances: Vec<PlaceSubInstance>,
 }
 
 /// Static world data sent once when a run starts or restarts.
 pub struct StaticWorld {
     pub run_id: u64,
     pub valley_size_m: f32,
+    pub half_cm: f32,
     pub mean_height_m: f32,
     pub hut_logs_max: i32,
     pub sky: SkyParams,
+    /// Immutable navigation mesh shared zero-copy from `ValleyState` for terrain draping.
+    pub nav: Arc<NavMap>,
     pub triangles: Vec<RawTri>,
     pub places: Vec<PlaceStatic>,
     pub minimap_rgba: Vec<u8>,
@@ -93,6 +107,11 @@ pub struct PersonSnap {
     pub id: usize,
     pub world_pos: [f32; 3],
     pub hearth_pos: [f32; 3],
+    pub ground_normal: [f32; 3],
+    pub facing_xz: [f32; 2],
+    /// When resting/sleeping inside or beside a hut, aligns head `-door_dir` / feet `+door_dir`.
+    pub shelter_door_dir: Option<[f32; 3]>,
+    pub task: Option<TaskKind>,
     pub group_id: Option<usize>,
     pub height_cm: i32,
     pub weight_kg: i32,
@@ -113,7 +132,10 @@ pub struct GroupSnap {
 
 #[derive(Debug, Clone, Copy)]
 pub struct HutSnap {
+    pub builder_id: usize,
     pub world_pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub door_dir: [f32; 3],
     pub logs: i32,
     pub abandoned: bool,
 }
@@ -396,15 +418,71 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
         let kind = pt.kind[id];
         let h_cm = state.place_heights.get(id).copied().unwrap_or(0);
         let wp = Camera::cm_to_world(pt.x[id], h_cm, pt.y[id], half_cm);
+        let radius_m = (pt.radius_cm[id] as f32 * 0.01).max(1.5);
         let is_birch = visual_hash01((id as u32).wrapping_mul(37_199) ^ state.config.seed) > 0.48;
-        let yaw_rad =
-            visual_hash01((id as u32).wrapping_mul(9_281) ^ 0x51a7) * std::f32::consts::TAU;
+        let sub_count = match kind {
+            PlaceKind::BerryThicket => 4usize,
+            PlaceKind::HazelThicket => 4usize,
+            PlaceKind::WoodStand => 5usize,
+            PlaceKind::StoneOutcrop => 3usize,
+        };
+        let max_spread_m = match kind {
+            PlaceKind::WoodStand => radius_m * 0.48,
+            PlaceKind::HazelThicket => radius_m * 0.42,
+            PlaceKind::BerryThicket => radius_m * 0.42,
+            PlaceKind::StoneOutcrop => radius_m * 0.38,
+        };
+        let mut sub_instances = Vec::with_capacity(sub_count);
+        for si in 0..sub_count {
+            let hash_base = (id as u32)
+                .wrapping_mul(16_645)
+                .wrapping_add((si as u32).wrapping_mul(1_013_904))
+                ^ state.config.seed;
+            let (ox_m, oz_m) = if si == 0 {
+                (0.0, 0.0)
+            } else {
+                let ang = (si as f32 / (sub_count - 1) as f32) * std::f32::consts::TAU
+                    + visual_hash01(hash_base ^ 0x2c1b) * 1.1;
+                let r_frac = 0.48 + 0.50 * visual_hash01(hash_base ^ 0x9e37);
+                (
+                    ang.cos() * max_spread_m * r_frac,
+                    ang.sin() * max_spread_m * r_frac,
+                )
+            };
+            let sx_cm = (pt.x[id] as f32 + ox_m * 100.0).round() as i32;
+            let sy_cm = (pt.y[id] as f32 + oz_m * 100.0).round() as i32;
+            let sh_cm = mesh_height(mesh, sx_cm, sy_cm);
+            let swp = Camera::cm_to_world(sx_cm, sh_cm, sy_cm, half_cm);
+            let syaw = visual_hash01(hash_base ^ 0x71ad) * std::f32::consts::TAU;
+            let sv = visual_hash01(hash_base ^ 0x43f1);
+            let (scale_xz, scale_y) = match kind {
+                PlaceKind::BerryThicket => (0.90 + sv * 0.38, 0.85 + sv * 0.32),
+                PlaceKind::HazelThicket => (0.86 + sv * 0.32, 0.84 + sv * 0.30),
+                PlaceKind::WoodStand => (0.82 + sv * 0.36, 0.80 + sv * 0.44),
+                PlaceKind::StoneOutcrop => (0.78 + sv * 0.46, 0.72 + sv * 0.42),
+            };
+            let sub_birch = if kind == PlaceKind::WoodStand {
+                if si == 0 {
+                    is_birch
+                } else {
+                    let mix = visual_hash01(hash_base ^ 0x11c7);
+                    if is_birch { mix > 0.25 } else { mix > 0.78 }
+                }
+            } else {
+                is_birch
+            };
+            sub_instances.push(PlaceSubInstance {
+                world_pos: swp.to_array(),
+                yaw_rad: syaw,
+                scale_xz,
+                scale_y,
+                is_birch: sub_birch,
+            });
+        }
         places.push(PlaceStatic {
             kind,
             world_pos: wp.to_array(),
-            radius_m: (pt.radius_cm[id] as f32 * 0.01).max(1.5),
-            is_birch,
-            yaw_rad,
+            sub_instances,
         });
     }
 
@@ -413,9 +491,11 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
     StaticWorld {
         run_id,
         valley_size_m,
+        half_cm,
         mean_height_m,
         hut_logs_max: state.config.hut_logs.max(1),
         sky: SkyParams::from_config(&state.config),
+        nav: Arc::clone(&state.nav),
         triangles,
         places,
         minimap_rgba,
@@ -467,6 +547,52 @@ fn bake_minimap(state: &ValleyState, size_cm: i32) -> Vec<u8> {
     pixels
 }
 
+/// Exact `+Y`-upward triangle normal in world space at `(x_cm, y_cm)`.
+pub fn triangle_normal_world(mesh: &GroundMesh, half_cm: f32, x_cm: i32, y_cm: i32) -> [f32; 3] {
+    let Some(t) = triangle_at(
+        mesh,
+        x_cm.clamp(0, mesh.size_cm.0),
+        y_cm.clamp(0, mesh.size_cm.0),
+    ) else {
+        return [0.0, 1.0, 0.0];
+    };
+    let i0 = mesh.tv[3 * t] as usize;
+    let i1 = mesh.tv[3 * t + 1] as usize;
+    let i2 = mesh.tv[3 * t + 2] as usize;
+    let p0 = Camera::cm_to_world(mesh.vx[i0], mesh.vh[i0], mesh.vy[i0], half_cm);
+    let p1 = Camera::cm_to_world(mesh.vx[i1], mesh.vh[i1], mesh.vy[i1], half_cm);
+    let p2 = Camera::cm_to_world(mesh.vx[i2], mesh.vh[i2], mesh.vy[i2], half_cm);
+    let mut n = (p1 - p0).cross(p2 - p0).normalize_or(Vec3::Y);
+    if n.y < 0.0 {
+        n = -n;
+    }
+    n.to_array()
+}
+
+/// Push a ground-hugging polyline segment subdivided every ~10 m with exact `mesh_height + lift_cm`.
+fn push_draped_segment_cm(
+    mesh: &GroundMesh,
+    half_cm: f32,
+    out: &mut Vec<[f32; 3]>,
+    a: PointCm,
+    b: PointCm,
+    lift_cm: i32,
+    skip_first: bool,
+) {
+    let dx = (b.x.0 - a.x.0) as f32;
+    let dy = (b.y.0 - a.y.0) as f32;
+    let dist_cm = (dx * dx + dy * dy).sqrt();
+    let steps = (dist_cm / 1_000.0).ceil().clamp(1.0, 16.0) as usize;
+    let start_i = usize::from(skip_first);
+    for i in start_i..=steps {
+        let t = i as f32 / steps as f32;
+        let x = (a.x.0 as f32 + dx * t).round() as i32;
+        let y = (a.y.0 as f32 + dy * t).round() as i32;
+        let h = mesh_height(mesh, x, y);
+        out.push(Camera::cm_to_world(x, h + lift_cm, y, half_cm).to_array());
+    }
+}
+
 fn route_motion_from_path(
     state: &ValleyState,
     half_cm: f32,
@@ -510,22 +636,24 @@ fn way_polyline(
     b: PointCm,
 ) -> Vec<[f32; 3]> {
     let mesh = &state.nav.mesh;
-    let mut pts = Vec::with_capacity(corridor.len().min(32) + 2);
-    let ah = mesh_height(mesh, a.x.0, a.y.0);
-    pts.push(Camera::cm_to_world(a.x.0, ah + 85, a.y.0, half_cm).to_array());
+    let mut pts = Vec::with_capacity(corridor.len().min(32) + 8);
+    let mut prev = a;
+    let mut first = true;
     if !corridor.is_empty() {
-        let step = (corridor.len() / 28).max(1);
+        let step = (corridor.len() / 24).max(1);
         for &t in corridor.iter().step_by(step) {
             if t < mesh.triangles {
-                let cx = mesh.cx[t];
-                let cy = mesh.cy[t];
-                let h = mesh_height(mesh, cx, cy);
-                pts.push(Camera::cm_to_world(cx, h + 85, cy, half_cm).to_array());
+                let cur = PointCm::new(
+                    valley_core::units::Cm(mesh.cx[t]),
+                    valley_core::units::Cm(mesh.cy[t]),
+                );
+                push_draped_segment_cm(mesh, half_cm, &mut pts, prev, cur, 12, !first);
+                prev = cur;
+                first = false;
             }
         }
     }
-    let bh = mesh_height(mesh, b.x.0, b.y.0);
-    pts.push(Camera::cm_to_world(b.x.0, bh + 85, b.y.0, half_cm).to_array());
+    push_draped_segment_cm(mesh, half_cm, &mut pts, prev, b, 12, !first);
     pts
 }
 
@@ -727,21 +855,37 @@ pub fn extract_live_snapshot(
         let hh_cm = mesh_height(mesh, p.hearth.x.0, p.hearth.y.0);
         let hearth_pos = Camera::cm_to_world(p.hearth.x.0, hh_cm, p.hearth.y.0, half_cm).to_array();
 
-        let (carried_by, walking, route) = match &p.task {
+        let (task_kind, carried_by, walking, route, facing_xz) = match &p.task {
             Some(t) => {
                 let walking = t.kind == TaskKind::Walk;
+                let mut facing = [0.0_f32, 1.0_f32];
                 let motion = if matches!(t.kind, TaskKind::Walk | TaskKind::Carried)
                     && let Some(rid) = t.route_id
                     && let Some(rp) = state.route_paths.get(&rid)
                 {
                     let origin = t.walk_start_minute.unwrap_or(t.start_minute).0;
                     let rm = route_motion_from_path(state, half_cm, rp, origin, 28);
+                    if let Some(seg) = rp.segments.first() {
+                        let dx = (seg.end.x.0 - seg.start.x.0) as f32;
+                        let dz = (seg.end.y.0 - seg.start.y.0) as f32;
+                        let len = (dx * dx + dz * dz).sqrt();
+                        if len > 1.0 {
+                            facing = [dx / len, dz / len];
+                        }
+                    }
                     if walking && active_trails.len() < 48 {
-                        let line: Vec<[f32; 3]> = rm
-                            .points
-                            .iter()
-                            .map(|(pt, _)| [pt[0], pt[1] + 0.9, pt[2]])
-                            .collect();
+                        let mut line = Vec::with_capacity(rp.segments.len() * 2 + 2);
+                        for (si, seg) in rp.segments.iter().take(24).enumerate() {
+                            push_draped_segment_cm(
+                                mesh,
+                                half_cm,
+                                &mut line,
+                                seg.start,
+                                seg.end,
+                                12,
+                                si > 0,
+                            );
+                        }
                         if line.len() >= 2 {
                             active_trails.push(line);
                         }
@@ -750,15 +894,19 @@ pub fn extract_live_snapshot(
                 } else {
                     None
                 };
-                (t.carrier_id, walking, motion)
+                (Some(t.kind), t.carrier_id, walking, motion, facing)
             }
-            None => (None, false, None),
+            None => (None, None, false, None, [0.0, 1.0]),
         };
 
         persons.push(PersonSnap {
             id: p.id,
             world_pos,
             hearth_pos,
+            ground_normal: [0.0, 1.0, 0.0],
+            facing_xz,
+            shelter_door_dir: None,
+            task: task_kind,
             group_id: p.group_id,
             height_cm: p.nature.height_cm.0,
             weight_kg: p.nature.weight_kg.0,
@@ -803,6 +951,7 @@ pub fn extract_live_snapshot(
     }
 
     let mut groups = Vec::new();
+    let mut group_flag_by_id: BTreeMap<usize, [f32; 3]> = BTreeMap::new();
     let mut group_sizes = Vec::new();
     for g in &state.groups {
         if g.dissolved_minute.is_some() {
@@ -813,9 +962,11 @@ pub fn extract_live_snapshot(
             group_sizes.push(living_members);
         }
         let h_cm = mesh_height(mesh, g.flag.x.0, g.flag.y.0);
+        let flag_pos = Camera::cm_to_world(g.flag.x.0, h_cm, g.flag.y.0, half_cm).to_array();
+        group_flag_by_id.insert(g.id, flag_pos);
         groups.push(GroupSnap {
             id: g.id,
-            flag_pos: Camera::cm_to_world(g.flag.x.0, h_cm, g.flag.y.0, half_cm).to_array(),
+            flag_pos,
             fire_lit: g.fire_lit,
             fire_wood_kg: g.fire_wood.0,
             living_members,
@@ -824,18 +975,87 @@ pub fn extract_live_snapshot(
 
     let mut huts = Vec::with_capacity(state.huts.len());
     let mut whole_huts = 0usize;
+    let mut hut_door_by_builder: BTreeMap<usize, ([f32; 3], [f32; 3])> = BTreeMap::new();
     for h in &state.huts {
         let abandoned = h.abandoned_minute.is_some();
         if !abandoned && h.logs >= state.config.hut_logs {
             whole_huts += 1;
         }
         let y_cm = mesh_height(mesh, h.position.x.0, h.position.y.0);
+        let world_pos = Camera::cm_to_world(h.position.x.0, y_cm, h.position.y.0, half_cm);
+        let normal = triangle_normal_world(mesh, half_cm, h.position.x.0, h.position.y.0);
+        let n_vec = Vec3::from_array(normal);
+        // Point the open shelter doorway directly toward the builder's campfire (or nearest active fire).
+        let fire_pos = state
+            .foragers
+            .get(h.builder_id)
+            .and_then(|b| b.group_id)
+            .and_then(|gid| group_flag_by_id.get(&gid).copied())
+            .or_else(|| {
+                groups
+                    .iter()
+                    .min_by(|a, b| {
+                        let da = Vec3::from_array(a.flag_pos).distance_squared(world_pos);
+                        let db = Vec3::from_array(b.flag_pos).distance_squared(world_pos);
+                        da.total_cmp(&db)
+                    })
+                    .map(|g| g.flag_pos)
+            });
+        let raw_dir = match fire_pos {
+            Some(fp) => Vec3::new(fp[0] - world_pos.x, 0.0, fp[2] - world_pos.z),
+            None => Vec3::Z,
+        };
+        let proj = raw_dir - n_vec * raw_dir.dot(n_vec);
+        let door_dir = proj.normalize_or(Vec3::Z).to_array();
+        if !abandoned && h.logs > 0 {
+            hut_door_by_builder.insert(h.builder_id, (world_pos.to_array(), door_dir));
+        }
         huts.push(HutSnap {
-            world_pos: Camera::cm_to_world(h.position.x.0, y_cm, h.position.y.0, half_cm)
-                .to_array(),
+            builder_id: h.builder_id,
+            world_pos: world_pos.to_array(),
+            normal,
+            door_dir,
             logs: h.logs,
             abandoned,
         });
+    }
+
+    // Backfill each person's exact ground normal, facing direction, and shelter orientation.
+    for p in &mut persons {
+        let px_cm = (p.world_pos[0] * 100.0 + half_cm).round() as i32;
+        let py_cm = (p.world_pos[2] * 100.0 + half_cm).round() as i32;
+        p.ground_normal = triangle_normal_world(mesh, half_cm, px_cm, py_cm);
+
+        if let Some((hpos, door_dir)) = hut_door_by_builder.get(&p.id)
+            && Vec3::from_array(p.world_pos).distance_squared(Vec3::from_array(*hpos)) < 2.25
+        {
+            p.shelter_door_dir = Some(*door_dir);
+            p.facing_xz = [door_dir[0], door_dir[2]];
+        } else if let Some(parent_door) = state.foragers.get(p.id).and_then(|f| {
+            [f.mother_id, f.father_id]
+                .into_iter()
+                .flatten()
+                .find_map(|pid| {
+                    hut_door_by_builder.get(&pid).and_then(|(hp, dd)| {
+                        (Vec3::from_array(p.world_pos).distance_squared(Vec3::from_array(*hp))
+                            < 2.25)
+                            .then_some(*dd)
+                    })
+                })
+        }) {
+            p.shelter_door_dir = Some(parent_door);
+            p.facing_xz = [parent_door[0], parent_door[2]];
+        } else if let Some(gid) = p.group_id
+            && let Some(fp) = group_flag_by_id.get(&gid)
+            && p.route.is_none()
+        {
+            let dx = fp[0] - p.world_pos[0];
+            let dz = fp[2] - p.world_pos[2];
+            let len = (dx * dx + dz * dz).sqrt();
+            if len > 0.1 {
+                p.facing_xz = [dx / len, dz / len];
+            }
+        }
     }
 
     let pt = &state.layout.places;
@@ -938,17 +1158,15 @@ fn extract_followed_detail(
                 && let Some(rp) = state.route_paths.get(&rid)
             {
                 rdesc = format!("{} segs", rp.segments.len());
-                if let Some(first) = rp.segments.first() {
-                    let h = mesh_height(mesh, first.start.x.0, first.start.y.0);
-                    line.push(
-                        Camera::cm_to_world(first.start.x.0, h + 130, first.start.y.0, half_cm)
-                            .to_array(),
-                    );
-                }
-                for seg in &rp.segments {
-                    let h = mesh_height(mesh, seg.end.x.0, seg.end.y.0);
-                    line.push(
-                        Camera::cm_to_world(seg.end.x.0, h + 130, seg.end.y.0, half_cm).to_array(),
+                for (si, seg) in rp.segments.iter().enumerate() {
+                    push_draped_segment_cm(
+                        mesh,
+                        half_cm,
+                        &mut line,
+                        seg.start,
+                        seg.end,
+                        18,
+                        si > 0,
                     );
                 }
             }

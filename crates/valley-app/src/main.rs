@@ -53,6 +53,12 @@ struct Cli {
     /// Optional panel to open at startup (`macro` or `person`).
     #[arg(long)]
     open_panel: Option<String>,
+    /// Optional playback speed preset index (0..=7, e.g. 4 = `1 day/s`) for `--screenshot`.
+    #[arg(long)]
+    speed_idx: Option<usize>,
+    /// Frame the active camp close-up when capturing `--screenshot`.
+    #[arg(long, default_value_t = false)]
+    camp_closeup: bool,
 }
 
 fn main() -> eframe::Result<()> {
@@ -86,6 +92,8 @@ fn main() -> eframe::Result<()> {
         sim_days: cli.sim_days,
         hour: cli.hour,
         open_panel,
+        speed_idx: cli.speed_idx,
+        camp_closeup: cli.camp_closeup,
     });
 
     let mut wgpu_cfg = WgpuConfiguration::default();

@@ -15,13 +15,13 @@ Requires Rust (`stable`) and `ffmpeg` on `PATH` for `.mp4` rendering. Always use
 
 ### Live 3D Desktop Viewer (`valley-app`)
 
-Launches directly into the canonical Life 19 run (`seed 20260813`, 40 founders, 4 km, 90 d/yr) on your GPU via `wgpu` with 4× MSAA, `Depth32Float`, 52° N seasonal sun & foliage, instanced places/huts/campfires/nut stores/people, smooth sub-day route interpolation, person inspector, interactive minimap, and 4-tab `egui_plot` macroeconomy/survival/demographics/social analytics:
+Launches directly into the canonical Life 19 run (`seed 20260813`, 40 founders, 4 km, 90 d/yr) on your GPU via `wgpu` with 4× MSAA, `Depth32Float`, dark-mode slate UI (`egui`/`egui_plot`), preserved interactive minimap, 52° N seasonal sun & foliage, real-metre multi-plant groves, progressive terrain-aligned Mesolithic A-frame shelters, terrain-draped camp rings & trails, lying-down sleepers, and real 3D characters at every speed (including `1 day/s` — no floating diamonds):
 
 ```bash
 cargo run --release -p valley-app
 ```
 
-Optional CLI flags: `--seed`, `--days-per-year`, `--world-km`, `--founders`, `--scattered`, `--width`, `--height`, and headless capture verification (`--screenshot out.png --sim-days 30 --hour 12 --open-panel macro|person`).
+Optional CLI flags: `--seed`, `--days-per-year`, `--world-km`, `--founders`, `--scattered`, `--width`, `--height`, and headless capture verification (`--screenshot out.png --sim-days 30 --hour 12 --open-panel macro|person --camp-closeup --speed-idx 4`).
 
 Controls: `Space` play/pause · `.` step +1 min · `LMB drag` / `WASD` / Arrows pan · `RMB drag` / `Q`/`E` orbit · scroll zoom · click person to inspect/follow · `F` lock camera · `R` reset camera.
 

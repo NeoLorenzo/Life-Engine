@@ -2007,6 +2007,66 @@ pub fn mesh_height(mesh: &GroundMesh, x: i32, y: i32) -> i32 {
     }
 }
 
+/// Exact integer slope magnitude of triangle `t` in per-mille (`1_000` = 100% / 45 deg).
+pub fn triangle_slope_per_mille(mesh: &GroundMesh, t: usize) -> i32 {
+    let a = mesh.tv[3 * t] as usize;
+    let b = mesh.tv[3 * t + 1] as usize;
+    let c = mesh.tv[3 * t + 2] as usize;
+    let abx = i128::from(mesh.vx[b] - mesh.vx[a]);
+    let aby = i128::from(mesh.vy[b] - mesh.vy[a]);
+    let abz = i128::from(mesh.vh[b] - mesh.vh[a]);
+    let acx = i128::from(mesh.vx[c] - mesh.vx[a]);
+    let acy = i128::from(mesh.vy[c] - mesh.vy[a]);
+    let acz = i128::from(mesh.vh[c] - mesh.vh[a]);
+    let nx = aby * acz - abz * acy;
+    let ny = abz * acx - abx * acz;
+    let nz = abx * acy - aby * acx;
+    if nz == 0 {
+        return i32::MAX;
+    }
+    let rise_sq = nx
+        .unsigned_abs()
+        .saturating_mul(nx.unsigned_abs())
+        .saturating_add(ny.unsigned_abs().saturating_mul(ny.unsigned_abs()));
+    let run_sq = nz.unsigned_abs().saturating_mul(nz.unsigned_abs());
+    // Compute floor(sqrt(rise_sq * 1_000_000 / run_sq)) safely without overflow.
+    let q = rise_sq / run_sq;
+    let r = rise_sq % run_sq;
+    let scaled = q
+        .saturating_mul(1_000_000)
+        .saturating_add(r.saturating_mul(1_000_000) / run_sq);
+    scaled.isqrt().min(i32::MAX as u128) as i32
+}
+
+/// Samples triangle slope (per-mille) and ground elevation spread (cm) across a compass
+/// footprint around `center` with radius `radius_cm`. Returns `None` if outside the mesh.
+pub fn footprint_slope_and_spread(
+    mesh: &GroundMesh,
+    center: PointCm,
+    radius_cm: Cm,
+) -> Option<(i32, i32)> {
+    let r = radius_cm.0.max(0);
+    let probes = [
+        (center.x.0, center.y.0),
+        (center.x.0 + r, center.y.0),
+        (center.x.0 - r, center.y.0),
+        (center.x.0, center.y.0 + r),
+        (center.x.0, center.y.0 - r),
+    ];
+    let mut max_slope = 0i32;
+    let mut min_h = i32::MAX;
+    let mut max_h = i32::MIN;
+    for (px, py) in probes {
+        let t = triangle_at(mesh, px, py)?;
+        let slope = triangle_slope_per_mille(mesh, t);
+        let h = plane_height(mesh, t, px, py, false);
+        max_slope = max_slope.max(slope);
+        min_h = min_h.min(h);
+        max_h = max_h.max(h);
+    }
+    Some((max_slope, max_h.saturating_sub(min_h)))
+}
+
 #[inline]
 pub fn walkable(mesh: &GroundMesh, t: Option<usize>) -> bool {
     t.is_some_and(|idx| mesh.area[idx] == GROUND_AREA)

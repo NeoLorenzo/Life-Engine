@@ -45,10 +45,10 @@ fn campfire_glow(world_pos: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     for (var i = 0; i < count; i = i + 1) {
         let f = u.fire_lights[i];
         let to_f = f.xyz - world_pos;
-        let d2 = dot(to_f, to_f) + 6.0;
-        let atten = f.w / (1.0 + d2 * 0.022);
-        let ndl = max(dot(normal, normalize(to_f)), 0.15);
-        glow = glow + vec3<f32>(1.0, 0.54, 0.20) * (atten * ndl);
+        let d2 = dot(to_f, to_f) + 3.5;
+        let atten = f.w / (1.0 + d2 * 0.018);
+        let ndl = max(dot(normal, normalize(to_f)), 0.18);
+        glow = glow + vec3<f32>(1.0, 0.54, 0.18) * (atten * ndl);
     }
     return glow;
 }
@@ -148,11 +148,11 @@ struct ModelOut {
 fn vs_instanced(in: ModelIn, inst: InstanceIn) -> ModelOut {
     let model = mat4x4<f32>(inst.col0, inst.col1, inst.col2, inst.col3);
     var local_pos = in.pos;
-    // Slight warm flicker on emissive campfire flames.
-    if (in.mat_kind > 1.5 && in.mat_kind < 2.5 && in.pos.y > 0.35) {
-        let phase = u.eye_pos.w * 7.5 + inst.col3.x * 0.37 + inst.col3.z * 0.29;
-        local_pos.y = local_pos.y * (0.90 + 0.16 * sin(phase));
-        local_pos.x = local_pos.x + 0.04 * sin(phase * 1.3);
+    // Slight warm flicker on emissive campfire flame tips (keep ember bed steady).
+    if (in.mat_kind > 1.5 && in.mat_kind < 2.5 && in.pos.y > 0.20) {
+        let phase = u.eye_pos.w * 7.8 + inst.col3.x * 0.37 + inst.col3.z * 0.29;
+        local_pos.y = local_pos.y * (0.90 + 0.18 * sin(phase));
+        local_pos.x = local_pos.x + 0.03 * sin(phase * 1.3);
     }
     let world_pos = (model * vec4<f32>(local_pos, 1.0)).xyz;
     let normal = normalize((model * vec4<f32>(in.normal, 0.0)).xyz);

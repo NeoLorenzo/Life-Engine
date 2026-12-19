@@ -148,8 +148,7 @@ pub fn find_walk_scratch(
 
     let mut drop_id = None;
     let mut rechecked = false;
-    if habitual && way_to(ways, first, target).is_some() {
-        let way = way_to(ways, first, target).expect("checked");
+    if habitual && let Some(way) = way_to(ways, first, target) {
         let valid = way_valid(nav, knowledge, way);
         rechecked = valid
             && (minute.0 - way.planned_minute.0) >= config.way_recheck_minutes.0

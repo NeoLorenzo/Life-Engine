@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 
 use crate::config::ValleyConfig;
-use crate::geometry::{distance_sq_xy, ring_offset};
+use crate::geometry::distance_sq_xy;
 use crate::mesh::{
     ChunkLinks, GROUND_AREA, GroundMesh, MeshSettings, build_chunk_links, build_mesh,
-    circle_walkable, on_walkable_ground, walkable_triangle,
+    circle_walkable, footprint_slope_and_spread, on_walkable_ground, walkable_triangle,
 };
 use crate::nature::{NatureDraws, PersonNature, body_factor, draw_nature, personality_factor};
 use crate::places::{PlaceTable, SpatialIndex, build_places};
@@ -386,17 +386,38 @@ pub fn generate_layout(config: &ValleyConfig) -> Result<ValleyLayout, LayoutErro
             .collect();
         candidates.sort_unstable();
         let camp_radius = Cm(config.hut_ring_cm.0 * ceil_isqrt_i32(config.founders) + 200);
-        let valid = candidates.into_iter().find_map(|(_, id)| {
+        let mut best_camp: Option<(i64, u64, PointCm)> = None;
+        let mut checked = 0usize;
+        for (_, id) in candidates {
             let p = cell_pt(id);
             if on_main_land(&mesh, p)
                 && circle_on_ground(&terrain, &mesh, base, p, camp_radius, BUSH_GROUNDS)
             {
-                Some(p)
-            } else {
-                None
+                let d_sq = distance_sq_xy(p.x.0, p.y.0, camp.x.0, camp.y.0);
+                let (slope_pm, spread_cm) =
+                    footprint_slope_and_spread(&mesh, p, Cm(300)).unwrap_or((0, 0));
+                let steep_pen = if slope_pm > 250 {
+                    50_000
+                } else if slope_pm > 150 {
+                    8_000
+                } else {
+                    0
+                };
+                let dist_m = (d_sq.isqrt() as i64) / 100;
+                let score =
+                    steep_pen + i64::from(slope_pm) * 25 + i64::from(spread_cm) * 6 + dist_m * 15;
+                if best_camp.is_none_or(|(bs, bd, bp)| {
+                    (score, d_sq, p.y.0, p.x.0) < (bs, bd, bp.y.0, bp.x.0)
+                }) {
+                    best_camp = Some((score, d_sq, p));
+                }
+                checked += 1;
+                if checked >= 64 {
+                    break;
+                }
             }
-        });
-        camp = valid.ok_or_else(|| {
+        }
+        camp = best_camp.map(|(_, _, p)| p).ok_or_else(|| {
             LayoutError("No dry camp with room for the initial hearth slots".to_string())
         })?;
     }
@@ -551,17 +572,6 @@ pub fn generate_layout(config: &ValleyConfig) -> Result<ValleyLayout, LayoutErro
     }
     let chunk_links = build_chunk_links(&mesh);
 
-    let hearths = if config.scattered {
-        draw_starts(config, &terrain, &mesh, &ground)?
-    } else {
-        (0..config.founders.max(0) as usize)
-            .map(|slot| {
-                let offset = ring_offset(config.hut_ring_cm, slot);
-                PointCm::new(camp.x + offset.x, camp.y + offset.y)
-            })
-            .collect()
-    };
-
     let site_points = plants_of(&centres);
     let places = build_places(config, [&thickets, &hazel_thickets, &stands, &outcrops]);
     let place_index = build_index_slice(
@@ -572,6 +582,49 @@ pub fn generate_layout(config: &ValleyConfig) -> Result<ValleyLayout, LayoutErro
         0,
         places.count,
     );
+    let max_place_r = crate::social::max_place_radius_cm(config);
+    let hearths = if config.scattered {
+        let mut starts = draw_starts(config, &terrain, &mesh, &ground)?;
+        for s in &mut starts {
+            if !crate::social::clear_of_places(&places, &place_index, max_place_r, *s, 100)
+                && let Some(clear_pt) = crate::social::choose_camp_flag(
+                    config,
+                    &mesh,
+                    &places,
+                    &place_index,
+                    max_place_r,
+                    *s,
+                    &[],
+                    &|p| on_main_land(&mesh, p) && circle_walkable(&mesh, p, Cm(100)),
+                )
+            {
+                *s = clear_pt;
+            }
+        }
+        starts
+    } else {
+        let count = config.founders.max(0) as usize;
+        let mut placed = Vec::with_capacity(count);
+        for slot in 0..count {
+            let h = crate::social::choose_hut_site(
+                config,
+                &mesh,
+                &places,
+                &place_index,
+                max_place_r,
+                camp,
+                0,
+                slot,
+                &placed,
+                &|p| on_main_land(&mesh, p) && circle_walkable(&mesh, p, Cm(100)),
+            )
+            .ok_or_else(|| {
+                LayoutError("No clear dry hut site available around initial camp".to_string())
+            })?;
+            placed.push(h);
+        }
+        placed
+    };
     let size_cm = config.valley_size_cm;
     let site_index = build_plant_index(&site_points, config.perception_radius_cm, size_cm);
     let food_chunks = build_plant_index(&food_plants, config.chunk_cm, size_cm);
@@ -819,17 +872,32 @@ mod tests {
 
         assert_eq!(grouped.bushes.x, scattered.bushes.x);
         assert_eq!(grouped.trees.y, scattered.trees.y);
-        assert_eq!(
-            grouped.hearths[0],
-            PointCm::new(grouped.camp.x - Cm(494), grouped.camp.y - Cm(494))
-        );
-        assert_eq!(
-            grouped.hearths[3],
-            PointCm::new(grouped.camp.x + Cm(700), grouped.camp.y)
-        );
-        for &h in &grouped.hearths {
-            assert!((distance(h, grouped.camp).0 - 700).abs() <= 2);
+        let max_r = crate::social::max_place_radius_cm(&cfg);
+        let mut dists = Vec::new();
+        for (i, &h) in grouped.hearths.iter().enumerate() {
+            assert!(crate::social::clear_of_places(
+                &grouped.places,
+                &grouped.place_index,
+                max_r,
+                h,
+                crate::social::HUT_PLACE_CLEARANCE_CM
+            ));
+            let d = distance(h, grouped.camp).0;
+            assert!(
+                (crate::social::HUT_FIRE_CLEARANCE_CM..=1_900).contains(&d),
+                "grouped hearth {i} out of cluster range: {d} cm"
+            );
+            for &prev in &grouped.hearths[..i] {
+                assert!(distance(h, prev).0 >= crate::social::HUT_MIN_SPACING_CM);
+            }
+            dists.push(d);
         }
+        let min_d = *dists.iter().min().unwrap();
+        let max_d = *dists.iter().max().unwrap();
+        assert!(
+            max_d - min_d >= 150,
+            "expected organic grouped hearth cluster, got {dists:?}"
+        );
 
         let start_spacing_sq =
             (i64::from(cfg.start_spacing_cm.0) * i64::from(cfg.start_spacing_cm.0)) as u64;

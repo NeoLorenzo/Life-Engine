@@ -17,7 +17,7 @@ use valley_core::units::MINUTES_PER_DAY;
 
 use crate::camera::Camera;
 use crate::renderer::{
-    SizedValleyCallback, ValleyGpuState, build_frame_data, build_terrain_upload,
+    FrameScratch, SizedValleyCallback, ValleyGpuState, build_frame_data, build_terrain_upload,
     interpolated_person_pos,
 };
 use crate::season::{crop_name, group_rgb_u8, season_name};
@@ -28,20 +28,20 @@ use crate::snapshot::{
     reason_label, task_label,
 };
 
-// Warm daylight sandstone palette (harmonized with `valley-video`).
-const PANEL_BG: Color32 = Color32::from_rgb(242, 236, 226);
-const CARD_BG: Color32 = Color32::from_rgb(233, 225, 212);
-const CARD_INNER: Color32 = Color32::from_rgb(248, 244, 237);
-const BORDER_COL: Color32 = Color32::from_rgb(194, 180, 158);
-const INK_MAIN: Color32 = Color32::from_rgb(40, 34, 28);
-const INK_MUTED: Color32 = Color32::from_rgb(104, 92, 78);
-const ACCENT_TEAL: Color32 = Color32::from_rgb(42, 118, 128);
-const ACCENT_TERRA: Color32 = Color32::from_rgb(176, 82, 45);
-const ACCENT_OCHRE: Color32 = Color32::from_rgb(172, 128, 38);
-const ACCENT_MOSS: Color32 = Color32::from_rgb(68, 124, 68);
-const ACCENT_PLUM: Color32 = Color32::from_rgb(138, 72, 112);
-const ACCENT_COBALT: Color32 = Color32::from_rgb(62, 92, 152);
-const ACCENT_RUST: Color32 = Color32::from_rgb(158, 56, 62);
+// Crisp slate/charcoal dark mode palette (comfortable at both night and daylight).
+const PANEL_BG: Color32 = Color32::from_rgb(20, 24, 30);
+const CARD_BG: Color32 = Color32::from_rgb(27, 32, 40);
+const CARD_INNER: Color32 = Color32::from_rgb(33, 39, 49);
+const BORDER_COL: Color32 = Color32::from_rgb(56, 66, 82);
+const INK_MAIN: Color32 = Color32::from_rgb(226, 232, 240);
+const INK_MUTED: Color32 = Color32::from_rgb(148, 160, 178);
+const ACCENT_TEAL: Color32 = Color32::from_rgb(66, 188, 200);
+const ACCENT_TERRA: Color32 = Color32::from_rgb(232, 134, 88);
+const ACCENT_OCHRE: Color32 = Color32::from_rgb(236, 190, 76);
+const ACCENT_MOSS: Color32 = Color32::from_rgb(112, 198, 120);
+const ACCENT_PLUM: Color32 = Color32::from_rgb(204, 136, 190);
+const ACCENT_COBALT: Color32 = Color32::from_rgb(116, 160, 234);
+const ACCENT_RUST: Color32 = Color32::from_rgb(228, 106, 112);
 
 const SPEED_PRESETS: [(&str, f64); 8] = [
     ("1 min/s", 1.0),
@@ -74,6 +74,8 @@ pub struct ScreenshotConfig {
     pub sim_days: u32,
     pub hour: Option<u32>,
     pub open_panel: InitialPanel,
+    pub speed_idx: Option<usize>,
+    pub camp_closeup: bool,
 }
 
 struct ScreenshotState {
@@ -109,6 +111,7 @@ pub struct ValleyApp {
     show_new_run_modal: bool,
     draft_settings: RunSettings,
     active_settings: RunSettings,
+    frame_scratch: FrameScratch,
     screenshot: Option<ScreenshotState>,
 }
 
@@ -128,7 +131,11 @@ impl ValleyApp {
         apply_theme(&cc.egui_ctx);
 
         let is_screenshot = screenshot.is_some();
-        let initial_speed_idx = 2; // 1 hr/s default live speed
+        let initial_speed_idx = screenshot
+            .as_ref()
+            .and_then(|s| s.speed_idx)
+            .map(|i| i.min(SPEED_PRESETS.len() - 1))
+            .unwrap_or(2); // 1 hr/s default live speed
         let start_paused = is_screenshot;
         let sim = SimHandle::spawn(
             initial_settings,
@@ -175,6 +182,7 @@ impl ValleyApp {
             show_new_run_modal: false,
             draft_settings: initial_settings,
             active_settings: initial_settings,
+            frame_scratch: FrameScratch::default(),
             screenshot: ss_state,
         }
     }
@@ -220,7 +228,44 @@ impl ValleyApp {
                     self.last_snap_minute = snapshot.minute;
                     // For `--open-panel person`, auto-select and zoom onto a living person near activity.
                     if let Some(ss) = self.screenshot.as_mut() {
-                        if ss.cfg.open_panel == InitialPanel::Person {
+                        if ss.cfg.camp_closeup {
+                            // Prefer a standing camp that already has huts AND people near camp right now.
+                            let best_group = snapshot.groups.iter().max_by_key(|g| {
+                                let gp = Vec3::from_array(g.flag_pos);
+                                let huts_near = snapshot
+                                    .huts
+                                    .iter()
+                                    .filter(|h| {
+                                        !h.abandoned
+                                            && h.logs > 0
+                                            && Vec3::from_array(h.world_pos).distance_squared(gp)
+                                                < 40.0 * 40.0
+                                    })
+                                    .count();
+                                let people_near = snapshot
+                                    .persons
+                                    .iter()
+                                    .filter(|p| {
+                                        Vec3::from_array(p.world_pos).distance_squared(gp)
+                                            < 26.0 * 26.0
+                                    })
+                                    .count();
+                                (
+                                    people_near > 0,
+                                    huts_near > 0,
+                                    people_near,
+                                    huts_near,
+                                    g.living_members,
+                                )
+                            });
+                            if let Some(g) = best_group {
+                                let gp = Vec3::from_array(g.flag_pos);
+                                self.camera.target = gp + Vec3::new(0.0, 0.7, 0.0);
+                                self.camera.distance = 22.0;
+                                self.camera.pitch = 0.36;
+                                self.camera.yaw = 0.54;
+                            }
+                        } else if ss.cfg.open_panel == InitialPanel::Person {
                             let hut_positions: Vec<Vec3> = snapshot
                                 .huts
                                 .iter()
@@ -414,14 +459,33 @@ impl ValleyApp {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 3.0);
                 // Row 1: Controls & panel toggles.
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("New Run").strong()).clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("New Run").strong().color(INK_MAIN))
+                                .fill(Color32::from_rgb(44, 54, 68))
+                                .stroke(Stroke::new(1.0, BORDER_COL)),
+                        )
+                        .clicked()
+                    {
                         self.draft_settings = self.active_settings;
                         self.show_new_run_modal = true;
                     }
                     ui.separator();
 
                     let play_label = if self.paused { "▶ Play" } else { "⏸ Pause" };
-                    if ui.button(RichText::new(play_label).strong()).clicked() {
+                    let play_fill = if self.paused {
+                        Color32::from_rgb(42, 92, 98)
+                    } else {
+                        Color32::from_rgb(44, 54, 68)
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(play_label).strong().color(INK_MAIN))
+                                .fill(play_fill)
+                                .stroke(Stroke::new(1.0, BORDER_COL)),
+                        )
+                        .clicked()
+                    {
                         self.paused = !self.paused;
                         self.sim.send(SimCommand::SetPaused(self.paused));
                     }
@@ -964,6 +1028,7 @@ impl ValleyApp {
                 self.followed_id,
                 time_sec,
                 self.target_is_srgb,
+                &mut self.frame_scratch,
             );
             let cb = egui_wgpu::Callback::new_paint_callback(
                 rect,
@@ -995,25 +1060,24 @@ impl ValleyApp {
             ui.painter().rect_filled(
                 hint_rect,
                 CornerRadius::same(4),
-                Color32::from_rgba_unmultiplied(32, 28, 24, 150),
+                Color32::from_rgba_unmultiplied(16, 20, 26, 195),
             );
             ui.painter().text(
                 hint_rect.center(),
                 Align2::CENTER_CENTER,
                 "LMB drag: Pan · RMB/QE: Orbit · Wheel: Zoom · Click: Follow",
                 FontId::proportional(11.5),
-                Color32::from_rgb(242, 236, 226),
+                INK_MAIN,
             );
         } else {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::ZERO, Color32::from_rgb(44, 54, 62));
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, PANEL_BG);
             let msg = self.error_text.as_deref().unwrap_or(&self.status_text);
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
                 msg,
                 FontId::proportional(16.0),
-                Color32::from_rgb(242, 236, 226),
+                INK_MAIN,
             );
         }
     }
@@ -1325,10 +1389,10 @@ fn draw_food_tab(ui: &mut Ui, snap: &LiveSnapshot) {
                 if !xs.is_empty() {
                     p.add(
                         FilledArea::new("Min-Max (k kcal)", &xs, &e_min, &e_max)
-                            .fill_color(Color32::from_rgba_unmultiplied(42, 118, 128, 48))
+                            .fill_color(Color32::from_rgba_unmultiplied(66, 188, 200, 44))
                             .stroke(Stroke::new(
                                 1.0,
-                                Color32::from_rgba_unmultiplied(42, 118, 128, 110),
+                                Color32::from_rgba_unmultiplied(66, 188, 200, 130),
                             )),
                     );
                 }
@@ -1629,9 +1693,9 @@ fn draw_minimap(
 ) {
     let painter = ui.painter();
     painter.rect_filled(
-        mini_rect.expand(2.0),
-        CornerRadius::same(4),
-        Color32::from_rgba_unmultiplied(34, 28, 22, 220),
+        mini_rect.expand(3.0),
+        CornerRadius::same(5),
+        Color32::from_rgba_unmultiplied(16, 20, 26, 232),
     );
     if let Some(tex) = minimap_tex {
         painter.image(
@@ -1780,19 +1844,29 @@ fn kpi_chip(ui: &mut Ui, label: &str, value: &str, accent: Color32) {
 }
 
 fn apply_theme(ctx: &egui::Context) {
-    let mut style = (*ctx.style_of(egui::Theme::Light)).clone();
-    style.visuals = egui::Visuals::light();
+    let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
+    style.visuals = egui::Visuals::dark();
     style.visuals.panel_fill = PANEL_BG;
-    style.visuals.window_fill = PANEL_BG;
+    style.visuals.window_fill = CARD_BG;
+    style.visuals.window_stroke = Stroke::new(1.0, BORDER_COL);
+    style.visuals.extreme_bg_color = Color32::from_rgb(16, 20, 26);
+    style.visuals.faint_bg_color = Color32::from_rgb(38, 45, 56);
     style.visuals.widgets.noninteractive.bg_fill = CARD_BG;
+    style.visuals.widgets.noninteractive.weak_bg_fill = CARD_BG;
+    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_COL);
     style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, INK_MAIN);
-    style.visuals.widgets.inactive.bg_fill = CARD_INNER;
-    style.visuals.widgets.inactive.weak_bg_fill = CARD_INNER;
+    style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(40, 48, 60);
+    style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 48, 60);
+    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_COL);
     style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, INK_MAIN);
-    style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(220, 210, 194);
+    style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(56, 68, 84);
+    style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(56, 68, 84);
+    style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
     style.visuals.widgets.active.bg_fill = ACCENT_TEAL;
-    style.visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(42, 118, 128, 72);
+    style.visuals.widgets.active.weak_bg_fill = ACCENT_TEAL;
+    style.visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::from_rgb(12, 16, 20));
+    style.visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(66, 188, 200, 96);
     style.visuals.selection.stroke = Stroke::new(1.0, ACCENT_TEAL);
-    ctx.set_style_of(egui::Theme::Light, style);
-    ctx.set_theme(egui::Theme::Light);
+    ctx.set_style_of(egui::Theme::Dark, style);
+    ctx.set_theme(egui::Theme::Dark);
 }

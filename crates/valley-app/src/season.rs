@@ -36,11 +36,18 @@ pub const BIRCH_TRUNK: [f32; 3] = rgb_u32(0xd8_d2_c8);
 pub const BERRY_RED: [f32; 3] = rgb_u32(0xc8_24_3f);
 pub const NUT_BROWN: [f32; 3] = rgb_u32(0x9a_6a_35);
 pub const ROCK_GREY: [f32; 3] = rgb_u32(0x8c_87_7c);
-pub const HUT_LOG: [f32; 3] = rgb_u32(0x7a_55_36);
-pub const FIREWOOD_BROWN: [f32; 3] = rgb_u32(0x8a_6a_48);
-pub const EMBER_DARK: [f32; 3] = rgb_u32(0x3a_33_30);
-pub const FLAME_ORANGE: [f32; 3] = rgb_u32(0xff_a0_40);
+pub const HUT_LOG: [f32; 3] = rgb_u32(0x74_52_34);
+pub const SHELTER_THATCH: [f32; 3] = rgb_u32(0x5a_4f_36);
+pub const SHELTER_THATCH_ALT: [f32; 3] = rgb_u32(0x63_55_39);
+pub const SHELTER_RIDGE: [f32; 3] = rgb_u32(0x51_48_31);
+pub const SHELTER_MAT: [f32; 3] = rgb_u32(0x625032);
+pub const FIREWOOD_BROWN: [f32; 3] = rgb_u32(0x78_56_36);
+pub const EMBER_DARK: [f32; 3] = rgb_u32(0x32_2c_29);
+pub const EMBER_GLOW: [f32; 3] = rgb_u32(0xe0_58_1c);
+pub const FLAME_ORANGE: [f32; 3] = rgb_u32(0xff_96_36);
 pub const SKIN_TONE: [f32; 3] = rgb_u32(0xc7_9a_74);
+pub const HAIR_DARK: [f32; 3] = rgb_u32(0x3a_2c_22);
+pub const LEATHER_DARK: [f32; 3] = rgb_u32(0x46_35_28);
 
 /// Group colour palette shared visually with `valley-video`.
 pub const GROUP_PALETTE: [[u8; 3]; 8] = [
@@ -345,12 +352,12 @@ pub fn atmosphere_at(sky: SkyParams, minute: f64) -> AtmosphereState {
     let sun_intensity = 0.06 + 1.05 * sun.light * (0.45 + 0.55 * sun.up.clamp(0.0, 1.0));
 
     let ambient_sky = lerp3(
-        [0.09, 0.12, 0.20],
+        [0.12, 0.16, 0.26],
         lerp3([0.52, 0.56, 0.64], [0.58, 0.66, 0.74], sun.summer),
         sun.light,
     );
     let ambient_ground = lerp3(
-        [0.05, 0.05, 0.06],
+        [0.06, 0.07, 0.09],
         lerp3([0.28, 0.25, 0.21], [0.34, 0.32, 0.25], sun.summer),
         sun.light,
     );

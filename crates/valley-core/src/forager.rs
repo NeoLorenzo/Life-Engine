@@ -1735,7 +1735,10 @@ fn food_goal_body(
         );
     }
 
-    if Score::whole(i64::from(person.skills.fish_rate)).gt(best_score) {
+    if person.skills.fish_rate > pick_cost
+        && daylight > 1
+        && Score::whole(i64::from(person.skills.fish_rate)).gt(best_score)
+    {
         let least = floor.max(best_score);
         let known_bodies = person.memory.known_banks.known_body_set();
         let unfished = (i128::from(person.skills.fish_rate)

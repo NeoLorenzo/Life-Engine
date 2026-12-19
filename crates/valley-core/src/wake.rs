@@ -1221,10 +1221,14 @@ pub(crate) fn person_wake_with_workspace(
             )
             .is_some()
         };
+        let max_place_radius_cm = crate::social::max_place_radius_cm(&state.config);
         let hooks = MeetHooks {
             lives_with_parent: &lives_fn,
             children_at_home: &children_fn,
             can_route: &route_fn,
+            places: &state.layout.places,
+            place_index: &state.layout.place_index,
+            max_place_radius_cm,
         };
         let ev = meet(
             &state.config,
