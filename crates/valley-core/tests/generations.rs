@@ -7,8 +7,8 @@ use valley_core::engine::{
     DeathCause, DeathEvent, ValleyEvent, ValleyState, clone_valley, create_valley, step_valley,
 };
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
-use valley_core::forager::{decide_task, in_range};
-use valley_core::growth::{age_milli, age_years};
+use valley_core::forager::{decide_task, family_food_need, in_range};
+use valley_core::growth::{age_milli, age_years, day_need};
 use valley_core::huts::Hut;
 use valley_core::invariants::{check_interval_invariants, check_valley_invariants};
 use valley_core::kin::{are_kin_foragers, can_walk, carrier_of, fire_warms, relatedness_of};
@@ -22,6 +22,7 @@ use valley_core::stores::DependentChild;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::ties::{NO_TIE, Tie, put_tie};
 use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
+use valley_core::view::PlaceKind;
 
 fn no_deaths_config(founders: i32) -> ValleyConfig {
     let mut cfg = ValleyConfig::flat_land();
@@ -69,7 +70,11 @@ fn aged(s: &mut ValleyState, id: usize, milli: i32) {
 }
 
 fn family(people: i32, minute: i64) -> ValleyState {
-    let mut s = state_at(minute, no_deaths_config(people));
+    family_in(no_deaths_config(people), minute)
+}
+
+fn family_in(config: ValleyConfig, minute: i64) -> ValleyState {
+    let mut s = state_at(minute, config);
     let home = s.foragers[0].hearth;
     for id in 0..s.foragers.len() {
         let sex = if id == 0 {
@@ -597,4 +602,201 @@ fn outgoing_people_visit_another_camp_they_know() {
     s.foragers[id].visit_minute = s.minute.0 - 60;
     let choice = decide_task(&s.local_view_of(id, s.minute));
     assert_ne!(choice.reason, ActionReason::Visiting);
+}
+
+/// Parents 0 and 1 at home with a five-year-old who has `share` percent of a full reserve.
+fn hungry_child(share: i32) -> (ValleyState, usize) {
+    let mut s = family(2, 10 * 60);
+    let child = spawn_child(&mut s, 0, 1, 5_000);
+    let full = s.foragers[child].nature.reserve_max_kcal.0;
+    s.foragers[child].energy_kcal = Kcal(full * share / 100);
+    s.foragers[child].hungry = true;
+    (s, child)
+}
+
+#[test]
+fn a_parent_hands_food_to_a_hungrier_child_before_eating() {
+    let (mut s, child) = hungry_child(20);
+    let full = s.foragers[0].nature.reserve_max_kcal.0;
+    s.foragers[0].energy_kcal = Kcal(full * 9 / 10);
+    s.foragers[0].hungry = true;
+    s.foragers[0].carried = vec![FoodLot::new(FoodKind::Berries, Kcal(1_500), s.minute)];
+    // Years of meals are no debt, and having been asked today is no reason to refuse.
+    let owed = Tie {
+        credit: 1_000_000,
+        ..NO_TIE
+    };
+    put_tie(&mut s.foragers[0].ties, 150, child, owed);
+    let asked = Tie {
+        asked_day: Some(day_of(s.minute)),
+        ..NO_TIE
+    };
+    put_tie(&mut s.foragers[child].ties, 150, 0, asked);
+    rebalance(&mut s);
+    let before = s.foragers[child].energy_kcal.0;
+    let next = step_valley(&s, Minute(s.minute.0 + 5));
+    assert!(next.foragers[child].energy_kcal.0 > before + 1_300);
+    assert!(next.foragers[0].energy_kcal.0 <= full * 9 / 10);
+    assert_eq!(next.foragers[0].ties[&child].credit, 1_000_000);
+}
+
+#[test]
+fn a_parent_forages_for_a_thin_child_and_takes_the_food_home() {
+    let (mut s, child) = hungry_child(20);
+    s.foragers[0].energy_kcal = Kcal(s.foragers[0].nature.reserve_max_kcal.0 * 9 / 10);
+    s.foragers[0].hungry = true;
+    let age = age_milli(&s.config, s.foragers[child].birth_minute, s.minute);
+    let need = day_need(&s.config, s.foragers[child].nature.weight_kg, age).0;
+    let (food, thin) = s.family_need(0, s.minute);
+    assert!(thin);
+    // A day's food and as much again to make up what is missing.
+    assert_eq!(food, i64::from(need) * 2);
+
+    let away = PointCm::new(
+        Cm(s.foragers[0].hearth.x.0 + 20_000),
+        s.foragers[0].hearth.y,
+    );
+    s.foragers[0].position = away;
+    s.foragers[0].carried = nuts(need * 2);
+    let choice = decide_task(&s.local_view_of(0, s.minute));
+    assert_eq!(choice.reason, ActionReason::TakingFoodHomeToTheFamily);
+    assert_eq!(choice.target, Some(s.foragers[0].hearth));
+}
+
+#[test]
+fn a_father_takes_a_thirsty_motherless_toddler_to_water() {
+    let with_water = ValleyConfig {
+        founders: 2,
+        scattered: false,
+        ..ValleyConfig::default()
+    };
+    let mut s = family_in(with_water, 10 * 60);
+    let child = spawn_child(&mut s, 0, 1, 1_500);
+    s.foragers[child].water_deficit_ml = Ml(500);
+    s.foragers[child].thirsty = true;
+    s.foragers[1].memory.own_knowledge().fill_all();
+    for bank in s.nav.access_banks.clone() {
+        s.foragers[1].memory.known_banks.learn_in(&s.nav, bank);
+    }
+    let shore = s.nav.access_banks[0].point;
+    for id in 0..s.foragers.len() {
+        s.foragers[id].position = shore;
+        s.foragers[id].hearth = shore;
+    }
+    let goes = |s: &ValleyState| {
+        let reason = decide_task(&s.local_view_of(1, s.minute)).reason;
+        matches!(reason, ActionReason::SeekingWater | ActionReason::Drinking)
+    };
+    assert!(!goes(&s), "a nursing mother gives the child milk");
+    s.foragers[0].alive = false;
+    assert!(goes(&s));
+}
+
+#[test]
+fn a_father_fetches_a_toddler_left_where_their_mother_died() {
+    let mut s = family(2, 10 * 60);
+    let child = spawn_child(&mut s, 0, 1, 1_500);
+    let spot = PointCm::new(
+        Cm(s.foragers[1].hearth.x.0 + 10_000),
+        s.foragers[1].hearth.y,
+    );
+    s.foragers[1].memory.own_knowledge().fill_all();
+    s.foragers[child].position = spot;
+    s.foragers[0].alive = false;
+    let choice = decide_task(&s.local_view_of(1, s.minute));
+    assert_eq!(choice.target, Some(spot));
+}
+
+#[test]
+fn a_parent_does_not_go_back_for_a_bite_they_ate_on_the_way() {
+    let s = family(2, 10 * 60);
+    let mut parent = s.foragers[0].clone();
+    parent.energy_kcal = parent.nature.satiation_kcal;
+    parent.carried = nuts(950);
+    assert_eq!(family_food_need(&parent, 1_000), 0);
+    parent.carried = nuts(400);
+    assert_eq!(family_food_need(&parent, 1_000), 1_000);
+}
+
+#[test]
+fn a_parent_with_a_days_food_at_home_eats_too() {
+    let (mut s, _) = hungry_child(20);
+    s.foragers[0].energy_kcal = Kcal(s.foragers[0].nature.reserve_max_kcal.0 * 9 / 10);
+    assert!(s.family_need(0, s.minute).1);
+    s.foragers[1].store = nuts(50_000);
+    assert!(!s.family_need(0, s.minute).1);
+}
+
+#[test]
+fn a_starving_parent_eats_first() {
+    let (mut s, _) = hungry_child(20);
+    s.foragers[0].energy_kcal = Kcal(s.foragers[0].nature.reserve_max_kcal.0 / 4);
+    s.foragers[1].energy_kcal = Kcal(s.foragers[1].nature.reserve_max_kcal.0 / 2);
+    assert!(!s.family_need(0, s.minute).1);
+    assert!(s.family_need(1, s.minute).1);
+}
+
+#[test]
+fn an_orphan_is_fed_by_the_campmate_they_know_best() {
+    let mut s = family(4, 10 * 60);
+    let child = spawn_child(&mut s, 0, 1, 5_000);
+    for id in 0..s.foragers.len() {
+        s.foragers[id].group_id = Some(0);
+    }
+    assert_eq!(s.provided_children(0, s.minute), [child]);
+    assert!(s.provided_children(3, s.minute).is_empty());
+    for parent in [0, 1] {
+        s.foragers[parent].alive = false;
+    }
+    let known = Tie {
+        familiarity: 500,
+        ..NO_TIE
+    };
+    put_tie(&mut s.foragers[child].ties, 150, 3, known);
+    assert_eq!(s.provided_children(3, s.minute), [child]);
+    assert!(s.provided_children(2, s.minute).is_empty());
+
+    // They eat from that person's store as they did from their parents'.
+    s.foragers[3].store = nuts(50_000);
+    s.foragers[child].memory.own_knowledge().fill_all();
+    s.foragers[child].energy_kcal = Kcal(s.foragers[child].nature.hungry_below_kcal.0 - 2_000);
+    s.foragers[child].hungry = true;
+    assert_eq!(
+        decide_task(&s.local_view_of(child, s.minute)).kind,
+        TaskKind::EatStore
+    );
+}
+
+#[test]
+fn a_child_at_the_far_edge_of_a_patch_does_not_work_out_of_range() {
+    let mut s = family(2, 10 * 60);
+    let child = spawn_child(&mut s, 0, 1, 5_000);
+    let places = &s.layout.places;
+    let id = (0..places.x.len())
+        .find(|&id| places.kind[id] == PlaceKind::WoodStand)
+        .expect("a wood stand");
+    let middle = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
+    let edge = PointCm::new(Cm(middle.x.0 + 1_000), middle.y);
+    assert!(places.is_at(edge, id));
+    let range = s.foragers[child]
+        .nature
+        .range_cm
+        .expect("a child's range")
+        .0;
+    s.foragers[child].hearth = PointCm::new(Cm(middle.x.0 - range + 500), middle.y);
+    s.foragers[child].position = edge;
+    s.foragers[child].memory.own_knowledge().fill_all();
+    let patch = s.layout.places.patch[id] as usize;
+    s.foragers[child]
+        .memory
+        .learn_patch(&s.layout.places, patch);
+    s.foragers[child].trip_wood = Kg(1);
+    assert!(in_range(&s.foragers[child], middle));
+    assert!(!in_range(&s.foragers[child], edge));
+    let gathers =
+        |s: &ValleyState| decide_task(&s.local_view_of(child, s.minute)).kind == TaskKind::Gather;
+    assert!(!gathers(&s));
+    // A step back into range, still at the same patch, and the child gathers.
+    s.foragers[child].position = middle;
+    assert!(gathers(&s));
 }

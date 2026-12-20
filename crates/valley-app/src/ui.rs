@@ -18,13 +18,14 @@ use crate::camera::Camera;
 use crate::charts::{
     draw_demographics_tab, draw_food_tab, draw_macro_tab, draw_skills_relations_tab, draw_work_tab,
 };
+use crate::feed::{Feed, News, NewsKind};
 use crate::renderer::{
     FrameScratch, Scenery, SizedValleyCallback, ValleyGpuState, build_frame_data,
     interpolated_person_pos,
 };
 use crate::season::{crop_name, group_rgb_u8, season_name};
 use crate::settings::RunSettings;
-use crate::sim_thread::{SimCommand, SimHandle, SimMessage};
+use crate::sim_thread::{REAL_TIME, SimCommand, SimHandle, SimMessage};
 use crate::snapshot::{
     FollowedDetail, LiveSnapshot, MINIMAP_SIZE, StaticWorld, age_label, death_cause_label,
     reason_label, task_label,
@@ -45,7 +46,8 @@ const ACCENT_PLUM: Color32 = Color32::from_rgb(204, 136, 190);
 const ACCENT_COBALT: Color32 = Color32::from_rgb(116, 160, 234);
 const ACCENT_RUST: Color32 = Color32::from_rgb(228, 106, 112);
 
-const SPEED_PRESETS: [(&str, f64); 8] = [
+const SPEED_PRESETS: [(&str, f64); 9] = [
+    ("Real time", REAL_TIME),
     ("1 min/s", 1.0),
     ("10 min/s", 10.0),
     ("1 hr/s", 60.0),
@@ -104,8 +106,13 @@ pub struct ValleyApp {
     world: Option<StaticWorld>,
     /// Waiting to be sent to the GPU.
     scenery: Option<Scenery>,
-    /// Clock for movement in the scene. Stops with the simulation.
+    /// Clock for people's movements. Runs faster at faster speeds and stops with the simulation.
     anim_s: f32,
+    /// Clock for water, wind and flames.
+    scene_s: f32,
+    feed: Feed,
+    show_feed: bool,
+    show_everyday: bool,
     minimap_tex: Option<TextureHandle>,
     snap: Option<LiveSnapshot>,
     status_text: String,
@@ -149,7 +156,7 @@ impl ValleyApp {
             .as_ref()
             .and_then(|s| s.speed_idx)
             .map(|i| i.min(SPEED_PRESETS.len() - 1))
-            .unwrap_or(2); // 1 hr/s default live speed
+            .unwrap_or(3); // 1 hr/s default live speed
         let start_paused = is_screenshot;
         let sim = SimHandle::spawn(
             initial_settings,
@@ -182,6 +189,10 @@ impl ValleyApp {
             world: None,
             scenery: None,
             anim_s,
+            scene_s: anim_s,
+            feed: Feed::default(),
+            show_feed: true,
+            show_everyday: false,
             minimap_tex: None,
             snap: None,
             status_text: "Initializing valley simulation...".to_string(),
@@ -234,9 +245,11 @@ impl ValleyApp {
                     self.display_minute = snapshot.minute as f64;
                     self.last_snap_minute = snapshot.minute;
                     self.followed_id = None;
+                    self.feed.clear();
                     self.world = Some(*world);
                     self.snap = Some(*snapshot);
                 }
+                SimMessage::News(news) => self.feed.add(news),
                 SimMessage::Snapshot(snapshot) => {
                     self.apply_plant_changes(&snapshot);
                     let m = snapshot.minute;
@@ -574,23 +587,29 @@ impl ValleyApp {
                         }
                         ui.toggle_value(&mut self.show_person_panel, "Person");
                         ui.toggle_value(&mut self.show_analytics_panel, "Analytics");
+                        ui.toggle_value(&mut self.show_feed, "Events");
                     });
                 });
 
                 // Row 2: Live clock, valley status & telemetry.
                 if let Some(snap) = &self.snap {
                     ui.horizontal(|ui| {
-                        let hh = snap.minute_of_day / 60;
-                        let mm = snap.minute_of_day % 60;
+                        let mut clock = format!(
+                            "{:02}:{:02}",
+                            snap.minute_of_day / 60,
+                            snap.minute_of_day % 60
+                        );
+                        if SPEED_PRESETS[self.speed_idx].1 < 1.0 {
+                            let s = (self.display_minute - snap.minute as f64) * 60.0;
+                            clock += &format!(":{:02}", s.clamp(0.0, 59.0) as u32);
+                        }
                         let sname = season_name(snap.season);
                         let hcrop = crop_name(snap.hazel_crop);
                         let bcrop = crop_name(snap.berry_crop);
                         ui.label(
                             RichText::new(format!(
-                                "Day {} · {:02}:{:02} · Yr {} {} · Hazel: {} · Berries: {}",
+                                "Day {} · {clock} · Yr {} {} · Hazel: {} · Berries: {}",
                                 snap.day + 1,
-                                hh,
-                                mm,
                                 snap.year + 1,
                                 sname,
                                 hcrop,
@@ -614,14 +633,11 @@ impl ValleyApp {
                             .color(INK_MAIN),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{:.0} FPS · {:.2} d/s",
-                                    self.fps_ewma, snap.actual_days_per_sec
-                                ))
-                                .monospace()
-                                .color(INK_MUTED),
-                            );
+                            let mut text = format!("{:.0} FPS", self.fps_ewma);
+                            if SPEED_PRESETS[self.speed_idx].1 >= MINUTES_PER_DAY as f64 {
+                                text += &format!(" · {:.2} d/s", snap.actual_days_per_sec);
+                            }
+                            ui.label(RichText::new(text).monospace().color(INK_MUTED));
                         });
                     });
                 }
@@ -1089,6 +1105,7 @@ impl ValleyApp {
                 fast_mode,
                 self.followed_id,
                 self.anim_s,
+                self.scene_s,
                 self.target_is_srgb,
                 &mut self.frame_scratch,
             );
@@ -1150,6 +1167,7 @@ impl ValleyApp {
                 FontId::proportional(11.5),
                 INK_MAIN,
             );
+            self.draw_feed(ui, rect);
         } else {
             ui.painter().rect_filled(rect, CornerRadius::ZERO, PANEL_BG);
             let msg = self.error_text.as_deref().unwrap_or(&self.status_text);
@@ -1160,6 +1178,65 @@ impl ValleyApp {
                 FontId::proportional(16.0),
                 INK_MAIN,
             );
+        }
+    }
+
+    /// What happened lately, over the top right of the valley. Clicking an entry goes there.
+    fn draw_feed(&mut self, ui: &mut Ui, rect: Rect) {
+        if !self.show_feed {
+            return;
+        }
+        let width = 290.0_f32.min(rect.width() * 0.4);
+        let height = (rect.height() * 0.45).min(330.0);
+        let mut go_to = None;
+        egui::Area::new(Id::unique("event-feed"))
+            .fixed_pos(Pos2::new(rect.right() - width - 12.0, rect.top() + 10.0))
+            .order(egui::Order::Middle)
+            .show(ui.ctx(), |ui| {
+                UiFrame::new()
+                    .fill(Color32::from_rgba_unmultiplied(16, 20, 26, 215))
+                    .corner_radius(CornerRadius::same(5))
+                    .inner_margin(Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 16.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Events").strong().color(INK_MAIN));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| ui.checkbox(&mut self.show_everyday, "Everyday events"),
+                            );
+                        });
+                        let news = self.feed.latest(self.show_everyday);
+                        if news.is_empty() {
+                            ui.label(RichText::new("Nothing yet.").small().color(INK_MUTED));
+                        }
+                        egui::ScrollArea::vertical()
+                            .max_height(height - 40.0)
+                            .min_scrolled_height(height - 40.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for n in news {
+                                    if feed_row(ui, n).clicked() {
+                                        go_to = Some((n.forager_id, n.place()));
+                                    }
+                                }
+                            });
+                    });
+            });
+        if let Some((id, place)) = go_to {
+            let person = id.and_then(|id| {
+                let snap = self.snap.as_ref()?;
+                let p = snap.persons.iter().find(|p| p.id == id)?;
+                let drawn = self.frame_scratch.drawn_pos(id);
+                Some((id, drawn.unwrap_or(Vec3::from_array(p.world_pos))))
+            });
+            if let Some((id, _)) = person {
+                self.set_followed(Some(id));
+            }
+            if let Some(at) = person.map(|(_, at)| at).or(place) {
+                self.camera.follow_lock = false;
+                self.camera.focus_closeup(at);
+            }
         }
     }
 
@@ -1241,7 +1318,9 @@ impl eframe::App for ValleyApp {
         self.handle_shortcuts(&ctx, dt);
 
         if !self.paused {
-            self.anim_s += dt;
+            let pace = movement_pace(SPEED_PRESETS[self.speed_idx].1);
+            self.anim_s += dt * pace;
+            self.scene_s += dt * pace.sqrt();
         }
         // Smooth sub-day minute interpolation between background snapshots.
         let speed = SPEED_PRESETS[self.speed_idx].1;
@@ -1351,6 +1430,39 @@ fn draw_minimap(
         camera.follow_lock = false;
         camera.target = camera.uv_to_world_xz(u, v);
     }
+}
+
+/// How much faster than life people move at a given speed. Sped up in full, a minute a second would
+/// be 57 strides a second, which a screen can only show as flicker, so the pace rises more gently:
+/// each tenfold of time is nearly twice as quick, up to eight times.
+fn movement_pace(minutes_per_sec: f64) -> f32 {
+    (minutes_per_sec / REAL_TIME).powf(0.25).clamp(1.0, 8.0) as f32
+}
+
+fn feed_row(ui: &mut Ui, news: &News) -> egui::Response {
+    let colour = match news.kind {
+        NewsKind::Camp => ACCENT_OCHRE,
+        NewsKind::Family => ACCENT_PLUM,
+        NewsKind::Birth => ACCENT_MOSS,
+        NewsKind::Death => ACCENT_RUST,
+        NewsKind::Land => ACCENT_TEAL,
+        NewsKind::Everyday => INK_MUTED,
+    };
+    let row = ui
+        .horizontal_top(|ui| {
+            let (dot, _) = ui.allocate_exact_size(Vec2::new(8.0, 14.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.5, colour);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                // Selectable text would take the click.
+                ui.style_mut().interaction.selectable_labels = false;
+                ui.add(egui::Label::new(RichText::new(&news.text).color(INK_MAIN)).wrap());
+                ui.label(RichText::new(news.time_label()).size(11.0).color(INK_MUTED));
+            });
+        })
+        .response;
+    row.interact(Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
@@ -1480,6 +1592,48 @@ mod tests {
             height = shown.response.rect.height();
         });
         height
+    }
+
+    #[test]
+    fn people_move_faster_at_every_faster_speed() {
+        assert_eq!(movement_pace(REAL_TIME), 1.0);
+        let paces: Vec<f32> = SPEED_PRESETS.iter().map(|p| movement_pace(p.1)).collect();
+        assert!(paces[..5].is_sorted_by(|a, b| a < b), "{paces:?}");
+        assert_eq!(paces[8], 8.0);
+    }
+
+    #[test]
+    fn clicking_an_event_registers() {
+        let ctx = egui::Context::default();
+        let news = News {
+            minute: 0,
+            kind: NewsKind::Birth,
+            text: "A girl was born".into(),
+            forager_id: Some(1),
+            pos: None,
+        };
+        let run = |events| {
+            let mut out = None;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| out = Some(feed_row(ui, &news)));
+            });
+            out.unwrap()
+        };
+        let pos = run(vec![]).rect.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(vec![egui::Event::PointerMoved(pos)]);
+        run(vec![button(true)]);
+        assert!(run(vec![button(false)]).clicked());
     }
 
     #[test]

@@ -80,6 +80,8 @@ pub enum ActionReason {
     EatingFromTheStore,
     GoingHomeToEatFromTheStore,
     GatheringFoodForTheFamily,
+    TakingFoodHomeToTheFamily,
+    FetchingAChild,
     WaitingToBeCarried,
     Carried,
 }

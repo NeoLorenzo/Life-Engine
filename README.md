@@ -21,9 +21,13 @@ Launches directly into the canonical Life 19 run (`seed 20260813`, 40 founders, 
 cargo run --release -p valley-app
 ```
 
-Optional CLI flags: `--seed`, `--days-per-year`, `--world-km`, `--founders`, `--scattered`, `--width`, `--height`, and headless capture verification (`--screenshot out.png --sim-days 30 --hour 12 --open-panel macro|food|people|work|skills|person --camp-closeup --watch walking --distance 6 --speed-idx 4`; see `--help`).
+Optional CLI flags: `--seed`, `--days-per-year`, `--world-km`, `--founders`, `--scattered`, `--width`, `--height`, and headless capture verification (`--screenshot out.png --sim-days 30 --hour 12 --open-panel macro|food|people|work|skills|person --camp-closeup --watch walking --distance 6 --speed-idx 5`; see `--help`).
 
 People move according to their task. Every tree, bush, stone and stick on the ground is the simulation's own: people use it, and using it changes it. Grass is only ground cover.
+
+Speeds run from real time (one second a second) to as fast as the machine can go. Walkers cover ground at true speed up to 6 hr/s. Their arms and legs speed up more gently, to eight times life at most, because at full speed they would only flicker.
+
+The **Events** list at the top right tells what happens all over the valley: camps set up, joined and broken up, partners, pregnancies, births, deaths, huts finished and each year's harvest. Tick *Everyday events* for meals, gifts, refusals and changes of task. Click an event to go there.
 
 Controls: `Space` play/pause · `.` step +1 min · `LMB drag` / `WASD` / Arrows pan · `RMB drag` / `Q`/`E` orbit · scroll zoom · click person to inspect/follow · `F` lock camera · `R` reset camera.
 

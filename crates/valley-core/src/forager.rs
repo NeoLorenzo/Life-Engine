@@ -149,6 +149,8 @@ pub struct ForagerView<'a> {
     seen_company: Vec<(usize, PointCm)>,
     known_flags: Vec<(usize, PointCm)>,
     shared_store_kcal: i64,
+    children_first: bool,
+    child_errand: Option<(PointCm, bool)>,
 }
 
 impl<'a> ForagerView<'a> {
@@ -188,6 +190,8 @@ impl<'a> ForagerView<'a> {
             seen_company,
             known_flags,
             shared_store_kcal: 0,
+            children_first: false,
+            child_errand: None,
         }
     }
 
@@ -195,6 +199,21 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_shared_store(mut self, kcal: i64) -> Self {
         self.shared_store_kcal = kcal;
+        self
+    }
+
+    /// Whether a child they feed is hungrier than they are, so that food goes to the child first.
+    #[inline]
+    pub fn with_children_first(mut self, first: bool) -> Self {
+        self.children_first = first;
+        self
+    }
+
+    /// Where a motherless child they carry is, and whether that child is within reach and needs
+    /// water; a child out of reach has to be fetched.
+    #[inline]
+    pub fn with_child_errand(mut self, errand: Option<(PointCm, bool)>) -> Self {
+        self.child_errand = errand;
         self
     }
 
@@ -597,6 +616,12 @@ pub fn in_range(person: &Forager, point: PointCm) -> bool {
     }
 }
 
+/// Whether `person` may work at `target`: those already `here` work where they stand, so that spot
+/// must be in range too.
+fn may_work_at(person: &Forager, target: PointCm, here: bool) -> bool {
+    in_range(person, target) && (!here || in_range(person, person.position))
+}
+
 fn estimate_from(
     view: &ForagerView<'_>,
     from: PointCm,
@@ -923,7 +948,15 @@ fn consider_food_candidate(
 ) {
     let person = view.person;
     let rate_score = Score::whole(i64::from(rate));
-    if rate <= pick_cost || rate_score.lt(*best_score) || !in_range(person, target) {
+    let reach_sq = i64::from(view.config.reach_cm.0).pow(2) as u64;
+    if rate <= pick_cost
+        || rate_score.lt(*best_score)
+        || !may_work_at(
+            person,
+            target,
+            distance_sq(person.position, target) <= reach_sq,
+        )
+    {
         return;
     }
     let lower_travel = estimate_minutes(view.config, person.position, target, speed, 0).0;
@@ -1032,7 +1065,9 @@ impl BushSearch<'_, '_> {
         let target = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
         let travel_to =
             |rise: i32| estimate_minutes(view.config, person.position, target, self.speed, rise).0;
-        if Score::of_work(rate, stock, travel_to(0)).lt(best.score) || !in_range(person, target) {
+        if Score::of_work(rate, stock, travel_to(0)).lt(best.score)
+            || !may_work_at(person, target, places.is_at(person.position, id))
+        {
             return;
         }
         let travel = travel_to(view.place_heights[id] - self.person_height);
@@ -1102,7 +1137,7 @@ fn food_goal_body(
         }
     };
 
-    let stored = if for_store || to_pay {
+    let stored = if for_store || to_pay || view.children_first {
         0
     } else {
         view.home_store_kcal()
@@ -1585,7 +1620,9 @@ fn wood_goal(
         PlaceKind::WoodStand,
         |id, _| {
             let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
-            if expected(id) <= 0 || !in_range(person, target) {
+            if expected(id) <= 0
+                || !may_work_at(person, target, view.places.is_at(person.position, id))
+            {
                 return false;
             }
             let rise = view.place_heights[id] - person_height;
@@ -1647,7 +1684,8 @@ fn non_walker_task(view: &ForagerView<'_>, severe: bool) -> TaskChoice {
 const FAMILY_STORE_DAYS: i64 = 3;
 
 /// Family food need (Life 19): spare food carried beyond self-satiation falls short of the day's
-/// food for children at home who eat solid food.
+/// food for children at home who eat solid food. A shortfall under a quarter is let go, so that a
+/// bite eaten on the way home does not send them back.
 #[inline]
 pub fn family_food_need(person: &Forager, family_day_kcal: i64) -> i64 {
     if family_day_kcal <= 0 {
@@ -1655,11 +1693,49 @@ pub fn family_food_need(person: &Forager, family_day_kcal: i64) -> i64 {
     }
     let spare = carried_kcal(&person.carried)
         - (i64::from(person.nature.satiation_kcal.0) - i64::from(person.energy_kcal.0)).max(0);
-    if spare < family_day_kcal {
+    if spare * 4 < family_day_kcal * 3 {
         family_day_kcal
     } else {
         0
     }
+}
+
+/// Food for a child who is hungrier than the person: find it, then take it home.
+fn children_first_goal(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let person = view.person;
+    if !view.children_first {
+        return None;
+    }
+    let carried = carried_kcal(&person.carried);
+    let take_home = || TaskChoice::walk_to(person.hearth, ActionReason::TakingFoodHomeToTheFamily);
+    if carried * 4 < view.family_day_kcal * 3 {
+        if let Some(mut choice) =
+            food_goal_inner(view, false, false, speed, kcache, shared, first_tri)
+        {
+            choice.desired_carried_kcal = Some(view.family_day_kcal);
+            if choice.kind != TaskKind::Walk {
+                choice.reason = ActionReason::GatheringFoodForTheFamily;
+            }
+            return Some(choice);
+        }
+        if carried == 0 {
+            return Some(explore(
+                view,
+                ActionReason::SeekingFood,
+                false,
+                speed,
+                kcache,
+                shared,
+            ));
+        }
+    }
+    (!at_hearth(person)).then(take_home)
 }
 
 /// Complete Life 19 priority decision rule accepting `&ForagerView` only (never `&ValleyState`).
@@ -1706,6 +1782,13 @@ pub fn decide_task_with_workspace(
     if person.thirsty {
         return water_goal(view, false, speed, kcache, shared);
     }
+    if let Some((at, near)) = view.child_errand {
+        return if near {
+            water_goal(view, false, speed, kcache, shared)
+        } else {
+            TaskChoice::walk_to(at, ActionReason::FetchingAChild)
+        };
+    }
     if person.log > 0 && !at_hearth(person) {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingALogHome);
     }
@@ -1714,6 +1797,9 @@ pub fn decide_task_with_workspace(
         && !at_hearth(person)
     {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingALoadHome);
+    }
+    if let Some(choice) = children_first_goal(view, speed, kcache, shared, &mut first_tri) {
+        return choice;
     }
     if !person.hungry
         && person.trip_wood.0 > 0

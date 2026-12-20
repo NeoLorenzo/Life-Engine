@@ -160,6 +160,10 @@ pub struct TiePerson {
     pub store_ask_kcal: i64,
     /// Whether they are desperate enough to ask people they hardly know.
     pub asks_strangers: bool,
+    /// Whether the asker is a child they feed, who is never refused and owes nothing.
+    pub feeds_asker: bool,
+    /// Whether that child is hungrier than they are, so that they keep nothing back.
+    pub asker_first: bool,
     pub wood: Kg,
     pub wood_stock_target: Kg,
     pub forage_rate: i32,
@@ -329,6 +333,7 @@ fn spare_of_ctx(
 ) -> i64 {
     match good {
         GiftGood::Wood => (i64::from(giver.wood.0) - i64::from(giver.wood_stock_target.0)).max(0),
+        GiftGood::Food if giver.asker_first => carried_kcal(&giver.carried),
         GiftGood::Food => {
             let need_self = (i64::from(giver.satiation_kcal.0)
                 - energy_now(giver, minute, routes, routes_map))
@@ -440,12 +445,15 @@ pub fn give(
     if amount < 1 {
         return refuse(people, ctx.day_totals, RefusalReason::Spare);
     }
-    if !goodwill_covers(
-        config,
-        people[giver_idx].give_goodwill_per_mille,
-        tie,
-        kin_per_mille,
-    ) {
+    let feeds = people[giver_idx].feeds_asker && good == GiftGood::Food;
+    if !feeds
+        && !goodwill_covers(
+            config,
+            people[giver_idx].give_goodwill_per_mille,
+            tie,
+            kin_per_mille,
+        )
+    {
         return refuse(people, ctx.day_totals, RefusalReason::Goodwill);
     }
 
@@ -470,18 +478,15 @@ pub fn give(
         }
     }
 
-    let giver_credit = gift_minutes(
-        people[giver_idx].forage_rate,
-        people[giver_idx].wood_rate,
-        good,
-        amount,
-    );
-    let receiver_credit = -gift_minutes(
-        people[asker_idx].forage_rate,
-        people[asker_idx].wood_rate,
-        good,
-        amount,
-    );
+    let credit_of = |person: &TiePerson| {
+        if feeds {
+            0
+        } else {
+            gift_minutes(person.forage_rate, person.wood_rate, good, amount)
+        }
+    };
+    let giver_credit = credit_of(&people[giver_idx]);
+    let receiver_credit = -credit_of(&people[asker_idx]);
     put_tie(
         &mut people[giver_idx].ties,
         cap,
@@ -547,11 +552,13 @@ pub fn ask(
                     }
                     GiftGood::Wood => other.wood.0 > 0,
                 };
+                let feeds = other.feeds_asker && good == GiftGood::Food;
                 if other.alive
-                    && (held.familiarity > 0
+                    && (feeds
+                        || held.familiarity > 0
                         || closeness_of(asker_id, other_id) > 0
                         || (good == GiftGood::Food && people[asker_idx].asks_strangers))
-                    && held.asked_day != Some(today)
+                    && (feeds || held.asked_day != Some(today))
                     && has_good
                 {
                     Some((other_id, other_idx))
@@ -560,11 +567,13 @@ pub fn ask(
                 }
             })
             .collect();
-        asked.sort_by(|&(id_a, _), &(id_b, _)| {
+        asked.sort_by(|&(id_a, idx_a), &(id_b, idx_b)| {
             let x = tie_of(&people[asker_idx].ties, id_a);
             let y = tie_of(&people[asker_idx].ties, id_b);
-            closeness_of(asker_id, id_b)
-                .cmp(&closeness_of(asker_id, id_a))
+            people[idx_b]
+                .feeds_asker
+                .cmp(&people[idx_a].feeds_asker)
+                .then_with(|| closeness_of(asker_id, id_b).cmp(&closeness_of(asker_id, id_a)))
                 .then_with(|| (y.familiarity - y.grievance).cmp(&(x.familiarity - x.grievance)))
                 .then_with(|| id_a.cmp(&id_b))
         });
@@ -850,6 +859,8 @@ mod tests {
             store_spare_kcal: 0,
             store_ask_kcal: 0,
             asks_strangers: false,
+            feeds_asker: false,
+            asker_first: false,
             wood: Kg::ZERO,
             wood_stock_target: Kg(24),
             forage_rate: 1_200,

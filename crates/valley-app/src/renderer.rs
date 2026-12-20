@@ -1123,6 +1123,7 @@ pub fn build_frame_data(
     fast_mode: bool,
     followed_id: Option<usize>,
     time_sec: f32,
+    scene_sec: f32,
     target_is_srgb: bool,
     scratch: &mut FrameScratch,
 ) -> FrameDrawData {
@@ -1138,7 +1139,7 @@ pub fn build_frame_data(
         .filter(|g| g.fire_lit)
         .map(|g| {
             let p = Vec3::from_array(g.flag_pos) + Vec3::new(0.0, 0.55, 0.0);
-            let flicker = 0.92 + 0.16 * (time_sec * 6.0 + g.id as f32 * 1.7).sin();
+            let flicker = 0.92 + 0.16 * (scene_sec * 6.0 + g.id as f32 * 1.7).sin();
             (p.distance_squared(eye), p, flicker)
         })
         .collect();
@@ -1147,7 +1148,7 @@ pub fn build_frame_data(
 
     let mut uniforms = [0.0_f32; UNIFORM_FLOATS];
     uniforms[0..16].copy_from_slice(&vp.to_cols_array());
-    uniforms[16..20].copy_from_slice(&[eye.x, eye.y, eye.z, time_sec]);
+    uniforms[16..20].copy_from_slice(&[eye.x, eye.y, eye.z, scene_sec]);
     uniforms[20..24].copy_from_slice(&[sun_dir.x, sun_dir.y, sun_dir.z, atmo.sun_intensity]);
     let fog_density = 0.000050 + 0.000060 * (1.0 - atmo.sun.light);
     uniforms[24..28].copy_from_slice(&[
@@ -1957,6 +1958,7 @@ mod tests {
                     state.minute.0 as f64,
                     false,
                     None,
+                    frame as f32 / 60.0,
                     frame as f32 / 60.0,
                     false,
                     &mut scratch,

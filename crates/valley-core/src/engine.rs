@@ -18,9 +18,11 @@ use crate::fish::{FishStock, fish_capacity};
 use crate::food::{EatenTotals, FoodLot, carried_by_food, carried_kcal};
 use crate::forager::{ForagerView, build_place_heights, walk_speed};
 use crate::geometry::distance_sq;
-use crate::growth::{age_milli, age_years};
+use crate::growth::{age_milli, age_years, day_need};
 use crate::huts::{AbandonEvent, Hut, WeatherEvent, hut_whole, sheltered_at};
-use crate::kin::{Family, can_walk, children_at_home, parents_at_hearth};
+use crate::kin::{
+    Family, can_walk, carrier_of, children_at_home, parents_at_hearth, relatedness_of,
+};
 use crate::layout::{
     LayoutError, Talents, ValleyLayout, draw_birth_minutes, draw_natures, draw_talents,
     generate_layout,
@@ -819,6 +821,8 @@ impl Forager {
             store_spare_kcal: 0,
             store_ask_kcal: 0,
             asks_strangers: false,
+            feeds_asker: false,
+            asker_first: false,
             wood: self.wood,
             wood_stock_target: self.nature.wood_stock_target,
             forage_rate: self.skills.forage_rate,
@@ -930,13 +934,19 @@ impl ValleyState {
     }
 
     /// The others whose store `id` eats from: their partner and, while they are too young to
-    /// provide for themselves, their parents, all in the same camp.
+    /// provide for themselves, their parents or whoever took them in, all in the same camp.
     pub(crate) fn store_sharers(&self, id: usize) -> Vec<usize> {
         let p = &self.foragers[id];
         let young = p.nature.work_per_mille.0 < 1_000;
         let parents = [p.mother_id, p.father_id].into_iter().filter(|_| young);
+        let orphan = young && !parents.clone().flatten().any(|o| self.foragers[o].alive);
+        let guardian = orphan.then(|| self.guardian_of(p)).flatten();
         let mut out: Vec<usize> = Vec::new();
-        for oid in std::iter::once(p.partner_id).chain(parents).flatten() {
+        for oid in [p.partner_id, guardian]
+            .into_iter()
+            .chain(parents)
+            .flatten()
+        {
             let o = &self.foragers[oid];
             let same_camp =
                 o.hearth == p.hearth || (p.group_id.is_some() && o.group_id == p.group_id);
@@ -945,6 +955,105 @@ impl ValleyState {
             }
         }
         out
+    }
+
+    /// The children `id` feeds: those at home with them who eat solid food and cannot yet provide
+    /// for themselves, and orphans in the same camp who have nobody closer.
+    pub fn provided_children(&self, id: usize, minute: Minute) -> Vec<usize> {
+        let p = &self.foragers[id];
+        if !p.alive || p.nature.work_per_mille.0 < 1_000 {
+            return Vec::new();
+        }
+        self.foragers
+            .iter()
+            .filter(|c| {
+                if !c.alive
+                    || c.nature.work_per_mille.0 >= 1_000
+                    || milk_only(&self.config, c, minute)
+                {
+                    return false;
+                }
+                let parents = [c.mother_id, c.father_id].into_iter().flatten();
+                if parents.clone().any(|pid| self.foragers[pid].alive) {
+                    return parents.clone().any(|pid| pid == id) && p.hearth == c.hearth;
+                }
+                self.guardian_of(c) == Some(id)
+            })
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// The grown-up in an orphan's camp who takes them in: the closest relative, and among equals
+    /// the one the child knows best.
+    fn guardian_of(&self, child: &Forager) -> Option<usize> {
+        self.foragers
+            .iter()
+            .filter(|o| {
+                o.alive
+                    && o.nature.work_per_mille.0 >= 1_000
+                    && (o.hearth == child.hearth
+                        || (child.group_id.is_some() && o.group_id == child.group_id))
+            })
+            .max_by_key(|o| {
+                let known = child.ties.get(&o.id).map_or(0, |t| t.familiarity);
+                let kin = relatedness_of(&self.foragers, o, child);
+                (kin, known, std::cmp::Reverse(o.id))
+            })
+            .map(|o| o.id)
+    }
+
+    /// Food `id` sets out to bring the children they feed, and whether those come first. A child
+    /// who is getting by is expected to find part of their own food; a hungry one is not finding
+    /// it, so they need the whole day's and up to as much again to recover. They come first while
+    /// one of them is hungrier than `id` and less than that is stored at home, unless `id` is starving
+    /// too.
+    pub fn family_need(&self, id: usize, minute: Minute) -> (i64, bool) {
+        let p = &self.foragers[id];
+        let share = |o: &Forager| {
+            i64::from(o.energy_kcal.0) * 1_000 / i64::from(o.nature.reserve_max_kcal.0).max(1)
+        };
+        let (mut food, mut first) = (0, false);
+        for cid in self.provided_children(id, minute) {
+            let c = &self.foragers[cid];
+            let age = age_milli(&self.config, c.birth_minute, minute);
+            let need = i64::from(day_need(&self.config, c.nature.weight_kg, age).0);
+            if c.hungry {
+                let lack = i64::from(c.nature.satiation_kcal.0)
+                    - i64::from(c.energy_kcal.0)
+                    - carried_kcal(&c.carried);
+                food += need + lack.clamp(0, need);
+                first |= share(c) < share(p);
+            } else {
+                food += need * i64::from(1_000 - c.nature.work_per_mille.0) / 1_000;
+            }
+        }
+        // Food waiting at home is there for the child to eat.
+        let home = store_kcal(&p.store) + self.shared_store_kcal(id);
+        let first = first && home < food && p.hunger_per_mille(&self.config) < 1_000;
+        (food, first)
+    }
+
+    /// A motherless child past milk whom `id` carries and must see to: one left somewhere out of
+    /// reach to fetch (`false`), or one within reach who needs water (`true`). A living mother
+    /// keeps her children by her and gives them milk.
+    fn child_errand(&self, id: usize, minute: Minute) -> Option<(PointCm, bool)> {
+        let person = &self.foragers[id];
+        let talk = i64::from(self.config.talk_radius_cm.0);
+        self.foragers
+            .iter()
+            .filter(|c| {
+                c.alive
+                    && !can_walk(&self.config, c)
+                    && !milk_only(&self.config, c, minute)
+                    && c.mother_id.is_none_or(|m| !self.foragers[m].alive)
+                    && c.nature.weight_kg.0 <= person.nature.load_capacity_kg.0
+                    && carrier_of(&self.config, &self.foragers, c) == Some(id)
+            })
+            .find_map(|c| {
+                let near = distance_sq(c.position, person.position) <= (talk * talk) as u64;
+                let wanted = c.thirsty || (!near && c.position != person.hearth);
+                wanted.then_some((c.position, near))
+            })
     }
 
     /// Food in the stores of [`Self::store_sharers`].
@@ -1109,14 +1218,7 @@ impl ValleyState {
             &children,
             minute,
         );
-        let fam_day = family_day_kcal(
-            &self.config,
-            person.nature.pregnant,
-            &children,
-            minute,
-            false,
-            false,
-        );
+        let (family_kcal, children_first) = self.family_need(id, minute);
         let speed = walk_speed(&self.config, person);
         let parent_huts = self.parent_huts(id);
         let (hut_plan, hut_plan_with_spare) =
@@ -1220,7 +1322,7 @@ impl ValleyState {
             &self.layout.places,
             &self.place_heights,
             store_target_kcal,
-            fam_day,
+            family_kcal,
             can_walk(&self.config, person),
             milk_only(&self.config, person, minute),
             hut_plan,
@@ -1231,6 +1333,8 @@ impl ValleyState {
         )
         .with_place_triangles(&self.place_triangles)
         .with_shared_store(self.shared_store_kcal(id))
+        .with_children_first(children_first)
+        .with_child_errand(self.child_errand(id, minute))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.

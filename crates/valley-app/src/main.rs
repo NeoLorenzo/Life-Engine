@@ -3,6 +3,7 @@
 
 mod camera;
 mod charts;
+mod feed;
 mod flora;
 mod geometry;
 mod landscape;
@@ -61,7 +62,7 @@ struct Cli {
     /// Analytics pane height for `--screenshot`.
     #[arg(long, default_value_t = DEFAULT_PANEL_HEIGHT)]
     panel_height: f32,
-    /// Optional playback speed preset index (0..=7, e.g. 4 = `1 day/s`) for `--screenshot`.
+    /// Optional playback speed preset index (0..=8, e.g. 0 = real time, 5 = `1 day/s`) for `--screenshot`.
     #[arg(long)]
     speed_idx: Option<usize>,
     /// Frame the active camp close-up when capturing `--screenshot`.

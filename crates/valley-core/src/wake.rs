@@ -240,6 +240,9 @@ fn schedule_task(
                 i128::from((person.nature.load_capacity_kg.0 - person.trip_wood.0).max(0))
             }
             TaskKind::Store => i128::from(nut_room_kcal(&state.config, person)),
+            _ if state.family_need(id, minute).1 => i128::from(
+                (choice.desired_carried_kcal.unwrap_or(0) - carried_kcal(&person.carried)).max(0),
+            ),
             _ => i128::from(
                 (i64::from(person.nature.reserve_max_kcal.0)
                     - i64::from(person.energy_kcal.0)
@@ -1173,7 +1176,9 @@ pub(crate) fn person_wake_with_workspace(
     state.totals.spoiled_kcal += spoiled.spoiled_kcal;
     state.today.spoiled_kcal += spoiled.spoiled_kcal;
 
-    let (eaten_kcal, eaten_lots) = if milk_only(&state.config, &state.foragers[id], minute) {
+    let keeps_food = milk_only(&state.config, &state.foragers[id], minute)
+        || (!state.foragers[id].carried.is_empty() && state.family_need(id, minute).1);
+    let (eaten_kcal, eaten_lots) = if keeps_food {
         (0, Vec::new())
     } else {
         let room = i64::from(state.foragers[id].nature.reserve_max_kcal.0)
@@ -1528,6 +1533,8 @@ pub(crate) fn person_wake_with_workspace(
         for tp in &mut tie_people {
             if tp.id != id {
                 tp.store_spare_kcal = state.spare_store_kcal(tp.id, minute);
+                tp.feeds_asker = state.provided_children(tp.id, minute).contains(&id);
+                tp.asker_first = tp.feeds_asker && state.family_need(tp.id, minute).1;
                 continue;
             }
             let p = &state.foragers[id];

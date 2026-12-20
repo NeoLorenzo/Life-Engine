@@ -1235,6 +1235,8 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::EatingFromTheStore) => "Eating stored nuts",
         Some(ActionReason::GoingHomeToEatFromTheStore) => "Heading home to eat",
         Some(ActionReason::GatheringFoodForTheFamily) => "Foraging for family",
+        Some(ActionReason::TakingFoodHomeToTheFamily) => "Taking food home to family",
+        Some(ActionReason::FetchingAChild) => "Fetching a child",
         Some(ActionReason::WaitingToBeCarried) => "Waiting to be carried",
         Some(ActionReason::Carried) => "Being carried",
         None => "—",
