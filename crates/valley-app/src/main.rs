@@ -8,6 +8,7 @@ mod geometry;
 mod landscape;
 mod metrics;
 mod people;
+mod plants;
 mod renderer;
 mod season;
 mod settings;

@@ -104,7 +104,6 @@ pub struct ValleyApp {
     world: Option<StaticWorld>,
     /// Waiting to be sent to the GPU.
     scenery: Option<Scenery>,
-    show_woods: bool,
     /// Clock for movement in the scene. Stops with the simulation.
     anim_s: f32,
     minimap_tex: Option<TextureHandle>,
@@ -139,7 +138,7 @@ impl ValleyApp {
         let mut target_is_srgb = false;
         if let Some(rs) = &cc.wgpu_render_state {
             target_is_srgb = rs.target_format.is_srgb();
-            let gpu_state = ValleyGpuState::new(rs);
+            let gpu_state = ValleyGpuState::new(&rs.device, rs.target_format);
             rs.renderer.write().callback_resources.insert(gpu_state);
         }
 
@@ -182,7 +181,6 @@ impl ValleyApp {
             target_is_srgb,
             world: None,
             scenery: None,
-            show_woods: true,
             anim_s,
             minimap_tex: None,
             snap: None,
@@ -213,13 +211,16 @@ impl ValleyApp {
             match msg {
                 SimMessage::Status(s) => self.status_text = s,
                 SimMessage::Error(e) => self.error_text = Some(e),
-                SimMessage::WorldReady { world, snapshot } => {
+                SimMessage::WorldReady {
+                    mut world,
+                    snapshot,
+                } => {
                     self.error_text = None;
                     self.status_text.clear();
                     self.camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
                     self.scenery = Some(Scenery {
                         terrain: Arc::clone(&world.terrain),
-                        woodland: Arc::clone(&world.woodland),
+                        plants: std::mem::take(&mut world.plant_instances),
                     });
                     let img = ColorImage::from_rgba_unmultiplied(
                         [MINIMAP_SIZE, MINIMAP_SIZE],
@@ -237,6 +238,7 @@ impl ValleyApp {
                     self.snap = Some(*snapshot);
                 }
                 SimMessage::Snapshot(snapshot) => {
+                    self.apply_plant_changes(&snapshot);
                     let m = snapshot.minute;
                     if m != self.last_snap_minute
                         || self.paused
@@ -248,6 +250,7 @@ impl ValleyApp {
                     self.snap = Some(*snapshot);
                 }
                 SimMessage::FastForwardDone(snapshot) => {
+                    self.apply_plant_changes(&snapshot);
                     self.display_minute = snapshot.minute as f64;
                     self.last_snap_minute = snapshot.minute;
                     // For `--open-panel person`, auto-select and zoom onto a living person near activity.
@@ -356,6 +359,14 @@ impl ValleyApp {
                     }
                     self.snap = Some(*snapshot);
                 }
+            }
+        }
+    }
+
+    fn apply_plant_changes(&mut self, snap: &LiveSnapshot) {
+        if let Some(world) = &mut self.world {
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
             }
         }
     }
@@ -561,11 +572,6 @@ impl ValleyApp {
                         if self.followed_id.is_some() {
                             ui.toggle_value(&mut self.camera.follow_lock, "Lock");
                         }
-                        ui.toggle_value(&mut self.show_woods, "Woods")
-                            .on_hover_text(
-                                "Background woodland. It is scenery: people gather only from the \
-                             thickets, stands and outcrops in its clearings.",
-                            );
                         ui.toggle_value(&mut self.show_person_panel, "Person");
                         ui.toggle_value(&mut self.show_analytics_panel, "Analytics");
                     });
@@ -1065,15 +1071,17 @@ impl ValleyApp {
         }
 
         // Emit custom wgpu 3D callback covering the exact viewport rect.
-        if let (Some(world), Some(snap)) = (&self.world, &self.snap) {
+        if let (Some(world), Some(snap)) = (&mut self.world, &self.snap) {
             let ppp = ui.ctx().pixels_per_point();
             let width_px = (rect.width() * ppp).round().max(1.0) as u32;
             let height_px = (rect.height() * ppp).round().max(1.0) as u32;
             let aspect = rect.width() / rect.height().max(1.0);
             let scenery = self.scenery.take();
+            let plant_writes = world.plants.take_writes();
             let frame_data = build_frame_data(
                 world,
                 scenery,
+                plant_writes,
                 snap,
                 &self.camera,
                 aspect,
@@ -1082,7 +1090,6 @@ impl ValleyApp {
                 self.followed_id,
                 self.anim_s,
                 self.target_is_srgb,
-                self.show_woods,
                 &mut self.frame_scratch,
             );
             let cb = egui_wgpu::Callback::new_paint_callback(

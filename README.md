@@ -15,7 +15,7 @@ Requires Rust (`stable`) and `ffmpeg` on `PATH` for `.mp4` rendering. Always use
 
 ### Live 3D Desktop Viewer (`valley-app`)
 
-Launches directly into the canonical Life 19 run (`seed 20260813`, 40 founders, 4 km, 90 d/yr) on your GPU via `wgpu` with 4× MSAA, `Depth32Float`, dark-mode slate UI (`egui`/`egui_plot`), preserved interactive minimap, 52° N seasonal sun & foliage, real-metre multi-plant groves, progressive terrain-aligned Mesolithic A-frame shelters, terrain-draped camp rings & trails, lying-down sleepers, and real 3D characters at every speed (including `1 day/s` — no floating diamonds):
+Launches directly into the canonical Life 19 run (`seed 20260813`, 40 founders, 7 km, 90 d/yr) on your GPU via `wgpu` with 4× MSAA, `Depth32Float`, dark-mode slate UI (`egui`/`egui_plot`), preserved interactive minimap, 52° N seasonal sun & foliage, a million real trees, bushes and stones, progressive terrain-aligned Mesolithic A-frame shelters, terrain-draped camp rings & trails, lying-down sleepers, and real 3D characters at every speed (including `1 day/s` — no floating diamonds):
 
 ```bash
 cargo run --release -p valley-app
@@ -23,7 +23,7 @@ cargo run --release -p valley-app
 
 Optional CLI flags: `--seed`, `--days-per-year`, `--world-km`, `--founders`, `--scattered`, `--width`, `--height`, and headless capture verification (`--screenshot out.png --sim-days 30 --hour 12 --open-panel macro|food|people|work|skills|person --camp-closeup --watch walking --distance 6 --speed-idx 4`; see `--help`).
 
-People move according to their task. The woodland between the thickets, stands and outcrops is scenery that nobody can use; the `Woods` button hides it.
+People move according to their task. Every tree, bush, stone and stick on the ground is the simulation's own: people use it, and using it changes it. Grass is only ground cover.
 
 Controls: `Space` play/pause · `.` step +1 min · `LMB drag` / `WASD` / Arrows pan · `RMB drag` / `Q`/`E` orbit · scroll zoom · click person to inspect/follow · `F` lock camera · `R` reset camera.
 
@@ -31,7 +31,7 @@ Controls: `Space` play/pause · `.` step +1 min · `LMB drag` / `WASD` / Arrows 
 
 ```bash
 cargo run --release -p valley-cli -- run --seed 20260813 --days 90 --days-per-year 90 --founders 40
-# Optional flags: --world-km 4 | --world-size-m 4000, --scattered false, --check-invariants, --json
+# Optional flags: --world-km 7 | --world-size-m 7000, --scattered false, --check-invariants, --json
 ```
 
 ### Benchmark (`valley-cli bench`)

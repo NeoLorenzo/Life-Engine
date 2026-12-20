@@ -16,6 +16,7 @@ struct SceneUniforms {
     leaf: vec4<f32>,           // xyz = deciduous leaf rgb, w = share of leaves out
     misc: vec4<f32>,           // number of camps, shadow strength, shadow texel (m), valley half size (m)
     camps: array<vec4<f32>, 32>, // xyz = hearth, w = camp radius
+    bush_leaf: array<vec4<f32>, 2>, // hazel, bilberry: xyz = leaf rgb, w = 1 in fruit
 };
 
 @group(0) @binding(0)
@@ -183,7 +184,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
 struct TerrainIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    // Land: x = bare soil share, y = stone share, z = tree cover. Water: x = depth in metres.
+    // Land: x = bare soil share, y = stone share. Water: x = depth in metres.
     @location(2) paint: vec3<f32>,
     @location(3) kind: f32,
 };
@@ -207,7 +208,7 @@ fn vs_terrain(in: TerrainIn) -> TerrainOut {
     return out;
 }
 
-fn ground_albedo(p: vec2<f32>, paint: vec3<f32>, n: vec3<f32>, near: f32, eye_d: f32) -> vec3<f32> {
+fn ground_albedo(p: vec2<f32>, paint: vec3<f32>, n: vec3<f32>, near: f32) -> vec3<f32> {
     let broad = fbm(p / 95.0);
     let mid = fbm(p / 14.0 + 7.0);
     let fine = mix(0.5, noise(p * 0.9), near * 0.8 + 0.2);
@@ -218,7 +219,6 @@ fn ground_albedo(p: vec2<f32>, paint: vec3<f32>, n: vec3<f32>, near: f32, eye_d:
     let moss = vec3<f32>(0.25, 0.34, 0.15);
     let heath = vec3<f32>(0.38, 0.32, 0.23);
     let winter = vec3<f32>(0.45, 0.41, 0.28);
-    let litter = vec3<f32>(0.30, 0.25, 0.16);
     let soil = vec3<f32>(0.41, 0.33, 0.23);
     let rock = vec3<f32>(0.52, 0.51, 0.48);
 
@@ -226,15 +226,6 @@ fn ground_albedo(p: vec2<f32>, paint: vec3<f32>, n: vec3<f32>, near: f32, eye_d:
     c = mix(c, moss, smoothstep(0.52, 0.70, fbm(p / 27.0 + 31.0)) * 0.7);
     c = mix(c, winter, (1.0 - u.leaf.w) * 0.62);
     c = c * u.grass_tint.xyz;
-    let shade = smoothstep(0.25, 0.75, paint.z + (mid - 0.5) * 0.6);
-    c = mix(c, mix(litter, moss, smoothstep(0.35, 0.65, fine * 0.5 + mid * 0.5) * 0.75), shade * 0.72);
-
-    // Far woods are painted on: the tops of trees too distant to draw.
-    let canopy = mix(vec3<f32>(0.21, 0.27, 0.16), u.leaf.xyz * 0.72, 0.30 + 0.4 * noise(p / 9.0));
-    let outside = smoothstep(0.0, 250.0, max(abs(p.x), abs(p.y)) - u.misc.w);
-    c = mix(c, canopy * (0.62 + 0.6 * noise(p / 6.0 + 3.0)),
-        smoothstep(0.30, 0.60, paint.z) * max(outside, smoothstep(900.0, 2600.0, eye_d) * 0.6));
-
     let steep = smoothstep(0.10, 0.30, 1.0 - n.y);
     let bare = smoothstep(0.30, 0.80, paint.x + steep + (mid - 0.5) * 0.9);
     c = mix(c, mix(heath, soil, smoothstep(0.35, 0.65, fine)), bare * 0.75);
@@ -299,7 +290,7 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
         let hz = noise(q + vec2<f32>(0.0, e)) + noise((q + vec2<f32>(0.0, e)) * 3.1) * 0.35;
         n = normalize(n + vec3<f32>(h0 - hx, 0.0, h0 - hz) * 0.45 * near);
     }
-    let albedo = srgb_to_linear(ground_albedo(p, in.paint, normalize(in.normal), near, eye_d));
+    let albedo = srgb_to_linear(ground_albedo(p, in.paint, normalize(in.normal), near));
     let sun = sun_visible(in.world_pos, normalize(in.normal));
     let lit = albedo * (ambient_at(n) + sun_light() * max(dot(n, sun_l), 0.0) * sun
         + campfire_glow(in.world_pos, n));
@@ -331,9 +322,7 @@ struct ModelOut {
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
     @location(3) mat_kind: f32,
-    // Placed models: berries showing. Scenery plants: share of leaves out.
-    @location(4) flags: f32,
-    @location(5) foliage: f32,
+    @location(4) foliage: f32,
 };
 
 const HIDDEN: vec4<f32> = vec4<f32>(0.0, 0.0, -2.0, 1.0);
@@ -368,7 +357,6 @@ fn vs_instanced(in: ModelIn, inst: InstanceIn) -> ModelOut {
     out.normal = normalize((model * vec4<f32>(in.normal, 0.0)).xyz);
     out.color = select(in.color, in.color * inst.inst_color.xyz, in.mat_kind > 1.5 && in.mat_kind < 3.5);
     out.mat_kind = in.mat_kind;
-    out.flags = inst.inst_color.w;
     out.foliage = select(0.0, 1.0, (in.mat_kind > 2.5 && in.mat_kind < 3.5 && inst.inst_color.w >= 0.0)
         || (in.mat_kind > 4.5 && in.mat_kind < 5.5));
     return out;
@@ -394,10 +382,6 @@ fn lit_model(albedo: vec3<f32>, n: vec3<f32>, in: ModelOut) -> vec3<f32> {
 
 @fragment
 fn fs_instanced(in: ModelOut) -> @location(0) vec4<f32> {
-    // Berries and nuts show only in fruit.
-    if (in.mat_kind > 3.5 && in.mat_kind < 4.5 && in.flags < 0.5) {
-        discard;
-    }
     if (in.mat_kind > 1.5 && in.mat_kind < 2.5) {
         // Emissive flame or selection ring.
         let em = srgb_to_linear(in.color) * 1.15;
@@ -434,31 +418,51 @@ fn fs_instanced(in: ModelOut) -> @location(0) vec4<f32> {
 }
 
 // ============================================================================
-// Background woodland
+// Trees, bushes, wood piles and stones
 // ============================================================================
 
 struct PlantIn {
     @location(4) place: vec4<f32>, // xyz = foot, w = yaw
-    @location(5) shape: vec4<f32>, // width scale, height scale, kind, tint 0..1
+    // Width scale, height scale, state (2 = a standing tree, else share of stock or logs left),
+    // look (see plants.rs) plus 0.9 * tint.
+    @location(5) shape: vec4<f32>,
 };
 
-/// Plants give way to camps and to whatever the camera is looking at.
-fn plant_hidden(plant: PlantIn) -> bool {
-    let foot = plant.place.xyz;
-    let count = i32(u.misc.x + 0.5);
-    for (var i = 0; i < count; i = i + 1) {
-        if (distance(foot.xz, u.camps[i].xz) < u.camps[i].w + 7.0) {
-            return true;
-        }
+const FIRST_BUSH: f32 = 3.0;
+
+/// Whether this part of the mesh is there, given what the plant has left.
+fn part_shown(mat_kind: f32, plant: PlantIn) -> bool {
+    let look = floor(plant.shape.w);
+    let left = plant.shape.z;
+    if (mat_kind > 6.5) {
+        return left < 1.5 && left >= mat_kind - 7.0;
     }
-    if (u.target_pos.w > 160.0) {
+    if (look < FIRST_BUSH) {
+        return left > 1.5;
+    }
+    if (mat_kind > 3.5 && mat_kind < 4.5) {
+        let ripe = u.bush_leaf[u32(look - FIRST_BUSH) & 1u].w > 0.5;
+        return ripe && left >= (mat_kind - 4.0) * 2.0;
+    }
+    return true;
+}
+
+/// Standing trees between the camera and what it looks at are left out of the picture, close up only.
+/// Their shadows stay.
+fn in_the_way(plant: PlantIn) -> bool {
+    if (u.target_pos.w > 160.0 || plant.shape.w >= FIRST_BUSH || plant.shape.z < 1.5) {
         return false;
     }
+    let foot = plant.place.xyz;
     let along = u.eye_pos.xyz - u.target_pos.xyz;
-    let t = clamp(dot(foot.xz - u.target_pos.xz, along.xz) / max(dot(along.xz, along.xz), 0.01), 0.0, 1.1);
+    let flat_len = max(length(along.xz), 0.1);
+    let t = dot(foot.xz - u.target_pos.xz, along.xz) / (flat_len * flat_len);
+    if (t * flat_len < 2.5 || t > 1.1) {
+        return false;
+    }
     let nearest = u.target_pos.xyz + along * t;
     let top = foot.y + 14.0 * plant.shape.y;
-    let reach = 5.0 + 0.22 * u.target_pos.w * (1.0 - 0.6 * t);
+    let reach = 4.0 + 0.22 * u.target_pos.w * (1.0 - 0.6 * t);
     return distance(foot.xz, nearest.xz) < reach && top > nearest.y - 2.0;
 }
 
@@ -473,7 +477,7 @@ fn plant_world(in: ModelIn, plant: PlantIn) -> vec3<f32> {
 @vertex
 fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
     var out: ModelOut;
-    if (plant_hidden(plant)) {
+    if (!part_shown(in.mat_kind, plant) || in_the_way(plant)) {
         out.clip_pos = HIDDEN;
         return out;
     }
@@ -483,12 +487,15 @@ fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
     out.world_pos = plant_world(in, plant);
     out.clip_pos = u.view_proj * vec4<f32>(out.world_pos, 1.0);
     out.normal = normalize(vec3<f32>(c * n.x + s * n.z, n.y, c * n.z - s * n.x));
-    out.mat_kind = in.mat_kind;
-    out.flags = u.leaf.w;
+    out.mat_kind = select(in.mat_kind, 0.0, in.mat_kind > 6.5);
     out.foliage = 0.0;
     var color = in.color;
-    let tint = plant.shape.w;
-    if (in.mat_kind > 2.5 && in.mat_kind < 3.5) {
+    let look = floor(plant.shape.w);
+    let tint = (plant.shape.w - look) / 0.9;
+    if (in.mat_kind > 2.5 && in.mat_kind < 3.5 && look >= FIRST_BUSH) {
+        color = color * u.bush_leaf[u32(look - FIRST_BUSH) & 1u].xyz * (0.92 + 0.16 * tint);
+        out.foliage = 1.0;
+    } else if (in.mat_kind > 2.5 && in.mat_kind < 3.5) {
         // No two trees turn at quite the same time.
         // Some stay green, some turn russet.
         let autumn = clamp((u.leaf.x - u.leaf.y) * 6.0, 0.0, 1.0) * u.leaf.w;
@@ -500,8 +507,6 @@ fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
     } else if (in.mat_kind > 4.5 && in.mat_kind < 5.5) {
         color = color * (vec3<f32>(0.82, 0.86, 0.86) + vec3<f32>(0.36, 0.28, 0.22) * tint);
         out.foliage = 1.0;
-    } else if (in.mat_kind > 5.5) {
-        color = mix(color, color * vec3<f32>(0.75, 1.02, 0.62), u.leaf.w);
     }
     out.color = color;
     return out;
@@ -509,7 +514,7 @@ fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
 
 @vertex
 fn vs_plant_shadow(in: ModelIn, plant: PlantIn) -> @builtin(position) vec4<f32> {
-    if (plant_hidden(plant)) {
+    if (!part_shown(in.mat_kind, plant)) {
         return HIDDEN;
     }
     return u.light_vp * vec4<f32>(plant_world(in, plant), 1.0);

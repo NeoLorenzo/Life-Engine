@@ -447,8 +447,9 @@ impl PlaceStocks {
     }
 }
 
+/// A tree nobody has used.
 #[inline]
-const fn whole_tree(config: &ValleyConfig) -> TreeState {
+pub const fn whole_tree(config: &ValleyConfig) -> TreeState {
     TreeState {
         logs: config.logs_per_tree,
         wood: config.tree_wood_kg.0,

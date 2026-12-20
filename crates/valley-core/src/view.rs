@@ -14,6 +14,7 @@ pub struct PlaceId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BankId(pub u32);
 
+/// What grows or lies at a place: all the plants or stones of one kind in one patch of land.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PlaceKind {
     BerryThicket,

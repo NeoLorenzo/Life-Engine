@@ -312,6 +312,19 @@ Sources added for Life 19:
 
 51. Gurven, M. and Kaplan, H. (2007). Longevity among hunter-gatherers: a cross-cultural examination. *Population and Development Review* 33(2): 321–365. Table 2, Siler parameter estimates.
 
+## Step 19.1: judgement and family
+
+No source gives these directly; all are judged.
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Hunger starts to change judgement | below 60% of a full reserve | Well before starvation, after weeks of short food |
+| Hunger overrides caution | at 30% of a full reserve | Close to death |
+| Share of a year's food kept against a bad harvest | 25% on average, 0 to 75% by neuroticism | Nobody stores for a second full year |
+| Days between visits to another camp | 10, by extraversion | Often enough to keep ties, rarely enough not to cost a living |
+| Most food in one gift from a store | 3 days | Help, not a transfer of the store |
+| Food kept back when asked | 10 days | A household feeds itself first |
+
 ## Step 19.2: densities of single plants and stones
 
 Figures for the [approved spec](DELTA_SPEC_REAL_LAND.md) that replaces round sites with single trees, bushes, wood piles and stones. All are averages per hectare over mixed woodland on young moraine; soil, slope and wetness should move them up and down. "Now" spreads the 4 km valley's round sites over its 1,600 hectares.
@@ -326,6 +339,8 @@ Figures for the [approved spec](DELTA_SPEC_REAL_LAND.md) that replaces round sit
 | Nuts per hazel bush, kcal a year | 3,750 | **3,750** | 2,000 to 11,000 | 970 nuts on a wild bush in Northern Ireland and 2,000 on a free-standing wild bush in the Rhineland [60], about 5,500 and 11,300 kcal at 0.9 g a kernel | Measured on single bushes, then derived |
 | Berry clumps, per hectare | 6, in thickets | **6, each about 6 m across** | 5 to 50, smaller as they grow more numerous | Bilberry patches average 3.7 m², at most 74.6 m² [63]; bilberry covers 9.2% of the ground on Finnish forest plots [64] | Patch size and cover measured; the count is derived |
 | Berries per clump, kcal a year | 450 (0.75 kg) | **450** | 50 to 1,800 | Bilberry yields 21.9 kg a hectare over a whole Finnish municipality, 27 to 65 on the best sites [4] | Measured by the hectare, then derived |
+
+**In the engine.** The config counts per hectare of the whole valley, water included. About a third of the default valley is water, so `trees_per_hectare` is 170 to give about 250 on dry land. Each tree has 16 kg of fallen wood under it (about 4,000 kg a hectare) and gains 2 kg a year (about 500).
 
 **Trees.** Białowieża is closed forest and counts stems from 5 cm, so it is a ceiling. Its size classes could not be read. If about half its stems are 14 cm or thicker, closed forest holds 300 to 350 log trees a hectare; gaps and wet ground bring the average to about 250. Both steps are estimates. At 250 a hectare an even grid is 6.3 m apart; scattered at random, the nearest neighbour is 3.2 m away on average. Use 300 to 350 for closed stands, up to 500 in young dense ones, and 20 to 100 for open ground.
 

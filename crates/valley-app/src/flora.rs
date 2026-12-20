@@ -1,19 +1,34 @@
 //! Plant meshes. Crowns are lumpy, smooth-shaded and darker underneath; the shader breaks up their
 //! outline close to the camera.
 //!
-//! `NEAR` meshes are for the few hundred metres round the camera, `FAR` ones for everything beyond.
+//! `near` meshes are for the couple of hundred metres round the camera, `far` ones for woods in the
+//! middle distance and `distant` ones for everything beyond.
 
 use std::f32::consts::{PI, TAU};
 
 use glam::Vec3;
 
 use crate::geometry::ModelMeshData;
-use crate::season::{BIRCH_TRUNK, TRUNK_BROWN, visual_hash01};
+use crate::season::{BIRCH_TRUNK, ROCK_GREY, TRUNK_BROWN, visual_hash01};
 
 /// Material kinds read by the shader. Others are described in `geometry.rs`.
 pub const LEAF: f32 = 3.0;
 pub const NEEDLE: f32 = 5.0;
-pub const BLADE: f32 = 6.0;
+/// Parts shown only while more than a share of the plant's stock is left: the fraction is the share,
+/// halved for fruit. See [`part`] and [`fruit`].
+const FRUIT: f32 = 4.0;
+const PART: f32 = 7.0;
+
+/// Logs drawn beside a stump when all are left.
+pub const FELLED_LOGS: usize = 3;
+
+fn part(i: usize, of: usize) -> f32 {
+    PART + (i as f32 / of as f32).min(0.99) + 0.005
+}
+
+fn fruit(i: u32, of: u32) -> f32 {
+    FRUIT + 0.45 * i as f32 / of as f32 + 0.0025
+}
 
 const PINE_BARK: [f32; 3] = [0.56, 0.35, 0.22];
 const PINE_BARK_LOW: [f32; 3] = [0.36, 0.27, 0.21];
@@ -355,6 +370,39 @@ pub fn broadleaf_far() -> ModelMeshData {
     m
 }
 
+/// A tree a pixel or two wide: its crown alone, reaching lower to stand in for the trunk.
+fn distant(center: Vec3, radii: Vec3, shade: [f32; 3], kind: f32) -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    push_crown(
+        &mut m,
+        Crown {
+            center,
+            radii,
+            grid: (4, 2),
+            lumps: 0.2,
+            color: shade,
+            kind,
+            seed: 7,
+        },
+    );
+    m
+}
+
+pub fn pine_distant() -> ModelMeshData {
+    let (center, radii) = (Vec3::new(0.0, 8.8, 0.0), Vec3::new(2.5, 3.8, 2.5));
+    distant(center, radii, scaled(PINE_GREEN, 0.95), NEEDLE)
+}
+
+pub fn birch_distant() -> ModelMeshData {
+    let (center, radii) = (Vec3::new(0.0, 6.8, 0.0), Vec3::new(2.1, 4.2, 2.1));
+    distant(center, radii, WHITE, LEAF)
+}
+
+pub fn broadleaf_distant() -> ModelMeshData {
+    let (center, radii) = (Vec3::new(0.0, 7.0, 0.0), Vec3::new(3.9, 4.6, 3.9));
+    distant(center, radii, scaled(WHITE, 0.86), LEAF)
+}
+
 /// Narrow upright leaves fanning from a point. Normals point up so that a tuft is lit like the turf.
 struct Tuft {
     blades: usize,
@@ -393,22 +441,6 @@ fn push_tuft(m: &mut ModelMeshData, t: Tuft) {
     }
 }
 
-pub fn reeds() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    push_tuft(
-        &mut m,
-        Tuft {
-            blades: 12,
-            height: 2.0,
-            spread: 0.8,
-            width: 0.06,
-            color: [0.52, 0.52, 0.30],
-            kind: BLADE,
-        },
-    );
-    m
-}
-
 pub fn grass_tuft() -> ModelMeshData {
     let mut m = ModelMeshData::default();
     push_tuft(
@@ -441,9 +473,11 @@ pub fn fern() -> ModelMeshData {
     m
 }
 
-pub fn stump() -> ModelMeshData {
+/// A stump and the logs of the tree that stood on it.
+pub fn felled_tree() -> ModelMeshData {
     let mut m = ModelMeshData::default();
     let v = Vec3::new;
+    let cut = [0.80, 0.66, 0.45];
     m.push_pole(
         v(0.0, -0.4, 0.0),
         v(0.0, 0.42, 0.0),
@@ -451,13 +485,56 @@ pub fn stump() -> ModelMeshData {
         0.17,
         8,
         TRUNK_BROWN,
-        0.0,
+        PART,
     );
-    m.push_cone(v(0.0, 0.42, 0.0), 0.165, 0.13, 8, [0.80, 0.66, 0.45], 0.0);
+    m.push_cone(v(0.0, 0.42, 0.0), 0.165, 0.13, 8, cut, PART);
+    for i in 0..FELLED_LOGS {
+        let (from, r) = (0.8 + 2.6 * i as f32, 0.19 - 0.03 * i as f32);
+        let side = 0.12 * (i as f32 - 1.0);
+        let (a, b) = (v(from, r, side), v(from + 2.4, r, side * 0.4));
+        m.push_pole(a, b, r, r * 0.9, 8, TRUNK_BROWN, part(i, FELLED_LOGS));
+        let end = v(0.01, 0.0, 0.0);
+        m.push_pole(a - end, a, r, r, 8, cut, part(i, FELLED_LOGS));
+    }
     m
 }
 
-/// Bilberry clump, about 0.7 m, with berries that the shader shows only in fruit.
+/// Fallen branches lying round a point, fewer as they are carried off.
+pub fn wood_pile() -> ModelMeshData {
+    const STICKS: usize = 14;
+    let mut m = ModelMeshData::default();
+    for i in 0..STICKS {
+        let h = |k: u32| visual_hash01(i as u32 * 131 + k);
+        let a = i as f32 * 2.4 + h(7);
+        let mid = Vec3::new(a.cos(), 0.0, a.sin()) * (0.5 + 2.3 * h(1).sqrt());
+        let b = h(2) * TAU;
+        let half = Vec3::new(b.cos(), 0.04, b.sin()) * (0.45 + 0.45 * h(3));
+        let up = Vec3::Y * (0.05 + 0.07 * h(4));
+        let brown = scaled(TRUNK_BROWN, 0.85 + 0.4 * h(5));
+        let r = 0.02 + 0.025 * h(6);
+        let (from, to) = (mid - half + up, mid + half + up);
+        m.push_pole(from, to, r, r * 0.5, 5, brown, part(i, STICKS));
+    }
+    m
+}
+
+/// One loose stone fit for an axe, gone once it is picked up.
+pub fn loose_stone() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    m.push_blob(
+        Vec3::Y * 0.05,
+        0.15,
+        0.09,
+        0.11,
+        7,
+        4,
+        ROCK_GREY,
+        part(0, 1),
+    );
+    m
+}
+
+/// Bilberry clump, about 0.7 m, with as many berries as are left to pick.
 pub fn berry_bush() -> ModelMeshData {
     let mut m = ModelMeshData::default();
     let v = Vec3::new;
@@ -487,19 +564,36 @@ pub fn berry_bush() -> ModelMeshData {
         let a = i as f32 * 2.4;
         let r = 0.16 + 0.42 * visual_hash01(i * 17);
         let p = v(a.cos() * r, 0.70 - 0.55 * r, a.sin() * r);
-        m.push_blob(p, 0.035, 0.035, 0.035, 5, 3, [0.40, 0.12, 0.34], 4.0);
+        m.push_blob(
+            p,
+            0.035,
+            0.035,
+            0.035,
+            5,
+            3,
+            [0.40, 0.12, 0.34],
+            fruit(i, 16),
+        );
     }
     m
 }
 
-/// A bush too far away to show leaves. Hazel stretches it.
+/// Bushes too far away to show leaves.
 pub fn bush_far() -> ModelMeshData {
+    bush(Vec3::new(0.68, 0.42, 0.68), 0.32)
+}
+
+pub fn hazel_far() -> ModelMeshData {
+    bush(Vec3::new(1.02, 1.76, 1.02), 1.34)
+}
+
+fn bush(radii: Vec3, middle: f32) -> ModelMeshData {
     let mut m = ModelMeshData::default();
     push_crown(
         &mut m,
         Crown {
-            center: Vec3::new(0.0, 0.32, 0.0),
-            radii: Vec3::new(0.68, 0.42, 0.68),
+            center: Vec3::new(0.0, middle, 0.0),
+            radii,
             grid: (5, 3),
             lumps: 0.4,
             color: scaled(WHITE, 0.9),
@@ -555,7 +649,16 @@ pub fn hazel() -> ModelMeshData {
         for k in 0..3u32 {
             let b = a + k as f32 * 2.1;
             let nut = tip + v(b.cos() * 0.55, -0.30, b.sin() * 0.55);
-            m.push_blob(nut, 0.05, 0.05, 0.05, 5, 3, [0.66, 0.50, 0.26], 4.0);
+            m.push_blob(
+                nut,
+                0.05,
+                0.05,
+                0.05,
+                5,
+                3,
+                [0.66, 0.50, 0.26],
+                fruit(i + 8 * k, 24),
+            );
         }
     }
     m

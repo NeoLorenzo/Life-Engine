@@ -12,6 +12,7 @@ use valley_core::engine::{
 };
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
+use crate::plants::{PlantState, plant_states};
 use crate::settings::RunSettings;
 use crate::snapshot::{
     HistoryCache, LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world,
@@ -95,6 +96,8 @@ struct ActiveSim {
     state: ValleyState,
     workspace: ValleyWorkspace,
     history: HistoryCache,
+    /// Plant states as last sent to the viewer.
+    plants_seen: Vec<PlantState>,
 }
 
 fn build_sim(run_id: u64, settings: RunSettings) -> Result<(ActiveSim, StaticWorld), String> {
@@ -105,12 +108,14 @@ fn build_sim(run_id: u64, settings: RunSettings) -> Result<(ActiveSim, StaticWor
     let workspace = ValleyWorkspace::for_valley(&state);
     let world = extract_static_world(run_id, &state);
     let half_cm = state.config.valley_size_cm.0.max(1) as f32 * 0.5;
+    let plants_seen = plant_states(&state).collect();
     Ok((
         ActiveSim {
             half_cm,
             state,
             workspace,
             history: HistoryCache::default(),
+            plants_seen,
         },
         world,
     ))
@@ -135,6 +140,7 @@ fn load_run(
                 followed_id,
                 0.0,
                 &mut active.history,
+                &mut active.plants_seen,
             );
             *sim_slot = Some(active);
             let _ = msg_tx.send(SimMessage::WorldReady {
@@ -291,6 +297,7 @@ fn sim_worker_loop(
                 followed_id,
                 ewma_days_per_sec,
                 &mut active.history,
+                &mut active.plants_seen,
             );
             let _ = msg_tx.send(SimMessage::FastForwardDone(Box::new(snap)));
             last_tick = Instant::now();
@@ -351,6 +358,7 @@ fn sim_worker_loop(
                 followed_id,
                 ewma_days_per_sec,
                 &mut active.history,
+                &mut active.plants_seen,
             );
             let _ = msg_tx.send(SimMessage::Snapshot(Box::new(snap)));
             last_emit = Instant::now();

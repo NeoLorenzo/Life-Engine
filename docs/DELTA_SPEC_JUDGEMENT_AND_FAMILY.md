@@ -1,4 +1,4 @@
-# Step 19.1: Better judgement and families that share (proposed, not approved)
+# Step 19.1: Better judgement and families that share (approved and built)
 
 - **Mechanism & Why:**
   1. **Families share food.** A hungry child, or a partner with an empty store, eats from the stores of their parents or partner in the same camp. Today every adult keeps a private store: in seed 3 a three-year-old starved over 12 days while their father slept in the same camp beside 46,000 kcal of nuts.

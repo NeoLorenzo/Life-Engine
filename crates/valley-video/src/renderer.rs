@@ -466,7 +466,7 @@ impl ValleyRenderer {
             pixmap.fill_rect(rect, &night_paint, Transform::identity(), None);
         }
 
-        // 1. Places scaled by live stock.
+        // 1. Places scaled by live stock. Nearly every patch has some, so the marks stay small.
         let places = &state.layout.places;
         // Logs in a patch of dense woodland: half as many again as the average patch.
         let patch_hectares = (PATCH_CM as f32 / 10_000.0).powi(2);
@@ -487,7 +487,7 @@ impl ValleyRenderer {
             match places.kind[id] {
                 PlaceKind::BerryThicket => {
                     let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
-                    let r_base = (1.7 * scale).max(1.1);
+                    let r_base = (0.8 * scale).max(0.6);
                     fill_circle(pixmap, px, py, r_base, &bush_base);
                     if frac > 0.02 {
                         fill_circle(
@@ -501,7 +501,7 @@ impl ValleyRenderer {
                 }
                 PlaceKind::HazelThicket => {
                     let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
-                    let r_base = (1.7 * scale).max(1.1);
+                    let r_base = (0.8 * scale).max(0.6);
                     fill_circle(pixmap, px, py, r_base, &hazel_base);
                     if frac > 0.02 {
                         fill_circle(
@@ -530,7 +530,7 @@ impl ValleyRenderer {
                 }
                 PlaceKind::StoneOutcrop => {
                     let frac = (state.stocks.stone_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
-                    let half = ((1.3 + 1.6 * frac.sqrt()) * scale).max(1.1);
+                    let half = (0.5 * frac.sqrt() * scale).max(0.3);
                     if let Some(rect) =
                         Rect::from_xywh(px - half, py - half, half * 2.0, half * 2.0)
                     {
@@ -851,7 +851,7 @@ fn draw_static_legend(pixmap: &mut Pixmap, layout: &MapLayout) {
     let items: [([u8; 3], &str, bool); 9] = [
         ([168, 52, 76], "BERRIES", false),
         ([184, 124, 48], "HAZEL NUTS", false),
-        ([58, 92, 54], "WOOD STAND", false),
+        ([58, 92, 54], "WOODLAND", false),
         ([116, 114, 110], "STONE", true),
         ([238, 108, 28], "LIT FIRE", false),
         ([136, 88, 52], "HUT", true),

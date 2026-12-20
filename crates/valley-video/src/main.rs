@@ -47,7 +47,7 @@ enum Command {
             action = ArgAction::Set
         )]
         scattered: bool,
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 7)]
         world_km: u32,
         #[arg(long, default_value_t = 1280)]
         width: u32,
