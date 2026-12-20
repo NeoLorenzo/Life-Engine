@@ -14,7 +14,8 @@ use crate::config::ValleyConfig;
 use crate::engine::{Forager, TripGoal};
 use crate::food::{FoodKind, capacity_of, carried_by_food, carried_kcal, full_rate_of};
 use crate::geometry::{distance, distance_sq};
-use crate::nature::person_config;
+use crate::nature::{person_config, trait_factor};
+use crate::perception::CropSeen;
 use crate::places::{PlaceTable, crop_of, thicket_capacity};
 use crate::routes::{
     KnowledgeCache, NavMap, SharedNavScratch, cached_height, estimate_minutes,
@@ -244,6 +245,7 @@ pub struct ForagerView<'a> {
     parent_huts: Vec<(Option<usize>, PointCm)>,
     seen_company: Vec<(usize, PointCm)>,
     known_flags: Vec<(usize, PointCm)>,
+    shared_store_kcal: i64,
 }
 
 impl<'a> ForagerView<'a> {
@@ -284,7 +286,21 @@ impl<'a> ForagerView<'a> {
             parent_huts,
             seen_company,
             known_flags,
+            shared_store_kcal: 0,
         }
+    }
+
+    /// Food in the stores of the partner or parents this person eats with.
+    #[inline]
+    pub fn with_shared_store(mut self, kcal: i64) -> Self {
+        self.shared_store_kcal = kcal;
+        self
+    }
+
+    /// Food this person may eat at home: their own store and their family's.
+    #[inline]
+    fn home_store_kcal(&self) -> i64 {
+        store_kcal(&self.person.store) + self.shared_store_kcal
     }
 
     #[inline]
@@ -420,6 +436,8 @@ struct StockExpecter {
     capacity: i64,
     grown_today: i64,
     start_minute: i64,
+    today: i64,
+    loss_per_mille: i64,
 }
 
 impl StockExpecter {
@@ -439,6 +457,11 @@ impl StockExpecter {
             config.berry_year_factors.normal
         } else {
             config.hazel_year_factors.normal
+        };
+        let loss = if kind == PlaceKind::BerryThicket {
+            config.berry_loss_per_mille_per_day
+        } else {
+            config.nut_loss_per_mille_per_day
         };
         let normal = i64::from(crop_of(config, kind, normal_factor).0);
         let capacity = i64::from(thicket_capacity(config, kind).0);
@@ -460,7 +483,39 @@ impl StockExpecter {
             capacity,
             grown_today,
             start_minute,
+            today: minute.day(),
+            loss_per_mille: i64::from(loss.0),
         }
+    }
+
+    /// What `person` expects, given the harvest they have found so far this season.
+    fn for_person(
+        config: &ValleyConfig,
+        person: &Forager,
+        kind: PlaceKind,
+        minute: Minute,
+    ) -> Self {
+        let crop = if kind == PlaceKind::BerryThicket {
+            person.memory.berry_crop
+        } else {
+            person.memory.nut_crop
+        };
+        Self::new(config, kind, minute).learned(crop)
+    }
+
+    /// Scales a normal harvest by the one found so far, where a normal year counts as one more
+    /// thicket seen.
+    fn learned(mut self, crop: CropSeen) -> Self {
+        if crop.season.0 != self.start_minute || crop.places == 0 {
+            return self;
+        }
+        let prior = i128::from((crop.expected / crop.places).max(1));
+        let found = prior + i128::from(crop.seen);
+        let usual = prior + i128::from(crop.expected);
+        let scale = |v: i64| (i128::from(v) * found).div_euclid(usual) as i64;
+        self.normal = scale(self.normal);
+        self.grown_today = scale(self.grown_today);
+        self
     }
 
     #[inline]
@@ -477,7 +532,14 @@ impl StockExpecter {
     fn expected(&self, seen: i32, seen_minute: i64, share_per_mille: PerMille) -> i32 {
         if seen >= 0 && seen_minute >= self.start_minute {
             if !self.in_window {
-                return seen;
+                let mut left = i64::from(seen);
+                for _ in seen_minute.div_euclid(MINUTES_PER_DAY)..self.today {
+                    if left == 0 {
+                        break;
+                    }
+                    left = (left * (1_000 - self.loss_per_mille)).div_euclid(1_000);
+                }
+                return left as i32;
             }
             let seen_day =
                 (seen_minute.div_euclid(MINUTES_PER_DAY) + self.arrival).rem_euclid(self.dpy);
@@ -517,14 +579,19 @@ pub fn expected_food_stock(
 
 /// Whether `person` expects nuts at some remembered hazel place.
 pub fn expects_nuts(view: &ForagerView<'_>) -> bool {
-    let expect = StockExpecter::new(view.config, PlaceKind::HazelThicket, view.minute);
+    let expect = StockExpecter::for_person(
+        view.config,
+        view.person,
+        PlaceKind::HazelThicket,
+        view.minute,
+    );
     for id in 0..view.places.count {
         if view.person.memory.known_places[id] >= 0
             && view.places.kind[id] == PlaceKind::HazelThicket
             && expect.expected(
                 view.person.memory.place_stock[id],
                 view.person.memory.place_checked_minute[id],
-                view.person.nature.expected_stock_per_mille,
+                view.person.expected_share(view.config),
             ) > 0
         {
             return true;
@@ -562,6 +629,8 @@ pub struct TaskChoice {
     pub promote_spare_axe: bool,
     pub set_trip: Option<Option<TripGoal>>,
     pub set_store_trip: bool,
+    /// The camp a visitor sets out for.
+    pub visit_group: Option<usize>,
 }
 
 impl TaskChoice {
@@ -579,6 +648,7 @@ impl TaskChoice {
             promote_spare_axe: false,
             set_trip: None,
             set_store_trip: false,
+            visit_group: None,
         }
     }
 
@@ -596,6 +666,7 @@ impl TaskChoice {
             promote_spare_axe: false,
             set_trip: None,
             set_store_trip: false,
+            visit_group: None,
         }
     }
 
@@ -613,6 +684,7 @@ impl TaskChoice {
             promote_spare_axe: false,
             set_trip: None,
             set_store_trip: false,
+            visit_group: None,
         }
     }
 }
@@ -660,7 +732,7 @@ fn must_go_home(
         height_cache,
     );
     home >= i64::from(view.config.dusk_hour) * 60
-        - view.person.nature.dusk_margin_minutes.0
+        - view.person.dusk_margin(view.config).0
         - minute_of_day(view.minute)
 }
 
@@ -682,7 +754,7 @@ fn can_visit(
     );
     let back = estimate_minutes(view.config, point, view.person.hearth, speed_cm_per_min, 0).0;
     let left = i64::from(view.config.dusk_hour) * 60
-        - view.person.nature.dusk_margin_minutes.0
+        - view.person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     go + back + 1 < left
 }
@@ -724,6 +796,7 @@ fn work_at(
         promote_spare_axe: false,
         set_trip: None,
         set_store_trip: false,
+        visit_group: None,
     }
 }
 
@@ -783,7 +856,7 @@ fn water_goal_inner(
     );
     let reach_sq = (i64::from(view.config.reach_cm.0) * i64::from(view.config.reach_cm.0)) as u64;
     let daylight = i64::from(view.config.dusk_hour) * 60
-        - view.person.nature.dusk_margin_minutes.0
+        - view.person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     let mut searches = 0usize;
     for candidate in banks {
@@ -907,10 +980,10 @@ const fn ceil_div(num: i128, den: i128) -> i64 {
 /// The hourly catch a person expects from water they have never fished. Doubt lowers it, so a
 /// cautious person tries known food first, but never below what makes the attempt worthwhile:
 /// doubt ranks untried water last, it does not rule it out.
-fn untried_fish_rate(person: &Forager) -> i32 {
+fn untried_fish_rate(config: &ValleyConfig, person: &Forager) -> i32 {
     let full = person.skills.fish_rate;
-    let doubted = (i128::from(full) * i128::from(person.nature.expected_stock_per_mille.0))
-        .div_euclid(1_000) as i32;
+    let doubted =
+        (i128::from(full) * i128::from(person.expected_share(config).0)).div_euclid(1_000) as i32;
     doubted.max(full.min(person.nature.rates.pick_kcal_per_hour.0 + 1))
 }
 
@@ -1002,6 +1075,7 @@ fn consider_food_candidate(
                     promote_spare_axe: false,
                     set_trip: None,
                     set_store_trip: false,
+                    visit_group: None,
                 }
             } else {
                 TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToEatFromTheStore)
@@ -1047,7 +1121,7 @@ fn food_goal_body(
     let mut best_id = usize::MAX;
     let person_height = cached_height(&view.nav.mesh, person.position, &mut shared.height_cache);
     let daylight = i64::from(view.config.dusk_hour) * 60
-        - person.nature.dusk_margin_minutes.0
+        - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     let pick_cost = person.nature.rates.pick_kcal_per_hour.0;
 
@@ -1059,14 +1133,14 @@ fn food_goal_body(
             }
             Some(_) => 0,
             None if is_puddle(view.nav, view.config, body_id) => 0,
-            None => untried_fish_rate(person),
+            None => untried_fish_rate(view.config, person),
         }
     };
 
     let stored = if for_store || to_pay {
         0
     } else {
-        store_kcal(&person.store)
+        view.home_store_kcal()
     };
 
     let mut floor = Score::NEG_ONE;
@@ -1153,10 +1227,12 @@ fn food_goal_body(
     };
     let grid = view.food_grid;
     let places = view.places;
-    let expect_berries = StockExpecter::new(view.config, PlaceKind::BerryThicket, view.minute);
-    let expect_nuts = StockExpecter::new(view.config, PlaceKind::HazelThicket, view.minute);
-    let ub_berry_stock = expect_berries.unchecked_stock(person.nature.expected_stock_per_mille);
-    let ub_nut_stock = expect_nuts.unchecked_stock(person.nature.expected_stock_per_mille);
+    let expect_berries =
+        StockExpecter::for_person(view.config, person, PlaceKind::BerryThicket, view.minute);
+    let expect_nuts =
+        StockExpecter::for_person(view.config, person, PlaceKind::HazelThicket, view.minute);
+    let ub_berry_stock = expect_berries.unchecked_stock(person.expected_share(view.config));
+    let ub_nut_stock = expect_nuts.unchecked_stock(person.expected_share(view.config));
     let berry_cap = capacity_of(view.config, FoodKind::Berries).0;
     let nut_cap = capacity_of(view.config, FoodKind::Nuts).0;
     let ub_berry_rate = if berry_cap > 0 {
@@ -1180,7 +1256,7 @@ fn food_goal_body(
     let known_places = &person.memory.known_places;
     let place_stock = &person.memory.place_stock;
     let place_checked = &person.memory.place_checked_minute;
-    let expected_pm = person.nature.expected_stock_per_mille;
+    let expected_pm = person.expected_share(view.config);
     let px = person.position.x.0;
     let py = person.position.y.0;
     let cols = grid.columns as i32;
@@ -1729,7 +1805,7 @@ fn food_goal_body(
             TaskKind::EatStore,
             person.hearth,
             view.config.store_kcal_per_hour.0,
-            stored as i32,
+            stored.min(i64::from(i32::MAX)) as i32,
             None,
             speed,
             person_height,
@@ -1750,7 +1826,7 @@ fn food_goal_body(
     {
         let least = floor.max(best_score);
         let known_bodies = person.memory.known_banks.known_body_set();
-        let unfished = untried_fish_rate(person);
+        let unfished = untried_fish_rate(view.config, person);
         let mut top_rate = unfished;
         for &body_id in person.fish_memory.keys() {
             if known_bodies.contains(&body_id) {
@@ -2017,7 +2093,7 @@ fn wood_goal(
     let mut best_stock = 0i32;
     let person_height = cached_height(&view.nav.mesh, person.position, &mut shared.height_cache);
     let daylight = i64::from(view.config.dusk_hour) * 60
-        - person.nature.dusk_margin_minutes.0
+        - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
 
     for id in 0..view.places.count {
@@ -2034,8 +2110,8 @@ fn wood_goal(
             } else {
                 view.config.stand_wood_kg.0
             };
-            (i128::from(full) * i128::from(person.nature.expected_stock_per_mille.0))
-                .div_euclid(1_000) as i32
+            (i128::from(full) * i128::from(person.expected_share(view.config).0)).div_euclid(1_000)
+                as i32
         } else {
             person.memory.place_wood[id]
         };
@@ -2101,8 +2177,20 @@ fn non_walker_task(view: &ForagerView<'_>, severe: bool) -> TaskChoice {
     if !is_daylight(view.config, view.minute) {
         return TaskChoice::sleep_night();
     }
+    let stored = view.home_store_kcal();
+    if view.person.hungry && !view.milk_only && stored > 0 && at_hearth(view.person) {
+        return TaskChoice {
+            kind: TaskKind::EatStore,
+            production_per_hour: view.config.store_kcal_per_hour.0,
+            expected_stock: stored.min(i64::from(i32::MAX)) as i32,
+            ..TaskChoice::rest(ActionReason::EatingFromTheStore)
+        };
+    }
     TaskChoice::rest(ActionReason::WaitingToBeCarried)
 }
+
+/// Days of the children's food at home that let a parent turn to other things.
+const FAMILY_STORE_DAYS: i64 = 3;
 
 /// Family food need (Life 19): spare food carried beyond self-satiation falls short of the day's
 /// food for children at home who eat solid food.
@@ -2157,7 +2245,7 @@ pub fn decide_task_with_workspace(
         return TaskChoice::sleep_night();
     }
     if minute_of_day(view.minute)
-        >= i64::from(view.config.dusk_hour) * 60 - person.nature.dusk_margin_minutes.0
+        >= i64::from(view.config.dusk_hour) * 60 - person.dusk_margin(view.config).0
     {
         return TaskChoice::rest(ActionReason::TooLateToSetOut);
     }
@@ -2204,7 +2292,12 @@ pub fn decide_task_with_workspace(
         None
     };
 
-    if !person.hungry && !person.short_of_wood && store_choice.is_none() {
+    let family = if view.home_store_kcal() >= FAMILY_STORE_DAYS * view.family_day_kcal {
+        0
+    } else {
+        family_food_need(person, view.family_day_kcal)
+    };
+    if !person.hungry && !person.short_of_wood && store_choice.is_none() && family == 0 {
         let mut promote_spare_axe = false;
         if person.group_id.is_none() {
             let talk_sq = (i64::from(view.config.talk_radius_cm.0)
@@ -2322,6 +2415,10 @@ pub fn decide_task_with_workspace(
             }
         }
 
+        if let Some(mut visit) = visit_choice(view, speed, &mut shared.height_cache) {
+            visit.promote_spare_axe = promote_spare_axe;
+            return visit;
+        }
         if let Some(frontier) = nearest_frontier_scratch(
             view.nav,
             &person.memory.knowledge,
@@ -2342,7 +2439,7 @@ pub fn decide_task_with_workspace(
                 ) + estimate_minutes(view.config, frontier, person.hearth, speed, 0).0
                     + 1
                     < i64::from(view.config.dusk_hour) * 60
-                        - person.nature.dusk_margin_minutes.0
+                        - person.dusk_margin(view.config).0
                         - minute_of_day(view.minute)
             {
                 let mut c = TaskChoice::walk_to(frontier, ActionReason::Exploring);
@@ -2369,7 +2466,7 @@ pub fn decide_task_with_workspace(
     }
 
     if person.hungry || person.short_of_wood {
-        let work = choose_work(view.config, person, view.minute);
+        let work = choose_work(view.config, person, view.home_store_kcal(), view.minute);
         match work {
             Work::Wait => return TaskChoice::rest(ActionReason::WaitingToSwap),
             Work::Do {
@@ -2431,7 +2528,6 @@ pub fn decide_task_with_workspace(
         }
     }
 
-    let family = family_food_need(person, view.family_day_kcal);
     if family > 0
         && let Some(mut choice) =
             food_goal_inner(view, false, false, speed, kcache, shared, &mut first_tri)
@@ -2474,6 +2570,7 @@ fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
                 promote_spare_axe: false,
                 set_trip: None,
                 set_store_trip: false,
+                visit_group: None,
             }
         } else {
             TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToPractise)
@@ -2492,7 +2589,7 @@ fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
     }
     let speed_i128 = i128::from(speed.max(1));
     let left = i64::from(view.config.dusk_hour) * 60
-        - person.nature.dusk_margin_minutes.0
+        - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     let mut best: Option<usize> = None;
     let mut best_cm = i32::MAX;
@@ -2529,6 +2626,54 @@ fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
     })
 }
 
+/// How long a visitor means to stay at another camp.
+pub(crate) const VISIT_MINUTES: i64 = 120;
+
+/// A person of a camp with nothing pressing goes to see the nearest other camp they know, the more
+/// often the more outgoing they are, and stays a while once there.
+fn visit_choice(
+    view: &ForagerView<'_>,
+    speed: i32,
+    height_cache: &mut BTreeMap<(i32, i32), i32>,
+) -> Option<TaskChoice> {
+    let person = view.person;
+    if person.group_id.is_none() || person.nature.work_per_mille.0 < 1_000 {
+        return None;
+    }
+    if let Some(visit) = person.visiting
+        && view.minute < visit.until
+        && let Some(&(_, flag)) = view.known_flags.iter().find(|f| f.0 == visit.group_id)
+        && person.position == flag
+    {
+        return Some(TaskChoice::rest(ActionReason::Visiting));
+    }
+    let outgoing = i64::from(trait_factor(
+        view.config.extraversion_rule,
+        person.nature.traits.extraversion,
+    ));
+    let waited = view.minute.0 - person.visit_minute.max(0);
+    if waited * outgoing < i64::from(view.config.visit_days) * MINUTES_PER_DAY * 1_000 {
+        return None;
+    }
+    let left = i64::from(view.config.dusk_hour) * 60
+        - person.dusk_margin(view.config).0
+        - minute_of_day(view.minute);
+    view.known_flags
+        .iter()
+        .filter(|&&(_, flag)| in_range(person, flag))
+        .map(|&(gid, flag)| {
+            let go = estimate_from(view, person.position, flag, speed, height_cache);
+            let back = estimate_minutes(view.config, flag, person.hearth, speed, 0).0;
+            (go + back, gid, flag)
+        })
+        .filter(|&(walk, _, _)| walk + VISIT_MINUTES < left)
+        .min_by_key(|&(walk, gid, _)| (walk, gid))
+        .map(|(_, gid, flag)| TaskChoice {
+            visit_group: Some(gid),
+            ..TaskChoice::walk_to(flag, ActionReason::Visiting)
+        })
+}
+
 fn leisure_walk(
     view: &ForagerView<'_>,
     speed: i32,
@@ -2544,7 +2689,7 @@ fn leisure_walk(
         return None;
     }
     let left = i64::from(view.config.dusk_hour) * 60
-        - person.nature.dusk_margin_minutes.0
+        - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     let home = person.hearth;
     let mut ways: Vec<_> = person
@@ -2610,7 +2755,12 @@ pub enum Work {
 }
 
 /// Choice of food vs. wood work (including bilateral trade trips).
-pub fn choose_work(config: &ValleyConfig, person: &Forager, minute: Minute) -> Work {
+pub fn choose_work(
+    config: &ValleyConfig,
+    person: &Forager,
+    home_store_kcal: i64,
+    minute: Minute,
+) -> Work {
     if !person.hungry && filling_load(person) {
         return Work::Do {
             good: Good::Wood,
@@ -2624,9 +2774,9 @@ pub fn choose_work(config: &ValleyConfig, person: &Forager, minute: Minute) -> W
     let terms = known_terms(config, person.heard_terms, minute);
     let carried = carried_kcal(&person.carried);
     if person.hungry {
-        // Nobody hauls wood to buy food while their own store still holds some.
+        // Nobody hauls wood to buy food while the store at home still holds some.
         if let Some(kcal_per_wood) = terms
-            && store_kcal(&person.store) == 0
+            && home_store_kcal == 0
             && selling_pays(
                 person.skills.forage_rate,
                 person.skills.wood_rate,
@@ -2688,5 +2838,65 @@ pub fn choose_work(config: &ValleyConfig, person: &Forager, minute: Minute) -> W
         good: Good::Wood,
         for_trade: false,
         trip: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::perception::CropSeen;
+
+    const FULL: PerMille = PerMille(1_000);
+
+    #[test]
+    fn a_poor_harvest_seen_so_far_lowers_what_is_expected_elsewhere() {
+        let config = ValleyConfig::default();
+        let start = crate::calendar::last_window_start_minute(
+            &config,
+            config.nut_season,
+            Minute::from_days(i64::from(config.days_per_year) * 2),
+        );
+        let minute = Minute(start.0 + 3 * MINUTES_PER_DAY);
+        let expect = || StockExpecter::new(&config, PlaceKind::HazelThicket, minute);
+        let usual = i64::from(expect().unchecked_stock(FULL));
+        let seen = |share: i64| CropSeen {
+            season: start,
+            seen: usual * 3 * share / 1_000,
+            expected: usual * 3,
+            places: 3,
+        };
+        let after = |crop| i64::from(expect().learned(crop).unchecked_stock(FULL));
+        assert!(after(seen(0)) < usual / 2);
+        assert!((after(seen(1_000)) - usual).abs() <= 1);
+        let last_year = CropSeen {
+            season: Minute(start.0 - 1),
+            ..seen(0)
+        };
+        assert_eq!(after(last_year), usual);
+    }
+
+    #[test]
+    fn remembered_nuts_dwindle_once_the_season_is_over() {
+        let config = ValleyConfig::default();
+        let start = crate::calendar::last_window_start_minute(
+            &config,
+            config.nut_season,
+            Minute::from_days(i64::from(config.days_per_year) * 2),
+        );
+        let (first, end) = crate::calendar::window_days(config.days_per_year, config.nut_season);
+        let last_day = start.0 + (end - first - 1) * MINUTES_PER_DAY;
+        let left = |days: i64| {
+            let now = Minute(last_day + days * MINUTES_PER_DAY);
+            expected_food_stock(
+                &config,
+                PlaceKind::HazelThicket,
+                10_000,
+                last_day,
+                FULL,
+                now,
+            )
+        };
+        assert!(left(2) < 10_000);
+        assert!(left(10) < left(2));
     }
 }

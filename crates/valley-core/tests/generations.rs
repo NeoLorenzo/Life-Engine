@@ -6,8 +6,10 @@ use valley_core::config::ValleyConfig;
 use valley_core::engine::{
     DeathCause, DeathEvent, ValleyEvent, ValleyState, clone_valley, create_valley, step_valley,
 };
+use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::forager::{decide_task, in_range};
 use valley_core::growth::{age_milli, age_years};
+use valley_core::huts::Hut;
 use valley_core::invariants::{check_interval_invariants, check_valley_invariants};
 use valley_core::kin::{are_kin_foragers, can_walk, carrier_of, fire_warms, relatedness_of};
 use valley_core::layout::draw_birth_minutes;
@@ -436,4 +438,153 @@ fn interval_invariant_checker_accepts_valid_day_and_rejects_corrupted_events() {
         errs.iter()
             .any(|e| e.message.contains("Wrong death minute or cause"))
     );
+}
+
+fn nuts(kcal: i32) -> Vec<FoodLot> {
+    vec![FoodLot::new(FoodKind::Nuts, Kcal(kcal), Minute(0))]
+}
+
+/// Moves `initial_kcal` by hand-placed stores so the conservation ledger still balances.
+fn rebalance(s: &mut ValleyState) {
+    s.totals.initial_kcal = s.food_stock.iter().map(|&v| i64::from(v)).sum::<i64>()
+        + s.fish_kcal
+        + s.foragers
+            .iter()
+            .map(|p| i64::from(p.energy_kcal.0) + carried_kcal(&p.carried) + carried_kcal(&p.store))
+            .sum::<i64>();
+}
+
+#[test]
+fn hungry_child_eats_from_a_parents_store_in_the_same_camp() {
+    let mut s = family(2, 10 * MINUTES_PER_DAY + 600);
+    let kid = spawn_child(&mut s, 0, 1, 4_000);
+    s.foragers[kid].memory.own_knowledge().fill_all();
+    s.foragers[1].store = nuts(50_000);
+    s.foragers[kid].energy_kcal = Kcal(s.foragers[kid].nature.hungry_below_kcal.0 - 2_000);
+    s.foragers[kid].hungry = true;
+    rebalance(&mut s);
+    let before = s.foragers[kid].energy_kcal;
+    assert_eq!(
+        decide_task(&s.local_view_of(kid, s.minute)).kind,
+        TaskKind::EatStore
+    );
+    let next = step_valley(&s, Minute(s.minute.0 + 120));
+    assert!(next.foragers[kid].energy_kcal > before);
+    assert!(carried_kcal(&next.foragers[1].store) < 50_000);
+    // Food must balance. The fixture ages a newborn without the skills of that age, so only that
+    // mismatch may remain.
+    for violation in check_valley_invariants(&next).err().unwrap_or_default() {
+        assert!(
+            violation.message.contains("differs from experience"),
+            "{violation:?}"
+        );
+    }
+}
+
+#[test]
+fn partners_in_one_camp_share_a_hearth_and_build_one_hut() {
+    let mut s = family(2, 10 * MINUTES_PER_DAY + 600);
+    s.foragers[1].hearth.x.0 += 700;
+    s.foragers[1].position = s.foragers[1].hearth;
+    let next = step_valley(&s, Minute(s.minute.0 + 1));
+    assert_eq!(next.foragers[0].hearth, next.foragers[1].hearth);
+
+    let mut s = family(2, 10 * MINUTES_PER_DAY + 600);
+    for person in &mut s.foragers {
+        person.log = 1;
+    }
+    s.totals.initial_logs += 2;
+    let next = step_valley(&s, Minute(s.minute.0 + 1));
+    assert_eq!(next.huts.len(), 1);
+    assert_eq!(next.huts[0].logs, 2);
+}
+
+#[test]
+fn family_keeps_the_hut_and_store_of_someone_who_dies() {
+    let mut s = family(2, 10 * MINUTES_PER_DAY + 600);
+    let home = s.foragers[0].hearth;
+    s.huts.push(Hut {
+        id: 0,
+        builder_id: 1,
+        position: home,
+        logs: s.config.hut_logs,
+        begun_minute: Minute(0),
+        abandoned_minute: None,
+    });
+    s.totals.initial_logs += i64::from(s.config.hut_logs);
+    s.foragers[1].hut_id = Some(0);
+    s.foragers[1].store = nuts(9_000);
+    s.foragers[1].energy_kcal = Kcal(0);
+    rebalance(&mut s);
+    let next = step_valley(&s, Minute(s.minute.0 + 1));
+    assert!(!next.foragers[1].alive);
+    assert_eq!(next.foragers[0].hut_id, Some(0));
+    assert_eq!(carried_kcal(&next.foragers[0].store), 9_000);
+    assert_eq!(check_valley_invariants(&next), Ok(()));
+}
+
+#[test]
+fn starving_person_is_given_stored_food_but_a_peckish_one_is_not() {
+    let given = |energy: i32| {
+        let mut s = family(2, 10 * MINUTES_PER_DAY + 600);
+        for id in 0..2 {
+            s.foragers[id].partner_id = None;
+            let other = 1 - id;
+            let cap = s.config.ties_remembered as usize;
+            let tie = Tie {
+                familiarity: 5_000,
+                ..NO_TIE
+            };
+            put_tie(&mut s.foragers[id].ties, cap, other, tie);
+        }
+        s.foragers[1].store = nuts(90_000);
+        s.foragers[0].energy_kcal = Kcal(energy);
+        s.foragers[0].hungry = true;
+        rebalance(&mut s);
+        let next = step_valley(&s, Minute(s.minute.0 + 1));
+        90_000 - carried_kcal(&next.foragers[1].store)
+    };
+    assert!(given(8_000) > 0);
+    assert_eq!(given(60_000), 0);
+}
+
+#[test]
+fn child_too_young_to_walk_eats_at_home() {
+    let mut s = family(2, 10 * MINUTES_PER_DAY + 600);
+    let kid = spawn_child(&mut s, 0, 1, 1_500);
+    assert!(!can_walk(&s.config, &s.foragers[kid]));
+    s.foragers[0].store = nuts(50_000);
+    s.foragers[kid].energy_kcal = Kcal(s.foragers[kid].nature.hungry_below_kcal.0 - 500);
+    s.foragers[kid].hungry = true;
+    assert_eq!(
+        decide_task(&s.local_view_of(kid, s.minute)).kind,
+        TaskKind::EatStore
+    );
+}
+
+#[test]
+fn outgoing_people_visit_another_camp_they_know() {
+    let mut s = family(2, 30 * MINUTES_PER_DAY + 600);
+    let mut other = s.groups[0].clone();
+    other.id = s.groups.len();
+    other.flag.x.0 += 50_000;
+    let there = other.flag;
+    s.groups.push(other);
+    let id = 1;
+    let wood = s.foragers[id].nature.wood_stock_target;
+    s.foragers[id].wood = wood;
+    s.foragers[id].short_of_wood = false;
+    s.foragers[id].store = nuts(5_000_000);
+    s.foragers[id].memory.known_flags.push(s.groups.len() - 1);
+    s.foragers[id].nature.traits.extraversion = -2_000;
+    let choice = decide_task(&s.local_view_of(id, s.minute));
+    assert_ne!(choice.reason, ActionReason::Visiting);
+    s.foragers[id].nature.traits.extraversion = 1_000;
+    let choice = decide_task(&s.local_view_of(id, s.minute));
+    assert_eq!(choice.reason, ActionReason::Visiting);
+    assert_eq!(choice.target, Some(there));
+    // Having just been on a visit, they leave it for a while.
+    s.foragers[id].visit_minute = s.minute.0 - 60;
+    let choice = decide_task(&s.local_view_of(id, s.minute));
+    assert_ne!(choice.reason, ActionReason::Visiting);
 }

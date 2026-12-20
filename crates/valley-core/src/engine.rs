@@ -28,7 +28,7 @@ use crate::layout::{
     generate_layout,
 };
 use crate::lifecycle::{BornEvent, ConceivedEvent, NewPersonParams, new_person, person_skills};
-use crate::nature::{PersonNature, SexMetrics, founder_metrics};
+use crate::nature::{PersonNature, SexMetrics, founder_metrics, trait_factor};
 use crate::nursing::{FedEvent, milk_only};
 use crate::perception::{ObservationEvent, PeopleIndex, PersonMemory, PersonPresence};
 use crate::places::{Harvest, PlaceStocks, harvest_of, regrow_places};
@@ -39,14 +39,14 @@ use crate::skills::{
     DerivedSkills, IdeaEvent, SkillState, SkillsEvent, TaskSeconds, founder_skills,
 };
 use crate::social::{DissolveEvent, FoundEvent, Group, JoinEvent, SocialMember, starting_groups};
-use crate::stores::{StoredEvent, family_day_kcal, family_store_target, store_kcal};
+use crate::stores::{StoredEvent, day_kcal, family_day_kcal, family_store_target, store_kcal};
 use crate::tasks::{RoutePath, TaskActor, TaskKind, TaskRecord};
 use crate::ties::{
     GiftEvent, PairedEvent, RefusalEvent, TieDayTotals, TieMap, TiePerson, TogetherEvent,
     companions_on,
 };
 use crate::trade::{HeardTerms, QuoteEvent, SwapEvent, SwapTotals, TraderState};
-use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
+use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::wake::{arrival, dependent_children_of, person_wake_with_workspace};
 use crate::ways::{WalkPlan, WayMemory};
@@ -539,6 +539,13 @@ impl DaySummary {
     }
 }
 
+/// A visit to another camp under way: whose flag, and until when they mean to stay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Visit {
+    pub group_id: usize,
+    pub until: Minute,
+}
+
 /// Complete per-person simulation state unifying Stages A–F.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Forager {
@@ -576,6 +583,9 @@ pub struct Forager {
     pub fish_memory: BTreeMap<i32, FishMemory>,
     pub arrival_from: Vec<i64>,
     pub leisure_minute: i64,
+    /// When they last set out to visit another camp, or `-1`.
+    pub visit_minute: i64,
+    pub visiting: Option<Visit>,
     pub carried: Vec<FoodLot>,
     pub store: Vec<FoodLot>,
     pub store_trip: bool,
@@ -620,6 +630,44 @@ pub struct Forager {
 }
 
 impl Forager {
+    /// How far hunger has taken over, from 0 (reserve at `weak_per_mille` or more) to 1,000 (at
+    /// `starving_per_mille` or less).
+    pub fn hunger_per_mille(&self, config: &ValleyConfig) -> i64 {
+        let full = i64::from(self.nature.reserve_max_kcal.0).max(1);
+        let held = (i64::from(self.energy_kcal.0) * 1_000).div_euclid(full);
+        let weak = i64::from(config.weak_per_mille.0);
+        let span = (weak - i64::from(config.starving_per_mille.0)).max(1);
+        ((weak - held) * 1_000).div_euclid(span).clamp(0, 1_000)
+    }
+
+    /// The share of a normal stock they expect of food they have not checked. The hungrier they
+    /// are, the less they discount the unknown.
+    pub fn expected_share(&self, config: &ValleyConfig) -> PerMille {
+        let own = i64::from(self.nature.expected_stock_per_mille.0);
+        let doubt = (1_000 - own).max(0);
+        PerMille((own + (doubt * self.hunger_per_mille(config)).div_euclid(1_000)) as i32)
+    }
+
+    /// The daylight they keep in hand for getting home. The hungrier they are, the longer they work.
+    pub fn dusk_margin(&self, config: &ValleyConfig) -> Minute {
+        let kept = 1_000 - self.hunger_per_mille(config);
+        let minutes = (self.nature.dusk_margin_minutes.0 * kept).div_euclid(1_000);
+        Minute(minutes.max(1))
+    }
+
+    /// Whether hunger drives them to ask for food out of someone's store. Everyone asks once
+    /// starving; outgoing people ask sooner.
+    pub fn asks_for_stored_food(&self, config: &ValleyConfig) -> bool {
+        let outgoing = i64::from(trait_factor(
+            config.extraversion_rule,
+            self.nature.traits.extraversion,
+        ));
+        let starving = i64::from(config.starving_per_mille.0);
+        let span = i64::from(config.weak_per_mille.0) - starving;
+        let below = (starving + (span * outgoing).div_euclid(1_000)).min(1_000);
+        i64::from(self.energy_kcal.0) * 1_000 <= below * i64::from(self.nature.reserve_max_kcal.0)
+    }
+
     #[inline]
     pub const fn family(&self) -> Family {
         Family::new(self.id, self.mother_id, self.father_id)
@@ -807,6 +855,10 @@ impl Forager {
             reserve_max_kcal: self.nature.reserve_max_kcal,
             satiation_kcal: self.nature.satiation_kcal,
             carried: self.carried.clone(),
+            store: self.store.clone(),
+            store_spare_kcal: 0,
+            store_ask_kcal: 0,
+            asks_strangers: false,
             wood: self.wood,
             wood_stock_target: self.nature.wood_stock_target,
             forage_rate: self.skills.forage_rate,
@@ -820,6 +872,7 @@ impl Forager {
         self.partner_id = tp.partner_id;
         self.energy_kcal = tp.energy_kcal;
         self.carried = tp.carried;
+        self.store = tp.store;
         self.wood = tp.wood;
         self.ties = tp.ties;
     }
@@ -912,15 +965,57 @@ impl ValleyState {
             .collect()
     }
 
+    /// Huts and hearths of the living parents and partner who share `id`'s hearth.
     pub(crate) fn parent_huts(&self, id: usize) -> Vec<(Option<usize>, PointCm)> {
         let p = &self.foragers[id];
-        if p.mother_id.is_none() && p.father_id.is_none() {
-            return Vec::new();
-        }
+        let partner = p.partner_id.filter(|&pid| {
+            let o = &self.foragers[pid];
+            o.alive && o.hearth == p.hearth
+        });
         parents_at_hearth(&self.foragers, p)
             .into_iter()
+            .chain(partner)
             .map(|pid| (self.foragers[pid].hut_id, self.foragers[pid].hearth))
             .collect()
+    }
+
+    /// The others whose store `id` eats from: their partner and, while they are too young to
+    /// provide for themselves, their parents, all in the same camp.
+    pub(crate) fn store_sharers(&self, id: usize) -> Vec<usize> {
+        let p = &self.foragers[id];
+        let young = p.nature.work_per_mille.0 < 1_000;
+        let parents = [p.mother_id, p.father_id].into_iter().filter(|_| young);
+        let mut out: Vec<usize> = Vec::new();
+        for oid in std::iter::once(p.partner_id).chain(parents).flatten() {
+            let o = &self.foragers[oid];
+            let same_camp =
+                o.hearth == p.hearth || (p.group_id.is_some() && o.group_id == p.group_id);
+            if o.alive && same_camp && !out.contains(&oid) {
+                out.push(oid);
+            }
+        }
+        out
+    }
+
+    /// Food in the stores of [`Self::store_sharers`].
+    pub(crate) fn shared_store_kcal(&self, id: usize) -> i64 {
+        self.store_sharers(id)
+            .into_iter()
+            .map(|oid| store_kcal(&self.foragers[oid].store))
+            .sum()
+    }
+
+    /// What `id` could hand over from their store: what it holds beyond `store_keep_days` of
+    /// their household's food, and only while they are at their hearth.
+    pub(crate) fn spare_store_kcal(&self, id: usize, minute: Minute) -> i64 {
+        let p = &self.foragers[id];
+        if !p.alive || p.position != p.hearth || p.store.is_empty() {
+            return 0;
+        }
+        let children = dependent_children_of(self, id);
+        let family = family_day_kcal(&self.config, false, &children, minute, false, false);
+        let day = day_kcal(&self.config, p.nature.weight_kg) + family;
+        (store_kcal(&p.store) - day * i64::from(self.config.store_keep_days)).max(0)
     }
 
     pub(crate) fn sheltered_at(&self, id: usize) -> bool {
@@ -1059,7 +1154,7 @@ impl ValleyState {
         let store_target_kcal = family_store_target(
             &self.config,
             person.nature.weight_kg,
-            person.nature.traits.conscientiousness,
+            &person.nature.traits,
             person.nature.pregnant,
             &children,
             minute,
@@ -1142,8 +1237,18 @@ impl ValleyState {
             } else {
                 (None, None)
             };
-        let (seen_company, known_flags) = if person.group_id.is_none() {
-            let seen_company: Vec<(usize, PointCm)> = person
+        let known_flags: Vec<(usize, PointCm)> = person
+            .memory
+            .known_flags
+            .iter()
+            .filter_map(|&gid| {
+                let g = self.groups.get(gid)?;
+                (g.dissolved_minute.is_none() && person.group_id != Some(gid))
+                    .then_some((g.id, g.flag))
+            })
+            .collect();
+        let seen_company: Vec<(usize, PointCm)> = if person.group_id.is_none() {
+            person
                 .memory
                 .met_position
                 .iter()
@@ -1158,19 +1263,9 @@ impl ValleyState {
                         None
                     }
                 })
-                .collect();
-            let known_flags: Vec<(usize, PointCm)> = person
-                .memory
-                .known_flags
-                .iter()
-                .filter_map(|&gid| {
-                    let g = self.groups.get(gid)?;
-                    g.dissolved_minute.is_none().then_some((g.id, g.flag))
-                })
-                .collect();
-            (seen_company, known_flags)
+                .collect()
         } else {
-            (Vec::new(), Vec::new())
+            Vec::new()
         };
 
         ForagerView::new(
@@ -1192,6 +1287,7 @@ impl ValleyState {
             known_flags,
         )
         .with_place_triangles(&self.place_triangles)
+        .with_shared_store(self.shared_store_kcal(id))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -1821,7 +1917,7 @@ fn finish_day(state: &mut ValleyState, minute: Minute) {
             family_store_target(
                 &state.config,
                 p.nature.weight_kg,
-                p.nature.traits.conscientiousness,
+                &p.nature.traits,
                 p.nature.pregnant,
                 &children,
                 Minute(minute.0 - 1),

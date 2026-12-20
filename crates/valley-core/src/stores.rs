@@ -5,7 +5,7 @@ use crate::calendar::days_to_window;
 use crate::config::ValleyConfig;
 use crate::food::{FoodKind, FoodLot, carried_kcal, spoil, take_oldest};
 use crate::growth::{age_milli, day_need};
-use crate::nature::trait_factor;
+use crate::nature::{Personality, trait_factor};
 use crate::units::{Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 
 /// Event emitted when carried nut lots are deposited into a person's hearth store.
@@ -33,27 +33,38 @@ pub struct DependentChild {
     pub work_per_mille: PerMille,
 }
 
+/// Food a person of `weight_kg` plans for one day from a store.
+#[inline]
+pub fn day_kcal(config: &ValleyConfig, weight_kg: Kg) -> i64 {
+    (i64::from(config.store_kcal_per_day.0) * i64::from(weight_kg.0))
+        .div_euclid(i64::from(config.reference_body_kg.0))
+}
+
 /// Total kilocalories held in a person's store.
 #[inline]
 pub fn store_kcal(store: &[FoodLot]) -> i64 {
     carried_kcal(store)
 }
 
-/// Food a person plans to store from `minute` until the next berry season, scaled by body weight,
+/// Food a person plans to store from `minute` until the next berry season, plus a share of a year
+/// kept against a bad harvest that grows with neuroticism (`reserve_days`), scaled by body weight,
 /// conscientiousness, and optional family daily kcal need (`family_kcal`):
-/// `floor(days_to_berries * f_C * (store_kcal_per_day * weight_kg + family * reference_body_kg) / (reference_body_kg * 1_000))`.
+/// `floor((days_to_berries + reserve_days) * f_C * (store_kcal_per_day * weight_kg + family * reference_body_kg) / (reference_body_kg * 1_000))`.
 pub fn store_target(
     config: &ValleyConfig,
     weight_kg: Kg,
-    conscientiousness: i32,
+    traits: &Personality,
     minute: Minute,
     family_kcal: i64,
 ) -> i64 {
     let plans = i128::from(trait_factor(
         config.conscientiousness_rule,
-        conscientiousness,
+        traits.conscientiousness,
     ));
-    let days = i128::from(days_to_window(config, config.berry_season, minute));
+    let reserve_days = (i64::from(trait_factor(config.bad_year_rule, traits.neuroticism))
+        * i64::from(config.days_per_year))
+    .div_euclid(1_000);
+    let days = i128::from(days_to_window(config, config.berry_season, minute) + reserve_days);
     let ref_kg = i128::from(config.reference_body_kg.0);
     let num = days
         * plans
@@ -96,13 +107,13 @@ pub fn family_day_kcal(
 pub fn family_store_target(
     config: &ValleyConfig,
     weight_kg: Kg,
-    conscientiousness: i32,
+    traits: &Personality,
     pregnant: bool,
     children_at_home: &[DependentChild],
     minute: Minute,
 ) -> i64 {
     let family = family_day_kcal(config, pregnant, children_at_home, minute, true, true);
-    store_target(config, weight_kg, conscientiousness, minute, family)
+    store_target(config, weight_kg, traits, minute, family)
 }
 
 /// Moves every carried nut lot into `store` (kept sorted oldest-first by `harvest_tick`).
@@ -189,18 +200,49 @@ mod tests {
     const LEAN_DAY: i64 = 40;
 
     #[test]
+    fn anxious_people_store_more_against_a_bad_year() {
+        let c = ValleyConfig::default();
+        let target = |neuroticism| {
+            let traits = Personality {
+                neuroticism,
+                ..Personality::default()
+            };
+            let minute = Minute::from_days(NUT_DAY);
+            store_target(&c, c.reference_body_kg, &traits, minute, 0)
+        };
+        assert!(target(1_000) > target(0));
+        assert!(target(0) > target(-1_000));
+    }
+
+    #[test]
     fn store_target_scales_with_days_weight_and_conscientiousness() {
         let c = ValleyConfig::default();
         let ref_kg = c.reference_body_kg;
         let nut_min = Minute::from_days(NUT_DAY);
         let lean_min = Minute::from_days(LEAN_DAY);
 
-        let avg_lean = store_target(&c, ref_kg, 0, lean_min, 0);
-        assert!(store_target(&c, ref_kg, 0, nut_min, 0) > avg_lean);
+        // Calm enough to keep nothing against a bad year, so only the season counts here.
+        let calm = Personality {
+            neuroticism: -1_000,
+            ..Personality::default()
+        };
+        let careful = Personality {
+            conscientiousness: 1_000,
+            ..calm
+        };
+        let careless = Personality {
+            conscientiousness: -3_000,
+            ..calm
+        };
+        let avg_lean = store_target(&c, ref_kg, &calm, lean_min, 0);
+        assert!(store_target(&c, ref_kg, &calm, nut_min, 0) > avg_lean);
         assert_eq!(avg_lean, i64::from(c.store_kcal_per_day.0) * 50);
-        assert!(store_target(&c, Kg(80), 0, lean_min, 0) > avg_lean);
-        assert!(store_target(&c, ref_kg, 1_000, lean_min, 0) > avg_lean);
-        assert_eq!(store_target(&c, ref_kg, -3_000, lean_min, 0), avg_lean / 2);
+        assert!(store_target(&c, Kg(80), &calm, lean_min, 0) > avg_lean);
+        assert!(store_target(&c, ref_kg, &careful, lean_min, 0) > avg_lean);
+        assert_eq!(
+            store_target(&c, ref_kg, &careless, lean_min, 0),
+            avg_lean / 2
+        );
     }
 
     #[test]
@@ -225,8 +267,14 @@ mod tests {
         assert!(with_all > no_babies);
         assert_eq!(no_babies - no_preg, i64::from(c.pregnancy_kcal_per_day.0));
         assert!(
-            family_store_target(&c, c.reference_body_kg, 0, true, &children, minute)
-                > store_target(&c, c.reference_body_kg, 0, minute, 0)
+            family_store_target(
+                &c,
+                c.reference_body_kg,
+                &Personality::default(),
+                true,
+                &children,
+                minute
+            ) > store_target(&c, c.reference_body_kg, &Personality::default(), minute, 0)
         );
     }
 

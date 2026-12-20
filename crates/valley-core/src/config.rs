@@ -375,6 +375,8 @@ pub struct ValleyConfig {
     pub agreeableness_give_rule: TraitRule,
     pub conscientiousness_rule: TraitRule,
     pub neuroticism_rule: TraitRule,
+    /// Share of a year's food kept in store against a bad harvest, by neuroticism.
+    pub bad_year_rule: TraitRule,
     pub openness_rule: TraitRule,
     pub openness_expect_rule: TraitRule,
     pub openness_invent_rule: TraitRule,
@@ -432,6 +434,12 @@ pub struct ValleyConfig {
     pub terms_memory_hours: i32,
     pub hut_log_days: i32,
     pub leisure_walk_days: i32,
+    /// Days between visits to another camp, for a person of average extraversion.
+    pub visit_days: i32,
+    /// Days of food one gift from a store holds at most.
+    pub store_gift_days: i32,
+    /// Days of food a household keeps back when someone asks for food from its store.
+    pub store_keep_days: i32,
     pub wood_stock_nights: i32,
 
     // Year-anchored durations
@@ -493,6 +501,10 @@ pub struct ValleyConfig {
     pub hungry_below_kcal: Kcal,
     pub satiated_at_kcal: Kcal,
     pub fecund_reserve_kcal: Kcal,
+    /// Share of a full reserve below which hunger starts to change judgement.
+    pub weak_per_mille: PerMille,
+    /// Share of a full reserve at which hunger overrides every other caution.
+    pub starving_per_mille: PerMille,
 }
 
 impl Default for ValleyConfig {
@@ -662,6 +674,12 @@ impl Default for ValleyConfig {
                 low: 0,
                 high: 4_000,
             },
+            bad_year_rule: TraitRule {
+                base: 250,
+                effect: 250,
+                low: 0,
+                high: 750,
+            },
             openness_rule: TraitRule {
                 base: 1_000,
                 effect: 500,
@@ -796,6 +814,9 @@ impl Default for ValleyConfig {
             terms_memory_hours: 24,
             hut_log_days: 60,
             leisure_walk_days: 7,
+            visit_days: 10,
+            store_gift_days: 3,
+            store_keep_days: 10,
             wood_stock_nights: 2,
 
             tree_regrowth_years: 20,
@@ -861,6 +882,8 @@ impl Default for ValleyConfig {
             hungry_below_kcal: Kcal(64_000),
             satiated_at_kcal: Kcal(68_000),
             fecund_reserve_kcal: Kcal(56_000),
+            weak_per_mille: PerMille(600),
+            starving_per_mille: PerMille(300),
         }
     }
 }
@@ -1028,6 +1051,33 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 365,
         default: 7,
         get: |c| i64::from(c.leisure_walk_days),
+    },
+    TimingSpec {
+        name: "visit_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 10,
+        get: |c| i64::from(c.visit_days),
+    },
+    TimingSpec {
+        name: "store_gift_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 3,
+        get: |c| i64::from(c.store_gift_days),
+    },
+    TimingSpec {
+        name: "store_keep_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 10,
+        get: |c| i64::from(c.store_keep_days),
     },
     TimingSpec {
         name: "wood_stock_nights",
@@ -1541,6 +1591,14 @@ impl ValleyConfig {
             errors.push("death_per_million_by_age entries must not be negative".to_string());
         }
 
+        if self.starving_per_mille.0 < 0
+            || self.starving_per_mille >= self.weak_per_mille
+            || self.weak_per_mille.0 > 1_000
+        {
+            errors.push(
+                "hunger must satisfy 0 <= starving_per_mille < weak_per_mille <= 1000".to_string(),
+            );
+        }
         if self.hungry_below_kcal <= Kcal(0)
             || self.hungry_below_kcal >= self.satiated_at_kcal
             || self.satiated_at_kcal > self.reserve_max_kcal
@@ -1928,6 +1986,7 @@ impl ValleyConfig {
             ("agreeableness_give_rule", self.agreeableness_give_rule),
             ("conscientiousness_rule", self.conscientiousness_rule),
             ("neuroticism_rule", self.neuroticism_rule),
+            ("bad_year_rule", self.bad_year_rule),
             ("openness_rule", self.openness_rule),
             ("openness_expect_rule", self.openness_expect_rule),
             ("openness_invent_rule", self.openness_invent_rule),

@@ -11,6 +11,7 @@ use crate::food::{
 };
 use crate::growth::age_milli;
 use crate::nature::Sex;
+use crate::stores::take_from_store;
 use crate::tasks::{TaskKind, TaskRecord};
 use crate::trade::{night_wood, wood_matters};
 use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
@@ -152,6 +153,13 @@ pub struct TiePerson {
     pub reserve_max_kcal: Kcal,
     pub satiation_kcal: Kcal,
     pub carried: Vec<FoodLot>,
+    pub store: Vec<FoodLot>,
+    /// Stored food they could hand over where they stand: zero away from their hearth.
+    pub store_spare_kcal: i64,
+    /// The most stored food they would ask one person for; zero unless hunger drives them to ask.
+    pub store_ask_kcal: i64,
+    /// Whether they are desperate enough to ask people they hardly know.
+    pub asks_strangers: bool,
     pub wood: Kg,
     pub wood_stock_target: Kg,
     pub forage_rate: i32,
@@ -385,8 +393,18 @@ pub fn give(
     let giver_id = people[giver_idx].id;
     let asker_id = people[asker_idx].id;
     let tie = tie_of(&people[giver_idx].ties, asker_id);
-    let amount = spare_of_ctx(&people[giver_idx], good, minute, ctx.routes, ctx.routes_map)
-        .min(lack_of(&people[asker_idx], good));
+    let lack = lack_of(&people[asker_idx], good);
+    let in_hand =
+        spare_of_ctx(&people[giver_idx], good, minute, ctx.routes, ctx.routes_map).min(lack);
+    let from_store = match good {
+        GiftGood::Food => people[giver_idx]
+            .store_spare_kcal
+            .min(people[asker_idx].store_ask_kcal)
+            .min(lack - in_hand)
+            .max(0),
+        GiftGood::Wood => 0,
+    };
+    let amount = in_hand + from_store;
 
     let refuse =
         |people: &mut [TiePerson], day_totals: &mut TieDayTotals, reason: RefusalReason| {
@@ -433,9 +451,14 @@ pub fn give(
 
     match good {
         GiftGood::Food => {
-            let moved = take_oldest(&people[giver_idx].carried, amount);
+            let moved = take_oldest(&people[giver_idx].carried, in_hand);
             people[giver_idx].carried = moved.rest;
             people[asker_idx].carried = add_lots(&people[asker_idx].carried, &moved.taken);
+            if from_store > 0 {
+                let stored = take_from_store(&mut people[giver_idx].store, from_store);
+                people[giver_idx].store_spare_kcal -= stored.kcal;
+                people[asker_idx].carried = add_lots(&people[asker_idx].carried, &stored.lots);
+            }
             ctx.day_totals.gift_kcal_given_by_id[giver_id] += amount;
             ctx.day_totals.gift_kcal_received_by_id[asker_id] += amount;
         }
@@ -518,11 +541,16 @@ pub fn ask(
                 let other = &people[other_idx];
                 let held = tie_of(&people[asker_idx].ties, other_id);
                 let has_good = match good {
-                    GiftGood::Food => carried_kcal(&other.carried) > 0,
+                    GiftGood::Food => {
+                        carried_kcal(&other.carried) > 0
+                            || (people[asker_idx].store_ask_kcal > 0 && other.store_spare_kcal > 0)
+                    }
                     GiftGood::Wood => other.wood.0 > 0,
                 };
                 if other.alive
-                    && (held.familiarity > 0 || closeness_of(asker_id, other_id) > 0)
+                    && (held.familiarity > 0
+                        || closeness_of(asker_id, other_id) > 0
+                        || (good == GiftGood::Food && people[asker_idx].asks_strangers))
                     && held.asked_day != Some(today)
                     && has_good
                 {
@@ -818,6 +846,10 @@ mod tests {
             reserve_max_kcal: Kcal(70_000),
             satiation_kcal: Kcal(68_000),
             carried: Vec::new(),
+            store: Vec::new(),
+            store_spare_kcal: 0,
+            store_ask_kcal: 0,
+            asks_strangers: false,
             wood: Kg::ZERO,
             wood_stock_target: Kg(24),
             forage_rate: 1_200,

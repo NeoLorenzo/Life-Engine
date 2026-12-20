@@ -4,8 +4,10 @@
 use std::sync::Arc;
 
 use crate::bank_search::BankMemorySet;
+use crate::calendar::last_window_start_minute;
 use crate::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
+use crate::forager::expected_food_stock;
 use crate::geometry::distance_sq;
 use crate::places::{PlaceTable, SpatialIndex, for_each_place_within, place_at, places_within};
 use crate::routes::{
@@ -13,7 +15,7 @@ use crate::routes::{
     carry_components_scratch, carry_pieces, chunk_of, knows, learn_triangle,
 };
 use crate::tasks::{RoutePath, TaskKind, TaskRecord, position_at, position_at_map};
-use crate::units::{Minute, Ml, PointCm};
+use crate::units::{Minute, Ml, PerMille, PointCm};
 use crate::view::PlaceKind;
 
 /// Another living person seen within `sight_radius_cm` during an observation.
@@ -68,6 +70,17 @@ pub struct PersonPresence<'a> {
     pub urgent_thirst_ml: Ml,
 }
 
+/// What someone has found at the thickets of one kind they have checked in one season, against what
+/// a normal year would hold there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CropSeen {
+    /// When the season began.
+    pub season: Minute,
+    pub seen: i64,
+    pub expected: i64,
+    pub places: i64,
+}
+
 /// Mutable spatial memory fields updated by [`observe_at`], using `Arc` copy-on-write for
 /// triangle knowledge and bank memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +102,9 @@ pub struct PersonMemory {
     pub known_food_rev: u64,
     /// Unique berry/hazel place IDs that have ever been stood on and checked (`place_checked_minute >= 0`).
     pub checked_food_list: Vec<u32>,
+    /// How this season's berries and nuts compare with a normal year, as they have found them.
+    pub berry_crop: CropSeen,
+    pub nut_crop: CropSeen,
 }
 
 impl PersonMemory {
@@ -109,6 +125,8 @@ impl PersonMemory {
             known_flags: Vec::new(),
             known_food_rev: 0,
             checked_food_list: Vec::new(),
+            berry_crop: CropSeen::default(),
+            nut_crop: CropSeen::default(),
         }
     }
 
@@ -130,6 +148,8 @@ impl PersonMemory {
             known_flags: Vec::new(),
             known_food_rev: 0,
             checked_food_list: Vec::new(),
+            berry_crop: CropSeen::default(),
+            nut_crop: CropSeen::default(),
         }
     }
 
@@ -424,6 +444,26 @@ pub fn observe_at_scratch(
             && matches!(kind, PlaceKind::BerryThicket | PlaceKind::HazelThicket)
         {
             memory.checked_food_list.push(place_id as u32);
+        }
+        let season = match kind {
+            PlaceKind::BerryThicket => Some((&mut memory.berry_crop, ctx.config.berry_season)),
+            PlaceKind::HazelThicket => Some((&mut memory.nut_crop, ctx.config.nut_season)),
+            PlaceKind::WoodStand | PlaceKind::StoneOutcrop => None,
+        };
+        if let Some((crop, window)) = season {
+            let start = last_window_start_minute(ctx.config, window, minute);
+            if crop.season != start {
+                *crop = CropSeen {
+                    season: start,
+                    ..CropSeen::default()
+                };
+            }
+            let normal = expected_food_stock(ctx.config, kind, -1, -1, PerMille(1_000), minute);
+            if memory.place_checked_minute[place_id] < start.0 && normal > 0 {
+                crop.seen += i64::from(food);
+                crop.expected += i64::from(normal);
+                crop.places += 1;
+            }
         }
         memory.place_checked_minute[place_id] = minute.0;
         memory.place_stock[place_id] = match kind {
@@ -1216,6 +1256,44 @@ mod tests {
         assert_eq!(memory.place_stock[0], world.stocks.food_stock[0]);
         assert_eq!(memory.known_places[1], 1);
         assert_eq!(memory.place_stock[1], -1);
+    }
+
+    #[test]
+    fn counts_each_thicket_once_a_season_towards_the_harvest_it_has_seen() {
+        let mut world = TestWorld::new(ValleyConfig::flat_land());
+        world.stocks.food_stock.fill(0);
+        let kind = world.places.kind[0];
+        assert_eq!(kind, PlaceKind::BerryThicket);
+        let year = Minute::from_days(i64::from(world.config.days_per_year) * 2);
+        let start = crate::calendar::last_window_start_minute(
+            &world.config,
+            world.config.berry_season,
+            year,
+        );
+        let now = Minute(start.0 + 3 * crate::units::MINUTES_PER_DAY);
+        let p0 = PointCm::new(Cm(world.places.x[0]), Cm(world.places.y[0]));
+        let mut memory = PersonMemory::new(0, world.nav.mesh.triangles, world.places.count, 1);
+        let index = PeopleIndex::new(world.nav.chunk_cells, 1);
+        let ctx = ObservationContext {
+            config: &world.config,
+            nav: &world.nav,
+            places: &world.places,
+            place_index: &world.place_index,
+            food_stock: &world.stocks.food_stock,
+            wood_stock: &world.stocks.wood_stock,
+            log_stock: &world.stocks.log_stock,
+            stone_stock: &world.stone_stock,
+            people_index: &index,
+            people: &[],
+            routes: &[],
+            routes_map: None,
+            groups: &[],
+        };
+        observe_at(&ctx, &mut memory, p0, now, None);
+        observe_at(&ctx, &mut memory, p0, Minute(now.0 + 60), None);
+        let crop = memory.berry_crop;
+        assert_eq!((crop.season, crop.places, crop.seen), (start, 1, 0));
+        assert!(crop.expected > 0);
     }
 
     #[test]

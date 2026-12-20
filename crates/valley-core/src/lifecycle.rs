@@ -149,6 +149,8 @@ pub fn new_person(
         fish_memory: BTreeMap::new(),
         arrival_from: vec![-1; p.count],
         leisure_minute: -1,
+        visit_minute: -1,
+        visiting: None,
         carried: Vec::new(),
         store: Vec::new(),
         store_trip: false,

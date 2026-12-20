@@ -57,6 +57,7 @@ pub enum ActionReason {
     Exploring,
     Searching,
     OutForAWalk,
+    Visiting,
     GoingHomeToRest,
     TakingALoadHome,
     TakingALogHome,

@@ -50,8 +50,8 @@ pub fn own_hut_whole(
     hut_of(huts, hut_id).is_some_and(|hut| hut.logs >= config.hut_logs && hut.position == hearth)
 }
 
-/// Whether a person has a whole hut at `hearth` — their own, or a living parent's sharing `hearth` (Life 19).
-/// `parent_huts` contains `(hut_id, hearth)` only for living parents.
+/// Whether a person has a whole hut at `hearth` — their own, or a living parent's or partner's sharing `hearth`.
+/// `parent_huts` contains `(hut_id, hearth)` of the living parents and partner who share the hearth.
 pub fn hut_whole(
     config: &ValleyConfig,
     huts: &[Hut],
@@ -133,7 +133,9 @@ pub fn leave_hut_if_moved(
     })
 }
 
-/// A person at their hearth carrying a log lays it in their hut, beginning a new hut if needed.
+/// A person at their hearth carrying a log lays it in their own hut, else in the hut their
+/// household has begun there (`household_huts`), else begins a new one.
+#[allow(clippy::too_many_arguments)]
 pub fn lay_log(
     huts: &mut Vec<Hut>,
     forager_id: usize,
@@ -141,12 +143,16 @@ pub fn lay_log(
     position: PointCm,
     hearth: PointCm,
     carried_log: &mut i32,
+    household_huts: &[(Option<usize>, PointCm)],
     minute: Minute,
 ) -> bool {
     if *carried_log <= 0 || position != hearth {
         return false;
     }
-    let id = match *hut_id {
+    let shared = household_huts
+        .iter()
+        .find_map(|&(shared_id, shared_hearth)| shared_id.filter(|_| shared_hearth == hearth));
+    let id = match hut_id.or(shared) {
         Some(existing) => existing,
         None => {
             let new_id = huts.len();
@@ -221,6 +227,7 @@ mod tests {
             h1,
             h0,
             &mut log,
+            &[],
             Minute(600)
         ));
         assert_eq!(log, 1);
@@ -232,6 +239,7 @@ mod tests {
             h0,
             h0,
             &mut log,
+            &[],
             Minute(600)
         ));
         assert_eq!(log, 0);
@@ -245,6 +253,7 @@ mod tests {
             h1,
             h1,
             &mut log_b,
+            &[],
             Minute(600)
         ));
         huts[0].logs = c.hut_logs;

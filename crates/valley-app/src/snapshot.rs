@@ -1321,6 +1321,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Exploring) => "Exploring",
         Some(ActionReason::Searching) => "Searching",
         Some(ActionReason::OutForAWalk) => "Out for a walk",
+        Some(ActionReason::Visiting) => "Visiting another camp",
         Some(ActionReason::GoingHomeToRest) => "Going home to rest",
         Some(ActionReason::TakingALoadHome) => "Taking load home",
         Some(ActionReason::TakingALogHome) => "Taking log home",
