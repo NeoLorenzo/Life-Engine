@@ -107,7 +107,12 @@ fn family(people: i32, minute: i64) -> ValleyState {
     s.foragers[0].partner_id = Some(1);
     s.foragers[1].partner_id = Some(0);
     // Keep founders aligned to the exact conservation ledger after manual fixture edits.
-    s.totals.initial_kcal = s.food_stock.iter().map(|&v| i64::from(v)).sum::<i64>()
+    s.totals.initial_kcal = s
+        .stocks
+        .food_stock
+        .iter()
+        .map(|&v| i64::from(v))
+        .sum::<i64>()
         + s.fish_kcal
         + s.foragers
             .iter()
@@ -446,7 +451,12 @@ fn nuts(kcal: i32) -> Vec<FoodLot> {
 
 /// Moves `initial_kcal` by hand-placed stores so the conservation ledger still balances.
 fn rebalance(s: &mut ValleyState) {
-    s.totals.initial_kcal = s.food_stock.iter().map(|&v| i64::from(v)).sum::<i64>()
+    s.totals.initial_kcal = s
+        .stocks
+        .food_stock
+        .iter()
+        .map(|&v| i64::from(v))
+        .sum::<i64>()
         + s.fish_kcal
         + s.foragers
             .iter()

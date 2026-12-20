@@ -93,10 +93,11 @@ pub const fn wood_target(config: &ValleyConfig) -> Kg {
     Kg(config.wood_stock_nights * night_wood(config).0)
 }
 
-/// Wood matters when stands hold logs and cold sleep costs more than warm sleep.
+/// Wood matters when there are trees and cold sleep costs more than warm sleep.
 #[inline]
 pub const fn wood_matters(config: &ValleyConfig) -> bool {
-    (config.stand_count as i64) * (config.stand_logs as i64) > 0
+    config.trees_per_hectare > 0
+        && config.logs_per_tree > 0
         && config.cold_sleep_kcal_per_hour.0 > config.sleep_kcal_per_hour.0
 }
 

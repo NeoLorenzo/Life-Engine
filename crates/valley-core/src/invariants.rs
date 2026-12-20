@@ -11,7 +11,6 @@ use crate::kin::are_kin_foragers;
 use crate::lifecycle::{age_of, body_age, fate_draws};
 use crate::nature::{derive_nature, nature_violations};
 use crate::nursing::milk_only;
-use crate::places::capacity_of;
 use crate::skills::{MakingCheck, skill_violations};
 use crate::stores::store_kcal;
 use crate::tasks::TaskKind;
@@ -296,7 +295,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         ));
     }
 
-    let food_on_places: i64 = state.food_stock.iter().map(|&v| i64::from(v)).sum();
+    let food_on_places: i64 = state.stocks.food_stock.iter().map(|&v| i64::from(v)).sum();
     let body_kcal: i64 = state
         .foragers
         .iter()
@@ -340,7 +339,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         ));
     }
 
-    let place_wood: i64 = state.wood_stock.iter().map(|&v| i64::from(v)).sum();
+    let place_wood: i64 = state.stocks.wood_stock.iter().map(|&v| i64::from(v)).sum();
     let person_wood: i64 = state.foragers.iter().map(|p| i64::from(p.wood.0)).sum();
     let fire_wood: i64 = state.groups.iter().map(|g| i64::from(g.fire_wood.0)).sum();
     let wood_diff = (state.totals.initial_wood
@@ -354,7 +353,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         ));
     }
 
-    let place_logs: i64 = state.log_stock.iter().map(|&v| i64::from(v)).sum();
+    let place_logs: i64 = state.stocks.log_stock.iter().map(|&v| i64::from(v)).sum();
     let person_logs: i64 = state.foragers.iter().map(|p| i64::from(p.log)).sum();
     let hut_logs: i64 = state.huts.iter().map(|h| i64::from(h.logs)).sum();
     let log_diff = (state.totals.initial_logs + state.totals.regrown_logs)
@@ -366,7 +365,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         ));
     }
 
-    let place_stones: i64 = state.stone_stock.iter().map(|&v| i64::from(v)).sum();
+    let place_stones: i64 = state.stocks.stone_stock.iter().map(|&v| i64::from(v)).sum();
     let person_stones: i64 = state.foragers.iter().map(|p| i64::from(p.stone)).sum();
     let stone_diff =
         state.totals.initial_stones - (place_stones + person_stones + state.totals.stones_worked);
@@ -492,23 +491,33 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         }
         let kind = state.layout.places.kind[id];
         if matches!(kind, PlaceKind::BerryThicket | PlaceKind::HazelThicket) {
-            let cap = capacity_of(config, kind);
-            if state.food_stock[id] < 0 || state.food_stock[id] > cap {
+            let cap = state.layout.places.capacity(config, id);
+            if state.stocks.food_stock[id] < 0 || state.stocks.food_stock[id] > cap {
                 violations.push(InvariantViolation::new(
                     InvariantKind::StructuralBounds,
                     format!(
                         "place {id} food stock {} outside 0..={cap}",
-                        state.food_stock[id]
+                        state.stocks.food_stock[id]
                     ),
                 ));
             }
         }
-        if state.wood_stock[id] < 0 || state.log_stock[id] < 0 || state.stone_stock[id] < 0 {
+        if state.stocks.wood_stock[id] < 0
+            || state.stocks.log_stock[id] < 0
+            || state.stocks.stone_stock[id] < 0
+        {
             violations.push(InvariantViolation::new(
                 InvariantKind::StructuralBounds,
                 format!("place {id} negative stock"),
             ));
         }
+    }
+
+    for id in state.stocks.mismatches(config, &state.layout.places) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::StructuralBounds,
+            format!("place {id} total differs from the sum of its plants"),
+        ));
     }
 
     if violations.is_empty() {

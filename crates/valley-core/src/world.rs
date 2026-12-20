@@ -16,7 +16,7 @@ use crate::huts::weather_huts;
 use crate::kin::fire_warms;
 use crate::lifecycle::lifecycle;
 use crate::nature::person_config;
-use crate::places::{PlaceStocks, harvest_of, regrow_places};
+use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
 use crate::stores::spoil_store;
 use crate::tasks::{RateChange, TaskKind};
@@ -95,17 +95,11 @@ pub(crate) fn world_wake_with_workspace(
         }
 
         // Seasonal plant regrowth.
-        let mut stocks = PlaceStocks {
-            food_stock: std::mem::take(&mut state.food_stock),
-            wood_stock: std::mem::take(&mut state.wood_stock),
-            log_stock: std::mem::take(&mut state.log_stock),
-            log_regrowth: std::mem::take(&mut state.log_regrowth),
-        };
         let mut regrowth_events = Vec::new();
         let grown = regrow_places(
             &state.config,
             &state.layout.places,
-            &mut stocks,
+            &mut state.stocks,
             minute,
             Some(&mut |place_id, g| {
                 if g.kcal != 0 || g.lost != 0 || g.wood != 0 || g.logs != 0 {
@@ -120,10 +114,6 @@ pub(crate) fn world_wake_with_workspace(
                 }
             }),
         );
-        state.food_stock = stocks.food_stock;
-        state.wood_stock = stocks.wood_stock;
-        state.log_stock = stocks.log_stock;
-        state.log_regrowth = stocks.log_regrowth;
         events.extend(regrowth_events);
 
         state.totals.regrown_kcal += grown.kcal;

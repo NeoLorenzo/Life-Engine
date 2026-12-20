@@ -144,7 +144,7 @@ pub fn new_person(
         thirsty: hydration.thirsty,
         last_wake_minute: p.minute,
         task: None,
-        memory: PersonMemory::new_for_nav(p.id, nav, layout.places.count, p.count),
+        memory: PersonMemory::new_for_nav(p.id, nav, layout.places.patches.pow(2), p.count),
         ways: WayMemory::default(),
         fish_memory: BTreeMap::new(),
         arrival_from: vec![-1; p.count],

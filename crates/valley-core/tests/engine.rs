@@ -5,18 +5,42 @@ use valley_core::calendar::{last_window_start_minute, minute_of_day};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
-    DeathCause, TripGoal, ValleyEvent, ValleyState, advance_valley, clone_valley, create_valley,
-    release_routes, step_valley,
+    DeathCause, Forager, TripGoal, ValleyEvent, ValleyState, advance_valley, clone_valley,
+    create_valley, release_routes, step_valley,
 };
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::forager::{Good, Work, choose_work, decide_task};
 use valley_core::invariants::check_valley_invariants;
-use valley_core::places::crop_of;
+use valley_core::perception::Checked;
+use valley_core::places::{PlaceStocks, PlaceTable};
 use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::trade::HeardTerms;
 use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
 use valley_core::view::PlaceKind;
+
+/// Leaves every bush bare.
+fn strip_food(s: &mut ValleyState) {
+    s.stocks.food.fill(0);
+    s.stocks.food_stock.fill(0);
+}
+
+/// Someone who has been to every bush and found nothing.
+fn knows_bare_bushes(p: &mut Forager, places: &PlaceTable, minute: i64) {
+    for patch in 0..places.patches.pow(2) {
+        p.memory.learn_patch(places, patch);
+    }
+    for (id, &kind) in places.kind.iter().enumerate() {
+        if matches!(kind, PlaceKind::BerryThicket | PlaceKind::HazelThicket) {
+            let bare = Checked {
+                minute,
+                stock: 0,
+                logs: 0,
+            };
+            p.memory.checked[kind as usize].insert(id as u32, bare);
+        }
+    }
+}
 
 fn flat_at(minute: i64, founders: i32, scattered: bool) -> ValleyState {
     let mut cfg = ValleyConfig::flat_land();
@@ -107,10 +131,10 @@ fn interval_partitioning_matches_single_minute_steps_and_preserves_input() {
     release_routes(&mut single);
     assert_eq!(batch.minute, single.minute);
     assert_eq!(batch.totals, single.totals);
-    assert_eq!(batch.food_stock, single.food_stock);
-    assert_eq!(batch.wood_stock, single.wood_stock);
-    assert_eq!(batch.log_stock, single.log_stock);
-    assert_eq!(batch.stone_stock, single.stone_stock);
+    assert_eq!(batch.stocks.food_stock, single.stocks.food_stock);
+    assert_eq!(batch.stocks.wood_stock, single.stocks.wood_stock);
+    assert_eq!(batch.stocks.log_stock, single.stocks.log_stock);
+    assert_eq!(batch.stocks.stone_stock, single.stocks.stone_stock);
     assert_eq!(batch.groups, single.groups);
     assert_eq!(batch.huts, single.huts);
     assert_eq!(batch.foragers, single.foragers);
@@ -163,29 +187,22 @@ fn two_pickers_cannot_overdraw_a_thicket_and_full_wood_load_heads_home() {
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = Minute(600);
     s.queue = WakeQueue::new();
-    s.food_stock.fill(0);
-    s.food_stock[0] = 1_000;
-    let pos0 = PointCm::new(Cm(s.layout.places.x[0]), Cm(s.layout.places.y[0]));
+    strip_food(&mut s);
+    let places = s.layout.places.clone();
+    let bushes = (0..places.count)
+        .filter(|&id| places.kind[id] == PlaceKind::BerryThicket)
+        .max_by_key(|&id| places.plant_count(id))
+        .expect("berries");
+    let ripe = places.capacity(&s.config, bushes);
+    s.stocks.set_food(&places, bushes, ripe);
+    let pos0 = PointCm::new(Cm(places.x[bushes]), Cm(places.y[bushes]));
     for id in 0..2 {
         let p = &mut s.foragers[id];
         p.position = pos0;
         p.hearth = pos0;
         p.energy_kcal = Kcal(63_000);
         p.hungry = true;
-        p.memory.known_places.fill(0);
-        p.memory.known_food_rev += 1;
-        p.memory.place_checked_minute.fill(600);
-        p.memory.checked_food_list = (0..s.layout.places.count)
-            .filter(|&pid| {
-                matches!(
-                    s.layout.places.kind[pid],
-                    PlaceKind::BerryThicket | PlaceKind::HazelThicket
-                )
-            })
-            .map(|pid| pid as u32)
-            .collect();
-        p.memory.place_stock.fill(0);
-        p.memory.place_stock[0] = 1_000;
+        knows_bare_bushes(p, &places, 600);
         p.memory.own_knowledge().fill_all();
         s.queue.schedule(WakeEntry::new(
             Minute(600),
@@ -195,8 +212,8 @@ fn two_pickers_cannot_overdraw_a_thicket_and_full_wood_load_heads_home() {
         ));
     }
     let next = step_valley(&s, Minute(900));
-    assert!(next.food_stock[0] >= 0);
-    assert_eq!(next.totals.gathered_kcal, 1_000);
+    assert_eq!(next.stocks.food_stock[bushes], 0);
+    assert_eq!(next.totals.gathered_kcal, i64::from(ripe));
 
     let mut w = flat_at(600, 1, true);
     let home = w.foragers[0].hearth;
@@ -226,8 +243,8 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
         let cfg = ValleyConfig {
             founders: 8,
             days_per_year: dpy,
-            berry_thicket_kcal_per_year: Kcal::ZERO,
-            hazel_thicket_kcal_per_year: Kcal::ZERO,
+            berry_kcal_per_year: Kcal::ZERO,
+            hazel_kcal_per_year: Kcal::ZERO,
             ..ValleyConfig::default()
         };
         step_valley(&create_valley(cfg).expect("create valley"), Minute(1_440))
@@ -296,23 +313,16 @@ fn stores_gather_eat_and_spoil_in_full_engine_loop() {
         0,
         WakeKind::World,
     ));
-    s.food_stock[hazel_id] = crop_of(
-        &s.config,
-        PlaceKind::HazelThicket,
-        s.config.hazel_year_factors.normal,
-    )
-    .0;
+    let places = s.layout.places.clone();
+    s.stocks = PlaceStocks::full(&s.config, &places);
     let p = &mut s.foragers[0];
     p.position = pos;
     p.energy_kcal = p.nature.reserve_max_kcal;
     p.hungry = false;
     p.wood = Kg(20);
     p.short_of_wood = false;
-    p.memory.known_places[hazel_id] = s.minute.0;
-    p.memory.known_food_rev += 1;
-    p.memory.place_checked_minute[hazel_id] = s.minute.0;
-    p.memory.checked_food_list.push(hazel_id as u32);
-    p.memory.place_stock[hazel_id] = s.food_stock[hazel_id];
+    p.memory
+        .learn_patch(&places, places.patch[hazel_id] as usize);
 
     let gathered = step_valley(&s, Minute(s.minute.0 + 1));
     assert_eq!(
@@ -321,10 +331,9 @@ fn stores_gather_eat_and_spoil_in_full_engine_loop() {
     );
     // Eat from store when hungry with no fresh food worth working.
     let mut e = flat_at(600, 1, true);
-    e.food_stock.fill(0);
-    e.foragers[0].memory.place_stock.fill(0);
-    e.foragers[0].memory.known_places.fill(0);
-    e.foragers[0].memory.place_checked_minute.fill(600);
+    strip_food(&mut e);
+    let places = e.layout.places.clone();
+    knows_bare_bushes(&mut e.foragers[0], &places, 600);
     e.foragers[0].store = vec![FoodLot::new(FoodKind::Nuts, Kcal(5_000), Minute(500))];
     e.foragers[0].position = home;
     e.foragers[0].hearth = home;
@@ -444,11 +453,10 @@ fn fires_groups_and_swaps_integrate_cleanly_in_engine_loop() {
 #[test]
 fn hungry_person_eats_their_own_store_before_trading_wood_for_food() {
     let mut s = flat_at(600, 2, false);
-    s.food_stock.fill(0);
+    strip_food(&mut s);
+    let places = s.layout.places.clone();
     let p = &mut s.foragers[0];
-    p.memory.place_stock.fill(0);
-    p.memory.known_places.fill(0);
-    p.memory.place_checked_minute.fill(600);
+    knows_bare_bushes(p, &places, 600);
     p.position = p.hearth;
     p.store = vec![FoodLot::new(FoodKind::Nuts, Kcal(60_000), Minute(500))];
     p.energy_kcal = Kcal(p.nature.hungry_below_kcal.0 - 500);

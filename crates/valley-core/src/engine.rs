@@ -16,9 +16,7 @@ use crate::config::ValleyConfig;
 use crate::fire::{FeedEvent, FireEvent};
 use crate::fish::{FishStock, fish_capacity};
 use crate::food::{EatenTotals, FoodLot, carried_by_food, carried_kcal};
-use crate::forager::{
-    ForagerView, PlaceGrid, build_food_place_grid, build_place_heights, walk_speed,
-};
+use crate::forager::{ForagerView, build_place_heights, walk_speed};
 use crate::geometry::distance_sq;
 use crate::growth::{age_milli, age_years};
 use crate::huts::{AbandonEvent, Hut, WeatherEvent, hut_whole, sheltered_at};
@@ -31,7 +29,7 @@ use crate::lifecycle::{BornEvent, ConceivedEvent, NewPersonParams, new_person, p
 use crate::nature::{PersonNature, SexMetrics, founder_metrics, trait_factor};
 use crate::nursing::{FedEvent, milk_only};
 use crate::perception::{ObservationEvent, PeopleIndex, PersonMemory, PersonPresence};
-use crate::places::{Harvest, PlaceStocks, harvest_of, regrow_places};
+use crate::places::{Harvest, PlaceStocks, PlaceTable, harvest_of, regrow_places};
 use crate::routes::{
     KnowledgeCache, NavMap, Route, SharedNavScratch, chunk_of, nav_from_layout_take,
 };
@@ -729,42 +727,6 @@ impl Forager {
         self.skills = ss.skills;
     }
 
-    /// Lightweight [`AxeActor`] for paths that never call `plan_hut` (skips cloning place vectors).
-    pub fn axe_actor_lite(&self, parent_huts: Vec<(Option<usize>, PointCm)>) -> AxeActor {
-        AxeActor {
-            id: self.id,
-            alive: self.alive,
-            position: self.position,
-            hearth: self.hearth,
-            group_id: self.group_id,
-            hut_id: self.hut_id,
-            parent_huts,
-            nature: self.nature,
-            experience: self.experience.clone(),
-            ideas: self.ideas,
-            known: self.known,
-            proficiency: self.skills.proficiency.clone(),
-            stone: self.stone,
-            wood: self.wood,
-            log: self.log,
-            chop_remainder: self.chop_remainder,
-            axe: self.axe,
-            spare_axe: self.spare_axe,
-            making: self.making,
-            promised: self.promised,
-            heard_ask: self.heard_ask,
-            energy_kcal: self.energy_kcal,
-            carried: self.carried.clone(),
-            known_places: Vec::new(),
-            place_stock: Vec::new(),
-            place_logs: Vec::new(),
-            seconds_today_make: self.seconds_today.make,
-            seconds_worked_make: self.seconds_worked.make,
-            craft_today: self.craft_today.clone(),
-            axe_totals: self.axe_totals,
-        }
-    }
-
     pub fn axe_actor(&self, parent_huts: Vec<(Option<usize>, PointCm)>) -> AxeActor {
         AxeActor {
             id: self.id,
@@ -790,9 +752,7 @@ impl Forager {
             heard_ask: self.heard_ask,
             energy_kcal: self.energy_kcal,
             carried: self.carried.clone(),
-            known_places: self.memory.known_places.clone(),
-            place_stock: self.memory.place_stock.clone(),
-            place_logs: self.memory.place_logs.clone(),
+            nearest_stone_cm: None,
             seconds_today_make: self.seconds_today.make,
             seconds_worked_make: self.seconds_worked.make,
             craft_today: self.craft_today.clone(),
@@ -915,11 +875,6 @@ pub struct ValleyState {
     pub place_heights: Arc<Vec<i32>>,
     /// Precomputed lowest walkable triangle holding each place (`-1` if none).
     pub place_triangles: Arc<Vec<i32>>,
-    /// Precomputed 24×24 food place grid (immutable per layout).
-    pub food_grid: Arc<PlaceGrid>,
-    /// Precomputed indices of wood stands and stone outcrops for fast `plan_hut_ref`.
-    pub wood_stand_ids: Arc<Vec<u32>>,
-    pub outcrop_ids: Arc<Vec<u32>>,
     pub minute: Minute,
     pub queue: WakeQueue,
     pub routes: BTreeMap<usize, Route>,
@@ -932,12 +887,7 @@ pub struct ValleyState {
     pub water_withdrawals: BTreeMap<i32, i64>,
     pub fish: Vec<FishStock>,
     pub fish_kcal: i64,
-    pub food_stock: Vec<i32>,
-    pub wood_stock: Vec<i32>,
-    pub log_stock: Vec<i32>,
-    pub felled_minute: Vec<Option<Minute>>,
-    pub log_regrowth: BTreeMap<usize, Vec<Minute>>,
-    pub stone_stock: Vec<i32>,
+    pub stocks: PlaceStocks,
     pub foragers: Vec<Forager>,
     pub groups: Vec<Group>,
     pub huts: Vec<Hut>,
@@ -1192,16 +1142,12 @@ impl ValleyState {
                         promised: person.promised,
                         heard_ask: person.heard_ask,
                         carried: &person.carried,
-                        known_places: &person.memory.known_places,
-                        place_stock: &person.memory.place_stock,
-                        place_logs: &person.memory.place_logs,
+                        memory: &person.memory,
                     };
                     let hut_plan = if !is_whole || person.promised {
                         crate::axes::plan_hut_ref(
                             &self.config,
                             &self.layout.places,
-                            Some(&self.wood_stand_ids),
-                            Some(&self.outcrop_ids),
                             &self.huts,
                             &hut_ref,
                             minute,
@@ -1219,8 +1165,6 @@ impl ValleyState {
                             crate::axes::plan_hut_ref(
                                 &self.config,
                                 &self.layout.places,
-                                Some(&self.wood_stand_ids),
-                                Some(&self.outcrop_ids),
                                 &self.huts,
                                 &spare_ref,
                                 minute,
@@ -1275,7 +1219,6 @@ impl ValleyState {
             &self.nav,
             &self.layout.places,
             &self.place_heights,
-            &self.food_grid,
             store_target_kcal,
             fam_day,
             can_walk(&self.config, person),
@@ -1332,21 +1275,18 @@ fn sum_slice(values: &[i32], from: usize, to: usize) -> i64 {
     values[from..to].iter().map(|&v| i64::from(v)).sum()
 }
 
-fn food_stocks(food_stock: &[i32], layout: &ValleyLayout) -> (i64, i64) {
-    let bush_count = layout.bushes.count;
+fn food_stocks(stocks: &PlaceStocks, places: &PlaceTable) -> (i64, i64) {
+    let berries = places
+        .kind
+        .partition_point(|&k| k == PlaceKind::BerryThicket);
     (
-        sum_slice(food_stock, 0, bush_count),
-        sum_slice(food_stock, bush_count, food_stock.len()),
+        sum_slice(&stocks.food_stock, 0, berries),
+        sum_slice(&stocks.food_stock, berries, places.count),
     )
 }
 
 fn places_known(person: &Forager) -> i64 {
-    person
-        .memory
-        .known_places
-        .iter()
-        .filter(|&&m| m >= 0)
-        .count() as i64
+    person.memory.known_places.iter().sum()
 }
 
 fn group_counts(foragers: &[Forager], groups: &[Group]) -> (i64, i64) {
@@ -1390,14 +1330,13 @@ fn empty_day(
     config: &ValleyConfig,
     layout: &ValleyLayout,
     foragers: &[Forager],
-    food_stock: &[i32],
-    wood_stock: &[i32],
+    stocks: &PlaceStocks,
     fish_kcal: i64,
     groups: &[Group],
     huts: &[Hut],
 ) -> DaySummary {
     let n = foragers.len();
-    let (bush_stock_kcal, hazel_stock_kcal) = food_stocks(food_stock, layout);
+    let (bush_stock_kcal, hazel_stock_kcal) = food_stocks(stocks, &layout.places);
     let (groups_standing, loners) = group_counts(foragers, groups);
     let seen: Vec<i64> = foragers.iter().map(places_known).collect();
     DaySummary {
@@ -1440,7 +1379,7 @@ fn empty_day(
         gathered_berries_kcal: 0,
         gathered_nuts_kcal: 0,
         gathered_fish_kcal: 0,
-        wood_stock: sum_slice(wood_stock, 0, wood_stock.len()),
+        wood_stock: sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len()),
         end_energy_kcal: foragers
             .iter()
             .map(|p| i64::from(p.energy_kcal.0))
@@ -1652,31 +1591,6 @@ pub fn create_valley_with_shore(
             .map_or(-1, |t| t as i32)
         })
         .collect();
-    let food_grid = build_food_place_grid(&layout.places);
-
-    let place_count = layout.places.count;
-    let mut food_stock = vec![0i32; place_count];
-    let mut wood_stock = vec![0i32; place_count];
-    let mut log_stock = vec![0i32; place_count];
-    let felled_minute = vec![None; place_count];
-    let mut stone_stock = vec![0i32; place_count];
-    let mut wood_stand_ids = Vec::new();
-    let mut outcrop_ids = Vec::new();
-    for id in 0..place_count {
-        match layout.places.kind[id] {
-            PlaceKind::BerryThicket => wood_stock[id] = config.berry_thicket_wood_kg.0,
-            PlaceKind::WoodStand => {
-                wood_stock[id] = config.stand_wood_kg.0;
-                log_stock[id] = config.stand_logs;
-                wood_stand_ids.push(id as u32);
-            }
-            PlaceKind::StoneOutcrop => {
-                stone_stock[id] = config.outcrop_stones;
-                outcrop_ids.push(id as u32);
-            }
-            PlaceKind::HazelThicket => {}
-        }
-    }
 
     let mut fish = Vec::with_capacity(layout.terrain.water.bodies.len());
     let mut fish_kcal = 0i64;
@@ -1770,18 +1684,10 @@ pub fn create_valley_with_shore(
         WakeKind::World,
     ));
 
-    // Thickets start bare and receive the arrival day's crop, as at midnight; wood is already full.
+    // Bushes start bare and receive the arrival day's crop, as at midnight; wood is already full.
     let harvest = harvest_of(&config, year_of(&config, Minute::ZERO));
-    let mut stocks = PlaceStocks {
-        food_stock,
-        wood_stock,
-        log_stock,
-        log_regrowth: BTreeMap::new(),
-    };
+    let mut stocks = PlaceStocks::untouched(&config, &layout.places);
     let crop = regrow_places(&config, &layout.places, &mut stocks, Minute::ZERO, None);
-    food_stock = stocks.food_stock;
-    wood_stock = stocks.wood_stock;
-    log_stock = stocks.log_stock;
 
     let mut people_index = PeopleIndex::new(nav.chunk_cells, founder_count);
     for p in &foragers {
@@ -1795,8 +1701,7 @@ pub fn create_valley_with_shore(
         &config,
         &layout,
         &foragers,
-        &food_stock,
-        &wood_stock,
+        &stocks,
         fish_kcal,
         &groups,
         &[],
@@ -1806,15 +1711,15 @@ pub fn create_valley_with_shore(
     today.overflow_berries_kcal = crop.overflow[0];
     today.overflow_nuts_kcal = crop.overflow[1];
 
-    let initial_kcal = sum_slice(&food_stock, 0, food_stock.len())
+    let initial_kcal = sum_slice(&stocks.food_stock, 0, stocks.food_stock.len())
         + fish_kcal
         + foragers
             .iter()
             .map(|p| i64::from(p.energy_kcal.0))
             .sum::<i64>();
-    let initial_wood = sum_slice(&wood_stock, 0, wood_stock.len());
-    let initial_logs = sum_slice(&log_stock, 0, log_stock.len());
-    let initial_stones = sum_slice(&stone_stock, 0, stone_stock.len());
+    let initial_wood = sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len());
+    let initial_logs = sum_slice(&stocks.log_stock, 0, stocks.log_stock.len());
+    let initial_stones = sum_slice(&stocks.stone_stock, 0, stocks.stone_stock.len());
 
     let fm = founder_metrics(&natures);
     Ok(ValleyState {
@@ -1824,9 +1729,6 @@ pub fn create_valley_with_shore(
         nav: Arc::new(nav),
         place_heights: Arc::new(place_heights),
         place_triangles: Arc::new(place_triangles),
-        food_grid: Arc::new(food_grid),
-        wood_stand_ids: Arc::new(wood_stand_ids),
-        outcrop_ids: Arc::new(outcrop_ids),
         minute: Minute::ZERO,
         queue,
         routes: BTreeMap::new(),
@@ -1838,12 +1740,7 @@ pub fn create_valley_with_shore(
         water_withdrawals: BTreeMap::new(),
         fish,
         fish_kcal,
-        food_stock,
-        wood_stock,
-        log_stock,
-        felled_minute,
-        log_regrowth: BTreeMap::new(),
-        stone_stock,
+        stocks,
         foragers,
         groups,
         huts: Vec::new(),
@@ -1863,6 +1760,48 @@ pub fn create_valley_with_shore(
         days: Vec::new(),
         today,
     })
+}
+
+/// The plant or stone a person is working at: they empty the nearest one before going to the next.
+/// `None` when they are not at work on the land.
+pub fn plant_at_work(state: &ValleyState, id: usize, minute: Minute) -> Option<usize> {
+    let person = &state.foragers[id];
+    let task = person.task.as_ref()?;
+    let place = task.place_id?;
+    let places = &state.layout.places;
+    let kind = match task.kind {
+        TaskKind::Pick | TaskKind::Nuts | TaskKind::Store | TaskKind::Gather | TaskKind::Cut => {
+            places.kind[place]
+        }
+        _ => return None,
+    };
+    let stocks = &state.stocks;
+    if task.kind == TaskKind::Cut {
+        return stocks.tree_to_cut(&state.config, places, place, person.position);
+    }
+    let order = places.plants_from(place, person.position);
+    if kind == PlaceKind::StoneOutcrop {
+        let left = |s: &usize| !stocks.taken_stones.contains(&(*s as u32));
+        return order.into_iter().find(left);
+    }
+    let elapsed = minute.0 - task.start_minute.0;
+    let mut done = (i64::from(task.production_per_hour) * elapsed).div_euclid(60);
+    let mut last = None;
+    for plant in order {
+        let holds = i64::from(if kind == PlaceKind::WoodStand {
+            stocks.tree(&state.config, plant).wood
+        } else {
+            stocks.food[plant]
+        });
+        if holds > 0 {
+            last = Some(plant);
+            if done < holds {
+                break;
+            }
+            done -= holds;
+        }
+    }
+    last.or_else(|| places.plants(place).next())
 }
 
 /// Deep-clones mutable state while sharing immutable layout, nav, and finished event days.
@@ -1888,7 +1827,7 @@ fn finish_day(state: &mut ValleyState, minute: Minute) {
             measure_task(state, id, minute);
         }
     }
-    let (bush_stock_kcal, hazel_stock_kcal) = food_stocks(&state.food_stock, &state.layout);
+    let (bush_stock_kcal, hazel_stock_kcal) = food_stocks(&state.stocks, &state.layout.places);
     let (groups_standing, loners) = group_counts(&state.foragers, &state.groups);
     let seen: Vec<i64> = state.foragers.iter().map(places_known).collect();
     let store_kcal_by_id: Vec<i64> = state
@@ -1988,7 +1927,7 @@ fn finish_day(state: &mut ValleyState, minute: Minute) {
     day.groups_standing = groups_standing;
     day.loners = loners;
     day.fish_kcal = state.fish_kcal;
-    day.wood_stock = sum_slice(&state.wood_stock, 0, state.wood_stock.len());
+    day.wood_stock = sum_slice(&state.stocks.wood_stock, 0, state.stocks.wood_stock.len());
     day.huts_whole = huts_whole_now(&state.config, &state.foragers, &state.huts);
     day.hut_logs_by_id = hut_logs_by_id(&state.foragers, &state.huts);
     day.forage_rates = state
@@ -2028,8 +1967,7 @@ fn finish_day(state: &mut ValleyState, minute: Minute) {
         &state.config,
         &state.layout,
         &state.foragers,
-        &state.food_stock,
-        &state.wood_stock,
+        &state.stocks,
         state.fish_kcal,
         &state.groups,
         &state.huts,

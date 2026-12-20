@@ -8,7 +8,7 @@ use valley_core::engine::{
     ValleyState, ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
 };
 use valley_core::growth::{age_milli, age_years};
-use valley_core::places::capacity_of;
+use valley_core::places::PATCH_CM;
 use valley_core::stores::store_kcal;
 use valley_core::tasks::TaskKind;
 use valley_core::terrain::{DIRT, STONE, Terrain};
@@ -40,7 +40,7 @@ impl Default for RenderConfig {
             days_per_year: 90,
             founders: 40,
             scattered: true,
-            world_km: 4,
+            world_km: 7,
             width: 1280,
             height: 720,
             fps: 30,
@@ -89,17 +89,14 @@ impl RenderConfig {
             .checked_mul(100_000)
             .and_then(|v| i32::try_from(v).ok())
             .ok_or_else(|| VideoError::InvalidConfig("world_km overflows coordinates".into()))?;
-        let mut cfg = ValleyConfig {
+        let cfg = ValleyConfig {
             seed: self.seed,
             days_per_year: self.days_per_year,
             founders: self.founders,
             scattered: self.scattered,
-            valley_size_cm: Cm(size_cm),
             ..ValleyConfig::default()
-        };
-        if cfg.start_area_cm > cfg.valley_size_cm {
-            cfg.start_area_cm = cfg.valley_size_cm;
         }
+        .sized(Cm(size_cm));
         cfg.validate()
             .map_err(|errs| VideoError::InvalidConfig(errs.join("; ")))?;
         Ok(cfg)
@@ -471,24 +468,25 @@ impl ValleyRenderer {
 
         // 1. Places scaled by live stock.
         let places = &state.layout.places;
-        let berry_cap = capacity_of(&state.config, PlaceKind::BerryThicket).max(1) as f32;
-        let hazel_cap = capacity_of(&state.config, PlaceKind::HazelThicket).max(1) as f32;
-        let wood_cap = capacity_of(&state.config, PlaceKind::WoodStand).max(1) as f32;
-        let stone_cap = capacity_of(&state.config, PlaceKind::StoneOutcrop).max(1) as f32;
+        // Logs in a patch of dense woodland: half as many again as the average patch.
+        let patch_hectares = (PATCH_CM as f32 / 10_000.0).powi(2);
+        let dense_logs = (state.config.trees_per_hectare * state.config.logs_per_tree).max(1)
+            as f32
+            * patch_hectares
+            * 1.5;
 
         let bush_base = solid_paint(112, 134, 96, 82);
         let berry_full = solid_paint(168, 52, 76, 175);
         let hazel_base = solid_paint(134, 122, 82, 82);
         let hazel_full = solid_paint(184, 124, 48, 175);
-        let wood_paint = solid_paint(58, 92, 54, 135);
-        let log_ring = solid_paint(108, 74, 42, 145);
         let stone_paint = solid_paint(116, 114, 110, 175);
 
         for id in 0..places.count {
             let (px, py) = layout.to_px(places.x[id], places.y[id]);
+            let full = places.capacity(&state.config, id).max(1) as f32;
             match places.kind[id] {
                 PlaceKind::BerryThicket => {
-                    let frac = (state.food_stock[id].max(0) as f32 / berry_cap).clamp(0.0, 1.0);
+                    let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
                     let r_base = (1.7 * scale).max(1.1);
                     fill_circle(pixmap, px, py, r_base, &bush_base);
                     if frac > 0.02 {
@@ -502,7 +500,7 @@ impl ValleyRenderer {
                     }
                 }
                 PlaceKind::HazelThicket => {
-                    let frac = (state.food_stock[id].max(0) as f32 / hazel_cap).clamp(0.0, 1.0);
+                    let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
                     let r_base = (1.7 * scale).max(1.1);
                     fill_circle(pixmap, px, py, r_base, &hazel_base);
                     if frac > 0.02 {
@@ -516,15 +514,22 @@ impl ValleyRenderer {
                     }
                 }
                 PlaceKind::WoodStand => {
-                    let frac = (state.wood_stock[id].max(0) as f32 / wood_cap).clamp(0.0, 1.0);
-                    let r = (1.5 + 2.1 * frac.sqrt()) * scale;
-                    fill_circle(pixmap, px, py, r.max(1.2), &wood_paint);
-                    if state.log_stock[id] > 0 {
-                        stroke_circle(pixmap, px, py, r.max(1.2) + 0.7, 0.8, &log_ring);
+                    // Woodland lies over the whole patch, thinner where trees have been felled.
+                    let col = (places.patch[id] as usize % places.patches) as i32;
+                    let row = (places.patch[id] as usize / places.patches) as i32;
+                    let (x0, y0) = layout.to_px(col * PATCH_CM, row * PATCH_CM);
+                    let (x1, y1) = layout.to_px((col + 1) * PATCH_CM, (row + 1) * PATCH_CM);
+                    let density = state.stocks.log_stock[id] as f32 / dense_logs;
+                    let alpha = (density.clamp(0.0, 1.0) * 120.0) as u8;
+                    if let Some(rect) =
+                        Rect::from_ltrb(x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1))
+                    {
+                        let paint = solid_paint(58, 92, 54, alpha);
+                        pixmap.fill_rect(rect, &paint, Transform::identity(), None);
                     }
                 }
                 PlaceKind::StoneOutcrop => {
-                    let frac = (state.stone_stock[id].max(0) as f32 / stone_cap).clamp(0.0, 1.0);
+                    let frac = (state.stocks.stone_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
                     let half = ((1.3 + 1.6 * frac.sqrt()) * scale).max(1.1);
                     if let Some(rect) =
                         Rect::from_xywh(px - half, py - half, half * 2.0, half * 2.0)

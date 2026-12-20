@@ -6,17 +6,17 @@
 
 use std::collections::BTreeMap;
 
-use crate::axes::{HutPlan, sale_price, worth_to};
+use crate::axes::{HutPlan, nearest_known, sale_price, worth_to};
 use crate::bank_search::{body_box, body_distance_bound, is_puddle, nearest_banks_scratch};
 use crate::body::water_thresholds_ref;
 pub use crate::calendar::{is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
 use crate::engine::{Forager, TripGoal};
-use crate::food::{FoodKind, capacity_of, carried_by_food, carried_kcal, full_rate_of};
+use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of};
 use crate::geometry::{distance, distance_sq};
 use crate::nature::{person_config, trait_factor};
-use crate::perception::CropSeen;
-use crate::places::{PlaceTable, crop_of, thicket_capacity};
+use crate::perception::{Checked, CropSeen};
+use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
 use crate::routes::{
     KnowledgeCache, NavMap, SharedNavScratch, cached_height, estimate_minutes,
     known_components_ref, nearest_frontier_scratch, route_triangle_scratch,
@@ -30,67 +30,6 @@ use crate::view::PlaceKind;
 use crate::water::CellHeap;
 use crate::ways::{WalkFound, find_walk_scratch};
 
-/// 24×24 spatial grid over berry and hazel places, built once per layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlaceGrid {
-    pub x0: i32,
-    pub y0: i32,
-    pub size_cm: i32,
-    pub columns: usize,
-    pub cells: Vec<Vec<usize>>,
-}
-
-/// Builds the 24×24 berry/hazel grid once for a layout's [`PlaceTable`].
-pub fn build_food_place_grid(places: &PlaceTable) -> PlaceGrid {
-    let mut x0 = i32::MAX;
-    let mut y0 = i32::MAX;
-    let mut x1 = i32::MIN;
-    let mut y1 = i32::MIN;
-    for id in 0..places.count {
-        if !matches!(
-            places.kind[id],
-            PlaceKind::BerryThicket | PlaceKind::HazelThicket
-        ) {
-            continue;
-        }
-        x0 = x0.min(places.x[id]);
-        y0 = y0.min(places.y[id]);
-        x1 = x1.max(places.x[id]);
-        y1 = y1.max(places.y[id]);
-    }
-    let columns = 24usize;
-    if x0 > x1 {
-        return PlaceGrid {
-            x0: 0,
-            y0: 0,
-            size_cm: 1,
-            columns,
-            cells: Vec::new(),
-        };
-    }
-    let span = i64::from(x1 - x0).max(i64::from(y1 - y0)) + 1;
-    let size_cm = (((span + columns as i64 - 1).div_euclid(columns as i64)).max(1)) as i32;
-    let mut cells = vec![Vec::new(); columns * columns];
-    for id in 0..places.count {
-        if !matches!(
-            places.kind[id],
-            PlaceKind::BerryThicket | PlaceKind::HazelThicket
-        ) {
-            continue;
-        }
-        let col = ((places.x[id] - x0).div_euclid(size_cm)) as usize;
-        let row = ((places.y[id] - y0).div_euclid(size_cm)) as usize;
-        cells[row * columns + col].push(id);
-    }
-    PlaceGrid {
-        x0,
-        y0,
-        size_cm,
-        columns,
-        cells,
-    }
-}
-
 /// Precomputes every place's terrain height once for a layout.
 pub fn build_place_heights(nav: &NavMap, places: &PlaceTable) -> Vec<i32> {
     let mut cache = BTreeMap::new();
@@ -103,37 +42,6 @@ pub fn build_place_heights(nav: &NavMap, places: &PlaceTable) -> Vec<i32> {
             )
         })
         .collect()
-}
-
-/// Cached known food place inside one grid cell for fast `food_goal` scanning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct KnownFoodEntry {
-    pub id: u32,
-    pub order: u32,
-    pub x: i32,
-    pub y: i32,
-    pub height: i32,
-    pub is_berry: bool,
-}
-
-/// Populated known-food cell stored on [`KnowledgeCache`] (rebuilt only when `known_food_rev` changes).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct KnownFoodCell {
-    pub cx0: i32,
-    pub cy0: i32,
-    pub places: Vec<KnownFoodEntry>,
-}
-
-/// Candidate saved only when two reachable food places tie on rational `Score` across rings,
-/// replayed in exact row-major order to preserve Stage G's structural `(num, den)` tie-breaking.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct FoodTieCandidate {
-    pub order: u32,
-    pub id: usize,
-    pub is_berry: bool,
-    pub rate: i32,
-    pub stock: i32,
-    pub score: Score,
 }
 
 /// Exact integer rational score (`num / den`, `den > 0`) representing expected kcal/hour.
@@ -156,6 +64,20 @@ impl Score {
         Self {
             num: 3_600i64 * rate as i64,
             den: travel_minutes * 60 + 3_600,
+        }
+    }
+
+    /// Food gathered in an hour's work, or less where `stock` runs out sooner, over the time spent
+    /// walking there and working.
+    #[inline]
+    fn of_work(rate: i32, stock: i32, travel_minutes: i64) -> Self {
+        if stock >= rate {
+            return Self::of_rate(rate, travel_minutes);
+        }
+        let (rate, stock) = (i64::from(rate), i64::from(stock));
+        Self {
+            num: 3_600 * stock,
+            den: travel_minutes * 60 + (3_600 * stock + rate - 1).div_euclid(rate),
         }
     }
 
@@ -205,24 +127,6 @@ impl Score {
     fn max(self, other: Self) -> Self {
         if other.gt(self) { other } else { self }
     }
-
-    /// Returns `Some(limit_sq_p1)` such that `Score::of_rate(rate, ceil(floor(sqrt(d_sq))/speed)) >= self`
-    /// implies `d_sq < limit_sq_p1` (exact integer bound; zero `isqrt`, zero false pruning).
-    /// Returns `None` when `self <= 0` (no distance bound applies).
-    #[inline]
-    fn max_dist_sq_p1(self, rate: i32, speed: i64) -> Option<u128> {
-        if self.num <= 0 {
-            return None;
-        }
-        let lhs = 3_600i128 * i128::from(rate.max(0)) * i128::from(self.den);
-        let rhs = lhs.div_euclid(i128::from(self.num));
-        if rhs < 3_600 {
-            return Some(0);
-        }
-        let max_t = (rhs - 3_600) / 60;
-        let max_cm_p1 = max_t.saturating_mul(i128::from(speed)).saturating_add(1);
-        Some((max_cm_p1 as u128).saturating_mul(max_cm_p1 as u128))
-    }
 }
 
 /// Read-only local projection for a single agent deciding its next task.
@@ -235,7 +139,6 @@ pub struct ForagerView<'a> {
     places: &'a PlaceTable,
     place_heights: &'a [i32],
     place_triangles: &'a [i32],
-    food_grid: &'a PlaceGrid,
     store_target_kcal: i64,
     family_day_kcal: i64,
     can_walk: bool,
@@ -257,7 +160,6 @@ impl<'a> ForagerView<'a> {
         nav: &'a NavMap,
         places: &'a PlaceTable,
         place_heights: &'a [i32],
-        food_grid: &'a PlaceGrid,
         store_target_kcal: i64,
         family_day_kcal: i64,
         can_walk: bool,
@@ -276,7 +178,6 @@ impl<'a> ForagerView<'a> {
             places,
             place_heights,
             place_triangles: &[],
-            food_grid,
             store_target_kcal,
             family_day_kcal,
             can_walk,
@@ -518,63 +419,56 @@ impl StockExpecter {
         self
     }
 
+    /// What `plants` bushes nobody has checked this season hold, if others left `share_per_mille`.
     #[inline]
-    fn unchecked_stock(&self, share_per_mille: PerMille) -> i32 {
+    fn unchecked_stock(&self, plants: i32, share_per_mille: PerMille) -> i32 {
         if !self.in_window {
             0
         } else {
-            ((self.capacity.min(self.grown_today) * i64::from(share_per_mille.0)).div_euclid(1_000))
-                as i32
+            (self.capacity.min(self.grown_today) * i64::from(plants) * i64::from(share_per_mille.0))
+                .div_euclid(1_000) as i32
         }
     }
 
+    /// What a place of `plants` bushes holds, given what was found there this season.
     #[inline]
-    fn expected(&self, seen: i32, seen_minute: i64, share_per_mille: PerMille) -> i32 {
-        if seen >= 0 && seen_minute >= self.start_minute {
-            if !self.in_window {
-                let mut left = i64::from(seen);
-                for _ in seen_minute.div_euclid(MINUTES_PER_DAY)..self.today {
-                    if left == 0 {
-                        break;
-                    }
-                    left = (left * (1_000 - self.loss_per_mille)).div_euclid(1_000);
-                }
-                return left as i32;
-            }
-            let seen_day =
-                (seen_minute.div_euclid(MINUTES_PER_DAY) + self.arrival).rem_euclid(self.dpy);
-            let since_grown = if seen_day >= self.start && seen_day < self.end {
-                let d = seen_day - self.start + 1;
-                if self.normal < 1_000_000_000_000 {
-                    (self.normal * d).div_euclid(self.days)
-                } else {
-                    (i128::from(self.normal) * i128::from(d)).div_euclid(i128::from(self.days))
-                        as i64
-                }
-            } else {
-                0
-            };
-            return (i64::from(seen) + self.grown_today - since_grown).min(self.capacity) as i32;
-        }
+    fn expected(&self, plants: i32, seen: Option<&Checked>, share_per_mille: PerMille) -> i32 {
+        let Some(seen) = seen.filter(|c| c.minute >= self.start_minute) else {
+            return self.unchecked_stock(plants, share_per_mille);
+        };
         if !self.in_window {
-            0
-        } else {
-            ((self.capacity.min(self.grown_today) * i64::from(share_per_mille.0)).div_euclid(1_000))
-                as i32
+            let mut left = i64::from(seen.stock);
+            for _ in seen.minute.div_euclid(MINUTES_PER_DAY)..self.today {
+                if left == 0 {
+                    break;
+                }
+                left = (left * (1_000 - self.loss_per_mille)).div_euclid(1_000);
+            }
+            return left as i32;
         }
+        let seen_day =
+            (seen.minute.div_euclid(MINUTES_PER_DAY) + self.arrival).rem_euclid(self.dpy);
+        let since_grown = if seen_day >= self.start && seen_day < self.end {
+            (self.normal * (seen_day - self.start + 1)).div_euclid(self.days)
+        } else {
+            0
+        };
+        let plants = i64::from(plants);
+        (i64::from(seen.stock) + (self.grown_today - since_grown) * plants)
+            .min(self.capacity * plants) as i32
     }
 }
 
-/// Expected stock at a berry or hazel place by the calendar.
+/// Expected stock by the calendar of a place with `plants` berry clumps or hazels.
 pub fn expected_food_stock(
     config: &ValleyConfig,
     kind: PlaceKind,
-    seen: i32,
-    seen_minute: i64,
+    plants: i32,
+    seen: Option<&Checked>,
     share_per_mille: PerMille,
     minute: Minute,
 ) -> i32 {
-    StockExpecter::new(config, kind, minute).expected(seen, seen_minute, share_per_mille)
+    StockExpecter::new(config, kind, minute).expected(plants, seen, share_per_mille)
 }
 
 /// Whether `person` expects nuts at some remembered hazel place.
@@ -585,19 +479,21 @@ pub fn expects_nuts(view: &ForagerView<'_>) -> bool {
         PlaceKind::HazelThicket,
         view.minute,
     );
-    for id in 0..view.places.count {
-        if view.person.memory.known_places[id] >= 0
-            && view.places.kind[id] == PlaceKind::HazelThicket
-            && expect.expected(
-                view.person.memory.place_stock[id],
-                view.person.memory.place_checked_minute[id],
-                view.person.expected_share(view.config),
-            ) > 0
-        {
+    let memory = &view.person.memory;
+    let hazel = PlaceKind::HazelThicket as usize;
+    let share = view.person.expected_share(view.config);
+    let this_season = memory.checked[hazel]
+        .iter()
+        .filter(|(_, c)| c.minute >= expect.start_minute);
+    let mut checked = 0;
+    for (&id, seen) in this_season {
+        let plants = view.places.plant_count(id as usize);
+        if expect.expected(plants, Some(seen), share) > 0 {
             return true;
         }
+        checked += 1;
     }
-    false
+    memory.known_places[hazel] > checked && expect.unchecked_stock(1, share) > 0
 }
 
 /// Whether the store is below target and nuts are expected at a remembered hazel place.
@@ -777,12 +673,13 @@ fn work_at(
     } else {
         PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]))
     };
-    let reach = if matches!(kind, TaskKind::Drink | TaskKind::Fish) {
-        i64::from(view.config.reach_cm.0)
+    let position = view.person.position;
+    let here = if matches!(kind, TaskKind::Drink | TaskKind::Fish) {
+        let reach = i64::from(view.config.reach_cm.0);
+        distance_sq(position, target) <= (reach * reach) as u64
     } else {
-        i64::from(view.places.radius_cm[id])
+        view.places.is_at(position, id)
     };
-    let here = distance_sq(view.person.position, target) <= (reach * reach) as u64;
     TaskChoice {
         walk: None,
         production_per_hour: rate,
@@ -1092,6 +989,74 @@ fn consider_food_candidate(
     }
 }
 
+/// The best bushes found so far: score, squared distance and place.
+struct BestBushes {
+    score: Score,
+    dist_sq: u64,
+    id: usize,
+    rate: i32,
+    stock: i32,
+    kind: PlaceKind,
+}
+
+/// What one food choice needs to weigh a place of bushes.
+struct BushSearch<'v, 'a> {
+    view: &'v ForagerView<'a>,
+    speed: i32,
+    person_height: i32,
+    daylight: i64,
+    pick_cost: i32,
+}
+
+impl BushSearch<'_, '_> {
+    /// Keeps place `id` in `best` if its expected `stock` is worth more for the time, or as much
+    /// but nearer by, and it can be reached and left before dark.
+    #[allow(clippy::too_many_arguments)]
+    fn weigh(
+        &self,
+        id: usize,
+        stock: i32,
+        full_rate: i32,
+        best: &mut BestBushes,
+        kcache: &mut KnowledgeCache,
+        shared: &mut SharedNavScratch,
+        first_tri: &mut Option<Option<usize>>,
+    ) {
+        let view = self.view;
+        let (person, places) = (view.person, view.places);
+        let capacity = i64::from(places.capacity(view.config, id)).max(1);
+        let rate = (i64::from(full_rate) * i64::from(stock)).div_euclid(capacity) as i32;
+        if stock <= 0 || rate <= self.pick_cost {
+            return;
+        }
+        let target = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
+        let travel_to =
+            |rise: i32| estimate_minutes(view.config, person.position, target, self.speed, rise).0;
+        if Score::of_work(rate, stock, travel_to(0)).lt(best.score) || !in_range(person, target) {
+            return;
+        }
+        let travel = travel_to(view.place_heights[id] - self.person_height);
+        let home = estimate_minutes(view.config, target, person.hearth, self.speed, 0).0;
+        if travel + home + 1 > self.daylight {
+            return;
+        }
+        let score = Score::of_work(rate, stock, travel);
+        let dist_sq = distance_sq(person.position, target);
+        let better = score.gt(best.score)
+            || (score.eq_val(best.score) && (dist_sq, id) < (best.dist_sq, best.id));
+        if better && reachability_place(view, Some(id), target, first_tri, kcache, shared) {
+            *best = BestBushes {
+                score,
+                dist_sq,
+                id,
+                rate,
+                stock,
+                kind: places.kind[id],
+            };
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn food_goal_inner(
     view: &ForagerView<'_>,
@@ -1220,578 +1185,93 @@ fn food_goal_body(
         person.skills.fish_rate,
         FoodKind::Nuts,
     );
-    let _fullest = if for_store {
-        full_nuts
-    } else {
-        full_berries.max(full_nuts)
-    };
-    let grid = view.food_grid;
     let places = view.places;
-    let expect_berries =
-        StockExpecter::for_person(view.config, person, PlaceKind::BerryThicket, view.minute);
-    let expect_nuts =
-        StockExpecter::for_person(view.config, person, PlaceKind::HazelThicket, view.minute);
-    let ub_berry_stock = expect_berries.unchecked_stock(person.expected_share(view.config));
-    let ub_nut_stock = expect_nuts.unchecked_stock(person.expected_share(view.config));
-    let berry_cap = capacity_of(view.config, FoodKind::Berries).0;
-    let nut_cap = capacity_of(view.config, FoodKind::Nuts).0;
-    let ub_berry_rate = if berry_cap > 0 {
-        ((i64::from(full_berries) * i64::from(ub_berry_stock)).div_euclid(i64::from(berry_cap)))
-            as i32
-    } else {
-        0
-    };
-    let ub_nut_rate = if nut_cap > 0 {
-        ((i64::from(full_nuts) * i64::from(ub_nut_stock)).div_euclid(i64::from(nut_cap))) as i32
-    } else {
-        0
-    };
-    let ub_max_rate = if for_store {
-        ub_nut_rate
-    } else {
-        ub_berry_rate.max(ub_nut_rate)
-    };
     let speed_i128 = i128::from(speed.max(1));
-    let speed_i64 = i64::from(speed.max(1));
-    let known_places = &person.memory.known_places;
-    let place_stock = &person.memory.place_stock;
-    let place_checked = &person.memory.place_checked_minute;
-    let expected_pm = person.expected_share(view.config);
-    let px = person.position.x.0;
-    let py = person.position.y.0;
-    let cols = grid.columns as i32;
-    let cell_size = grid.size_cm.max(1);
-
-    if cols > 0 && !grid.cells.is_empty() {
-        let cell_count = grid.cells.len();
-        if kcache.known_food_rev != person.memory.known_food_rev
-            || kcache.known_food_grid.len() != cell_count
-        {
-            kcache.known_food_grid.clear();
-            kcache.known_food_grid.resize(cell_count, u16::MAX);
-            kcache.known_food_cells.clear();
-            let mut cell = 0usize;
-            for row in 0..cols {
-                for col in 0..cols {
-                    let ids = &grid.cells[cell];
-                    if !ids.is_empty() {
-                        let mut list = Vec::new();
-                        for (idx_in_cell, &id) in ids.iter().enumerate() {
-                            if known_places[id] >= 0 {
-                                list.push(KnownFoodEntry {
-                                    id: id as u32,
-                                    order: ((cell as u32) << 12) | (idx_in_cell as u32),
-                                    x: places.x[id],
-                                    y: places.y[id],
-                                    height: view.place_heights[id],
-                                    is_berry: places.kind[id] == PlaceKind::BerryThicket,
-                                });
-                            }
-                        }
-                        if !list.is_empty() {
-                            kcache.known_food_grid[cell] = kcache.known_food_cells.len() as u16;
-                            kcache.known_food_cells.push(KnownFoodCell {
-                                cx0: grid.x0 + col * cell_size,
-                                cy0: grid.y0 + row * cell_size,
-                                places: list,
-                            });
-                        }
-                    }
-                    cell += 1;
-                }
-            }
-            kcache.known_food_rev = person.memory.known_food_rev;
+    let share = person.expected_share(view.config);
+    let memory = &person.memory;
+    let search = BushSearch {
+        view,
+        speed,
+        person_height,
+        daylight,
+        pick_cost,
+    };
+    let mut found = BestBushes {
+        score: Score::NEG_ONE,
+        dist_sq: u64::MAX,
+        id: usize::MAX,
+        rate: 0,
+        stock: 0,
+        kind: PlaceKind::BerryThicket,
+    };
+    let farthest = i64::from(person.nature.exploring_range_cm.0)
+        + i64::from(distance(person.position, person.hearth).0);
+    for (kind, full) in [
+        (PlaceKind::HazelThicket, full_nuts),
+        (PlaceKind::BerryThicket, full_berries),
+    ] {
+        if full <= pick_cost || (for_store && kind == PlaceKind::BerryThicket) {
+            continue;
         }
-
-        if !kcache.known_food_cells.is_empty() {
-            let pcol = ((px - grid.x0).div_euclid(cell_size)).clamp(0, cols - 1);
-            let prow = ((py - grid.y0).div_euclid(cell_size)).clamp(0, cols - 1);
-            let last_ring = pcol.max(cols - 1 - pcol).max(prow).max(cols - 1 - prow);
-            let mut best_order = u32::MAX;
-            let mut best_is_berry = false;
-            let mut best_stock = 0i32;
-            let mut best_rate = 0i32;
-            let mut tie_seen = false;
-            shared.food_ties.clear();
-
-            // Exact squared-distance bounds for UNCHECKED places (checked places run separately below).
-            let mut bound_for = best_score;
-            let mut thresh_for = floor.max(best_score);
-            let mut max_sq_ub_max = thresh_for.max_dist_sq_p1(ub_max_rate, speed_i64);
-            let mut max_sq_ub_berries = best_score.max_dist_sq_p1(ub_berry_rate, speed_i64);
-            let mut max_sq_ub_nuts = best_score.max_dist_sq_p1(ub_nut_rate, speed_i64);
-            let ub_berry_score = Score::whole(i64::from(ub_berry_rate));
-            let ub_nut_score = Score::whole(i64::from(ub_nut_rate));
-
-            if ub_max_rate > pick_cost {
-                let mut visit_cell = |col: i32,
-                                      row: i32,
-                                      best: &mut Option<TaskChoice>,
-                                      best_score: &mut Score,
-                                      best_id: &mut usize,
-                                      shared: &mut SharedNavScratch,
-                                      first_tri: &mut Option<Option<usize>>,
-                                      bound_for: &mut Score,
-                                      thresh_for: &mut Score,
-                                      max_sq_ub_max: &mut Option<u128>,
-                                      max_sq_ub_berries: &mut Option<u128>,
-                                      max_sq_ub_nuts: &mut Option<u128>,
-                                      best_order: &mut u32,
-                                      best_is_berry: &mut bool,
-                                      best_stock: &mut i32,
-                                      best_rate: &mut i32,
-                                      tie_seen: &mut bool| {
-                    if col < 0 || row < 0 || col >= cols || row >= cols {
-                        return;
-                    }
-                    let cell = (row as usize) * grid.columns + (col as usize);
-                    let kf_idx = kcache.known_food_grid[cell];
-                    if kf_idx == u16::MAX {
-                        return;
-                    }
-                    let kf = &kcache.known_food_cells[kf_idx as usize];
-                    let nx = px.clamp(kf.cx0, kf.cx0 + cell_size);
-                    let ny = py.clamp(kf.cy0, kf.cy0 + cell_size);
-                    let dx = i64::from(px - nx);
-                    let dy = i64::from(py - ny);
-                    let min_d_sq = (dx * dx + dy * dy) as u128;
-                    if let Some(lim) = *max_sq_ub_max
-                        && min_d_sq >= lim
-                    {
-                        return;
-                    }
-                    for entry in &kf.places {
-                        let id = entry.id as usize;
-                        // Checked places are handled in the compact `checked_food_list` pass below.
-                        if place_checked[id] >= 0 {
-                            continue;
-                        }
-                        if for_store && entry.is_berry {
-                            continue;
-                        }
-                        let (stock, rate, rate_score, max_sq_kind) = if entry.is_berry {
-                            (
-                                ub_berry_stock,
-                                ub_berry_rate,
-                                ub_berry_score,
-                                *max_sq_ub_berries,
-                            )
-                        } else {
-                            (ub_nut_stock, ub_nut_rate, ub_nut_score, *max_sq_ub_nuts)
-                        };
-                        if stock <= 0 || rate <= pick_cost || rate_score.lt(*best_score) {
-                            continue;
-                        }
-                        let tdx = i64::from(px - entry.x);
-                        let tdy = i64::from(py - entry.y);
-                        let d_sq = (tdx * tdx + tdy * tdy) as u128;
-                        if let Some(lim) = max_sq_kind
-                            && d_sq >= lim
-                        {
-                            continue;
-                        }
-                        let target = PointCm::new(Cm(entry.x), Cm(entry.y));
-                        if !in_range(person, target) {
-                            continue;
-                        }
-                        let travel = estimate_minutes(
-                            view.config,
-                            person.position,
-                            target,
-                            speed,
-                            entry.height - person_height,
-                        )
-                        .0;
-                        let home = estimate_minutes(view.config, target, person.hearth, speed, 0).0;
-                        if travel + home + 1 > daylight {
-                            continue;
-                        }
-                        let score = Score::of_rate(rate, travel);
-                        let is_gt = score.gt(*best_score);
-                        let is_eq = !is_gt && score.eq_val(*best_score);
-                        if !is_gt && !is_eq {
-                            continue;
-                        }
-                        if is_eq
-                            && !*tie_seen
-                            && score == *best_score
-                            && id >= *best_id
-                            && entry.order > *best_order
-                        {
-                            continue;
-                        }
-                        let f = *first_tri.get_or_insert_with(|| {
-                            route_triangle_scratch(
-                                view.nav,
-                                &view.person.memory.knowledge,
-                                view.person.position,
-                                None,
-                                shared,
-                            )
-                        });
-                        let Some(first_t) = f else {
-                            continue;
-                        };
-                        let last_t = if let Some(&tri) = view.place_triangles.get(id)
-                            && tri >= 0
-                            && crate::routes::knows(&view.person.memory.knowledge, tri as usize)
-                        {
-                            tri as usize
-                        } else {
-                            let Some(t) = route_triangle_scratch(
-                                view.nav,
-                                &view.person.memory.knowledge,
-                                target,
-                                None,
-                                shared,
-                            ) else {
-                                continue;
-                            };
-                            t
-                        };
-                        let comps = {
-                            let needs_build = kcache.components.as_ref().is_none_or(|s| {
-                                s.revision != view.person.memory.knowledge.revision
-                            });
-                            if needs_build {
-                                let built = crate::routes::compute_components_pub(
-                                    view.nav,
-                                    &view.person.memory.knowledge,
-                                );
-                                kcache.components = Some(built);
-                            }
-                            kcache.components.as_ref().expect("built")
-                        };
-                        let c_first = comps.component_of(first_t);
-                        let c_last = comps.component_of(last_t);
-                        if c_first < 0 || c_first != c_last {
-                            continue;
-                        }
-                        let task_kind = if entry.is_berry {
-                            TaskKind::Pick
-                        } else if for_store {
-                            TaskKind::Store
-                        } else {
-                            TaskKind::Nuts
-                        };
-                        if is_gt {
-                            *best_score = score;
-                            *best_id = id;
-                            *best_order = entry.order;
-                            *best_is_berry = entry.is_berry;
-                            *best_stock = stock;
-                            *best_rate = rate;
-                            let reason = if entry.is_berry {
-                                ActionReason::Foraging
-                            } else if for_store {
-                                ActionReason::GatheringNutsForTheStore
-                            } else {
-                                ActionReason::GatheringNuts
-                            };
-                            *best = Some(work_at(view, id, task_kind, reason, rate, stock));
-                            *tie_seen = false;
-                            shared.food_ties.clear();
-                            if *best_score != *bound_for {
-                                *bound_for = *best_score;
-                                *max_sq_ub_berries =
-                                    best_score.max_dist_sq_p1(ub_berry_rate, speed_i64);
-                                *max_sq_ub_nuts = best_score.max_dist_sq_p1(ub_nut_rate, speed_i64);
-                            }
-                            let new_thresh = floor.max(*best_score);
-                            if new_thresh != *thresh_for {
-                                *thresh_for = new_thresh;
-                                *max_sq_ub_max = new_thresh.max_dist_sq_p1(ub_max_rate, speed_i64);
-                            }
-                        } else {
-                            if !*tie_seen {
-                                shared.food_ties.push(FoodTieCandidate {
-                                    order: *best_order,
-                                    id: *best_id,
-                                    is_berry: *best_is_berry,
-                                    rate: *best_rate,
-                                    stock: *best_stock,
-                                    score: *best_score,
-                                });
-                                *tie_seen = true;
-                            }
-                            shared.food_ties.push(FoodTieCandidate {
-                                order: entry.order,
-                                id,
-                                is_berry: entry.is_berry,
-                                rate,
-                                stock,
-                                score,
-                            });
-                        }
-                    }
-                };
-
-                for ring in 0..=last_ring {
-                    if ring >= 2
-                        && let Some(lim) = max_sq_ub_max
-                    {
-                        let min_cm = i64::from(ring - 1) * i64::from(cell_size);
-                        let min_sq = (min_cm as u128) * (min_cm as u128);
-                        if min_sq >= lim {
-                            break;
-                        }
-                    }
-                    if ring == 0 {
-                        visit_cell(
-                            pcol,
-                            prow,
-                            &mut best,
-                            &mut best_score,
-                            &mut best_id,
-                            shared,
-                            first_tri,
-                            &mut bound_for,
-                            &mut thresh_for,
-                            &mut max_sq_ub_max,
-                            &mut max_sq_ub_berries,
-                            &mut max_sq_ub_nuts,
-                            &mut best_order,
-                            &mut best_is_berry,
-                            &mut best_stock,
-                            &mut best_rate,
-                            &mut tie_seen,
-                        );
-                    } else {
-                        for c in (pcol - ring)..=(pcol + ring) {
-                            visit_cell(
-                                c,
-                                prow - ring,
-                                &mut best,
-                                &mut best_score,
-                                &mut best_id,
-                                shared,
-                                first_tri,
-                                &mut bound_for,
-                                &mut thresh_for,
-                                &mut max_sq_ub_max,
-                                &mut max_sq_ub_berries,
-                                &mut max_sq_ub_nuts,
-                                &mut best_order,
-                                &mut best_is_berry,
-                                &mut best_stock,
-                                &mut best_rate,
-                                &mut tie_seen,
-                            );
-                            visit_cell(
-                                c,
-                                prow + ring,
-                                &mut best,
-                                &mut best_score,
-                                &mut best_id,
-                                shared,
-                                first_tri,
-                                &mut bound_for,
-                                &mut thresh_for,
-                                &mut max_sq_ub_max,
-                                &mut max_sq_ub_berries,
-                                &mut max_sq_ub_nuts,
-                                &mut best_order,
-                                &mut best_is_berry,
-                                &mut best_stock,
-                                &mut best_rate,
-                                &mut tie_seen,
-                            );
-                        }
-                        for r in (prow - ring + 1)..=(prow + ring - 1) {
-                            visit_cell(
-                                pcol - ring,
-                                r,
-                                &mut best,
-                                &mut best_score,
-                                &mut best_id,
-                                shared,
-                                first_tri,
-                                &mut bound_for,
-                                &mut thresh_for,
-                                &mut max_sq_ub_max,
-                                &mut max_sq_ub_berries,
-                                &mut max_sq_ub_nuts,
-                                &mut best_order,
-                                &mut best_is_berry,
-                                &mut best_stock,
-                                &mut best_rate,
-                                &mut tie_seen,
-                            );
-                            visit_cell(
-                                pcol + ring,
-                                r,
-                                &mut best,
-                                &mut best_score,
-                                &mut best_id,
-                                shared,
-                                first_tri,
-                                &mut bound_for,
-                                &mut thresh_for,
-                                &mut max_sq_ub_max,
-                                &mut max_sq_ub_berries,
-                                &mut max_sq_ub_nuts,
-                                &mut best_order,
-                                &mut best_is_berry,
-                                &mut best_stock,
-                                &mut best_rate,
-                                &mut tie_seen,
-                            );
-                        }
-                    }
-                }
-            }
-
-            // Checked food places (usually only ~10–60 per person); preserve exact Stage G row-major order.
-            for &id_u32 in &person.memory.checked_food_list {
-                let id = id_u32 as usize;
-                let kind = places.kind[id];
-                let is_berry = kind == PlaceKind::BerryThicket;
-                if for_store && is_berry {
-                    continue;
-                }
-                let (full, cap) = if is_berry {
-                    (full_berries, berry_cap)
-                } else {
-                    (full_nuts, nut_cap)
-                };
-                if full <= pick_cost {
-                    continue;
-                }
-                let target = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
-                if !in_range(person, target) {
-                    continue;
-                }
-                let stock = if is_berry {
-                    expect_berries.expected(place_stock[id], place_checked[id], expected_pm)
-                } else {
-                    expect_nuts.expected(place_stock[id], place_checked[id], expected_pm)
-                };
-                if stock <= 0 {
-                    continue;
-                }
-                let rate = if cap > 0 {
-                    ((i64::from(full) * i64::from(stock)).div_euclid(i64::from(cap))) as i32
-                } else {
-                    0
-                };
-                if rate <= pick_cost || Score::whole(i64::from(rate)).lt(best_score) {
-                    continue;
-                }
-                let tdx = i64::from(px - target.x.0);
-                let tdy = i64::from(py - target.y.0);
-                let dist_cm = ((tdx * tdx + tdy * tdy) as u64).isqrt() as i64;
-                let lower_travel = if dist_cm <= 0 {
-                    0
-                } else {
-                    (dist_cm + speed_i64 - 1) / speed_i64
-                };
-                if Score::of_rate(rate, lower_travel).lt(best_score) {
-                    continue;
-                }
-                let travel = estimate_minutes(
-                    view.config,
-                    person.position,
-                    target,
-                    speed,
-                    view.place_heights[id] - person_height,
-                )
-                .0;
-                let home = estimate_minutes(view.config, target, person.hearth, speed, 0).0;
-                if travel + home + 1 > daylight {
-                    continue;
-                }
-                let score = Score::of_rate(rate, travel);
-                let is_gt = score.gt(best_score);
-                let is_eq = !is_gt && score.eq_val(best_score);
-                if !is_gt && !is_eq {
-                    continue;
-                }
-                if !reachability_place(view, Some(id), target, first_tri, kcache, shared) {
-                    continue;
-                }
-                let col = ((target.x.0 - grid.x0).div_euclid(cell_size)).clamp(0, cols - 1);
-                let row = ((target.y.0 - grid.y0).div_euclid(cell_size)).clamp(0, cols - 1);
-                let cell = (row as usize) * grid.columns + (col as usize);
-                let idx_in_cell = grid.cells[cell]
-                    .iter()
-                    .position(|&pid| pid == id)
-                    .unwrap_or(0);
-                let order = ((cell as u32) << 12) | (idx_in_cell as u32);
-                if is_gt {
-                    best_score = score;
-                    best_id = id;
-                    best_order = order;
-                    best_is_berry = is_berry;
-                    best_stock = stock;
-                    best_rate = rate;
-                    let task_kind = if is_berry {
-                        TaskKind::Pick
-                    } else if for_store {
-                        TaskKind::Store
-                    } else {
-                        TaskKind::Nuts
-                    };
-                    let reason = if is_berry {
-                        ActionReason::Foraging
-                    } else if for_store {
-                        ActionReason::GatheringNutsForTheStore
-                    } else {
-                        ActionReason::GatheringNuts
-                    };
-                    best = Some(work_at(view, id, task_kind, reason, rate, stock));
-                    tie_seen = false;
-                    shared.food_ties.clear();
-                } else {
-                    if !tie_seen {
-                        shared.food_ties.push(FoodTieCandidate {
-                            order: best_order,
-                            id: best_id,
-                            is_berry: best_is_berry,
-                            rate: best_rate,
-                            stock: best_stock,
-                            score: best_score,
-                        });
-                        tie_seen = true;
-                    }
-                    shared.food_ties.push(FoodTieCandidate {
-                        order,
-                        id,
-                        is_berry,
-                        rate,
-                        stock,
-                        score,
-                    });
-                }
-            }
-
-            if !shared.food_ties.is_empty() {
-                shared.food_ties.sort_unstable_by_key(|t| t.order);
-                best = None;
-                best_score = Score::NEG_ONE;
-                best_id = usize::MAX;
-                for t in &shared.food_ties {
-                    if t.score.gt(best_score) || (t.score == best_score && t.id < best_id) {
-                        best_score = t.score;
-                        best_id = t.id;
-                        let task_kind = if t.is_berry {
-                            TaskKind::Pick
-                        } else if for_store {
-                            TaskKind::Store
-                        } else {
-                            TaskKind::Nuts
-                        };
-                        let reason = if t.is_berry {
-                            ActionReason::Foraging
-                        } else if for_store {
-                            ActionReason::GatheringNutsForTheStore
-                        } else {
-                            ActionReason::GatheringNuts
-                        };
-                        best = Some(work_at(view, t.id, task_kind, reason, t.rate, t.stock));
-                    }
-                }
+        let expect = StockExpecter::for_person(view.config, person, kind, view.minute);
+        let checked = &memory.checked[kind as usize];
+        for (&id, seen) in checked {
+            if seen.minute >= expect.start_minute {
+                let id = id as usize;
+                let stock = expect.expected(places.plant_count(id), Some(seen), share);
+                search.weigh(id, stock, full, &mut found, kcache, shared, first_tri);
             }
         }
+        // Bushes not checked this season are all expected to be equally full, so the search can stop
+        // once walking further costs more than any of them could bring.
+        let cap = i64::from(capacity_of(view.config, kind)).max(1);
+        let each = i64::from(expect.unchecked_stock(1_000, share));
+        let most = ceil_div(i128::from(full) * i128::from(each), i128::from(cap) * 1_000) as i32;
+        if most <= pick_cost || memory.known_places[kind as usize] == 0 {
+            continue;
+        }
+        places.patches_outwards(
+            person.position.x.0,
+            person.position.y.0,
+            |least_cm, patch| {
+                let travel = ceil_div(i128::from(least_cm), speed_i128);
+                if least_cm > farthest
+                    || travel + 1 > daylight
+                    || Score::of_rate(most, travel).lt(floor.max(found.score))
+                {
+                    return false;
+                }
+                if memory.known_patches[patch] {
+                    for id in places.places_of(patch, kind) {
+                        let unchecked = checked
+                            .get(&(id as u32))
+                            .is_none_or(|c| c.minute < expect.start_minute);
+                        if unchecked {
+                            let stock = expect.unchecked_stock(places.plant_count(id), share);
+                            search.weigh(id, stock, full, &mut found, kcache, shared, first_tri);
+                        }
+                    }
+                }
+                true
+            },
+        );
+    }
+    if found.id != usize::MAX {
+        let (task_kind, reason) = match (found.kind, for_store) {
+            (PlaceKind::BerryThicket, _) => (TaskKind::Pick, ActionReason::Foraging),
+            (_, true) => (TaskKind::Store, ActionReason::GatheringNutsForTheStore),
+            (_, false) => (TaskKind::Nuts, ActionReason::GatheringNuts),
+        };
+        best_score = found.score;
+        best_id = found.id;
+        best = Some(work_at(
+            view,
+            found.id,
+            task_kind,
+            reason,
+            found.rate,
+            found.stock,
+        ));
     }
 
     if for_store {
@@ -2088,61 +1568,35 @@ fn wood_goal(
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
     let person = view.person;
-    let mut best: Option<usize> = None;
-    let mut best_minutes = i64::MAX;
-    let mut best_stock = 0i32;
-    let person_height = cached_height(&view.nav.mesh, person.position, &mut shared.height_cache);
     let daylight = i64::from(view.config.dusk_hour) * 60
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
+    let person_height = cached_height(&view.nav.mesh, person.position, &mut shared.height_cache);
+    let expected = |id: usize| match person.memory.checked_at(view.places, id) {
+        Some(seen) => seen.stock,
+        None => (i64::from(view.places.capacity(view.config, id))
+            * i64::from(person.expected_share(view.config).0))
+        .div_euclid(1_000) as i32,
+    };
+    let nearest = nearest_known(
+        view.places,
+        &person.memory,
+        person.position,
+        PlaceKind::WoodStand,
+        |id, _| {
+            let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
+            if expected(id) <= 0 || !in_range(person, target) {
+                return false;
+            }
+            let rise = view.place_heights[id] - person_height;
+            let travel = estimate_minutes(view.config, person.position, target, speed, rise).0;
+            let back = estimate_minutes(view.config, target, person.hearth, speed, 0).0;
+            travel + back < daylight
+                && reachability_place(view, Some(id), target, first_tri, kcache, shared)
+        },
+    );
 
-    for id in 0..view.places.count {
-        if person.memory.known_places[id] < 0 {
-            continue;
-        }
-        let kind = view.places.kind[id];
-        if !matches!(kind, PlaceKind::BerryThicket | PlaceKind::WoodStand) {
-            continue;
-        }
-        let stock = if person.memory.place_wood[id] < 0 {
-            let full = if kind == PlaceKind::BerryThicket {
-                view.config.berry_thicket_wood_kg.0
-            } else {
-                view.config.stand_wood_kg.0
-            };
-            (i128::from(full) * i128::from(person.expected_share(view.config).0)).div_euclid(1_000)
-                as i32
-        } else {
-            person.memory.place_wood[id]
-        };
-        if stock <= 0 {
-            continue;
-        }
-        let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
-        let travel = estimate_minutes(
-            view.config,
-            person.position,
-            target,
-            speed,
-            view.place_heights[id] - person_height,
-        )
-        .0;
-        if travel >= best_minutes
-            || !in_range(person, target)
-            || !reachability_place(view, Some(id), target, first_tri, kcache, shared)
-        {
-            continue;
-        }
-        let back = estimate_minutes(view.config, target, person.hearth, speed, 0).0;
-        if travel + back + 1 > daylight {
-            continue;
-        }
-        best = Some(id);
-        best_minutes = travel;
-        best_stock = stock;
-    }
-
-    best.map(|id| {
+    nearest.map(|(id, _)| {
         work_at(
             view,
             id,
@@ -2153,7 +1607,7 @@ fn wood_goal(
                 ActionReason::Gathering
             },
             person.skills.wood_rate,
-            best_stock,
+            expected(id),
         )
     })
 }
@@ -2591,30 +2045,21 @@ fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
     let left = i64::from(view.config.dusk_hour) * 60
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
-    let mut best: Option<usize> = None;
-    let mut best_cm = i32::MAX;
-    for id in 0..view.places.count {
-        if person.memory.known_places[id] < 0
-            || view.places.kind[id] != PlaceKind::StoneOutcrop
-            || person.memory.place_stock[id] == 0
-        {
-            continue;
-        }
-        let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
-        let cm = distance(person.position, target).0;
-        let back = distance(target, person.hearth).0;
-        if back > person.nature.exploring_range_cm.0 {
-            continue;
-        }
-        if i128::from(cm) + i128::from(back) + speed_i128 > i128::from(left) * speed_i128 {
-            continue;
-        }
-        if cm < best_cm {
-            best = Some(id);
-            best_cm = cm;
-        }
-    }
-    best.map(|id| {
+    let nearest = nearest_known(
+        view.places,
+        &person.memory,
+        person.position,
+        PlaceKind::StoneOutcrop,
+        |id, cm| {
+            let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
+            let back = distance(target, person.hearth).0;
+            let seen = person.memory.checked_at(view.places, id);
+            seen.is_none_or(|c| c.stock > 0)
+                && back <= person.nature.exploring_range_cm.0
+                && i128::from(cm) + i128::from(back) + speed_i128 <= i128::from(left) * speed_i128
+        },
+    );
+    nearest.map(|(id, _)| {
         work_at(
             view,
             id,
@@ -2858,14 +2303,14 @@ mod tests {
         );
         let minute = Minute(start.0 + 3 * MINUTES_PER_DAY);
         let expect = || StockExpecter::new(&config, PlaceKind::HazelThicket, minute);
-        let usual = i64::from(expect().unchecked_stock(FULL));
+        let usual = i64::from(expect().unchecked_stock(1, FULL));
         let seen = |share: i64| CropSeen {
             season: start,
             seen: usual * 3 * share / 1_000,
             expected: usual * 3,
             places: 3,
         };
-        let after = |crop| i64::from(expect().learned(crop).unchecked_stock(FULL));
+        let after = |crop| i64::from(expect().learned(crop).unchecked_stock(1, FULL));
         assert!(after(seen(0)) < usual / 2);
         assert!((after(seen(1_000)) - usual).abs() <= 1);
         let last_year = CropSeen {
@@ -2890,8 +2335,12 @@ mod tests {
             expected_food_stock(
                 &config,
                 PlaceKind::HazelThicket,
-                10_000,
-                last_day,
+                20,
+                Some(&Checked {
+                    minute: last_day,
+                    stock: 10_000,
+                    logs: 0,
+                }),
                 FULL,
                 now,
             )

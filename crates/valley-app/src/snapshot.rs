@@ -12,7 +12,7 @@ use valley_core::food::carried_by_food;
 use valley_core::growth::{age_milli, age_years};
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
-use valley_core::places::{CropClass, capacity_of};
+use valley_core::places::{CropClass, PATCH_CM};
 use valley_core::routes::NavMap;
 use valley_core::skills::knows;
 use valley_core::stores::{store_days, store_kcal};
@@ -344,15 +344,13 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
         let kind = pt.kind[id];
         let h_cm = state.place_heights.get(id).copied().unwrap_or(0);
         let wp = Camera::cm_to_world(pt.x[id], h_cm, pt.y[id], half_cm);
-        let radius_m = (pt.radius_cm[id] as f32 * 0.01).max(1.5);
+        let radius_m = PATCH_CM as f32 * 0.005;
         let is_birch = visual_hash01((id as u32).wrapping_mul(37_199) ^ state.config.seed) > 0.48;
         let sub_count = match kind {
             PlaceKind::BerryThicket => 15usize,
             PlaceKind::HazelThicket => 11,
             // As many trees as the stand holds in logs.
-            PlaceKind::WoodStand => {
-                (state.config.stand_logs / state.config.logs_per_tree.max(1)).clamp(1, 40) as usize
-            }
+            PlaceKind::WoodStand => pt.plant_count(id) as usize,
             PlaceKind::StoneOutcrop => 5,
         };
         let max_spread_m = match kind {
@@ -409,7 +407,7 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
     let glades: Vec<Glade> = (0..pt.count)
         .map(|id| Glade {
             center: Vec2::new(places[id].world_pos[0], places[id].world_pos[2]),
-            radius: pt.radius_cm[id] as f32 * 0.01 * 0.8 + 3.0,
+            radius: PATCH_CM as f32 * 0.005,
         })
         .collect();
     let seed = state.config.seed;
@@ -671,7 +669,12 @@ fn live_day(state: &ValleyState, before: &MacroDay) -> MacroDay {
         .iter()
         .filter(|p| age_years(age_milli(&state.config, p.birth_minute, state.minute)) < 15)
         .count() as f64;
-    let plants: i64 = state.food_stock.iter().map(|&v| i64::from(v.max(0))).sum();
+    let plants: i64 = state
+        .stocks
+        .food_stock
+        .iter()
+        .map(|&v| i64::from(v.max(0)))
+        .sum();
     let groups = state
         .groups
         .iter()
@@ -1044,17 +1047,17 @@ pub fn extract_live_snapshot(
     for id in 0..pt.count {
         let fill = match pt.kind[id] {
             PlaceKind::BerryThicket | PlaceKind::HazelThicket => {
-                let cap = capacity_of(&state.config, pt.kind[id]).max(1) as f32;
-                (state.food_stock[id] as f32 / cap).clamp(0.0, 1.0)
+                let cap = pt.capacity(&state.config, id).max(1) as f32;
+                (state.stocks.food_stock[id] as f32 / cap).clamp(0.0, 1.0)
             }
             PlaceKind::WoodStand => {
                 // Standing trees. Firewood lies on the ground, so it does not change how they look.
-                let cap = state.config.stand_logs.max(1) as f32;
-                (state.log_stock[id] as f32 / cap).clamp(0.0, 1.0)
+                let cap = (pt.plant_count(id) * state.config.logs_per_tree).max(1) as f32;
+                (state.stocks.log_stock[id] as f32 / cap).clamp(0.0, 1.0)
             }
             PlaceKind::StoneOutcrop => {
-                let cap = state.config.outcrop_stones.max(1) as f32;
-                (state.stone_stock[id] as f32 / cap).clamp(0.0, 1.0)
+                let cap = pt.plant_count(id).max(1) as f32;
+                (state.stocks.stone_stock[id] as f32 / cap).clamp(0.0, 1.0)
             }
         };
         place_fill.push(fill);

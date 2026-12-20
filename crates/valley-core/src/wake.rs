@@ -2,7 +2,7 @@
 //! ported from `archive/ts-browser-life19:src/valley/wake.ts`.
 
 use crate::axes::{
-    AxeExchangeEvent, StandState, begin_axe, cut_at, exchange_axes, log_cut, work_axe,
+    AxeExchangeEvent, begin_axe, cut_at, exchange_axes, log_cut, nearest_known, work_axe,
 };
 use crate::body::{energy_at_map, first_threshold_minute_map, water_at_map, water_thresholds_ref};
 use crate::calendar::{is_daylight, minute_of_day};
@@ -32,8 +32,7 @@ use crate::perception::{
     GroupFlag, ObservationContext, for_each_person_in_chunk, observe_at_scratch,
     schedule_arrivals_scratch,
 };
-use crate::places::take_from;
-use crate::routes::{chunk_of, estimate_minutes, nearest_frontier_scratch};
+use crate::routes::{chunk_of, estimate_minutes, nearest_frontier_scratch, route_triangle};
 use crate::skills::{InventTarget, invent_after, practice_budget};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
 use crate::stores::{
@@ -289,9 +288,21 @@ fn schedule_task(
         if state.foragers[id].making.is_none() {
             let mut book = state.axe_book();
             let mut actor = state.foragers[id].axe_actor(state.parent_huts(id));
+            actor.nearest_stone_cm = nearest_known(
+                &state.layout.places,
+                &state.foragers[id].memory,
+                actor.hearth,
+                PlaceKind::StoneOutcrop,
+                |pid, _| {
+                    let seen = state.foragers[id]
+                        .memory
+                        .checked_at(&state.layout.places, pid);
+                    seen.is_none_or(|c| c.stock > 0)
+                },
+            )
+            .map(|(_, cm)| cm);
             begin_axe(
                 &state.config,
-                &state.layout.places,
                 &state.huts,
                 &mut book,
                 &mut actor,
@@ -497,6 +508,7 @@ fn credit_task(
     measure_task(state, id, minute);
     let elapsed = minute.0 - task.start_minute.0;
     let mut produced = Produced::default();
+    let mut worked_at: Option<usize> = None;
 
     if matches!(
         task.kind,
@@ -542,13 +554,17 @@ fn credit_task(
             produced.kcal = caught;
         } else {
             let pid = task.place_id.expect("forage requires place id");
-            let taken = take_from(&mut state.food_stock, pid, wanted.max(0));
-            state.foragers[id].pick_remainder = if state.food_stock[pid] > 0 {
+            let from = state.foragers[id].position;
+            let taken = state
+                .stocks
+                .take_food(&state.layout.places, pid, wanted, from);
+            worked_at = taken.last;
+            state.foragers[id].pick_remainder = if state.stocks.food_stock[pid] > 0 {
                 owed.rem_euclid(60)
             } else {
                 0
             };
-            produced.kcal = i64::from(taken);
+            produced.kcal = i64::from(taken.amount);
         }
         if produced.kcal > 0 {
             let food = match task.kind {
@@ -648,31 +664,23 @@ fn credit_task(
 
     if task.kind == TaskKind::Cut {
         let pid = task.place_id.expect("cut requires stand id");
-        let mut stands = StandState {
-            log_stock: std::mem::take(&mut state.log_stock),
-            wood_stock: std::mem::take(&mut state.wood_stock),
-            felled_minute: std::mem::take(&mut state.felled_minute),
-            log_regrowth: std::mem::take(&mut state.log_regrowth),
-        };
         let mut world_totals = state.axe_world_totals();
         let mut actor = state.foragers[id].axe_actor(state.parent_huts(id));
         let result = cut_at(
             &state.config,
-            &mut stands,
+            &state.layout.places,
+            &mut state.stocks,
             &mut world_totals,
             &mut actor,
             pid,
             elapsed * 60,
             minute,
         );
-        state.log_stock = stands.log_stock;
-        state.wood_stock = stands.wood_stock;
-        state.felled_minute = stands.felled_minute;
-        state.log_regrowth = stands.log_regrowth;
         state.apply_axe_world_totals(world_totals);
         state.foragers[id].apply_axe_actor(actor);
         if let Some(cut) = result.cut {
             produced.logs = 1;
+            worked_at = Some(cut.tree_id);
             events.push(ValleyEvent::Cut(cut));
         }
         if let Some(worn) = result.worn {
@@ -685,9 +693,11 @@ fn credit_task(
     {
         if state.layout.places.kind[pid] == PlaceKind::StoneOutcrop {
             if elapsed > 0 {
-                let s = take_from(&mut state.stone_stock, pid, 1);
-                produced.stones = s;
-                state.foragers[id].stone += s;
+                let from = state.foragers[id].position;
+                let taken = state.stocks.take_stone(&state.layout.places, pid, from);
+                produced.stones = taken.amount;
+                state.foragers[id].stone += taken.amount;
+                stand_at(state, id, taken.last, minute);
             }
             return produced;
         }
@@ -695,12 +705,16 @@ fn credit_task(
             state.foragers[id].gather_remainder + i64::from(task.production_per_hour) * elapsed;
         let room =
             (state.foragers[id].nature.load_capacity_kg.0 - state.foragers[id].trip_wood.0).max(0);
-        let taken = take_from(
-            &mut state.wood_stock,
+        let gathered = state.stocks.take_wood(
+            &state.config,
+            &state.layout.places,
             pid,
             (owed.div_euclid(60) as i32).min(room),
+            state.foragers[id].position,
         );
-        state.foragers[id].gather_remainder = if state.wood_stock[pid] > 0 {
+        worked_at = gathered.last;
+        let taken = gathered.amount;
+        state.foragers[id].gather_remainder = if state.stocks.wood_stock[pid] > 0 {
             owed.rem_euclid(60)
         } else {
             0
@@ -715,7 +729,30 @@ fn credit_task(
         state.foragers[id].seconds_worked.gather += elapsed * 60;
     }
 
+    stand_at(state, id, worked_at, minute);
     produced
+}
+
+/// Leaves a worker beside the plant they ended at, with the small children they have with them.
+fn stand_at(state: &mut ValleyState, id: usize, plant: Option<usize>, minute: Minute) {
+    let Some(plant) = plant else {
+        return;
+    };
+    let point = state.layout.places.plant_point(plant);
+    if route_triangle(
+        &state.nav,
+        &state.foragers[id].memory.knowledge,
+        point,
+        None,
+    )
+    .is_none()
+    {
+        return;
+    }
+    for child in carried_by(state, id, minute) {
+        state.foragers[child].position = point;
+    }
+    state.foragers[id].position = point;
 }
 
 fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec<ValleyEvent>) {
@@ -788,7 +825,7 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
         t.energy_kcal = energy;
         t.alive = alive_now;
         traders.push(t);
-        let mut a = other.axe_actor_lite(other_parents);
+        let mut a = other.axe_actor(other_parents);
         a.position = point;
         a.energy_kcal = energy;
         a.alive = alive_now;
@@ -1232,11 +1269,7 @@ pub(crate) fn person_wake_with_workspace(
             config: &state.config,
             nav: &state.nav,
             places: &state.layout.places,
-            place_index: &state.layout.place_index,
-            food_stock: &state.food_stock,
-            wood_stock: &state.wood_stock,
-            log_stock: &state.log_stock,
-            stone_stock: &state.stone_stock,
+            stocks: &state.stocks,
             people_index: &state.people_index,
             people: &presences,
             routes: &[],
@@ -1285,14 +1318,11 @@ pub(crate) fn person_wake_with_workspace(
             )
             .is_some()
         };
-        let max_place_radius_cm = crate::social::max_place_radius_cm(&state.config);
         let hooks = MeetHooks {
             lives_with_parent: &lives_fn,
             children_at_home: &children_fn,
             can_route: &route_fn,
             places: &state.layout.places,
-            place_index: &state.layout.place_index,
-            max_place_radius_cm,
         };
         let ev = meet(
             &state.config,

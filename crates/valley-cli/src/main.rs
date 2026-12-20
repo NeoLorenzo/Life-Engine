@@ -28,7 +28,7 @@ enum Command {
         #[arg(long, default_value_t = 90)]
         days_per_year: i32,
         /// World edge length in kilometres (ignored when --world-size-m is set).
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 7)]
         world_km: u32,
         /// World edge length in metres (overrides --world-km).
         #[arg(long)]
@@ -64,7 +64,7 @@ enum Command {
         seed: u32,
         #[arg(long, default_value_t = 90)]
         days_per_year: i32,
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 7)]
         world_km: u32,
         #[arg(long)]
         world_size_m: Option<u32>,
@@ -101,7 +101,7 @@ enum Command {
             action = ArgAction::Set
         )]
         scattered: bool,
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 7)]
         world_km: u32,
         #[arg(long)]
         world_size_m: Option<u32>,
@@ -186,17 +186,14 @@ fn build_config(params: SimParams) -> Result<ValleyConfig, String> {
             params.world_size_m
         )
     })?;
-    let mut cfg = ValleyConfig {
+    let cfg = ValleyConfig {
         seed: params.seed,
         days_per_year: params.days_per_year,
         founders: params.founders,
         scattered: params.scattered,
-        valley_size_cm: Cm(valley_cm_i32),
         ..ValleyConfig::default()
-    };
-    if cfg.start_area_cm > cfg.valley_size_cm {
-        cfg.start_area_cm = cfg.valley_size_cm;
     }
+    .sized(Cm(valley_cm_i32));
     cfg.validate().map_err(|e| e.join("; "))?;
     Ok(cfg)
 }
@@ -696,12 +693,12 @@ mod tests {
     fn run_and_json_summary_work_on_short_simulation() {
         let params = short_params(20_260_813);
         let default_cfg = build_config(SimParams {
-            world_size_m: 4_000,
+            world_size_m: 7_000,
             founders: 40,
             ..params
         })
-        .expect("default 4km config validates");
-        assert_eq!(default_cfg.valley_size_cm, Cm(400_000));
+        .expect("default 7km config validates");
+        assert_eq!(default_cfg.valley_size_cm, Cm(700_000));
 
         let summary =
             execute_simulation_with_config(params, flat_config(params.seed, params.days_per_year))

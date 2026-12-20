@@ -1,6 +1,7 @@
 //! Wake-up perception, chunk occupancy indexing, survey/resurvey rule, and route arrival scheduling
 //! ported from `archive/ts-browser-life19:src/valley/perception.ts`.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::bank_search::BankMemorySet;
@@ -9,7 +10,7 @@ use crate::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
 use crate::forager::expected_food_stock;
 use crate::geometry::distance_sq;
-use crate::places::{PlaceTable, SpatialIndex, for_each_place_within, place_at, places_within};
+use crate::places::{PlaceStocks, PlaceTable};
 use crate::routes::{
     BankMemory, Knowledge, KnowledgeCache, NavMap, Route, SharedNavScratch, TIME_UNITS_PER_MINUTE,
     carry_components_scratch, carry_pieces, chunk_of, knows, learn_triangle,
@@ -25,14 +26,13 @@ pub struct SeenPerson {
     pub position: PointCm,
 }
 
-/// Stock snapshot recorded when observing while standing inside a resource place.
+/// What lies at a place when someone stands in its patch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObservedPlaceStock {
     pub place_id: usize,
-    pub food: i32,
-    pub wood: i32,
+    /// Kilocalories of food, kilograms of fallen wood, or stones.
+    pub stock: i32,
     pub logs: i32,
-    pub stones: i32,
 }
 
 /// Record of everything observed by one person at `minute`.
@@ -48,7 +48,7 @@ pub struct ObservationEvent {
     pub banks: Vec<BankMemory>,
     pub people: Vec<usize>,
     pub seen_people: Vec<SeenPerson>,
-    pub stock: Option<ObservedPlaceStock>,
+    pub stocks: Vec<ObservedPlaceStock>,
 }
 
 /// Active or dissolved group flag visible to observers.
@@ -81,6 +81,14 @@ pub struct CropSeen {
     pub places: i64,
 }
 
+/// What someone found at a place when last in its patch: food, fallen wood or stones, and logs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Checked {
+    pub minute: i64,
+    pub stock: i32,
+    pub logs: i32,
+}
+
 /// Mutable spatial memory fields updated by [`observe_at`], using `Arc` copy-on-write for
 /// triangle knowledge and bank memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,68 +97,79 @@ pub struct PersonMemory {
     pub knowledge: Arc<Knowledge>,
     pub known_banks: BankMemorySet,
     pub survey: Option<PointCm>,
-    pub known_places: Vec<i64>,
-    pub place_checked_minute: Vec<i64>,
-    pub place_stock: Vec<i32>,
-    pub place_wood: Vec<i32>,
-    pub place_logs: Vec<i32>,
+    /// Patches they have seen, whose plants they therefore know of.
+    pub known_patches: Vec<bool>,
+    /// Places they know of each [`PlaceKind`].
+    pub known_places: [i64; 4],
+    /// Places of each [`PlaceKind`] they have stood in: food this season, wood and stones ever.
+    pub checked: [BTreeMap<u32, Checked>; 4],
     pub seen_minute: Vec<i64>,
     pub met_minute: Vec<i64>,
     pub met_position: Vec<Option<PointCm>>,
     pub known_flags: Vec<usize>,
-    /// Monotonic counter bumped whenever a previously unknown place is discovered.
-    pub known_food_rev: u64,
-    /// Unique berry/hazel place IDs that have ever been stood on and checked (`place_checked_minute >= 0`).
-    pub checked_food_list: Vec<u32>,
     /// How this season's berries and nuts compare with a normal year, as they have found them.
     pub berry_crop: CropSeen,
     pub nut_crop: CropSeen,
 }
 
 impl PersonMemory {
-    pub fn new(id: usize, triangle_count: usize, place_count: usize, people_count: usize) -> Self {
+    pub fn new(id: usize, triangle_count: usize, patch_count: usize, people_count: usize) -> Self {
         Self {
             id,
             knowledge: Arc::new(Knowledge::new_empty(triangle_count)),
             known_banks: BankMemorySet::new(),
             survey: None,
-            known_places: vec![-1; place_count],
-            place_checked_minute: vec![-1; place_count],
-            place_stock: vec![-1; place_count],
-            place_wood: vec![-1; place_count],
-            place_logs: vec![-1; place_count],
+            known_patches: vec![false; patch_count],
+            known_places: [0; 4],
+            checked: Default::default(),
             seen_minute: vec![-1; people_count],
             met_minute: vec![-1; people_count],
             met_position: vec![None; people_count],
             known_flags: Vec::new(),
-            known_food_rev: 0,
-            checked_food_list: Vec::new(),
             berry_crop: CropSeen::default(),
             nut_crop: CropSeen::default(),
         }
     }
 
     /// Creates per-person memory using compact bitset bank storage sized to `nav.access_banks`.
-    pub fn new_for_nav(id: usize, nav: &NavMap, place_count: usize, people_count: usize) -> Self {
+    pub fn new_for_nav(id: usize, nav: &NavMap, patch_count: usize, people_count: usize) -> Self {
         Self {
             id,
             knowledge: Arc::new(Knowledge::new_empty(nav.mesh.triangles)),
             known_banks: BankMemorySet::for_nav(nav),
             survey: None,
-            known_places: vec![-1; place_count],
-            place_checked_minute: vec![-1; place_count],
-            place_stock: vec![-1; place_count],
-            place_wood: vec![-1; place_count],
-            place_logs: vec![-1; place_count],
+            known_patches: vec![false; patch_count],
+            known_places: [0; 4],
+            checked: Default::default(),
             seen_minute: vec![-1; people_count],
             met_minute: vec![-1; people_count],
             met_position: vec![None; people_count],
             known_flags: Vec::new(),
-            known_food_rev: 0,
-            checked_food_list: Vec::new(),
             berry_crop: CropSeen::default(),
             nut_crop: CropSeen::default(),
         }
+    }
+
+    /// Whether they have seen the patch a place lies in.
+    #[inline]
+    pub fn knows_place(&self, places: &PlaceTable, id: usize) -> bool {
+        self.known_patches[places.patch[id] as usize]
+    }
+
+    /// Learns what grows and lies in a patch.
+    pub fn learn_patch(&mut self, places: &PlaceTable, patch: usize) {
+        if !self.known_patches[patch] {
+            self.known_patches[patch] = true;
+            for id in places.places_in(patch) {
+                self.known_places[places.kind[id] as usize] += 1;
+            }
+        }
+    }
+
+    /// What they found at a place when last there.
+    #[inline]
+    pub fn checked_at(&self, places: &PlaceTable, id: usize) -> Option<&Checked> {
+        self.checked[places.kind[id] as usize].get(&(id as u32))
     }
 
     /// Returns a unique mutable handle to `self.knowledge`, copying once when shared.
@@ -334,11 +353,7 @@ pub struct ObservationContext<'a> {
     pub config: &'a ValleyConfig,
     pub nav: &'a NavMap,
     pub places: &'a PlaceTable,
-    pub place_index: &'a SpatialIndex,
-    pub food_stock: &'a [i32],
-    pub wood_stock: &'a [i32],
-    pub log_stock: &'a [i32],
-    pub stone_stock: &'a [i32],
+    pub stocks: &'a PlaceStocks,
     pub people_index: &'a PeopleIndex,
     pub people: &'a [PersonPresence<'a>],
     pub routes: &'a [RoutePath],
@@ -391,35 +406,17 @@ pub fn observe_at_scratch(
     if surveying {
         memory.survey = Some(origin);
     }
-    let places = if surveying {
-        if record_events {
-            let v = places_within(ctx.places, ctx.place_index, origin.x.0, origin.y.0, radius);
-            for &id in &v {
-                if memory.known_places[id] < 0 {
-                    memory.known_food_rev += 1;
+    let mut places = Vec::new();
+    if surveying {
+        ctx.places
+            .for_each_patch_within(origin.x.0, origin.y.0, radius, |patch| {
+                memory.learn_patch(ctx.places, patch);
+                if record_events {
+                    places.extend(ctx.places.places_in(patch));
                 }
-                memory.known_places[id] = minute.0;
-            }
-            v
-        } else {
-            for_each_place_within(
-                ctx.places,
-                ctx.place_index,
-                origin.x.0,
-                origin.y.0,
-                radius,
-                |id| {
-                    if memory.known_places[id] < 0 {
-                        memory.known_food_rev += 1;
-                    }
-                    memory.known_places[id] = minute.0;
-                },
-            );
-            Vec::new()
-        }
-    } else {
-        Vec::new()
-    };
+            });
+        places.sort_unstable();
+    }
 
     let mut observation = ObservationEvent {
         minute,
@@ -431,25 +428,25 @@ pub fn observe_at_scratch(
         banks: Vec::new(),
         people: Vec::new(),
         seen_people: Vec::new(),
-        stock: None,
+        stocks: Vec::new(),
     };
 
-    if let Some(place_id) = place_at(ctx.places, ctx.place_index, origin.x.0, origin.y.0) {
+    let here = ctx.places.patch_at(origin.x.0, origin.y.0);
+    memory.learn_patch(ctx.places, here);
+    for place_id in ctx.places.places_in(here) {
         let kind = ctx.places.kind[place_id];
-        let food = ctx.food_stock[place_id];
-        let wood = ctx.wood_stock[place_id];
-        let logs = ctx.log_stock[place_id];
-        let stones = ctx.stone_stock.get(place_id).copied().unwrap_or(0);
-        if memory.place_checked_minute[place_id] < 0
-            && matches!(kind, PlaceKind::BerryThicket | PlaceKind::HazelThicket)
-        {
-            memory.checked_food_list.push(place_id as u32);
-        }
+        let stock = match kind {
+            PlaceKind::BerryThicket | PlaceKind::HazelThicket => ctx.stocks.food_stock[place_id],
+            PlaceKind::WoodStand => ctx.stocks.wood_stock[place_id],
+            PlaceKind::StoneOutcrop => ctx.stocks.stone_stock[place_id],
+        };
+        let logs = ctx.stocks.log_stock[place_id];
         let season = match kind {
             PlaceKind::BerryThicket => Some((&mut memory.berry_crop, ctx.config.berry_season)),
             PlaceKind::HazelThicket => Some((&mut memory.nut_crop, ctx.config.nut_season)),
             PlaceKind::WoodStand | PlaceKind::StoneOutcrop => None,
         };
+        let checked = &mut memory.checked[kind as usize];
         if let Some((crop, window)) = season {
             let start = last_window_start_minute(ctx.config, window, minute);
             if crop.season != start {
@@ -457,29 +454,30 @@ pub fn observe_at_scratch(
                     season: start,
                     ..CropSeen::default()
                 };
+                // Last season's bushes say nothing about this one's.
+                checked.retain(|_, c| c.minute >= start.0);
             }
-            let normal = expected_food_stock(ctx.config, kind, -1, -1, PerMille(1_000), minute);
-            if memory.place_checked_minute[place_id] < start.0 && normal > 0 {
-                crop.seen += i64::from(food);
+            let plants = ctx.places.plant_count(place_id);
+            let normal = expected_food_stock(ctx.config, kind, plants, None, PerMille::ONE, minute);
+            if !checked.contains_key(&(place_id as u32)) && normal > 0 {
+                crop.seen += i64::from(stock);
                 crop.expected += i64::from(normal);
                 crop.places += 1;
             }
         }
-        memory.place_checked_minute[place_id] = minute.0;
-        memory.place_stock[place_id] = match kind {
-            PlaceKind::BerryThicket | PlaceKind::HazelThicket => food,
-            PlaceKind::WoodStand => wood,
-            PlaceKind::StoneOutcrop => stones,
-        };
-        memory.place_wood[place_id] = wood;
-        memory.place_logs[place_id] = logs;
-        if record_events {
-            observation.stock = Some(ObservedPlaceStock {
-                place_id,
-                food,
-                wood,
+        checked.insert(
+            place_id as u32,
+            Checked {
+                minute: minute.0,
+                stock,
                 logs,
-                stones,
+            },
+        );
+        if record_events {
+            observation.stocks.push(ObservedPlaceStock {
+                place_id,
+                stock,
+                logs,
             });
         }
     }
@@ -1007,9 +1005,7 @@ mod tests {
         config: ValleyConfig,
         nav: NavMap,
         places: PlaceTable,
-        place_index: SpatialIndex,
         stocks: PlaceStocks,
-        stone_stock: Vec<i32>,
     }
 
     impl TestWorld {
@@ -1019,25 +1015,19 @@ mod tests {
             let nav = build_nav(&config, &terrain, &ground);
             let p0 = [PointCm::new(Cm(15_000), Cm(15_000))];
             let p1 = [PointCm::new(Cm(20_000), Cm(15_000))];
-            let places = build_places(&config, [&p0, &p1, &[], &[]]);
-            let cell_cm = config.chunk_cm;
-            let place_index = crate::layout::build_index_slice(
-                &places.x,
-                &places.y,
-                cell_cm,
+            let places = build_places(
                 config.valley_size_cm,
-                0,
-                places.count,
+                [&p0, &p1, &[], &[]],
+                Vec::new(),
+                &|_, _| Some(0),
             );
-            let stocks = PlaceStocks::initial_for_valley(&config, &places);
-            let stone_stock = vec![0i32; places.count];
+            let mut stocks = PlaceStocks::untouched(&config, &places);
+            stocks.set_food(&places, 0, 50);
             Self {
                 config,
                 nav,
                 places,
-                place_index,
                 stocks,
-                stone_stock,
             }
         }
     }
@@ -1233,17 +1223,14 @@ mod tests {
     fn learns_place_locations_but_stock_only_where_it_stands() {
         let world = TestWorld::new(ValleyConfig::flat_land());
         let p0 = PointCm::new(Cm(world.places.x[0]), Cm(world.places.y[0]));
-        let mut memory = PersonMemory::new(0, world.nav.mesh.triangles, world.places.count, 1);
+        let mut memory =
+            PersonMemory::new(0, world.nav.mesh.triangles, world.places.patches.pow(2), 1);
         let index = PeopleIndex::new(world.nav.chunk_cells, 1);
         let ctx = ObservationContext {
             config: &world.config,
             nav: &world.nav,
             places: &world.places,
-            place_index: &world.place_index,
-            food_stock: &world.stocks.food_stock,
-            wood_stock: &world.stocks.wood_stock,
-            log_stock: &world.stocks.log_stock,
-            stone_stock: &world.stone_stock,
+            stocks: &world.stocks,
             people_index: &index,
             people: &[],
             routes: &[],
@@ -1252,16 +1239,18 @@ mod tests {
         };
         let obs = observe_at(&ctx, &mut memory, p0, Minute(1), None);
         assert!(obs.surveyed);
-        assert_eq!(memory.known_places[0], 1);
-        assert_eq!(memory.place_stock[0], world.stocks.food_stock[0]);
-        assert_eq!(memory.known_places[1], 1);
-        assert_eq!(memory.place_stock[1], -1);
+        assert!(memory.knows_place(&world.places, 0));
+        let found = memory.checked_at(&world.places, 0).expect("stood here");
+        assert_eq!((found.minute, found.stock), (1, 50));
+        assert!(memory.knows_place(&world.places, 1));
+        assert_eq!(memory.checked_at(&world.places, 1), None);
+        assert_eq!(memory.known_places, [1, 1, 0, 0]);
     }
 
     #[test]
     fn counts_each_thicket_once_a_season_towards_the_harvest_it_has_seen() {
         let mut world = TestWorld::new(ValleyConfig::flat_land());
-        world.stocks.food_stock.fill(0);
+        world.stocks.set_food(&world.places, 0, 0);
         let kind = world.places.kind[0];
         assert_eq!(kind, PlaceKind::BerryThicket);
         let year = Minute::from_days(i64::from(world.config.days_per_year) * 2);
@@ -1272,17 +1261,14 @@ mod tests {
         );
         let now = Minute(start.0 + 3 * crate::units::MINUTES_PER_DAY);
         let p0 = PointCm::new(Cm(world.places.x[0]), Cm(world.places.y[0]));
-        let mut memory = PersonMemory::new(0, world.nav.mesh.triangles, world.places.count, 1);
+        let mut memory =
+            PersonMemory::new(0, world.nav.mesh.triangles, world.places.patches.pow(2), 1);
         let index = PeopleIndex::new(world.nav.chunk_cells, 1);
         let ctx = ObservationContext {
             config: &world.config,
             nav: &world.nav,
             places: &world.places,
-            place_index: &world.place_index,
-            food_stock: &world.stocks.food_stock,
-            wood_stock: &world.stocks.wood_stock,
-            log_stock: &world.stocks.log_stock,
-            stone_stock: &world.stone_stock,
+            stocks: &world.stocks,
             people_index: &index,
             people: &[],
             routes: &[],
@@ -1302,18 +1288,15 @@ mod tests {
         config.sight_radius_cm = Cm(3_000);
         config.resurvey_cm = Cm(3_000);
         let world = TestWorld::new(config);
-        let origin = PointCm::new(Cm(world.places.x[0] + 3_001), Cm(world.places.y[0]));
-        let mut memory = PersonMemory::new(0, world.nav.mesh.triangles, world.places.count, 1);
+        let origin = PointCm::new(Cm(world.places.x[0] + 6_001), Cm(world.places.y[0]));
+        let mut memory =
+            PersonMemory::new(0, world.nav.mesh.triangles, world.places.patches.pow(2), 1);
         let index = PeopleIndex::new(world.nav.chunk_cells, 1);
         let ctx = ObservationContext {
             config: &world.config,
             nav: &world.nav,
             places: &world.places,
-            place_index: &world.place_index,
-            food_stock: &world.stocks.food_stock,
-            wood_stock: &world.stocks.wood_stock,
-            log_stock: &world.stocks.log_stock,
-            stone_stock: &world.stone_stock,
+            stocks: &world.stocks,
             people_index: &index,
             people: &[],
             routes: &[],
@@ -1321,7 +1304,7 @@ mod tests {
             groups: &[],
         };
         let _ = observe_at(&ctx, &mut memory, origin, Minute(0), None);
-        assert_eq!(memory.known_places[0], -1);
+        assert!(!memory.knows_place(&world.places, 0));
     }
 
     #[test]
@@ -1415,7 +1398,8 @@ mod tests {
     fn surveys_still_landscape_again_only_after_moving_100m() {
         let world = TestWorld::new(ValleyConfig::flat_land());
         let home = PointCm::new(Cm(1_000), Cm(30_000));
-        let mut memory = PersonMemory::new(0, world.nav.mesh.triangles, world.places.count, 1);
+        let mut memory =
+            PersonMemory::new(0, world.nav.mesh.triangles, world.places.patches.pow(2), 1);
         memory.own_knowledge().fill_all();
         let index = PeopleIndex::new(world.nav.chunk_cells, 1);
         let mut kcache = KnowledgeCache::default();
@@ -1423,11 +1407,7 @@ mod tests {
             config: &world.config,
             nav: &world.nav,
             places: &world.places,
-            place_index: &world.place_index,
-            food_stock: &world.stocks.food_stock,
-            wood_stock: &world.stocks.wood_stock,
-            log_stock: &world.stocks.log_stock,
-            stone_stock: &world.stone_stock,
+            stocks: &world.stocks,
             people_index: &index,
             people: &[],
             routes: &[],

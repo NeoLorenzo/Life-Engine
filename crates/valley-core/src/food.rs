@@ -341,8 +341,8 @@ mod tests {
             1_200
         );
         assert_eq!(
-            rate_at_stock(&config, 1_200, FoodKind::Berries, berries / 2),
-            600
+            rate_at_stock(&config, berries * 10, FoodKind::Berries, 3),
+            30
         );
         assert_eq!(rate_at_stock(&config, 3_500, FoodKind::Nuts, nuts), 3_500);
         assert_eq!(fish_rate(600, 900_000, 1_800_000), 300);

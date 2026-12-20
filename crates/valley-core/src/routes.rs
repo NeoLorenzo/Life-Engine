@@ -330,7 +330,6 @@ pub struct SharedNavScratch {
     pub(crate) carry_stamp: Vec<u32>,
     pub(crate) carry_stamp_val: u32,
     pub(crate) route_entries: Vec<crate::perception::RouteChunkEntry>,
-    pub(crate) food_ties: Vec<crate::forager::FoodTieCandidate>,
     /// Bounded cache of exact in-chunk A* corridors for `fully_known` chunks (immutable across all agents).
     pub(crate) full_chunk_corridors: BTreeMap<FullChunkCorridorKey, Vec<usize>>,
 }
@@ -397,9 +396,6 @@ pub struct KnowledgeCache {
     pub views_revision: u64,
     pub views_seen: BTreeSet<(i32, i32, i32)>,
     pub bank_query: crate::bank_search::BankQueryCache,
-    pub(crate) known_food_rev: u64,
-    pub(crate) known_food_grid: Vec<u16>,
-    pub(crate) known_food_cells: Vec<crate::forager::KnownFoodCell>,
     /// Fallback scratch used only by standalone callers that omit a [`SharedNavScratch`].
     pub(crate) local_scratch: Option<Box<SharedNavScratch>>,
 }
@@ -2639,10 +2635,6 @@ fn touches_unknown(mesh: &GroundMesh, knowledge: &Knowledge, t: usize) -> bool {
         }
     }
     false
-}
-
-pub(crate) fn compute_components_pub(nav: &NavMap, knowledge: &Knowledge) -> Components {
-    compute_components(nav, knowledge)
 }
 
 fn compute_components(nav: &NavMap, knowledge: &Knowledge) -> Components {

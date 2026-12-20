@@ -1052,10 +1052,6 @@ mod tests {
     fn small_config() -> ValleyConfig {
         ValleyConfig {
             valley_size_cm: Cm(120_000),
-            thicket_count: 30,
-            hazel_thicket_count: 30,
-            stand_count: 12,
-            outcrop_count: 4,
             relief_wavelength_cm: Cm(60_000),
             start_area_cm: Cm(60_000),
             small_kettle_count: 6,

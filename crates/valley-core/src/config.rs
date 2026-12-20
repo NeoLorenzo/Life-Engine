@@ -327,22 +327,16 @@ pub struct ValleyConfig {
     pub initial_water_deficit_ml: Ml,
 
     // Places, wood, huts & axes
-    pub thicket_count: i32,
-    pub thicket_radius_cm: Cm,
-    pub hazel_thicket_count: i32,
-    pub hazel_thicket_radius_cm: Cm,
-    pub stand_count: i32,
-    pub stand_radius_cm: Cm,
-    pub outcrop_count: i32,
-    pub outcrop_radius_cm: Cm,
-    pub site_spacing_cm: Cm,
-    pub site_margin_cm: Cm,
+    /// Plants and stones per hectare of valley, lakes included. About a third of the default valley
+    /// is water, so the dry land holds half as many again: 250 trees, 30 hazels.
+    pub trees_per_hectare: i32,
+    pub hazels_per_hectare: i32,
+    pub berries_per_hectare: i32,
+    pub stones_per_hectare: i32,
     pub camp_clearing_cm: Cm,
     pub hut_ring_cm: Cm,
-    pub berry_thicket_wood_kg: Kg,
-    pub stand_wood_kg: Kg,
-    pub stand_logs: i32,
-    pub outcrop_stones: i32,
+    /// Fallen wood lying under each tree of untouched woodland.
+    pub tree_wood_kg: Kg,
     pub fell_wood: Kg,
     pub wood_load: Kg,
     pub logs_per_tree: i32,
@@ -487,10 +481,9 @@ pub struct ValleyConfig {
     pub invent_per_million_per_hour: i32,
 
     // Year-anchored biological/ecological yields & rates
-    pub berry_thicket_kcal_per_year: Kcal,
-    pub hazel_thicket_kcal_per_year: Kcal,
-    pub berry_thicket_wood_regrowth_kg_per_year: Kg,
-    pub stand_deadfall_kg_per_year: Kg,
+    pub berry_kcal_per_year: Kcal,
+    pub hazel_kcal_per_year: Kcal,
+    pub tree_deadfall_kg_per_year: Kg,
     pub fish_growth_percent_per_year: i32,
     pub berry_year_factors: CropFactors,
     pub hazel_year_factors: CropFactors,
@@ -515,13 +508,13 @@ impl Default for ValleyConfig {
             founders: 40,
             scattered: true,
 
-            valley_size_cm: Cm(400_000),
+            valley_size_cm: Cm(700_000),
             terrain_cell_cm: Cm(500),
             chunk_cm: Cm(20_000),
             mesh_max_edge_cm: Cm(4_000),
             mesh_height_tolerance_cm: Cm(100),
             shore_tolerance_cm: Cm(100),
-            start_area_cm: Cm(80_000),
+            start_area_cm: Cm(660_000),
             start_spacing_cm: Cm(5_000),
             reach_cm: Cm(100),
             perception_radius_cm: Cm(2_500),
@@ -539,14 +532,14 @@ impl Default for ValleyConfig {
             relief_wavelength_cm: Cm(120_000),
             ice_flow_control_cm: Cm(100_000),
             ice_flow_turn_steps: 2,
-            moraine_belt_count: 3,
+            moraine_belt_count: 9,
             moraine_min_half_width_cm: Cm(5_000),
             moraine_max_half_width_cm: Cm(18_000),
             moraine_min_height_cm: Cm(800),
             moraine_max_height_cm: Cm(2_200),
             moraine_min_control_cm: Cm(15_000),
             moraine_max_control_cm: Cm(30_000),
-            drumlin_count: 56,
+            drumlin_count: 171,
             drumlin_min_length_cm: Cm(20_000),
             drumlin_max_length_cm: Cm(70_000),
             drumlin_min_width_cm: Cm(5_000),
@@ -554,26 +547,26 @@ impl Default for ValleyConfig {
             drumlin_min_height_cm: Cm(500),
             drumlin_max_height_cm: Cm(1_800),
             drumlin_min_aspect_per_mille: PerMille(3_000),
-            kame_count: 18,
+            kame_count: 55,
             kame_min_radius_cm: Cm(4_000),
             kame_max_radius_cm: Cm(12_000),
             kame_min_height_cm: Cm(500),
             kame_max_height_cm: Cm(1_500),
-            hummock_cluster_count: 4,
-            hummock_count: 240,
+            hummock_cluster_count: 12,
+            hummock_count: 735,
             hummock_min_width_cm: Cm(1_500),
             hummock_max_width_cm: Cm(5_000),
             hummock_min_height_cm: Cm(200),
             hummock_max_height_cm: Cm(700),
-            small_kettle_count: 64,
-            large_kettle_count: 12,
+            small_kettle_count: 196,
+            large_kettle_count: 36,
             small_kettle_min_radius_cm: Cm(1_500),
             small_kettle_max_radius_cm: Cm(5_500),
             large_kettle_min_radius_cm: Cm(6_000),
             large_kettle_max_radius_cm: Cm(20_000),
             kettle_depth_per_mille: PerMille(125),
             kettle_max_depth_cm: Cm(1_200),
-            tunnel_valley_count: 2,
+            tunnel_valley_count: 6,
             tunnel_valley_min_width_cm: Cm(12_000),
             tunnel_valley_max_width_cm: Cm(35_000),
             tunnel_valley_min_depth_cm: Cm(600),
@@ -600,22 +593,13 @@ impl Default for ValleyConfig {
             fish_kg_per_hectare: 100,
             initial_water_deficit_ml: Ml(0),
 
-            thicket_count: 800,
-            thicket_radius_cm: Cm(1_200),
-            hazel_thicket_count: 800,
-            hazel_thicket_radius_cm: Cm(2_000),
-            stand_count: 300,
-            stand_radius_cm: Cm(1_500),
-            outcrop_count: 100,
-            outcrop_radius_cm: Cm(1_000),
-            site_spacing_cm: Cm(5_000),
-            site_margin_cm: Cm(3_000),
+            trees_per_hectare: 170,
+            hazels_per_hectare: 20,
+            berries_per_hectare: 6,
+            stones_per_hectare: 20,
             camp_clearing_cm: Cm(4_000),
             hut_ring_cm: Cm(700),
-            berry_thicket_wood_kg: Kg(120),
-            stand_wood_kg: Kg(300),
-            stand_logs: 36,
-            outcrop_stones: 60,
+            tree_wood_kg: Kg(16),
             fell_wood: Kg(10),
             wood_load: Kg(30),
             logs_per_tree: 3,
@@ -861,10 +845,9 @@ impl Default for ValleyConfig {
             tie_fade_per_million_per_day: 3_844,
             invent_per_million_per_hour: 556,
 
-            berry_thicket_kcal_per_year: Kcal(5_400),
-            hazel_thicket_kcal_per_year: Kcal(150_000),
-            berry_thicket_wood_regrowth_kg_per_year: Kg(12),
-            stand_deadfall_kg_per_year: Kg(60),
+            berry_kcal_per_year: Kcal(450),
+            hazel_kcal_per_year: Kcal(3_750),
+            tree_deadfall_kg_per_year: Kg(2),
             fish_growth_percent_per_year: 40,
             berry_year_factors: CropFactors {
                 poor: PerMille(500),
@@ -1377,40 +1360,31 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.invent_per_million_per_hour),
     },
     TimingSpec {
-        name: "berry_thicket_kcal_per_year",
+        name: "berry_kcal_per_year",
         anchor: Anchor::Year,
         scale: TimingScale::AnnualYield365,
         min: 0,
         max: 1_000_000,
-        default: 5_400,
-        get: |c| i64::from(c.berry_thicket_kcal_per_year.0),
+        default: 450,
+        get: |c| i64::from(c.berry_kcal_per_year.0),
     },
     TimingSpec {
-        name: "hazel_thicket_kcal_per_year",
+        name: "hazel_kcal_per_year",
         anchor: Anchor::Year,
         scale: TimingScale::AnnualYield365,
         min: 0,
         max: 5_000_000,
-        default: 150_000,
-        get: |c| i64::from(c.hazel_thicket_kcal_per_year.0),
+        default: 3_750,
+        get: |c| i64::from(c.hazel_kcal_per_year.0),
     },
     TimingSpec {
-        name: "berry_thicket_wood_regrowth_kg_per_year",
+        name: "tree_deadfall_kg_per_year",
         anchor: Anchor::Year,
-        scale: TimingScale::AnnualYield365,
-        min: 0,
-        max: 10_000,
-        default: 12,
-        get: |c| i64::from(c.berry_thicket_wood_regrowth_kg_per_year.0),
-    },
-    TimingSpec {
-        name: "stand_deadfall_kg_per_year",
-        anchor: Anchor::Year,
-        scale: TimingScale::AnnualYield365,
+        scale: TimingScale::AnnualRate,
         min: 0,
         max: 50_000,
-        default: 60,
-        get: |c| i64::from(c.stand_deadfall_kg_per_year.0),
+        default: 2,
+        get: |c| i64::from(c.tree_deadfall_kg_per_year.0),
     },
     TimingSpec {
         name: "fish_growth_percent_per_year",
@@ -1429,10 +1403,6 @@ impl ValleyConfig {
         Self {
             founders: 8,
             valley_size_cm: Cm(80_000),
-            thicket_count: 32,
-            hazel_thicket_count: 32,
-            stand_count: 12,
-            outcrop_count: 4,
             relief_cm: Cm(0),
             moraine_belt_count: 0,
             drumlin_count: 0,
@@ -1448,6 +1418,34 @@ impl ValleyConfig {
             relief_wavelength_cm: Cm(80_000),
             ..Self::default()
         }
+    }
+
+    /// The same land on a valley of another size: as many hills and lakes per km², and founders
+    /// starting no further out than its edge.
+    #[must_use]
+    pub fn sized(mut self, size: Cm) -> Self {
+        let area = |cm: Cm| i64::from(cm.0).pow(2).max(1);
+        let (old, new) = (
+            i128::from(area(self.valley_size_cm)),
+            i128::from(area(size)),
+        );
+        for count in [
+            &mut self.moraine_belt_count,
+            &mut self.drumlin_count,
+            &mut self.kame_count,
+            &mut self.hummock_cluster_count,
+            &mut self.hummock_count,
+            &mut self.small_kettle_count,
+            &mut self.large_kettle_count,
+            &mut self.tunnel_valley_count,
+        ] {
+            if *count > 0 {
+                *count = ((i128::from(*count) * new + old / 2).div_euclid(old) as i32).max(1);
+            }
+        }
+        self.valley_size_cm = size;
+        self.start_area_cm = self.start_area_cm.min(size);
+        self
     }
 
     /// Validates all declarative timing/rate bounds and cross-field physical constraints.
@@ -1800,13 +1798,7 @@ impl ValleyConfig {
     }
 
     fn validate_places_and_work(&self, errors: &mut Vec<String>) {
-        if self.thicket_count <= 0
-            || self.thicket_radius_cm <= Cm(0)
-            || self.hazel_thicket_radius_cm <= Cm(0)
-            || self.stand_radius_cm <= Cm(0)
-            || self.outcrop_radius_cm <= Cm(0)
-            || self.site_spacing_cm <= Cm(0)
-            || self.camp_clearing_cm <= Cm(0)
+        if self.camp_clearing_cm <= Cm(0)
             || self.hut_ring_cm <= Cm(0)
             || self.walk_cm_per_second <= Cm(0)
             || self.reach_cm <= Cm(0)
@@ -1816,8 +1808,7 @@ impl ValleyConfig {
             || self.resurvey_cm <= Cm(0)
             || self.explore_range_cm <= Cm(0)
             || self.company_radius_cm <= Cm(0)
-            || self.stand_wood_kg <= Kg(0)
-            || self.stand_logs <= 0
+            || self.tree_wood_kg <= Kg(0)
             || self.logs_per_tree <= 0
             || self.log_kg <= Kg(0)
             || self.hut_logs <= 0
@@ -1830,12 +1821,10 @@ impl ValleyConfig {
             );
         }
 
-        if self.hazel_thicket_count < 0
-            || self.stand_count < 0
-            || self.outcrop_count < 0
-            || self.site_margin_cm < Cm(0)
-            || self.berry_thicket_wood_kg < Kg(0)
-            || self.outcrop_stones < 0
+        if self.trees_per_hectare < 0
+            || self.hazels_per_hectare < 0
+            || self.berries_per_hectare < 0
+            || self.stones_per_hectare < 0
             || self.fell_wood < Kg(0)
             || self.wood_load < Kg(0)
             || self.axe_wood < Kg(0)
@@ -1844,8 +1833,12 @@ impl ValleyConfig {
             errors.push("non-negative place/load/wood settings must be >= 0".to_string());
         }
 
-        if self.logs_per_tree > 0 && self.stand_logs % self.logs_per_tree != 0 {
-            errors.push("stand_logs must be a whole number of logs_per_tree".to_string());
+        let plants = self.trees_per_hectare
+            + self.hazels_per_hectare
+            + self.berries_per_hectare
+            + self.stones_per_hectare;
+        if plants > 380 {
+            errors.push("plants and stones must leave room in 400 cells a hectare".to_string());
         }
 
         if self.reach_cm >= self.perception_radius_cm {
@@ -1856,17 +1849,6 @@ impl ValleyConfig {
         }
         if self.resurvey_cm > self.sight_radius_cm {
             errors.push("resurvey_cm must not exceed sight_radius_cm".to_string());
-        }
-        let max_site_radius = self
-            .thicket_radius_cm
-            .max(self.hazel_thicket_radius_cm)
-            .max(self.stand_radius_cm)
-            .max(self.outcrop_radius_cm);
-        if self.perception_radius_cm <= max_site_radius {
-            errors.push("perception_radius_cm must exceed every site radius".to_string());
-        }
-        if self.site_margin_cm.0.saturating_mul(2) >= self.valley_size_cm.0 {
-            errors.push("site_margin_cm must leave room for sites".to_string());
         }
         if self.start_area_cm > self.valley_size_cm || self.start_spacing_cm <= Cm(0) {
             errors
@@ -1882,7 +1864,7 @@ impl ValleyConfig {
             }
         } else if self.founders >= 2 {
             let outer = ring_of((self.founders - 1) as usize) * self.hut_ring_cm.0;
-            let clear = self.camp_clearing_cm.0 - max_site_radius.0;
+            let clear = self.camp_clearing_cm.0;
             if outer > clear {
                 errors.push("grouped band huts must fit inside camp_clearing_cm".to_string());
             }
@@ -2010,9 +1992,6 @@ impl ValleyConfig {
         } else {
             let lowest =
                 |base: i32| (i64::from(base) * i64::from(self.skill_floor_percent)).div_euclid(100);
-            let highest = |base: i32| {
-                (i64::from(base) * i64::from(self.skill_ceiling_percent)).div_euclid(100)
-            };
             if lowest(self.wood_per_hour.0) < 1 {
                 errors.push("lowest wood gathering rate at skill floor must be >= 1".to_string());
             }
@@ -2026,20 +2005,6 @@ impl ValleyConfig {
                         "{name} at skill floor must exceed pick_kcal_per_hour"
                     ));
                 }
-            }
-            let min_wood_minute = (highest(self.wood_per_hour.0) + 59) / 60;
-            if min_wood_minute > i64::from(self.stand_wood_kg.0) {
-                errors.push(
-                    "stand_wood_kg must hold a minute of gathering at fastest rate".to_string(),
-                );
-            }
-            if self.berry_thicket_wood_kg.0 > 0
-                && min_wood_minute > i64::from(self.berry_thicket_wood_kg.0)
-            {
-                errors.push(
-                    "berry_thicket_wood_kg must hold a minute of gathering at fastest rate"
-                        .to_string(),
-                );
             }
         }
 
@@ -2187,6 +2152,20 @@ mod tests {
     }
 
     #[test]
+    fn a_smaller_valley_keeps_its_hills_and_lakes_per_square_kilometre() {
+        let small = ValleyConfig::default().sized(Cm(280_000));
+        assert_eq!(small.valley_size_cm, Cm(280_000));
+        assert_eq!(small.start_area_cm, Cm(280_000));
+        assert_eq!(
+            (small.small_kettle_count, small.large_kettle_count),
+            (31, 6)
+        );
+        let same = ValleyConfig::default();
+        assert_eq!(same.clone().sized(same.valley_size_cm), same);
+        assert_eq!(small.validate(), Ok(()));
+    }
+
+    #[test]
     fn season_windows_stay_at_least_one_day_across_year_lengths() {
         let cfg = ValleyConfig::default();
         for dpy in [8, 90, 365] {
@@ -2231,7 +2210,7 @@ mod tests {
         );
         assert!(
             ValleyConfig {
-                stand_logs: 35,
+                trees_per_hectare: 400,
                 ..ValleyConfig::default()
             }
             .validate()
@@ -2240,6 +2219,7 @@ mod tests {
         assert!(
             ValleyConfig {
                 founders: 290,
+                start_area_cm: Cm(80_000),
                 ..ValleyConfig::default()
             }
             .validate()
@@ -2248,6 +2228,7 @@ mod tests {
         assert!(
             ValleyConfig {
                 founders: 289,
+                start_area_cm: Cm(80_000),
                 ..ValleyConfig::default()
             }
             .validate()
