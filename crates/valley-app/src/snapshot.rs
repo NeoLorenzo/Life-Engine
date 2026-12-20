@@ -12,41 +12,23 @@ use valley_core::food::carried_by_food;
 use valley_core::growth::{age_milli, age_years};
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
-use valley_core::places::{CropClass, capacity_of};
+use valley_core::places::CropClass;
 use valley_core::routes::NavMap;
 use valley_core::skills::knows;
 use valley_core::stores::{store_days, store_kcal};
 use valley_core::tasks::{ActionReason, RoutePath, TaskKind, load_kg, load_of, position_at_map};
 use valley_core::terrain::{DIRT, STONE};
 use valley_core::units::PointCm;
-use valley_core::view::PlaceKind;
 
 use crate::camera::Camera;
-use crate::landscape::{Glade, Woodland, build_terrain, grow_woodland};
+use crate::landscape::build_terrain;
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
 use crate::people::Carrying;
-use crate::season::{SkyParams, visual_hash01};
+use crate::plants::{PlantScene, PlantState, changed_states, drawn_plants};
+use crate::season::SkyParams;
 
 /// Minimap texture resolution (baked once per run).
 pub const MINIMAP_SIZE: usize = 256;
-
-#[derive(Debug, Clone, Copy)]
-pub struct PlaceSubInstance {
-    pub world_pos: [f32; 3],
-    pub yaw_rad: f32,
-    pub scale_xz: f32,
-    pub scale_y: f32,
-    /// Used for wood stands so groves can mix pine and birch cleanly.
-    pub is_birch: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct PlaceStatic {
-    pub kind: PlaceKind,
-    pub world_pos: [f32; 3],
-    /// Precomputed natural sub-plant offsets sampled onto the exact terrain surface.
-    pub sub_instances: Vec<PlaceSubInstance>,
-}
 
 /// Static world data sent once when a run starts or restarts.
 pub struct StaticWorld {
@@ -60,9 +42,10 @@ pub struct StaticWorld {
     pub nav: Arc<NavMap>,
     /// Ground and water vertices, uploaded once.
     pub terrain: Arc<Vec<f32>>,
-    /// Scenery only: nobody can gather from it.
-    pub woodland: Arc<Woodland>,
-    pub places: Vec<PlaceStatic>,
+    /// Every plant and stone there is.
+    pub plants: PlantScene,
+    /// Instances of `plants`, moved to the GPU when the run starts.
+    pub plant_instances: Vec<f32>,
     pub minimap_rgba: Vec<u8>,
 }
 
@@ -306,8 +289,8 @@ pub struct LiveSnapshot {
     pub persons: Vec<PersonSnap>,
     pub groups: Vec<GroupSnap>,
     pub huts: Vec<HutSnap>,
-    /// Place food/wood/log/stone fill fractions aligned with `StaticWorld::places`.
-    pub place_fill: Vec<f32>,
+    /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
+    pub plant_changes: Vec<(u32, PlantState)>,
     /// Active route polylines across all walking persons (capped for fast high-speed trails).
     pub active_trails: Vec<Vec<[f32; 3]>>,
     pub followed: Option<FollowedDetail>,
@@ -338,89 +321,9 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
     }
     let mean_height_m = (h_sum / h_count.max(1) as f64) as f32;
 
-    let pt = &state.layout.places;
-    let mut places = Vec::with_capacity(pt.count);
-    for id in 0..pt.count {
-        let kind = pt.kind[id];
-        let h_cm = state.place_heights.get(id).copied().unwrap_or(0);
-        let wp = Camera::cm_to_world(pt.x[id], h_cm, pt.y[id], half_cm);
-        let radius_m = (pt.radius_cm[id] as f32 * 0.01).max(1.5);
-        let is_birch = visual_hash01((id as u32).wrapping_mul(37_199) ^ state.config.seed) > 0.48;
-        let sub_count = match kind {
-            PlaceKind::BerryThicket => 15usize,
-            PlaceKind::HazelThicket => 11,
-            // As many trees as the stand holds in logs.
-            PlaceKind::WoodStand => {
-                (state.config.stand_logs / state.config.logs_per_tree.max(1)).clamp(1, 40) as usize
-            }
-            PlaceKind::StoneOutcrop => 5,
-        };
-        let max_spread_m = match kind {
-            PlaceKind::WoodStand => radius_m * 0.75,
-            PlaceKind::HazelThicket => radius_m * 0.60,
-            PlaceKind::BerryThicket => radius_m * 0.62,
-            PlaceKind::StoneOutcrop => radius_m * 0.50,
-        };
-        let mut sub_instances = Vec::with_capacity(sub_count);
-        for si in 0..sub_count {
-            let hash_base = (id as u32)
-                .wrapping_mul(16_645)
-                .wrapping_add((si as u32).wrapping_mul(1_013_904))
-                ^ state.config.seed;
-            // Evenly filled disc, in order round its centre so that neighbours in the list are close.
-            let ang = si as f32 / sub_count as f32 * std::f32::consts::TAU
-                + visual_hash01(hash_base ^ 0x2c1b) * 0.5;
-            let r_m = max_spread_m * (0.12 + 0.88 * visual_hash01(hash_base ^ 0x9e37)).sqrt();
-            let (ox_m, oz_m) = (ang.cos() * r_m, ang.sin() * r_m);
-            let sx_cm = (pt.x[id] as f32 + ox_m * 100.0).round() as i32;
-            let sy_cm = (pt.y[id] as f32 + oz_m * 100.0).round() as i32;
-            let sh_cm = mesh_height(mesh, sx_cm, sy_cm);
-            let swp = Camera::cm_to_world(sx_cm, sh_cm, sy_cm, half_cm);
-            let syaw = visual_hash01(hash_base ^ 0x71ad) * std::f32::consts::TAU;
-            let sv = visual_hash01(hash_base ^ 0x43f1);
-            let (scale_xz, scale_y) = match kind {
-                PlaceKind::BerryThicket => (0.90 + sv * 0.38, 0.85 + sv * 0.32),
-                PlaceKind::HazelThicket => (0.86 + sv * 0.32, 0.84 + sv * 0.30),
-                PlaceKind::WoodStand => (0.82 + sv * 0.36, 0.80 + sv * 0.44),
-                PlaceKind::StoneOutcrop => (0.78 + sv * 0.46, 0.72 + sv * 0.42),
-            };
-            let sub_birch = if kind == PlaceKind::WoodStand {
-                let mix = visual_hash01(hash_base ^ 0x11c7);
-                if is_birch { mix > 0.25 } else { mix > 0.78 }
-            } else {
-                is_birch
-            };
-            sub_instances.push(PlaceSubInstance {
-                world_pos: swp.to_array(),
-                yaw_rad: syaw,
-                scale_xz,
-                scale_y,
-                is_birch: sub_birch,
-            });
-        }
-        places.push(PlaceStatic {
-            kind,
-            world_pos: wp.to_array(),
-            sub_instances,
-        });
-    }
-
     let minimap_rgba = bake_minimap(state, size_cm);
-    let glades: Vec<Glade> = (0..pt.count)
-        .map(|id| Glade {
-            center: Vec2::new(places[id].world_pos[0], places[id].world_pos[2]),
-            radius: pt.radius_cm[id] as f32 * 0.01 * 0.8 + 3.0,
-        })
-        .collect();
-    let seed = state.config.seed;
-    let terrain = Arc::new(build_terrain(&state.nav, half_cm, mean_height_m, seed));
-    let woodland = Arc::new(grow_woodland(
-        &state.nav,
-        half_cm,
-        mean_height_m,
-        &glades,
-        seed,
-    ));
+    let terrain = Arc::new(build_terrain(&state.nav, half_cm, mean_height_m));
+    let (plants, plant_instances) = PlantScene::new(drawn_plants(state, half_cm).collect());
 
     StaticWorld {
         run_id,
@@ -431,8 +334,8 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
         sky: SkyParams::from_config(&state.config),
         nav: Arc::clone(&state.nav),
         terrain,
-        woodland,
-        places,
+        plants,
+        plant_instances,
         minimap_rgba,
     }
 }
@@ -780,6 +683,7 @@ pub fn extract_live_snapshot(
     followed_id: Option<usize>,
     actual_days_per_sec: f64,
     history: &mut HistoryCache,
+    plants_seen: &mut [PlantState],
 ) -> LiveSnapshot {
     let mesh = &state.nav.mesh;
     let minute = state.minute;
@@ -1039,26 +943,7 @@ pub fn extract_live_snapshot(
         }
     }
 
-    let pt = &state.layout.places;
-    let mut place_fill = Vec::with_capacity(pt.count);
-    for id in 0..pt.count {
-        let fill = match pt.kind[id] {
-            PlaceKind::BerryThicket | PlaceKind::HazelThicket => {
-                let cap = capacity_of(&state.config, pt.kind[id]).max(1) as f32;
-                (state.food_stock[id] as f32 / cap).clamp(0.0, 1.0)
-            }
-            PlaceKind::WoodStand => {
-                // Standing trees. Firewood lies on the ground, so it does not change how they look.
-                let cap = state.config.stand_logs.max(1) as f32;
-                (state.log_stock[id] as f32 / cap).clamp(0.0, 1.0)
-            }
-            PlaceKind::StoneOutcrop => {
-                let cap = state.config.outcrop_stones.max(1) as f32;
-                (state.stone_stock[id] as f32 / cap).clamp(0.0, 1.0)
-            }
-        };
-        place_fill.push(fill);
-    }
+    let plant_changes = changed_states(plants_seen, drawn_plants(state, half_cm));
 
     let followed = followed_id
         .and_then(|id| state.foragers.get(id))
@@ -1093,7 +978,7 @@ pub fn extract_live_snapshot(
         persons,
         groups,
         huts,
-        place_fill,
+        plant_changes,
         active_trails,
         followed,
         tie_edges,

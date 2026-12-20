@@ -20,8 +20,9 @@ pub const TERRAIN_FLOATS_PER_VERT: usize = 10;
 /// - `1.0` = birch/hazel deciduous foliage (multiplied by `foliage_color` passed per mesh uniform or instance color)
 /// - `2.0` = emissive campfire flame (flickers, ignores shadows)
 /// - `3.0` = tinted by `instance.color` (people tunics, camp rings, markers, seasonal canopies)
-/// - `4.0` = fruiting berries (visible only when `flags > 0.5`)
-/// - `5.0` = evergreen needles, `6.0` = reed blades
+/// - `4.0..4.5` = berries and nuts, shown in fruit while enough of them are left
+/// - `5.0` = evergreen needles
+/// - `7.0..8.0` = part of a wood pile, stone heap or felled tree, shown while enough of it is left
 pub const MODEL_FLOATS_PER_VERT: usize = 10;
 /// Stride: 20 floats (`model[16], color[3], flags[1]`) = 80 bytes per instance.
 pub const INSTANCE_FLOATS: usize = 20;
@@ -343,61 +344,6 @@ pub fn append_draped_ring(
             out.extend_from_slice(&[p[0], p[1], p[2], color[0], color[1], color[2], color[3]]);
         }
     }
-}
-
-/// Low angular stone outcrop boulders (~0.6–1.45 m tall, deeply anchored into ground).
-pub fn mesh_stone_outcrop() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    m.push_blob(
-        Vec3::new(0.0, 0.35, 0.0),
-        1.22,
-        0.72,
-        0.95,
-        5,
-        2,
-        ROCK_GREY,
-        0.0,
-    );
-    m.push_blob(
-        Vec3::new(0.88, 0.22, 0.48),
-        0.76,
-        0.50,
-        0.68,
-        5,
-        2,
-        [
-            ROCK_GREY[0] * 0.85,
-            ROCK_GREY[1] * 0.85,
-            ROCK_GREY[2] * 0.88,
-        ],
-        0.0,
-    );
-    m.push_blob(
-        Vec3::new(-0.78, 0.18, -0.42),
-        0.66,
-        0.44,
-        0.58,
-        5,
-        2,
-        [
-            ROCK_GREY[0] * 1.07,
-            ROCK_GREY[1] * 1.05,
-            ROCK_GREY[2] * 1.01,
-        ],
-        0.0,
-    );
-    // Low embedded flat slab.
-    m.push_box(
-        Vec3::new(0.24, -0.02, -0.68),
-        Vec3::new(0.58, 0.26, 0.42),
-        [
-            ROCK_GREY[0] * 0.78,
-            ROCK_GREY[1] * 0.79,
-            ROCK_GREY[2] * 0.82,
-        ],
-        0.0,
-    );
-    m
 }
 
 fn push_shelter_frame_stage1(m: &mut ModelMeshData) {

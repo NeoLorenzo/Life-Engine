@@ -1,13 +1,10 @@
-//! Static scenery built once per run from the engine's ground mesh: smooth-shaded ground and water,
-//! hills past the valley edge, and background woodland.
-//!
-//! The woodland is drawn by the observer only. People can use the engine's own thickets, stands and
-//! outcrops, and those keep open glades here so that they stay easy to pick out.
+//! The ground, built once per run from the engine's ground mesh: smooth-shaded land and water, hills
+//! past the valley edge, and the grass near the camera.
 
 use glam::{Vec2, Vec3};
 use valley_core::mesh::{GROUND_AREA, GroundMesh, mesh_height, triangle_at};
 use valley_core::routes::NavMap;
-use valley_core::terrain::{DIRT, GRASS, STONE};
+use valley_core::terrain::{DIRT, STONE};
 
 use crate::camera::Camera;
 use crate::geometry::TERRAIN_FLOATS_PER_VERT;
@@ -16,38 +13,6 @@ use crate::season::visual_hash01;
 /// Vertex kinds read by `fs_terrain`.
 const LAND: f32 = 0.0;
 const WATER: f32 = 2.0;
-
-/// Side of a culling chunk of plants.
-const CHUNK_M: f32 = 250.0;
-/// How far scenery plants reach past the valley edge.
-const FRINGE_M: f32 = 500.0;
-/// Average spacing of the jittered grid that plants are drawn from.
-const PLANT_SPACING_M: f32 = 7.0;
-pub const PLANT_FLOATS: usize = 8;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Plant {
-    Pine = 0,
-    Birch = 1,
-    Broadleaf = 2,
-    Reed = 3,
-}
-pub const PLANT_KINDS: usize = 4;
-
-#[derive(Debug, Clone, Copy)]
-pub struct PlantChunk {
-    pub center: Vec3,
-    pub radius: f32,
-    /// `(first instance, count)` per [`Plant`].
-    pub ranges: [(u32, u32); PLANT_KINDS],
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct Woodland {
-    /// `x, y, z, yaw, width scale, height scale, kind, tint` per plant.
-    pub instances: Vec<f32>,
-    pub chunks: Vec<PlantChunk>,
-}
 
 /// Smooth noise in `0..=1` from the visual hash.
 pub fn value_noise(p: Vec2, salt: u32) -> f32 {
@@ -97,9 +62,9 @@ fn height_anywhere(mesh: &GroundMesh, half_cm: f32, mean: f32, p: Vec2) -> f32 {
 
 /// Ground and water triangles with shared, averaged normals, plus the hills outside.
 ///
-/// Colour carries what the shader needs to paint the surface: on land the shares of bare soil, stone
-/// and tree cover at that vertex; on water the depth in metres.
-pub fn build_terrain(nav: &NavMap, half_cm: f32, mean: f32, seed: u32) -> Vec<f32> {
+/// Colour carries what the shader needs to paint the surface: on land the shares of bare soil and
+/// stone at that vertex; on water the depth in metres.
+pub fn build_terrain(nav: &NavMap, half_cm: f32, mean: f32) -> Vec<f32> {
     let mesh = &nav.mesh;
     let at = |v: usize| Camera::cm_to_world(mesh.vx[v], mesh.vh[v], mesh.vy[v], half_cm);
     let mut normals = vec![Vec3::ZERO; mesh.vertices];
@@ -138,17 +103,13 @@ pub fn build_terrain(nav: &NavMap, half_cm: f32, mean: f32, seed: u32) -> Vec<f3
             } else {
                 let c = cover[i] / cover[i].z.max(1e-6);
                 let p = at(i);
-                let open = 1.0
-                    - tree_cover(GRASS) * (1.0 - c.x - c.y)
-                    - tree_cover(DIRT) * c.x
-                    - tree_cover(STONE) * c.y;
-                let paint = Vec3::new(c.x, c.y, wood_density(Vec2::new(p.x, p.z), open, seed));
+                let paint = Vec3::new(c.x, c.y, 0.0);
                 (p, normals[i].normalize_or(Vec3::Y), paint, LAND)
             }
         });
         push_up_facing(&mut out, corners);
     }
-    push_outside(&mut out, mesh, half_cm, mean, seed);
+    push_outside(&mut out, mesh, half_cm, mean);
     out
 }
 
@@ -166,7 +127,7 @@ fn push_up_facing(out: &mut Vec<f32>, [a, b, c]: [Corner; 3]) {
 
 /// Land round the valley, fine near its edge and coarser with distance. It tucks a little way under
 /// the edge so no gap shows there.
-fn push_outside(out: &mut Vec<f32>, mesh: &GroundMesh, half_cm: f32, mean: f32, seed: u32) {
+fn push_outside(out: &mut Vec<f32>, mesh: &GroundMesh, half_cm: f32, mean: f32) {
     const TUCK_M: f32 = 12.0;
     let half = half_cm * 0.01;
     let mut lines = vec![];
@@ -205,171 +166,12 @@ fn push_outside(out: &mut Vec<f32>, mesh: &GroundMesh, half_cm: f32, mean: f32, 
                 continue;
             }
             let i = row * n + col;
-            let corner = |i: usize| {
-                let p = Vec2::new(points[i].x, points[i].z);
-                let woods = wood_density(p, 1.0 - tree_cover(GRASS), seed);
-                (points[i], normal(i), Vec3::new(0.0, 0.0, woods), LAND)
-            };
+            let corner = |i: usize| (points[i], normal(i), Vec3::ZERO, LAND);
             let [a, b, c, d] = [i, i + 1, i + n + 1, i + n].map(corner);
             push_up_facing(out, [a, b, c]);
             push_up_facing(out, [a, c, d]);
         }
     }
-}
-
-/// A glade to leave open: centre in world metres and radius.
-pub struct Glade {
-    pub center: Vec2,
-    pub radius: f32,
-}
-
-/// Share of the land under trees before glades are cut, by ground. Early Holocene lowland was mostly
-/// wooded; thin, dry soil on the ridges carried open pine.
-fn tree_cover(ground: u8) -> f32 {
-    match ground {
-        DIRT => 0.62,
-        STONE => 0.22,
-        _ => 0.80,
-    }
-}
-
-/// Woods and clearings a few hundred metres across, ragged at the edges. `open` is the share of land
-/// without trees.
-fn wood_density(p: Vec2, open: f32, seed: u32) -> f32 {
-    let patch = fbm(p / 240.0, seed ^ 11) * 0.75 + value_noise(p / 34.0, seed ^ 12) * 0.25;
-    smoothstep(open * 0.75, open * 0.75 + 0.22, patch)
-}
-
-pub fn grow_woodland(
-    nav: &NavMap,
-    half_cm: f32,
-    mean: f32,
-    glades: &[Glade],
-    seed: u32,
-) -> Woodland {
-    let mesh = &nav.mesh;
-    let half = half_cm * 0.01;
-    let reach = half + FRINGE_M;
-    let cols = (reach * 2.0 / CHUNK_M).ceil() as usize;
-    let chunk_of = |p: Vec2| {
-        let c = ((p + Vec2::splat(reach)) / CHUNK_M).max(Vec2::ZERO);
-        (c.y as usize).min(cols - 1) * cols + (c.x as usize).min(cols - 1)
-    };
-    let mut glades_by_chunk: Vec<Vec<&Glade>> = vec![vec![]; cols * cols];
-    for g in glades {
-        let mut touched: Vec<usize> = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
-            .map(|(x, y)| chunk_of(g.center + Vec2::new(x, y) * g.radius))
-            .to_vec();
-        touched.sort_unstable();
-        touched.dedup();
-        for c in touched {
-            glades_by_chunk[c].push(g);
-        }
-    }
-
-    // Keep big worlds within the same budget by spacing plants wider.
-    let spacing = PLANT_SPACING_M * (reach / 2_500.0).max(1.0);
-    let cells = (reach / spacing) as i32;
-    let mut plants: Vec<[Vec<f32>; PLANT_KINDS]> = vec![Default::default(); cols * cols];
-    for gy in -cells..cells {
-        for gx in -cells..cells {
-            let roll = |k: u32| hash_cell(gx, gy, seed ^ (k * 7_919));
-            let p = Vec2::new(
-                (gx as f32 + roll(1)) * spacing,
-                (gy as f32 + roll(2)) * spacing,
-            );
-            let x = (p.x * 100.0 + half_cm) as i32;
-            let y = (p.y * 100.0 + half_cm) as i32;
-            let outside = p.abs().max_element() >= half;
-            let tri = if outside {
-                None
-            } else {
-                triangle_at(mesh, x, y)
-            };
-            if tri.is_none() && !outside {
-                continue;
-            }
-            let chunk = chunk_of(p);
-            let height = height_anywhere(mesh, half_cm, mean, p);
-            let mut plant = |kind: Plant, width: f32, tall: f32| {
-                plants[chunk][kind as usize].extend_from_slice(&[
-                    p.x,
-                    height,
-                    p.y,
-                    roll(3) * std::f32::consts::TAU,
-                    width,
-                    tall,
-                    kind as u32 as f32,
-                    roll(4),
-                ]);
-            };
-            if let Some(t) = tri
-                && mesh.area[t] != GROUND_AREA
-            {
-                let depth: i32 = (0..3)
-                    .map(|k| mesh.vdepth[mesh.tv[3 * t + k] as usize])
-                    .sum();
-                if depth < 150 && roll(5) < 0.55 {
-                    plant(Plant::Reed, 0.8 + roll(6) * 0.8, 0.7 + roll(7) * 0.6);
-                }
-                continue;
-            }
-            if glades_by_chunk[chunk]
-                .iter()
-                .any(|g| g.center.distance_squared(p) < g.radius * g.radius)
-            {
-                continue;
-            }
-            let ground = tri.map_or(0, |t| nav.ground.get(t).copied().unwrap_or(mesh.ground[t]));
-            let density = wood_density(p, 1.0 - tree_cover(ground), seed);
-            // Thin out past the edge, where the far woods are painted on the ground.
-            let beyond = (p.abs().max_element() - half).max(0.0) / FRINGE_M;
-            if roll(5) > density * (1.0 - beyond) {
-                continue;
-            }
-            // Pine holds the dry ridges, birch and broadleaves the richer low ground.
-            let dry = match ground {
-                STONE => 0.9,
-                DIRT => 0.62,
-                _ => 0.20,
-            } + (value_noise(p / 130.0, seed ^ 13) - 0.5) * 0.6;
-            let size = 0.62 + 0.62 * roll(6) * (0.5 + 0.5 * density);
-            let tall = size * (0.88 + 0.24 * roll(7));
-            let kind = if roll(8) < dry {
-                Plant::Pine
-            } else if roll(9) < 0.58 {
-                Plant::Birch
-            } else {
-                Plant::Broadleaf
-            };
-            plant(kind, size, tall);
-        }
-    }
-
-    let mut wood = Woodland::default();
-    for (i, kinds) in plants.iter().enumerate() {
-        if kinds.iter().all(Vec::is_empty) {
-            continue;
-        }
-        let corner = Vec2::new((i % cols) as f32, (i / cols) as f32) * CHUNK_M - Vec2::splat(reach);
-        let mid = corner + Vec2::splat(CHUNK_M * 0.5);
-        let mut ranges = [(0, 0); PLANT_KINDS];
-        for (range, list) in ranges.iter_mut().zip(kinds) {
-            let first = wood.instances.len() / PLANT_FLOATS;
-            *range = (first as u32, (list.len() / PLANT_FLOATS) as u32);
-            wood.instances.extend_from_slice(list);
-        }
-        wood.chunks.push(PlantChunk {
-            center: Vec3::new(
-                mid.x,
-                height_anywhere(mesh, half_cm, mean, mid) + 5.0,
-                mid.y,
-            ),
-            radius: CHUNK_M * 0.75 + 25.0,
-            ranges,
-        });
-    }
-    wood
 }
 
 /// Ground cover close to the camera's target. Nothing here may look like something people gather:
@@ -446,45 +248,4 @@ pub fn ground_cover(
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::settings::RunSettings;
-    use valley_core::engine::create_valley_with_shore;
-
-    #[test]
-    fn woodland_stays_out_of_water_and_glades() {
-        let cfg = RunSettings {
-            world_km: 1,
-            founders: 4,
-            ..RunSettings::default()
-        }
-        .to_valley_config()
-        .expect("valid");
-        let state = create_valley_with_shore(cfg, false).expect("valley");
-        let half_cm = 50_000.0;
-        let glade = Glade {
-            center: Vec2::new(100.0, -50.0),
-            radius: 60.0,
-        };
-        let wood = grow_woodland(&state.nav, half_cm, 10.0, std::slice::from_ref(&glade), 7);
-        let mut trees = 0;
-        for p in wood.instances.as_chunks::<PLANT_FLOATS>().0 {
-            let at = Vec2::new(p[0], p[2]);
-            if p[6] == Plant::Reed as u32 as f32 {
-                continue;
-            }
-            trees += 1;
-            assert!(at.distance(glade.center) >= glade.radius);
-            let (x, y) = (at.x * 100.0 + half_cm, at.y * 100.0 + half_cm);
-            if let Some(t) = triangle_at(&state.nav.mesh, x as i32, y as i32) {
-                assert_eq!(state.nav.mesh.area[t], GROUND_AREA);
-            }
-        }
-        assert!(trees > 3_000, "{trees} trees");
-        let drawn: u32 = wood.chunks.iter().flat_map(|c| c.ranges).map(|r| r.1).sum();
-        assert_eq!(drawn as usize * PLANT_FLOATS, wood.instances.len());
-    }
 }
