@@ -15,11 +15,62 @@ pub const fn minute_of_day(minute: Minute) -> i64 {
     minute.minute_of_day()
 }
 
-/// True when `minute` falls within `[dawn_hour, dusk_hour)`.
+/// Minutes by which half a day's light at 56 degrees north is longer than six hours, at equal
+/// steps from the spring equinox to midsummer: `acos(-tan 56 * tan d)`, with the sun's declination
+/// `d = 23.44 * sin(2 pi * year)`.
+const HALF_DAY_GAIN: [i64; 10] = [0, 24, 48, 72, 94, 115, 133, 147, 157, 160];
+
+/// Minutes by which half the daylight of the day holding `minute` is longer than six hours
+/// (below 0 in the winter half of the year).
+#[inline]
+const fn half_day_gain(config: &ValleyConfig, minute: Minute) -> i64 {
+    let year = config.days_per_year as i64;
+    let day = day_of_year(config, minute);
+    let half = if 2 * day >= year {
+        2 * day - year
+    } else {
+        2 * day
+    };
+    // Nine steps a quarter, rising to the solstice and falling back.
+    let up = if 2 * half > year { year - half } else { half };
+    let step = (18 * up).div_euclid(year);
+    let rest = (18 * up).rem_euclid(year);
+    let low = HALF_DAY_GAIN[step as usize];
+    let high = HALF_DAY_GAIN[if step < 9 { step + 1 } else { 9 } as usize];
+    let gain = (low * year + (high - low) * rest).div_euclid(year);
+    let gain = (gain * config.daylight_swing_per_mille.0 as i64).div_euclid(1_000);
+    if 2 * day >= year { -gain } else { gain }
+}
+
+/// Sunrise on the day of `minute`, as a minute of the day. The sun is highest at noon.
+#[inline]
+pub const fn dawn_minute(config: &ValleyConfig, minute: Minute) -> i64 {
+    6 * 60 - half_day_gain(config, minute)
+}
+
+/// Sunset on the day of `minute`, as a minute of the day.
+#[inline]
+pub const fn dusk_minute(config: &ValleyConfig, minute: Minute) -> i64 {
+    18 * 60 + half_day_gain(config, minute)
+}
+
+/// The first sunrise after `minute`.
+#[inline]
+pub const fn next_dawn(config: &ValleyConfig, minute: Minute) -> Minute {
+    let start = minute.0 - minute_of_day(minute);
+    let today = start + dawn_minute(config, minute);
+    if today > minute.0 {
+        return Minute(today);
+    }
+    let tomorrow = Minute(start + MINUTES_PER_DAY);
+    Minute(tomorrow.0 + dawn_minute(config, tomorrow))
+}
+
+/// True from sunrise until sunset.
 #[inline]
 pub const fn is_daylight(config: &ValleyConfig, minute: Minute) -> bool {
     let m = minute_of_day(minute);
-    m >= (config.dawn_hour as i64) * 60 && m < (config.dusk_hour as i64) * 60
+    m >= dawn_minute(config, minute) && m < dusk_minute(config, minute)
 }
 
 /// Day of the calendar year (counted from spring equinox) on which founders arrive (run day 0).

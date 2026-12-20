@@ -1,0 +1,271 @@
+//! Choosing where to live: leaving, joining, moving and splitting camps.
+
+use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
+use valley_core::config::ValleyConfig;
+use valley_core::engine::{FishMemory, ValleyState, create_valley, step_valley};
+use valley_core::geometry::distance;
+use valley_core::invariants::check_valley_invariants;
+use valley_core::nature::Sex;
+use valley_core::social::{choose_camp_flag, new_group};
+use valley_core::ties::{NO_TIE, Tie};
+use valley_core::units::{Cm, Kg, Minute, PointCm};
+
+const EVENING: i64 = 1_440 + 1_200;
+const NEXT_NIGHT: i64 = 2 * 1_440 + 1_300;
+
+/// One camp of eight in a valley `size` across, on an evening when all are home by the fire and
+/// know all the land and every shore.
+fn evening_camp(size: i32) -> ValleyState {
+    let mut cfg = ValleyConfig::default().sized(Cm(size));
+    cfg.founders = 8;
+    cfg.scattered = false;
+    let mut s = create_valley(cfg).expect("create valley");
+    s.minute = Minute(EVENING);
+    s.queue = WakeQueue::new();
+    for id in 0..8 {
+        let p = &mut s.foragers[id];
+        p.position = p.hearth;
+        p.memory.own_knowledge().fill_all();
+        for (slot, bank) in s.nav.access_banks.iter().enumerate() {
+            p.memory.learn_bank_slot(slot, bank.body_id);
+        }
+        p.last_wake_minute = Minute(EVENING);
+        p.partner_id = None;
+        p.memory.met_minute.fill(-1);
+        // Tired enough to be up at dawn, not before.
+        let rested = p.sleep_pressure;
+        p.sleep_pressure = valley_core::sleep::pressure_after(30_000, rested, 15 * 60, false);
+        s.queue.schedule(WakeEntry::new(
+            Minute(EVENING),
+            WakePhase::Person,
+            id as u32,
+            WakeKind::End,
+        ));
+    }
+    s.queue.schedule(WakeEntry::new(
+        Minute(EVENING + 60),
+        WakePhase::World,
+        0,
+        WakeKind::World,
+    ));
+    s
+}
+
+/// Lets all of `ids` have met one another.
+fn acquaint(s: &mut ValleyState, ids: &[usize]) {
+    for &a in ids {
+        for &b in ids {
+            s.foragers[a].memory.met_minute[b] = 0;
+        }
+    }
+}
+
+/// Gives `ids` a camp of their own, far across the valley, that everyone knows of.
+fn second_camp(s: &mut ValleyState, ids: &[usize]) {
+    let old = s.groups[0].flag;
+    let far = s
+        .nav
+        .access_banks
+        .iter()
+        .map(|b| b.point)
+        // With room for huts on every side.
+        .filter(|p| [p.x.0, p.y.0].iter().all(|c| (10_000..190_000).contains(c)))
+        .max_by_key(|&p| distance(p, old).0.min(90_000))
+        .unwrap();
+    let places = &s.layout.places;
+    let far = choose_camp_flag(&s.config, &s.nav.mesh, places, far, &[old], &|_| true).unwrap();
+    let mut camp = new_group(1, far, Minute::ZERO);
+    for (slot, &id) in ids.iter().enumerate() {
+        camp.members.push(id);
+        camp.hearth_slots.push(slot);
+        camp.given.push(0);
+        let p = &mut s.foragers[id];
+        p.group_id = Some(1);
+        p.hearth = far;
+        p.position = far;
+    }
+    s.groups.push(camp);
+    for p in &mut s.foragers {
+        p.memory.known_flags = vec![0, 1];
+    }
+}
+
+/// Friendship is all there can be between people of one sex here.
+fn no_romance(s: &mut ValleyState) {
+    for p in &mut s.foragers {
+        p.nature.sex = Sex::Female;
+    }
+}
+
+fn know(s: &mut ValleyState, a: usize, b: usize, tie: Tie) {
+    s.foragers[a].ties.insert(b, tie);
+}
+
+fn friends(s: &mut ValleyState, ids: &[usize]) {
+    acquaint(s, ids);
+    for &a in ids {
+        for &b in ids {
+            if a != b {
+                let familiarity = 200_000;
+                know(
+                    s,
+                    a,
+                    b,
+                    Tie {
+                        familiarity,
+                        ..NO_TIE
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// Everyone takes the water within `radius` of the camp to be fished out and the rest to be full.
+fn fish_out(s: &mut ValleyState, radius: i32) {
+    let camp = s.groups[0].flag;
+    for p in &mut s.foragers {
+        for bank in &s.nav.access_banks {
+            let seen = p.fish_memory.entry(bank.body_id).or_insert(FishMemory {
+                stock: 10_000_000,
+                capacity: 10_000_000,
+                minute: Minute(EVENING),
+            });
+            if distance(bank.point, camp).0 < radius {
+                seen.stock = 0;
+            }
+        }
+    }
+}
+
+/// All stocks add up. (Heights drawn for men do not fit [`no_romance`].)
+fn books_balance(s: &ValleyState) {
+    let wrong: Vec<_> = check_valley_invariants(s)
+        .err()
+        .into_iter()
+        .flatten()
+        .filter(|v| !v.message.contains("adult_"))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+fn camp_of(s: &ValleyState, id: usize) -> Option<usize> {
+    s.foragers[id].group_id
+}
+
+#[test]
+fn someone_who_resents_their_camp_goes_to_live_with_friends() {
+    let mut s = evening_camp(200_000);
+    // No food draws anyone either way.
+    fish_out(&mut s, 200_000);
+    second_camp(&mut s, &[4, 5, 6, 7]);
+    no_romance(&mut s);
+    friends(&mut s, &[0, 4, 5, 6, 7]);
+    friends(&mut s, &[1, 2, 3]);
+    // Nor can the friends stand those three, or they might come to 0 instead.
+    acquaint(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]);
+    for one in [0, 4, 5, 6, 7] {
+        for other in [1, 2, 3] {
+            let grievance = 5_000;
+            know(
+                &mut s,
+                one,
+                other,
+                Tie {
+                    grievance,
+                    ..NO_TIE
+                },
+            );
+        }
+    }
+    let next = step_valley(&s, Minute(NEXT_NIGHT));
+    assert_eq!(camp_of(&next, 0), Some(1));
+    assert_eq!(next.foragers[0].position, next.foragers[0].hearth);
+    assert!(distance(next.foragers[0].hearth, next.groups[1].flag).0 < 4_000);
+    assert!([1, 2, 3].iter().all(|&id| camp_of(&next, id) == Some(0)));
+    books_balance(&next);
+}
+
+#[test]
+fn content_people_stay_where_they_are() {
+    let mut s = evening_camp(200_000);
+    // No food draws anyone either way.
+    fish_out(&mut s, 200_000);
+    second_camp(&mut s, &[4, 5, 6, 7]);
+    no_romance(&mut s);
+    friends(&mut s, &[0, 1, 2, 3]);
+    friends(&mut s, &[4, 5, 6, 7]);
+    let next = step_valley(&s, Minute(NEXT_NIGHT));
+    for id in 0..8 {
+        assert_eq!(camp_of(&next, id), camp_of(&s, id), "person {id}");
+        assert_eq!(next.foragers[id].hearth, s.foragers[id].hearth);
+    }
+}
+
+#[test]
+fn a_couple_from_two_camps_comes_to_live_together() {
+    let mut s = evening_camp(200_000);
+    // No food draws anyone either way.
+    fish_out(&mut s, 200_000);
+    second_camp(&mut s, &[4, 5, 6, 7]);
+    acquaint(&mut s, &[0, 4]);
+    s.foragers[0].partner_id = Some(4);
+    s.foragers[4].partner_id = Some(0);
+    let next = step_valley(&s, Minute(NEXT_NIGHT + 1_440));
+    assert!(camp_of(&next, 0).is_some());
+    assert_eq!(camp_of(&next, 0), camp_of(&next, 4));
+    assert_eq!(next.foragers[0].hearth, next.foragers[4].hearth);
+}
+
+#[test]
+fn a_camp_moves_as_one_when_its_water_is_fished_out() {
+    let mut s = evening_camp(700_000);
+    friends(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]);
+    fish_out(&mut s, 280_000);
+    s.foragers[2].wood = Kg(6);
+    s.totals.initial_wood += 6;
+    let old: PointCm = s.groups[0].flag;
+    let next = step_valley(&s, Minute(NEXT_NIGHT));
+    assert_eq!(next.groups.len(), 1);
+    assert!(distance(next.groups[0].flag, old).0 > 200_000);
+    for p in &next.foragers {
+        assert_eq!(p.group_id, Some(0), "person {}", p.id);
+        assert!(distance(p.hearth, next.groups[0].flag).0 < 4_000);
+    }
+    books_balance(&next);
+}
+
+#[test]
+fn a_camp_splits_when_only_some_want_to_go() {
+    let mut s = evening_camp(200_000);
+    // Fish in every water.
+    fish_out(&mut s, 0);
+    no_romance(&mut s);
+    friends(&mut s, &[0, 1, 2, 3]);
+    friends(&mut s, &[4, 5, 6, 7]);
+    // Each half has been refused so often by the other that it would rather live apart.
+    for a in 0..8 {
+        for b in (0..8).filter(|&b| (a < 4) != (b < 4)) {
+            let grievance = 5_000;
+            know(
+                &mut s,
+                a,
+                b,
+                Tie {
+                    grievance,
+                    ..NO_TIE
+                },
+            );
+        }
+    }
+    let next = step_valley(&s, Minute(NEXT_NIGHT));
+    assert_eq!(next.groups.len(), 2);
+    for half in [[0, 1, 2, 3], [4, 5, 6, 7]] {
+        assert!(
+            half.iter()
+                .all(|&id| camp_of(&next, id) == camp_of(&next, half[0]))
+        );
+    }
+    assert_ne!(camp_of(&next, 0), camp_of(&next, 4));
+    books_balance(&next);
+}

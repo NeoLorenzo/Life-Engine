@@ -437,7 +437,7 @@ pub fn plan_hut_ref(
     }
 
     let speed_per_min = i128::from((walk_speed_cm_s * 60).max(1));
-    let remaining_min = i128::from(config.dusk_hour) * 60
+    let remaining_min = i128::from(crate::calendar::dusk_minute(config, minute))
         - i128::from(actor.nature.dusk_margin_minutes.0)
         - i128::from(minute_of_day(minute));
 

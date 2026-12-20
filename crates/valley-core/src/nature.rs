@@ -293,7 +293,7 @@ pub fn derive_nature(c: &ValleyConfig, body: &BodyDraw) -> PersonNature {
         c.conscientiousness_rule,
         traits.conscientiousness,
     ));
-    let night = i64::from(24 - c.dusk_hour + c.dawn_hour) * i64::from(c.fire_wood_per_hour.0);
+    let night = 12 * i64::from(c.fire_wood_per_hour.0);
     let mass = i128::from(weight_kg.0) * i128::from(age_m);
     let ref_denom = i128::from(c.reference_body_kg.0) * 1_000;
     let rate_of = |base: Kcal| {

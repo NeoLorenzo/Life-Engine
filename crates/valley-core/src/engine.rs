@@ -251,6 +251,7 @@ pub enum ValleyEvent {
     GroupFounded(FoundEvent),
     GroupJoined(JoinEvent),
     GroupDissolved(DissolveEvent),
+    Moved(crate::homes::MovedEvent),
     Fire(FireEvent),
     FireTend(FireTendEvent),
     FeedFire(FeedEvent),
@@ -303,6 +304,7 @@ impl ValleyEvent {
             Self::Death(e) => Some(e.forager_id),
             Self::RateChange(e) => Some(e.forager_id),
             Self::GroupJoined(e) => Some(e.forager_id),
+            Self::Moved(e) => Some(e.proposer),
             Self::FireTend(e) => Some(e.forager_id),
             Self::FeedFire(e) => Some(e.forager_id),
             Self::Together(e) => Some(e.forager_id),
@@ -363,6 +365,8 @@ pub struct ValleyTotals {
     pub swapped_kcal: i64,
     pub first_swap_minute: Option<Minute>,
     pub fellen_wood: i64,
+    /// Firewood left behind at abandoned hearths.
+    pub left_wood: i64,
     pub initial_logs: i64,
     pub regrown_logs: i64,
     pub logs_cut: i64,
@@ -576,6 +580,10 @@ pub struct Forager {
     pub energy_time_remainder: i64,
     pub hungry: bool,
     pub thirsty: bool,
+    /// Sleep pressure when their present task began, out of [`crate::sleep::FULL`].
+    pub sleep_pressure: i64,
+    /// Whether they have dropped off and not yet slept their fill.
+    pub short_of_sleep: bool,
     pub last_wake_minute: Minute,
     pub task: Option<TaskRecord>,
     pub memory: PersonMemory,
@@ -586,6 +594,14 @@ pub struct Forager {
     /// When they last set out to visit another camp, or `-1`.
     pub visit_minute: i64,
     pub visiting: Option<Visit>,
+    /// Where they mean to live from the next morning.
+    pub move_to: Option<crate::homes::MovePlan>,
+    /// The day they last weighed where to live, or `-1`.
+    pub weighed_day: i64,
+    /// On the way to a new hearth.
+    pub on_the_move: bool,
+    /// Living alone by choice: they do not join the first camp they meet.
+    pub settled: bool,
     pub carried: Vec<FoodLot>,
     pub store: Vec<FoodLot>,
     pub store_trip: bool,
@@ -985,7 +1001,7 @@ impl ValleyState {
 
     /// The grown-up in an orphan's camp who takes them in: the closest relative, and among equals
     /// the one the child knows best.
-    fn guardian_of(&self, child: &Forager) -> Option<usize> {
+    pub(crate) fn guardian_of(&self, child: &Forager) -> Option<usize> {
         self.foragers
             .iter()
             .filter(|o| {
@@ -1334,6 +1350,7 @@ impl ValleyState {
         .with_place_triangles(&self.place_triangles)
         .with_shared_store(self.shared_store_kcal(id))
         .with_children_first(children_first)
+        .with_firelight(crate::kin::fire_warms(&self.foragers, &self.groups, person))
         .with_child_errand(self.child_errand(id, minute))
     }
 
@@ -2538,6 +2555,7 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     h.write_i64(t.swapped_kcal);
     h.write_opt_i64(t.first_swap_minute.map(|m| m.0));
     h.write_i64(t.fellen_wood);
+    h.write_i64(t.left_wood);
     h.write_i64(t.initial_logs);
     h.write_i64(t.regrown_logs);
     h.write_i64(t.logs_cut);

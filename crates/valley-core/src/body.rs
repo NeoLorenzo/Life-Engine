@@ -166,7 +166,7 @@ fn integral_with<'a>(
                 task.rest_kcal_per_hour,
             );
         }
-    } else if task.kind == TaskKind::Sleep && !task.rate_changes.is_empty() {
+    } else if !task.rate_changes.is_empty() {
         let mut cursor = task.start_minute;
         let mut rate = task.energy_per_hour;
         for change in &task.rate_changes {
@@ -620,7 +620,7 @@ mod tests {
                 end_minute: Minute(120),
                 place_id: None,
                 route_id: None,
-                reason: ActionReason::Night,
+                reason: ActionReason::Sleepy,
                 warmth: Warmth::FireAndHut,
             },
         )

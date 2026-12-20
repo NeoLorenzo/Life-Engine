@@ -40,7 +40,9 @@ pub enum ActionReason {
     SeekingWater,
     NoKnownRoute,
     GoingHome,
-    Night,
+    Sleepy,
+    /// Awake at home in the dark.
+    ByTheFire,
     FillingALoad,
     Satiated,
     WaitingToSwap,
@@ -84,6 +86,9 @@ pub enum ActionReason {
     FetchingAChild,
     WaitingToBeCarried,
     Carried,
+    /// Up and packed, waiting for the others who are moving camp.
+    WaitingToSetOff,
+    MovingCamp,
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -149,6 +154,14 @@ pub struct TaskRecord {
     pub family_kcal: Option<Kcal>,
     pub store_kcal: Option<Kcal>,
     pub room_kcal: Option<Kcal>,
+}
+
+impl TaskRecord {
+    /// Whether the task is spent at the mercy of the night's cold: asleep, or sitting up.
+    #[inline]
+    pub fn feels_the_cold(&self) -> bool {
+        self.kind == TaskKind::Sleep || self.reason == ActionReason::ByTheFire
+    }
 }
 
 /// Read-only actor snapshot passed to [`start_task`] so starting a task never mutates its owner.
@@ -254,6 +267,18 @@ pub fn speed_for_load(config: &ValleyConfig, load_mass: Kg) -> Cm {
     Cm(1.max(speed as i32))
 }
 
+/// Hourly energy cost of sleeping, or of sitting up in the dark, which is never cheaper than
+/// resting by day and costs as much as sleep where the cold would.
+#[inline]
+pub fn night_cost_of(config: &ValleyConfig, kind: TaskKind, warmth: Warmth) -> Kcal {
+    let asleep = sleep_cost_of(config, Some(warmth));
+    if kind == TaskKind::Sleep {
+        asleep
+    } else {
+        asleep.max(config.rest_kcal_per_hour)
+    }
+}
+
 /// Computes a person's hourly energy and water rates for `kind` and `warmth`.
 pub fn task_rates(
     config: &ValleyConfig,
@@ -294,7 +319,11 @@ pub fn start_task(
     if params.end_minute <= params.minute {
         return Err("A task must end at a later safe integer minute");
     }
-    let rates = task_rates(config, actor.nature, params.kind, params.warmth);
+    let mut rates = task_rates(config, actor.nature, params.kind, params.warmth);
+    if params.reason == ActionReason::ByTheFire {
+        let personal = person_config(config, actor.nature);
+        rates.energy_per_hour = night_cost_of(&personal, params.kind, params.warmth);
+    }
     let active_load = load_of(actor);
     Ok(TaskRecord {
         carrier_id: None,

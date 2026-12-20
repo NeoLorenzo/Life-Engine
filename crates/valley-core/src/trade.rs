@@ -75,16 +75,13 @@ pub struct TraderState {
     pub swap_totals: SwapTotals,
 }
 
-/// Dark hours per 24-hour day.
-#[inline]
-pub const fn night_hours(config: &ValleyConfig) -> i64 {
-    24 - (config.dusk_hour - config.dawn_hour) as i64
-}
+/// Dark hours in a night of average length.
+pub const NIGHT_HOURS: i32 = 12;
 
-/// Firewood burned to sleep warm through one whole night.
+/// Firewood burned to keep warm through a night of average length.
 #[inline]
 pub const fn night_wood(config: &ValleyConfig) -> Kg {
-    Kg((night_hours(config) as i32) * config.fire_wood_per_hour.0)
+    Kg(NIGHT_HOURS * config.fire_wood_per_hour.0)
 }
 
 /// Default personal firewood stock target in nights of firewood.
@@ -530,7 +527,6 @@ mod tests {
     #[test]
     fn wood_need_hysteresis_behaves_between_night_wood_and_target() {
         let c = ValleyConfig::flat_land();
-        assert_eq!(night_hours(&c), 12);
         assert_eq!(night_wood(&c), Kg(12));
         assert_eq!(wood_target(&c), Kg(24));
         assert!(next_short_of_wood(&c, Kg(11), false, Kg(24)));

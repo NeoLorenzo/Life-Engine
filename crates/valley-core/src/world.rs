@@ -19,11 +19,11 @@ use crate::nature::person_config;
 use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
 use crate::stores::spoil_store;
-use crate::tasks::{RateChange, TaskKind};
+use crate::tasks::{RateChange, night_cost_of};
 use crate::ties::fade_ties;
 use crate::units::Minute;
 use crate::wake::{address, person_wake_with_workspace};
-use crate::work::{sleep_cost_of, tend_fire, warmth_of};
+use crate::work::{tend_fire, warmth_at};
 
 /// Advances the world at hourly boundaries (and midnight maintenance when `minute % 1440 == 0`).
 pub fn world_wake(state: &mut ValleyState, minute: Minute) -> Vec<ValleyEvent> {
@@ -181,7 +181,7 @@ pub(crate) fn world_wake_with_workspace(
             || state.foragers[id]
                 .task
                 .as_ref()
-                .is_none_or(|t| t.kind != TaskKind::Sleep)
+                .is_none_or(|t| !t.feels_the_cold())
         {
             continue;
         }
@@ -209,17 +209,12 @@ pub(crate) fn world_wake_with_workspace(
         let fire = fire_warms(&state.foragers, &state.groups, &state.foragers[id]);
         let sheltered = state.sheltered_at(id);
         let pcfg = person_config(&state.config, &state.foragers[id].nature);
-        let rate = sleep_cost_of(&pcfg, Some(warmth_of(fire, sheltered)));
-        let previous = state.foragers[id]
-            .task
-            .as_ref()
-            .unwrap()
+        let task = state.foragers[id].task.as_ref().unwrap();
+        let rate = night_cost_of(&pcfg, task.kind, warmth_at(daylight, fire, sheltered));
+        let previous = task
             .rate_changes
             .last()
-            .map_or_else(
-                || state.foragers[id].task.as_ref().unwrap().energy_per_hour,
-                |c| c.energy_per_hour,
-            );
+            .map_or_else(|| task.energy_per_hour, |c| c.energy_per_hour);
         if rate != previous {
             let task = state.foragers[id].task.as_mut().unwrap();
             task.rate_changes.push(RateChange {

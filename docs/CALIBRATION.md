@@ -378,3 +378,25 @@ Sources added for Step 19.2. All were opened and read, in full or in the part ci
 65. Šilingas, M., et al. Evaluation of undergrowth under the canopy of deciduous forests on very fertile soils in the Lithuanian hemiboreal forest. *Forests* (2022) 13(12), 2172. https://www.mdpi.com/1999-4907/13/12/2172
 66. Bishop, R. R., et al. (2013). Seeds, fruits and nuts in the Scottish Mesolithic. *Proceedings of the Society of Antiquaries of Scotland* 143, p. 52. https://journals.socantscot.org/index.php/psas/article/download/9799/9766/9750
 67. Review of models of food resources evaluation of the forests of central Russia. *Forest Science Issues* (2019) 2(2). https://jfsi.ru/en/2-2-2019-dulina_chumachenko/
+
+## Step 19.3: daylight, sleep and choosing a camp
+
+| Setting | Value | Source or reason | Kind |
+| --- | --- | --- | --- |
+| Day length | 56° north: about 17½ hours at midsummer, 7 at midwinter | Solar geometry | Computed |
+| Sleep pressure, grown-ups | closes all but 1/e of the gap in 18.2 hours awake, drains to 1/e in 4.2 asleep | Two-process model [1] | Sourced |
+| Pressure at which people drop off and wake | 0.67 and 0.17 of full, moved 0.10 either way by the body clock | Two-process model [1]; the clock's reach is 0.12 there | Sourced, reach adjusted |
+| Build-up in the young | 4 hours at birth, 11.5 at ten | Faster before puberty [2]; set so that babies sleep 13 to 16 hours and ten-year-olds about 10 | Fitted |
+| Middle of the biological night | 02:00, moved by age from an hour early to 45 minutes late | Set so that grown-ups sleep within hunter-gatherers' hours [3] | Fitted |
+| Biological night in winter | grows by half of what the real night does | Melatonin lasts longer in winter under natural light [4] | Direction sourced, size judged |
+| Days ahead people look when choosing a home | 15 | A sixth of the 90-day year | Judged |
+| Leisure that company can fill | 4 hours a day | | Judged |
+| Living with one's partner | worth 8 hours a day; half that for the hope of finding one | Couples should hardly ever live apart | Judged |
+| Packing and waiting for the others | 3 hours | | Judged |
+
+1. https://pmc.ncbi.nlm.nih.gov/articles/PMC4780325
+2. https://pmc.ncbi.nlm.nih.gov/articles/PMC2980811
+3. Yetish et al. (2015), three hunter-gatherer societies: 5.7 to 7.1 hours asleep within 6.9 to 8.5 in bed, from about 3.3 hours after sunset, an hour more in winter. https://pubmed.ncbi.nlm.nih.gov/26480842/
+4. https://www.colorado.edu/today/2017/02/01/cant-get-sleep-wilderness-weekend-can-help
+
+The judged values are in minutes a day so that they can be set against time spent getting food. None depends on how many people a camp has.

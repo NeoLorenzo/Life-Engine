@@ -6,6 +6,7 @@
 
 use crate::engine::{DeathCause, ValleyEvent, ValleyState};
 use crate::food::carried_kcal;
+use crate::geometry::distance;
 use crate::growth::death_hazard;
 use crate::kin::are_kin_foragers;
 use crate::lifecycle::{age_of, body_age, fate_draws};
@@ -342,10 +343,14 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     let place_wood: i64 = state.stocks.wood_stock.iter().map(|&v| i64::from(v)).sum();
     let person_wood: i64 = state.foragers.iter().map(|p| i64::from(p.wood.0)).sum();
     let fire_wood: i64 = state.groups.iter().map(|g| i64::from(g.fire_wood.0)).sum();
-    let wood_diff = (state.totals.initial_wood
-        + state.totals.regrown_wood
-        + state.totals.fellen_wood)
-        - (place_wood + person_wood + fire_wood + state.totals.burned_wood + state.totals.axe_wood);
+    let wood_diff =
+        (state.totals.initial_wood + state.totals.regrown_wood + state.totals.fellen_wood)
+            - (place_wood
+                + person_wood
+                + fire_wood
+                + state.totals.burned_wood
+                + state.totals.axe_wood
+                + state.totals.left_wood);
     if wood_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::WoodStockConservation,
@@ -615,10 +620,12 @@ pub fn check_interval_invariants(
                             | TaskKind::Store
                     ) && let Some(range) = person.nature.range_cm
                     {
-                        let r = i64::from(range.0);
-                        let dx = i64::from(start.position.x.0) - i64::from(person.hearth.x.0);
-                        let dy = i64::from(start.position.y.0) - i64::from(person.hearth.y.0);
-                        if dx * dx + dy * dy > r * r {
+                        // Their range lies around the home they had when they worked: the one
+                        // they moved from, or the one they moved to.
+                        let old = before.foragers.get(start.forager_id).map(|p| p.hearth);
+                        let homes = [Some(person.hearth), old];
+                        let near = |h: &PointCm| distance(start.position, *h).0 <= range.0;
+                        if !homes.iter().flatten().any(near) {
                             violations.push(InvariantViolation::new(
                                 InvariantKind::GenerationConsistency,
                                 format!("worked beyond their range: person {}", start.forager_id),

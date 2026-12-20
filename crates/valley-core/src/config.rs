@@ -406,8 +406,9 @@ pub struct ValleyConfig {
     pub death_per_million_by_age: [i32; 111],
 
     // Calendar windows & daylight (Year-anchored seasons, Day-anchored clock hours)
-    pub dawn_hour: i32,
-    pub dusk_hour: i32,
+    /// How far day length follows the seasons, as a share of its swing at 56 degrees north (0 is
+    /// the equator: twelve hours all year).
+    pub daylight_swing_per_mille: PerMille,
     pub dusk_margin_minutes: Minute,
     pub berry_season: SeasonWindow,
     pub nut_season: SeasonWindow,
@@ -430,6 +431,8 @@ pub struct ValleyConfig {
     pub leisure_walk_days: i32,
     /// Days between visits to another camp, for a person of average extraversion.
     pub visit_days: i32,
+    /// Days ahead people look when they weigh where to live.
+    pub home_outlook_days: i32,
     /// Days of food one gift from a store holds at most.
     pub store_gift_days: i32,
     /// Days of food a household keeps back when someone asks for food from its store.
@@ -771,8 +774,7 @@ impl Default for ValleyConfig {
             fecund_per_mille_per_cycle: PerMille(200),
             death_per_million_by_age: DEFAULT_DEATH_PER_MILLION_BY_AGE,
 
-            dawn_hour: 6,
-            dusk_hour: 18,
+            daylight_swing_per_mille: PerMille(1_000),
             dusk_margin_minutes: Minute(30),
             berry_season: SeasonWindow {
                 start_per_mille: PerMille(330),
@@ -799,6 +801,7 @@ impl Default for ValleyConfig {
             hut_log_days: 60,
             leisure_walk_days: 7,
             visit_days: 10,
+            home_outlook_days: 15,
             store_gift_days: 3,
             store_keep_days: 10,
             wood_stock_nights: 2,
@@ -1043,6 +1046,15 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 365,
         default: 10,
         get: |c| i64::from(c.visit_days),
+    },
+    TimingSpec {
+        name: "home_outlook_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 15,
+        get: |c| i64::from(c.home_outlook_days),
     },
     TimingSpec {
         name: "store_gift_days",
@@ -1403,6 +1415,7 @@ impl ValleyConfig {
         Self {
             founders: 8,
             valley_size_cm: Cm(80_000),
+            daylight_swing_per_mille: PerMille::ZERO,
             relief_cm: Cm(0),
             moraine_belt_count: 0,
             drumlin_count: 0,
@@ -1482,8 +1495,8 @@ impl ValleyConfig {
             errors.push("a grouped start requires at least 2 founders".to_string());
         }
 
-        if self.dawn_hour < 0 || self.dawn_hour >= self.dusk_hour || self.dusk_hour > 24 {
-            errors.push("hours must satisfy 0 <= dawn_hour < dusk_hour <= 24".to_string());
+        if self.daylight_swing_per_mille.0 < 0 || self.daylight_swing_per_mille.0 > 1_000 {
+            errors.push("daylight_swing_per_mille must be in 0..=1000".to_string());
         }
 
         if self.arrival_per_mille.0 < 0 || self.arrival_per_mille.0 > 999 {

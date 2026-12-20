@@ -62,6 +62,17 @@ fn with_children(n: usize) -> String {
     }
 }
 
+fn anyone_in(state: &ValleyState, group: usize) -> bool {
+    let mut people = state.foragers.iter();
+    people.any(|p| p.alive && p.group_id == Some(group))
+}
+
+/// Whether some of those who lived in a camp are alive elsewhere.
+fn moved_on(state: &ValleyState, group: usize) -> bool {
+    let mut members = state.groups[group].members.iter();
+    members.any(|&id| state.foragers[id].alive)
+}
+
 /// Kind, text, the person to go to and, if not where that person is, the place.
 type Told = (NewsKind, String, Option<usize>, Option<PointCm>);
 
@@ -85,6 +96,35 @@ fn big_news(state: &ValleyState, event: &ValleyEvent) -> Option<Told> {
                 with_children(e.children.len())
             );
             (NewsKind::Camp, text, Some(e.forager_id), Some(e.hearth))
+        }
+        ValleyEvent::Moved(e) => {
+            let party = match e.people.len() {
+                1 => who(e.proposer),
+                2 => format!("{} and another", who(e.proposer)),
+                n => format!("{} and {} others", who(e.proposer), n - 1),
+            };
+            let name = |g: Option<usize>| g.map_or(String::new(), |g| format!("Group {}", g + 1));
+            let (from, to) = (name(e.from_group), name(e.to_group));
+            let emptied = e.from_group.is_some_and(|g| !anyone_in(state, g));
+            let text = match (e.whole_camp, e.joins, e.from_group, e.to_group) {
+                (true, ..) => format!("{from} moved camp, all {} of them", e.people.len()),
+                (_, true, Some(_), _) if emptied => format!("{from} merged into {to}: {party}"),
+                (_, true, Some(_), _) => format!("{party} left {from} to live with {to}"),
+                (_, true, None, _) => format!("{party} went to live with {to}"),
+                (_, _, Some(_), Some(_)) => {
+                    format!("{from} split: {party} left to camp elsewhere as {to}")
+                }
+                (_, _, None, Some(_)) => format!("{party} settled elsewhere as {to}"),
+                (_, _, Some(_), None) => format!("{party} left {from} to live alone"),
+                (_, _, None, None) => format!("{party} moved, still living alone"),
+            };
+            (NewsKind::Camp, text, Some(e.proposer), Some(e.flag))
+        }
+        // Told as a move when they all went to live elsewhere.
+        ValleyEvent::GroupDissolved(e)
+            if e.survivor_id.is_none() && moved_on(state, e.group_id) =>
+        {
+            return None;
         }
         ValleyEvent::GroupDissolved(e) => {
             let left = e.survivor_id.map_or("nobody is left".to_string(), |id| {
@@ -272,6 +312,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::GroupFounded(e) => e.minute,
         ValleyEvent::GroupJoined(e) => e.minute,
         ValleyEvent::GroupDissolved(e) => e.minute,
+        ValleyEvent::Moved(e) => e.minute,
         ValleyEvent::Paired(e) => e.minute,
         ValleyEvent::Conceived(e) => e.minute,
         ValleyEvent::Born(e) => e.minute,

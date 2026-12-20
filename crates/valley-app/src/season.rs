@@ -12,7 +12,7 @@ use valley_core::places::CropClass;
 use valley_core::units::MINUTES_PER_DAY;
 
 /// Mesolithic northern Europe latitude (North Sea plain / Star Carr).
-pub const LATITUDE_DEG: f32 = 52.0;
+pub const LATITUDE_DEG: f32 = 56.0;
 /// Axial tilt of the Earth in degrees.
 const TILT_DEG: f32 = 23.44;
 const DEG_TO_RAD: f32 = PI / 180.0;
@@ -107,8 +107,6 @@ pub const fn crop_name(crop: CropClass) -> &'static str {
 pub struct SkyParams {
     pub days_per_year: i32,
     pub arrival_day: i64,
-    pub dawn_hour: i32,
-    pub dusk_hour: i32,
 }
 
 impl SkyParams {
@@ -116,8 +114,6 @@ impl SkyParams {
         Self {
             days_per_year: config.days_per_year.max(1),
             arrival_day: arrival_day(config),
-            dawn_hour: config.dawn_hour,
-            dusk_hour: config.dusk_hour.max(config.dawn_hour + 1),
         }
     }
 }
@@ -171,15 +167,13 @@ pub fn year_fraction(sky: SkyParams, minute: f64) -> f32 {
     (days.rem_euclid(dpy) / dpy) as f32
 }
 
-/// Solar position at `minute` for latitude 52 deg N.
+/// Solar position at `minute` at `LATITUDE_DEG`, the latitude the engine takes day length from.
 pub fn sun_at(sky: SkyParams, minute: f64) -> SunState {
     let fraction = year_fraction(sky, minute);
     let declination = TILT_DEG * DEG_TO_RAD * (2.0 * PI * fraction).sin();
     let latitude = LATITUDE_DEG * DEG_TO_RAD;
     let hour = (minute / 60.0).rem_euclid(24.0) as f32;
-    let noon = 0.5 * (sky.dawn_hour + sky.dusk_hour) as f32;
-    let span = (sky.dusk_hour - sky.dawn_hour).max(1) as f32;
-    let hour_angle = ((hour - noon) / span) * PI;
+    let hour_angle = (hour - 12.0) / 12.0 * PI;
     let (sin_lat, cos_lat) = latitude.sin_cos();
     let (sin_dec, cos_dec) = declination.sin_cos();
     let (sin_h, cos_h) = hour_angle.sin_cos();
@@ -200,12 +194,12 @@ pub fn sun_at(sky: SkyParams, minute: f64) -> SunState {
     }
 }
 
-/// Hours of daylight on a day at `fraction` of the year at 52 deg N.
-#[allow(dead_code)]
-pub fn day_length_hours(sky: SkyParams, fraction: f32) -> f32 {
+/// Hours of daylight on a day at `fraction` of the year.
+#[cfg(test)]
+fn day_length_hours(fraction: f32) -> f32 {
     let declination = TILT_DEG * DEG_TO_RAD * (2.0 * PI * fraction).sin();
     let cos_half = (-(LATITUDE_DEG * DEG_TO_RAD).tan() * declination.tan()).clamp(-1.0, 1.0);
-    (2.0 * cos_half.acos() / PI) * (sky.dusk_hour - sky.dawn_hour) as f32
+    24.0 * cos_half.acos() / PI
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -382,33 +376,20 @@ pub fn visual_hash01(value: u32) -> f32 {
 mod tests {
     use super::*;
 
-    fn default_sky() -> SkyParams {
-        SkyParams {
-            days_per_year: 90,
-            arrival_day: 29,
-            dawn_hour: 6,
-            dusk_hour: 18,
-        }
-    }
-
     #[test]
-    fn solstice_day_lengths_match_52n() {
-        let sky = default_sky();
-        let spring = day_length_hours(sky, 0.0);
-        let summer = day_length_hours(sky, 0.25);
-        let winter = day_length_hours(sky, 0.75);
-        assert!(
-            (spring - 12.0).abs() < 0.05,
-            "spring equinox ~12h, got {spring}"
-        );
-        assert!(
-            summer > 16.0 && summer < 17.0,
-            "52N summer ~16.5h, got {summer}"
-        );
-        assert!(
-            winter > 7.0 && winter < 8.0,
-            "52N winter ~7.5h, got {winter}"
-        );
+    fn the_sun_drawn_rises_and_sets_when_the_engine_says() {
+        use valley_core::calendar::{dawn_minute, dusk_minute};
+        use valley_core::units::Minute;
+        let config = ValleyConfig::default();
+        let sky = SkyParams::from_config(&config);
+        for day in 0..i64::from(config.days_per_year) {
+            let at = Minute(day * MINUTES_PER_DAY);
+            let engine = (dusk_minute(&config, at) - dawn_minute(&config, at)) as f32 / 60.0;
+            let drawn = day_length_hours(year_fraction(sky, at.0 as f64));
+            assert!((engine - drawn).abs() < 0.1, "day {day}: {engine} {drawn}");
+        }
+        assert!((17.0..17.6).contains(&day_length_hours(0.25)));
+        assert!((6.4..7.0).contains(&day_length_hours(0.75)));
     }
 
     #[test]
@@ -416,15 +397,10 @@ mod tests {
         let sky = SkyParams {
             days_per_year: 90,
             arrival_day: 0,
-            dawn_hour: 6,
-            dusk_hour: 18,
         };
         let noon = sun_at(sky, 12.0 * 60.0);
-        assert!(
-            noon.up > 0.55 && noon.up < 0.66,
-            "52N equinox noon alt=38deg"
-        );
-        assert!(noon.north < 0.0, "sun must sit south of zenith at 52N");
+        assert!(noon.up > 0.5 && noon.up < 0.6, "56N equinox noon alt=34deg");
+        assert!(noon.north < 0.0, "sun must sit south of zenith");
         assert!(noon.light > 0.99);
 
         let midnight = sun_at(sky, 0.0);

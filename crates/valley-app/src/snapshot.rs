@@ -15,6 +15,7 @@ use valley_core::nature::Sex;
 use valley_core::places::CropClass;
 use valley_core::routes::NavMap;
 use valley_core::skills::knows;
+use valley_core::sleep;
 use valley_core::stores::{store_days, store_kcal};
 use valley_core::tasks::{ActionReason, RoutePath, TaskKind, load_kg, load_of, position_at_map};
 use valley_core::terrain::{DIRT, STONE};
@@ -165,6 +166,9 @@ pub struct FollowedDetail {
     pub water_deficit_ml: i32,
     pub thirst_urgent_ml: i32,
     pub thirst_fatal_ml: i32,
+    /// Sleep pressure, and melatonin as a share of its nightly height.
+    pub sleep_pressure_pct: i64,
+    pub melatonin_pct: i64,
     pub load_kg: i32,
     pub load_cap_kg: i32,
     pub carried_food_kcal: i64,
@@ -1123,6 +1127,8 @@ fn extract_followed_detail(
         water_deficit_ml: p.water_deficit_ml.0,
         thirst_urgent_ml: p.nature.thirst_thresholds.urgent.0,
         thirst_fatal_ml: p.nature.thirst_thresholds.fatal.0.max(1),
+        sleep_pressure_pct: sleep::pressure_now(&state.config, p, state.minute) * 100 / sleep::FULL,
+        melatonin_pct: sleep::melatonin_per_mille(&state.config, p, state.minute) / 10,
         load_kg: cur_load_kg,
         load_cap_kg: p.nature.load_capacity_kg.0.max(1),
         carried_food_kcal: carried_total,
@@ -1195,7 +1201,8 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::SeekingWater) => "Seeking water",
         Some(ActionReason::NoKnownRoute) => "No known route",
         Some(ActionReason::GoingHome) => "Going home",
-        Some(ActionReason::Night) => "Night",
+        Some(ActionReason::Sleepy) => "Tired",
+        Some(ActionReason::ByTheFire) => "Sitting by the fire",
         Some(ActionReason::FillingALoad) => "Filling a load",
         Some(ActionReason::Satiated) => "Satiated",
         Some(ActionReason::WaitingToSwap) => "Waiting to swap",
@@ -1239,6 +1246,8 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::FetchingAChild) => "Fetching a child",
         Some(ActionReason::WaitingToBeCarried) => "Waiting to be carried",
         Some(ActionReason::Carried) => "Being carried",
+        Some(ActionReason::WaitingToSetOff) => "Packed, waiting to set off",
+        Some(ActionReason::MovingCamp) => "Moving to a new camp",
         None => "—",
     }
 }

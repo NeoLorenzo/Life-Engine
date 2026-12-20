@@ -1328,7 +1328,7 @@ mod tests {
             sleeper_pos,
             TaskKind::Sleep,
             Minute(360),
-            ActionReason::Night,
+            ActionReason::Sleepy,
         );
         let people = [
             PersonPresence {

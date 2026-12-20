@@ -1,10 +1,10 @@
 //! Shared group campfires: hourly burning, remaining night hours, and member feeding
 //! ported from `archive/ts-browser-life19:src/valley/fire.ts`.
 
-use crate::calendar::{is_daylight, minute_of_day};
+use crate::calendar::{dawn_minute, dusk_minute, is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
 use crate::social::Group;
-use crate::trade::{night_hours, wood_target};
+use crate::trade::wood_target;
 use crate::units::{Kg, Minute};
 
 /// Event emitted for each standing group at the start of a night hour.
@@ -46,17 +46,20 @@ pub const fn campfire_burn(config: &ValleyConfig) -> Kg {
     config.campfire_wood_per_hour
 }
 
-/// Night hours remaining after the hour containing `minute`, or a whole night during daylight.
+/// Clock hours that strike in the dark after the one containing `minute`: those left of this
+/// night, or all of the coming one during daylight.
 #[inline]
 pub const fn night_hours_left(config: &ValleyConfig, minute: Minute) -> i64 {
+    let first = (dusk_minute(config, minute) + 59).div_euclid(60);
+    let past = (dawn_minute(config, minute) + 59).div_euclid(60);
     if is_daylight(config, minute) {
-        return night_hours(config);
+        return 24 - first + past;
     }
     let hour = minute_of_day(minute).div_euclid(60);
-    if hour >= config.dusk_hour as i64 {
-        24 - hour - 1 + config.dawn_hour as i64
+    if minute_of_day(minute) >= dusk_minute(config, minute) {
+        24 - hour - 1 + past
     } else {
-        config.dawn_hour as i64 - hour - 1
+        past - hour - 1
     }
 }
 

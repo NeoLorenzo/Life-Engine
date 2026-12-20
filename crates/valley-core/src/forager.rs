@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use crate::axes::{HutPlan, nearest_known, sale_price, worth_to};
 use crate::bank_search::{body_box, body_distance_bound, is_puddle, nearest_banks_scratch};
 use crate::body::water_thresholds_ref;
+use crate::calendar::dusk_minute;
 pub use crate::calendar::{is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
 use crate::engine::{Forager, TripGoal};
@@ -22,6 +23,7 @@ use crate::routes::{
     known_components_ref, nearest_frontier_scratch, route_triangle_scratch,
 };
 use crate::skills::practice_budget;
+use crate::sleep::sleepy;
 use crate::stores::store_kcal;
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, speed_for_load};
 use crate::trade::{buying_pays, known_terms, selling_pays, spare_wood, wanted_wood};
@@ -151,6 +153,7 @@ pub struct ForagerView<'a> {
     shared_store_kcal: i64,
     children_first: bool,
     child_errand: Option<(PointCm, bool)>,
+    firelight: bool,
 }
 
 impl<'a> ForagerView<'a> {
@@ -192,6 +195,7 @@ impl<'a> ForagerView<'a> {
             shared_store_kcal: 0,
             children_first: false,
             child_errand: None,
+            firelight: false,
         }
     }
 
@@ -199,6 +203,13 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_shared_store(mut self, kcal: i64) -> Self {
         self.shared_store_kcal = kcal;
+        self
+    }
+
+    /// Whether a fire burns at their home to work by.
+    #[inline]
+    pub fn with_firelight(mut self, lit: bool) -> Self {
+        self.firelight = lit;
         self
     }
 
@@ -585,7 +596,7 @@ impl TaskChoice {
         }
     }
 
-    fn sleep_night() -> Self {
+    fn sleep() -> Self {
         Self {
             walk: None,
             production_per_hour: 0,
@@ -594,7 +605,7 @@ impl TaskChoice {
             kind: TaskKind::Sleep,
             place_id: None,
             target: None,
-            reason: ActionReason::Night,
+            reason: ActionReason::Sleepy,
             practice: false,
             promote_spare_axe: false,
             set_trip: None,
@@ -652,7 +663,7 @@ fn must_go_home(
         speed_cm_per_min,
         height_cache,
     );
-    home >= i64::from(view.config.dusk_hour) * 60
+    home >= dusk_minute(view.config, view.minute)
         - view.person.dusk_margin(view.config).0
         - minute_of_day(view.minute)
 }
@@ -674,7 +685,7 @@ fn can_visit(
         height_cache,
     );
     let back = estimate_minutes(view.config, point, view.person.hearth, speed_cm_per_min, 0).0;
-    let left = i64::from(view.config.dusk_hour) * 60
+    let left = dusk_minute(view.config, view.minute)
         - view.person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     go + back + 1 < left
@@ -777,7 +788,7 @@ fn water_goal_inner(
         shared,
     );
     let reach_sq = (i64::from(view.config.reach_cm.0) * i64::from(view.config.reach_cm.0)) as u64;
-    let daylight = i64::from(view.config.dusk_hour) * 60
+    let daylight = dusk_minute(view.config, view.minute)
         - view.person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     let mut searches = 0usize;
@@ -907,6 +918,119 @@ fn untried_fish_rate(config: &ValleyConfig, person: &Forager) -> i32 {
     let doubted =
         (i128::from(full) * i128::from(person.expected_share(config).0)).div_euclid(1_000) as i32;
     doubted.max(full.min(person.nature.rates.pick_kcal_per_hour.0 + 1))
+}
+
+/// Food someone remembers or expects in one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoodSource {
+    pub at: PointCm,
+    /// Their catch or pickings in kcal an hour.
+    pub rate: i64,
+    /// How much they reckon is there.
+    pub stock_kcal: i64,
+    /// The water it is fished from.
+    pub body_id: Option<i32>,
+}
+
+/// Side in patches of the squares in which [`food_sources`] sums up bushes: 500 m.
+const SOURCE_PATCHES: usize = 10;
+
+/// All the food `person` knows of: shores to fish from, and bushes in season.
+pub fn food_sources(
+    config: &ValleyConfig,
+    nav: &NavMap,
+    places: &PlaceTable,
+    person: &Forager,
+    minute: Minute,
+) -> Vec<FoodSource> {
+    let memory = &person.memory;
+    let share = person.expected_share(config);
+    // One spot to fish from for each water in each chunk of land.
+    let mut waters: Vec<Vec<i32>> = vec![Vec::new(); nav.chunk_cells * nav.chunk_cells];
+    let mut out = Vec::new();
+    memory.known_banks.for_each_in(nav, |bank| {
+        let here = &mut waters[crate::routes::chunk_of(nav, bank.point)];
+        if here.contains(&bank.body_id) {
+            return;
+        }
+        here.push(bank.body_id);
+        let (rate, stock_kcal) = match person.fish_memory.get(&bank.body_id) {
+            Some(mem) => (
+                crate::fish::fish_rate(
+                    i64::from(person.skills.fish_rate),
+                    i64::from(mem.stock),
+                    i64::from(mem.capacity),
+                ),
+                i64::from(mem.stock),
+            ),
+            None => {
+                // Nobody has told them of it, but they can see how large it is.
+                let boxes = &nav.bank_index.body_boxes;
+                let area = boxes
+                    .binary_search_by_key(&bank.body_id, |b| b.id)
+                    .map_or(0, |i| boxes[i].area_m2);
+                let full = crate::fish::fish_capacity(
+                    area,
+                    i64::from(config.fish_min_area_m2),
+                    i64::from(config.fish_kg_per_hectare),
+                    i64::from(config.fish_kcal_per_kg.0),
+                )
+                .unwrap_or(0);
+                let rate = if full > 0 {
+                    i64::from(untried_fish_rate(config, person))
+                } else {
+                    0
+                };
+                (rate, full * i64::from(share.0) / 1_000)
+            }
+        };
+        if rate > 0 {
+            out.push(FoodSource {
+                at: bank.point,
+                rate,
+                stock_kcal,
+                body_id: Some(bank.body_id),
+            });
+        }
+    });
+
+    for (kind, full) in [
+        (PlaceKind::HazelThicket, person.skills.nut_rate),
+        (PlaceKind::BerryThicket, person.skills.forage_rate),
+    ] {
+        let expect = StockExpecter::for_person(config, person, kind, minute);
+        if !expect.in_window {
+            continue;
+        }
+        let each = i64::from(capacity_of(config, kind)).max(1);
+        let checked = &memory.checked[kind as usize];
+        let side = places.patches.div_ceil(SOURCE_PATCHES);
+        // Stock, room and a place to walk to in each square.
+        let mut squares: Vec<(i64, i64, Option<usize>)> = vec![(0, 0, None); side * side];
+        for (patch, _) in memory.known_patches.iter().enumerate().filter(|p| *p.1) {
+            let (col, row) = (patch % places.patches, patch / places.patches);
+            let square = &mut squares[row / SOURCE_PATCHES * side + col / SOURCE_PATCHES];
+            for id in places.places_of(patch, kind) {
+                let plants = places.plant_count(id);
+                square.0 += i64::from(expect.expected(plants, checked.get(&(id as u32)), share));
+                square.1 += each * i64::from(plants);
+                square.2 = square.2.or(Some(id));
+            }
+        }
+        for (stock, room, place) in squares {
+            if let Some(id) = place
+                && stock > 0
+            {
+                out.push(FoodSource {
+                    at: PointCm::new(Cm(places.x[id]), Cm(places.y[id])),
+                    rate: i64::from(full) * stock / room.max(1),
+                    stock_kcal: stock,
+                    body_id: None,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// Best remembered food source by one hour's expected food after the walk.
@@ -1120,7 +1244,7 @@ fn food_goal_body(
     let mut best_score = Score::NEG_ONE;
     let mut best_id = usize::MAX;
     let person_height = cached_height(&view.nav.mesh, person.position, &mut shared.height_cache);
-    let daylight = i64::from(view.config.dusk_hour) * 60
+    let daylight = dusk_minute(view.config, view.minute)
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     let pick_cost = person.nature.rates.pick_kcal_per_hour.0;
@@ -1603,7 +1727,7 @@ fn wood_goal(
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
     let person = view.person;
-    let daylight = i64::from(view.config.dusk_hour) * 60
+    let daylight = dusk_minute(view.config, view.minute)
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     let person_height = cached_height(&view.nav.mesh, person.position, &mut shared.height_cache);
@@ -1665,19 +1789,54 @@ fn non_walker_task(view: &ForagerView<'_>, severe: bool) -> TaskChoice {
             return work_at(view, bank_id, TaskKind::Drink, ActionReason::Drinking, 0, 0);
         }
     }
-    if !is_daylight(view.config, view.minute) {
-        return TaskChoice::sleep_night();
+    if sleepy(view.config, view.person, view.minute) {
+        return TaskChoice::sleep();
     }
+    if !view.milk_only
+        && let Some(meal) = meal_at_home(view)
+    {
+        return meal;
+    }
+    TaskChoice::rest(if is_daylight(view.config, view.minute) {
+        ActionReason::WaitingToBeCarried
+    } else {
+        ActionReason::ByTheFire
+    })
+}
+
+/// A hungry person at home eats from the store.
+fn meal_at_home(view: &ForagerView<'_>) -> Option<TaskChoice> {
     let stored = view.home_store_kcal();
-    if view.person.hungry && !view.milk_only && stored > 0 && at_hearth(view.person) {
+    (view.person.hungry && stored > 0 && at_hearth(view.person)).then(|| TaskChoice {
+        kind: TaskKind::EatStore,
+        production_per_hour: view.config.store_kcal_per_hour.0,
+        expected_stock: stored.min(i64::from(i32::MAX)) as i32,
+        ..TaskChoice::rest(ActionReason::EatingFromTheStore)
+    })
+}
+
+/// What someone does at home in the dark: sleep if their body wants it, else eat, work on an axe
+/// where a fire gives light, or sit up.
+fn night_task(view: &ForagerView<'_>) -> TaskChoice {
+    let person = view.person;
+    if sleepy(view.config, person, view.minute) {
+        return TaskChoice::sleep();
+    }
+    if let Some(meal) = meal_at_home(view) {
+        return meal;
+    }
+    if view.firelight
+        && at_hearth(person)
+        && person.nature.work_per_mille.0 >= 1_000
+        && person.group_id.is_some()
+        && view.hut_plan == Some(HutPlan::Make)
+    {
         return TaskChoice {
-            kind: TaskKind::EatStore,
-            production_per_hour: view.config.store_kcal_per_hour.0,
-            expected_stock: stored.min(i64::from(i32::MAX)) as i32,
-            ..TaskChoice::rest(ActionReason::EatingFromTheStore)
+            kind: TaskKind::Make,
+            ..TaskChoice::rest(ActionReason::MakingAnAxe)
         };
     }
-    TaskChoice::rest(ActionReason::WaitingToBeCarried)
+    TaskChoice::rest(ActionReason::ByTheFire)
 }
 
 /// Days of the children's food at home that let a parent turn to other things.
@@ -1772,10 +1931,18 @@ pub fn decide_task_with_workspace(
         return TaskChoice::walk_to(person.hearth, ActionReason::GoingHome);
     }
     if !is_daylight(view.config, view.minute) {
-        return TaskChoice::sleep_night();
+        return night_task(view);
+    }
+    // Hunger and thirst keep a tired person going by day; nothing else does.
+    if !person.hungry && !person.thirsty && sleepy(view.config, person, view.minute) {
+        return if at_hearth(person) {
+            TaskChoice::sleep()
+        } else {
+            TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToRest)
+        };
     }
     if minute_of_day(view.minute)
-        >= i64::from(view.config.dusk_hour) * 60 - person.dusk_margin(view.config).0
+        >= dusk_minute(view.config, view.minute) - person.dusk_margin(view.config).0
     {
         return TaskChoice::rest(ActionReason::TooLateToSetOut);
     }
@@ -1787,6 +1954,19 @@ pub fn decide_task_with_workspace(
             water_goal(view, false, speed, kcache, shared)
         } else {
             TaskChoice::walk_to(at, ActionReason::FetchingAChild)
+        };
+    }
+    if person.on_the_move && !at_hearth(person) {
+        return TaskChoice::walk_to(person.hearth, ActionReason::MovingCamp);
+    }
+    if person
+        .move_to
+        .is_some_and(|plan| plan.day == view.minute.day())
+    {
+        return if !at_hearth(person) {
+            TaskChoice::walk_to(person.hearth, ActionReason::GoingHome)
+        } else {
+            meal_at_home(view).unwrap_or(TaskChoice::rest(ActionReason::WaitingToSetOff))
         };
     }
     if person.log > 0 && !at_hearth(person) {
@@ -1978,7 +2158,7 @@ pub fn decide_task_with_workspace(
                     &mut shared.height_cache,
                 ) + estimate_minutes(view.config, frontier, person.hearth, speed, 0).0
                     + 1
-                    < i64::from(view.config.dusk_hour) * 60
+                    < dusk_minute(view.config, view.minute)
                         - person.dusk_margin(view.config).0
                         - minute_of_day(view.minute)
             {
@@ -2128,7 +2308,7 @@ fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
         return Some(home(ActionReason::Practising, true));
     }
     let speed_i128 = i128::from(speed.max(1));
-    let left = i64::from(view.config.dusk_hour) * 60
+    let left = dusk_minute(view.config, view.minute)
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     let nearest = nearest_known(
@@ -2186,7 +2366,7 @@ fn visit_choice(
     if waited * outgoing < i64::from(view.config.visit_days) * MINUTES_PER_DAY * 1_000 {
         return None;
     }
-    let left = i64::from(view.config.dusk_hour) * 60
+    let left = dusk_minute(view.config, view.minute)
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     view.known_flags
@@ -2219,7 +2399,7 @@ fn leisure_walk(
     {
         return None;
     }
-    let left = i64::from(view.config.dusk_hour) * 60
+    let left = dusk_minute(view.config, view.minute)
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     let home = person.hearth;

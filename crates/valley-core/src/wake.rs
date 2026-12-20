@@ -5,7 +5,7 @@ use crate::axes::{
     AxeExchangeEvent, begin_axe, cut_at, exchange_axes, log_cut, nearest_known, work_axe,
 };
 use crate::body::{energy_at_map, first_threshold_minute_map, water_at_map, water_thresholds_ref};
-use crate::calendar::{is_daylight, minute_of_day};
+use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::engine::{
     AxeRequestEvent, CarriedEvent, DeathCause, DeathEvent, DeliveryEvent, DrinkEvent,
@@ -20,6 +20,7 @@ use crate::forager::{
     route_for_scratch, walk_speed,
 };
 use crate::geometry::distance_sq;
+use crate::homes::{set_off, weigh_home};
 use crate::huts::{lay_log, leave_hut_if_moved};
 use crate::kin::{
     are_kin_foragers, can_walk, carrier_of, children_at_home, closeness, fire_warms,
@@ -34,6 +35,7 @@ use crate::perception::{
 };
 use crate::routes::{chunk_of, estimate_minutes, nearest_frontier_scratch, route_triangle};
 use crate::skills::{InventTarget, invent_after, practice_budget};
+use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
 use crate::stores::{
     DependentChild, day_kcal, family_day_kcal, put_into_store, store_kcal, store_target,
@@ -42,10 +44,10 @@ use crate::stores::{
 use crate::tasks::{ActionReason, StartTaskParams, TaskKind, position_at_map, start_task};
 use crate::ties::{TieContext, TieEvent, ask, count_together, pair_at};
 use crate::trade::{next_short_of_wood, swap};
-use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
+use crate::units::{Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::ways::{WalkFound, remember_walk};
-use crate::work::{tend_fire, warmth_of};
+use crate::work::{tend_fire, warmth_at};
 
 #[inline]
 const fn ceil_div(num: i128, den: i128) -> i64 {
@@ -70,11 +72,13 @@ fn body_wake(state: &mut ValleyState, id: usize, minute: Minute) -> Charge {
     let energy = energy_at_map(task, minute, Some(&state.body_routes));
     let water = water_at_map(task, minute, Some(&state.body_routes));
     let clamped_energy = energy.kcal.0.max(0);
+    let pressure = pressure_now(&state.config, &state.foragers[id], minute);
     let person = &mut state.foragers[id];
     let spent = i64::from(person.energy_kcal.0) - i64::from(clamped_energy);
     person.energy_kcal = Kcal(clamped_energy);
     person.energy_remainder = energy.remainder;
     person.energy_time_remainder = energy.time_remainder;
+    person.sleep_pressure = pressure;
     person.water_deficit_ml = water.ml;
     person.water_base_remainder = water.remainder;
     person.water_activity_remainder = water.activity_remainder;
@@ -116,6 +120,9 @@ fn schedule_task(
     workspace: &mut ValleyWorkspace,
 ) -> Vec<ValleyEvent> {
     let record = state.record_events;
+    if !sleepy(&state.config, &state.foragers[id], minute) {
+        state.foragers[id].short_of_sleep = false;
+    }
     let mut choice = {
         let view = state.local_view_of(id, minute);
         decide_task_with_workspace(&view, &mut workspace.persons[id], &mut workspace.nav)
@@ -204,20 +211,20 @@ fn schedule_task(
     }
 
     let mod_min = minute_of_day(minute);
-    let dusk_min = i64::from(state.config.dusk_hour) * 60;
-    let dawn_min = i64::from(state.config.dawn_hour) * 60;
-
+    let dusk_min = dusk_minute(&state.config, minute);
+    let light = is_daylight(&state.config, minute);
     if choice.kind == TaskKind::Sleep {
-        end = minute.0 - mod_min
-            + if mod_min < dawn_min {
-                0
-            } else {
-                MINUTES_PER_DAY
-            }
-            + dawn_min;
+        state.foragers[id].short_of_sleep = true;
+        end = next_change(&state.config, &state.foragers[id], minute, true).0;
     }
-    if choice.kind == TaskKind::Rest && is_daylight(&state.config, minute) {
-        end = end.min(minute.0 - mod_min + dusk_min);
+    if choice.kind == TaskKind::Rest {
+        // Someone resting drops off when their body asks for it, not on the hour.
+        let sleep = next_change(&state.config, &state.foragers[id], minute, false).0;
+        end = if light {
+            end.min(sleep).min(minute.0 - mod_min + dusk_min)
+        } else {
+            sleep.min(next_dawn(&state.config, minute).0)
+        };
     }
     if choice.kind == TaskKind::Drink {
         let num = (i64::from(state.foragers[id].water_deficit_ml.0)
@@ -322,7 +329,15 @@ fn schedule_task(
             making.needed
         };
         let left_secs = (target_secs - making.worked).max(0);
-        let dusk_left = dusk_min - state.foragers[id].dusk_margin(&state.config).0 - mod_min;
+        let dusk_left = if light {
+            dusk_min - state.foragers[id].dusk_margin(&state.config).0 - mod_min
+        } else {
+            // By firelight, until they are sleepy or the day begins.
+            next_change(&state.config, &state.foragers[id], minute, false)
+                .min(next_dawn(&state.config, minute))
+                .0
+                - minute.0
+        };
         let practice_left = if choice.practice {
             practice_budget(
                 &state.config,
@@ -359,7 +374,8 @@ fn schedule_task(
     {
         end = minute.0 + 1;
     }
-    if choice.kind == TaskKind::Sleep && state.foragers[id].group_id.is_none() {
+    let cold = choice.kind == TaskKind::Sleep || choice.reason == ActionReason::ByTheFire;
+    if cold && !light && state.foragers[id].group_id.is_none() {
         let person = &mut state.foragers[id];
         let burned = tend_fire(
             &state.config,
@@ -382,7 +398,7 @@ fn schedule_task(
 
     let fire = fire_warms(&state.foragers, &state.groups, &state.foragers[id]);
     let sheltered = state.sheltered_at(id);
-    let warmth = warmth_of(fire, sheltered);
+    let warmth = warmth_at(light, fire, sheltered);
     let pcfg = person_config(&state.config, &state.foragers[id].nature);
     let mut task = {
         let actor = state.foragers[id].task_actor();
@@ -1200,6 +1216,7 @@ pub(crate) fn person_wake_with_workspace(
             events.push(ValleyEvent::Stored(stored));
         }
         person.store_trip = false;
+        person.on_the_move = false;
     }
 
     if let Some(idx) = ended_index
@@ -1302,7 +1319,7 @@ pub(crate) fn person_wake_with_workspace(
     };
 
     // Social meeting / founding / joining (only ungrouped people can found or join).
-    let meeting = if state.foragers[id].group_id.is_none() {
+    let meeting = if state.foragers[id].group_id.is_none() && !state.foragers[id].settled {
         let mut members = state.social_members();
         let lives_fn = |pid: usize| lives_with_parent(&state.foragers, &state.foragers[pid]);
         let children_fn = |pid: usize| children_at_home(&state.foragers, &state.foragers[pid]);
@@ -1372,6 +1389,13 @@ pub(crate) fn person_wake_with_workspace(
     }
 
     move_in_with_partner(state, id, minute);
+
+    weigh_home(state, id, minute, workspace);
+    for other_id in set_off(state, id, minute, workspace, &mut events) {
+        if other_id != id {
+            address(state, other_id, minute);
+        }
+    }
 
     let hearth = state.foragers[id].hearth;
     if let Some(abandoned) = leave_hut_if_moved(

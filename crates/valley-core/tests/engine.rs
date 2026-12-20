@@ -70,16 +70,47 @@ fn flat_at(minute: i64, founders: i32, scattered: bool) -> ValleyState {
 }
 
 #[test]
-fn sleeps_from_dusk_to_dawn_as_one_task() {
-    let s = flat_at(1_080, 1, true);
-    let asleep = step_valley(&s, Minute(1_081));
+fn sits_up_after_dark_until_tired_then_sleeps_once_until_rested() {
+    let mut s = flat_at(1_080, 1, true);
+    // Up since five in the morning.
+    let rested = s.foragers[0].sleep_pressure;
+    s.foragers[0].sleep_pressure =
+        valley_core::sleep::pressure_after(30_000, rested, 13 * 60, false);
+    let up = step_valley(&s, Minute(1_081));
+    let task = up.foragers[0].task.as_ref().expect("an evening");
+    assert_eq!(task.reason, ActionReason::ByTheFire);
+    let drops_off = task.end_minute;
+    assert!(drops_off.0 > 1_080 + 60, "{drops_off:?}");
+
+    let asleep = step_valley(&up, drops_off);
     let task = asleep.foragers[0].task.as_ref().expect("sleep task");
     assert_eq!(task.kind, TaskKind::Sleep);
-    assert_eq!(task.start_minute, Minute(1_080));
-    assert_eq!(task.end_minute, Minute(1_800));
-    let night = step_valley(&asleep, Minute(1_799));
+    let wakes = task.end_minute;
+    assert!((6 * 60..10 * 60).contains(&(wakes.0 - drops_off.0)));
+    let night = step_valley(&asleep, Minute(wakes.0 - 1));
     assert_eq!(night.foragers[0].task, asleep.foragers[0].task);
-    assert_eq!(night.totals.wake_ups, 1);
+    let morning = step_valley(&night, wakes);
+    let task = morning.foragers[0].task.as_ref().expect("a morning task");
+    assert_ne!(task.kind, TaskKind::Sleep);
+}
+
+#[test]
+fn someone_woken_in_the_night_goes_back_to_sleep() {
+    let mut s = flat_at(1_440, 1, true);
+    s.foragers[0].sleep_pressure = valley_core::sleep::FULL / 3;
+    s.foragers[0].short_of_sleep = true;
+    let woken = step_valley(&s, Minute(1_441));
+    assert_eq!(
+        woken.foragers[0].task.as_ref().unwrap().kind,
+        TaskKind::Sleep
+    );
+    // The same tiredness does not put someone to sleep who has slept their fill.
+    s.foragers[0].short_of_sleep = false;
+    let rested = step_valley(&s, Minute(1_441));
+    assert_eq!(
+        rested.foragers[0].task.as_ref().unwrap().reason,
+        ActionReason::ByTheFire
+    );
 }
 
 #[test]
@@ -245,6 +276,8 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
             days_per_year: dpy,
             berry_kcal_per_year: Kcal::ZERO,
             hazel_kcal_per_year: Kcal::ZERO,
+            // A year of 8 days starts on a slightly different date, with a slightly longer day.
+            daylight_swing_per_mille: PerMille::ZERO,
             ..ValleyConfig::default()
         };
         step_valley(&create_valley(cfg).expect("create valley"), Minute(1_440))
@@ -361,6 +394,9 @@ fn fires_groups_and_swaps_integrate_cleanly_in_engine_loop() {
     let mut s = flat_at(1_200, 2, false);
     s.groups[0].fire_wood = Kg(1);
     s.groups[0].fire_lit = false;
+    for person in &mut s.foragers {
+        person.sleep_pressure = valley_core::sleep::FULL;
+    }
     s.queue = WakeQueue::new();
     s.queue.schedule(WakeEntry::new(
         Minute(1_200),

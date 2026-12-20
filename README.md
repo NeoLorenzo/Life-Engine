@@ -15,7 +15,7 @@ Requires Rust (`stable`) and `ffmpeg` on `PATH` for `.mp4` rendering. Always use
 
 ### Live 3D Desktop Viewer (`valley-app`)
 
-Launches directly into the canonical Life 19 run (`seed 20260813`, 40 founders, 7 km, 90 d/yr) on your GPU via `wgpu` with 4× MSAA, `Depth32Float`, dark-mode slate UI (`egui`/`egui_plot`), preserved interactive minimap, 52° N seasonal sun & foliage, a million real trees, bushes and stones, progressive terrain-aligned Mesolithic A-frame shelters, terrain-draped camp rings & trails, lying-down sleepers, and real 3D characters at every speed (including `1 day/s` — no floating diamonds):
+Launches directly into the canonical Life 19 run (`seed 20260813`, 40 founders, 7 km, 90 d/yr) on your GPU via `wgpu` with 4× MSAA, `Depth32Float`, dark-mode slate UI (`egui`/`egui_plot`), preserved interactive minimap, 56° N seasonal sun & foliage, a million real trees, bushes and stones, progressive terrain-aligned Mesolithic A-frame shelters, terrain-draped camp rings & trails, lying-down sleepers, and real 3D characters at every speed (including `1 day/s` — no floating diamonds):
 
 ```bash
 cargo run --release -p valley-app
@@ -27,7 +27,7 @@ People move according to their task. Every tree, bush, stone and stick on the gr
 
 Speeds run from real time (one second a second) to as fast as the machine can go. Walkers cover ground at true speed up to 6 hr/s. Their arms and legs speed up more gently, to eight times life at most, because at full speed they would only flicker.
 
-The **Events** list at the top right tells what happens all over the valley: camps set up, joined and broken up, partners, pregnancies, births, deaths, huts finished and each year's harvest. Tick *Everyday events* for meals, gifts, refusals and changes of task. Click an event to go there.
+The **Events** list at the top right tells what happens all over the valley: camps set up, joined, moved, split, merged and broken up, partners, pregnancies, births, deaths, huts finished and each year's harvest. Tick *Everyday events* for meals, gifts, refusals and changes of task. Click an event to go there.
 
 Controls: `Space` play/pause · `.` step +1 min · `LMB drag` / `WASD` / Arrows pan · `RMB drag` / `Q`/`E` orbit · scroll zoom · click person to inspect/follow · `F` lock camera · `R` reset camera.
 

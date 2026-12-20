@@ -767,6 +767,20 @@ impl ValleyApp {
             );
             bar_row(
                 ui,
+                "Sleep pressure",
+                d.sleep_pressure_pct as f32 / 100.0,
+                format!("{}%", d.sleep_pressure_pct),
+                ACCENT_RUST,
+            );
+            bar_row(
+                ui,
+                "Melatonin",
+                d.melatonin_pct as f32 / 100.0,
+                format!("{}% of its nightly peak", d.melatonin_pct),
+                ACCENT_COBALT,
+            );
+            bar_row(
+                ui,
                 "Load",
                 (d.load_kg as f32 / d.load_cap_kg as f32).clamp(0.0, 1.0),
                 format!(
