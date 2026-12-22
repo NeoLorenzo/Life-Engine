@@ -374,7 +374,7 @@ fn lit_model(albedo: vec3<f32>, n: vec3<f32>, in: ModelOut) -> vec3<f32> {
     let sun_l = normalize(u.sun_dir.xyz);
     let sun = sun_visible(in.world_pos, n);
     // Leaves let some light through, so their shaded side is not black.
-    let wrap = in.foliage * 0.35;
+    let wrap = min(in.foliage, 1.0) * 0.35;
     let ndl = max((dot(n, sun_l) + wrap) / (1.0 + wrap), 0.0);
     return albedo * (ambient_at(n) + sun_light() * ndl * mix(sun, 1.0, wrap * 0.4)
         + campfire_glow(in.world_pos, n));
@@ -406,7 +406,9 @@ fn fs_instanced(in: ModelOut) -> @location(0) vec4<f32> {
             let view_v = normalize(u.eye_pos.xyz - in.world_pos);
             let rim = 1.0 - abs(dot(n, view_v));
             let cover = select(1.0, u.leaf.w, in.mat_kind < 3.5);
-            let gap = (0.07 + 0.75 * rim * rim * rim + 0.62 * (1.0 - cover)) * near;
+            // Above 1 it says how bare people have picked it here.
+            let picked = max(in.foliage - 1.0, 0.0) * 0.72;
+            let gap = (0.07 + 0.75 * rim * rim * rim + 0.62 * (1.0 - cover) + picked) * near;
             if (speck < gap) {
                 discard;
             }
@@ -423,7 +425,8 @@ fn fs_instanced(in: ModelOut) -> @location(0) vec4<f32> {
 
 struct PlantIn {
     @location(4) place: vec4<f32>, // xyz = foot, w = yaw
-    // Width scale, height scale, state (2 = a standing tree, else share of stock or logs left),
+    // Width scale, height scale, state (2 = a standing tree, up to 3 with the leaves within reach
+    // picked, else share of stock or logs left),
     // look (see plants.rs) plus 0.9 * tint.
     @location(5) shape: vec4<f32>,
     // How far up to 28 points of the plant rise from its foot to lie on the ground (see
@@ -550,7 +553,10 @@ fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
         leaf = mix(leaf, vec3<f32>(0.62, 0.37, 0.17), autumn * smoothstep(0.65, 0.95, tint) * 0.8);
         let mottled = leaf * (vec3<f32>(0.84, 0.88, 0.84) + vec3<f32>(0.34, 0.22, 0.18) * tint);
         color = color * mottled;
-        out.foliage = 1.0;
+        // From the lowest branches. Those of a pine (the first look) are higher.
+        let up = select(0.0, 1.8, look < 0.5);
+        let low = 1.0 - smoothstep(5.0 + up, 8.0 + up, in.pos.y);
+        out.foliage = 1.0 + low * clamp(plant.shape.z - 2.0, 0.0, 1.0);
     } else if (in.mat_kind > 4.5 && in.mat_kind < 5.5) {
         color = color * (vec3<f32>(0.82, 0.86, 0.86) + vec3<f32>(0.36, 0.28, 0.22) * tint);
         out.foliage = 1.0;

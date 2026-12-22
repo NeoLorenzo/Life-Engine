@@ -16,6 +16,7 @@ use glam::{Mat4, Quat, Vec3};
 use valley_core::tasks::TaskKind;
 
 use crate::geometry::ModelMeshData;
+use crate::goods::{fish_mesh, push_leaf};
 use crate::season::{
     BERRY_RED, HAIR_DARK, HUT_LOG, LEATHER_DARK, NUT_BROWN, ROCK_GREY, SHELTER_MAT, SKIN_TONE,
     TRUNK_BROWN, visual_hash01,
@@ -43,8 +44,14 @@ pub enum Part {
     Sticks,
     Log,
     Cobble,
+    /// A fish on a stick to hold over the fire.
+    Skewer,
+    /// Fish strung together by the gills.
+    FishString,
+    OneFish,
+    Leaves,
 }
-pub const PARTS: [Part; 12] = [
+pub const PARTS: [Part; 16] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -57,6 +64,10 @@ pub const PARTS: [Part; 12] = [
     Part::Sticks,
     Part::Log,
     Part::Cobble,
+    Part::Skewer,
+    Part::FishString,
+    Part::OneFish,
+    Part::Leaves,
 ];
 
 /// Joint angles in radians. Positive swings a limb forward or folds a joint shut. Pairs are
@@ -137,6 +148,21 @@ impl Pose {
             reach(0).max(reach(1))
         })
     }
+
+    /// Bends arm `i` so that its hand is `z` in front of the hips and `y` above the ground, or as
+    /// near as it reaches.
+    fn hand(mut self, i: usize, z: f32, y: f32) -> Self {
+        let up = SPINE - 0.03;
+        let (dz, dy) = (
+            z - up * self.lean.sin(),
+            y - self.hip_height() - up * self.lean.cos(),
+        );
+        let far = dz.hypot(dy).clamp(0.12, UPPER_ARM + FOREARM - 0.01);
+        let cos = |a: f32, b: f32, c: f32| ((a * a + b * b - c * c) / (2.0 * a * b)).acos();
+        self.elbow[i] = PI - cos(UPPER_ARM, FOREARM, far);
+        self.shoulder[i] = self.lean + dz.atan2(-dy) - cos(UPPER_ARM, far, FOREARM);
+        self
+    }
 }
 
 /// What a person has with them, which changes how they move and what they hold.
@@ -144,7 +170,14 @@ impl Pose {
 pub struct Carrying {
     pub wood: bool,
     pub log: bool,
+    /// Berries or nuts.
     pub food: bool,
+    pub fish: bool,
+    pub leaves: bool,
+    /// Cooks on a spit, not on a stick in the hand.
+    pub spit: bool,
+    /// What they build is laid on the ground.
+    pub low: bool,
     pub axe: bool,
 }
 
@@ -221,6 +254,11 @@ fn walking(m: Motion, carrying: Carrying) -> Pose {
         p.shoulder[0] = 0.15;
         p.arm_out[0] = 0.5;
         p.elbow[0] = 1.2;
+    } else if carrying.leaves {
+        // Both arms round a bundle.
+        p.lean = -0.04;
+        p.arm_out = [0.10, 0.10];
+        p = p.hand(0, 0.36, 1.02).hand(1, 0.36, 1.02);
     }
     p
 }
@@ -443,77 +481,136 @@ fn drinking(c: f32) -> Pose {
     }
 }
 
-/// Kneeling over the store and laying nuts in with alternate hands.
-fn storing(c: f32) -> Pose {
-    let c = c * TAU;
-    let (l, r) = (0.5 + 0.5 * c.sin(), 0.5 - 0.5 * c.sin());
-    Pose {
-        lean: 0.60,
-        head_pitch: 0.25,
-        shoulder: [0.55 + 0.65 * l, 0.55 + 0.65 * r],
-        elbow: [1.10 - 0.85 * l, 1.10 - 0.85 * r],
-        ..KNEELING
-    }
+/// Hand over hand, one going out while the other comes back.
+fn by_turns(c: f32) -> [f32; 2] {
+    let s = (c * TAU).sin();
+    [0.5 + 0.5 * s, 0.5 - 0.5 * s]
 }
 
-/// Squatting at the fire with a stick held out over it, turned now and then.
-fn cooking(c: f32) -> Pose {
-    let c = c.fract();
-    let turn = pulse(c, 0.55, 0.85);
+/// Kneeling at the end of a spit with the right hand on it, which gives it half a turn now and then.
+fn turning_a_spit(c: f32) -> Pose {
     let a = c * TAU;
-    Pose {
-        lean: 0.30 + 0.015 * (a * 3.0).sin() + 0.12 * turn,
-        head_pitch: 0.30,
+    let turn = pulse(c.fract(), 0.50, 0.90);
+    let grip = 0.03 * turn;
+    let p = Pose {
+        lean: 0.14 + 0.012 * (a * 3.0).sin() + 0.05 * turn,
+        head_pitch: 0.18,
+        head_yaw: 0.20 * a.sin() * (1.0 - turn),
+        arm_out: [0.05, -0.05],
+        ..KNEELING
+    };
+    p.hand(0, 0.30, 0.52)
+        .hand(1, 0.46, 0.79 - 0.02 * turn + grip * (c * TAU * 6.0).sin())
+}
+
+/// Squatting at the fire with a fish on a stick held out over it, turned now and then.
+fn cooking(c: f32) -> Pose {
+    let a = c * TAU;
+    let turn = pulse(c.fract(), 0.55, 0.85);
+    let p = Pose {
+        lean: 0.30 + 0.015 * (a * 3.0).sin(),
+        head_pitch: 0.24,
         head_yaw: 0.18 * a.sin() * (1.0 - turn),
         hip: [2.05, 2.05],
         hip_out: [0.22, 0.22],
         knee: [2.45, 2.45],
-        shoulder: [0.95 + 0.10 * turn, 1.15],
-        arm_out: [-0.05, -0.12],
-        elbow: [0.65 - 0.20 * turn, 0.35 + 0.18 * turn],
+        arm_out: [-0.05, -0.18],
         ..STANDING
-    }
+    };
+    // Both hands on the stick, the right in front.
+    p.hand(0, 0.36, 0.50).hand(1, 0.52, 0.50 + 0.03 * turn)
 }
 
-/// Stooping to the catch, then reaching up to hang a fish over the pole of the rack.
+/// Taking a fish off the string in the left hand and hanging it over the top pole of a rack.
 fn hanging(c: f32) -> Pose {
     let c = c.fract();
-    let down = pulse(c, 0.0, 0.42);
-    let up = pulse(c, 0.40, 0.96);
-    Pose {
-        lean: 0.04 + 0.85 * down - 0.05 * up,
-        head_pitch: 0.10 + 0.30 * down - 0.25 * up,
-        hip: [0.05 + 0.50 * down, 0.05 + 0.35 * down],
-        knee: [0.08 + 0.60 * down, 0.08 + 0.55 * down],
-        shoulder: [
-            0.30 + 0.45 * down + 1.55 * up,
-            0.30 + 0.55 * down + 1.65 * up,
-        ],
-        arm_out: [0.10 - 0.18 * up, 0.10 - 0.18 * up],
-        elbow: [
-            0.60 - 0.40 * down - 0.10 * up,
-            0.60 - 0.45 * down - 0.10 * up,
-        ],
+    let take = pulse(c, 0.0, 0.34);
+    let up = pulse(c, 0.36, 0.98);
+    let rest = 1.0 - take.max(up);
+    let p = Pose {
+        lean: 0.03 + 0.10 * take + 0.03 * up,
+        twist: 0.35 * take,
+        head_pitch: 0.10 + 0.25 * take - 0.12 * up,
+        head_yaw: 0.25 * take,
+        arm_out: [0.22, 0.05 - 0.35 * take],
         ..STANDING
-    }
+    };
+    p.hand(0, 0.14, 0.88).hand(
+        1,
+        0.26 * rest + 0.24 * take + 0.50 * up,
+        1.05 * rest + 0.86 * take + 1.44 * up,
+    )
 }
 
-/// Setting a pole in place and binding it, one hand holding while the other winds.
-fn building(c: f32) -> Pose {
+/// Setting a pole in place and binding it, one hand holding while the other winds. What is `low` is
+/// done on the knees.
+fn building(c: f32, low: bool) -> Pose {
     let c = c.fract();
     let set = pulse(c, 0.0, 0.40);
     let wind = pulse(c, 0.42, 0.98);
-    let round = (c * TAU * 6.0).sin() * wind;
-    Pose {
-        lean: 0.30 + 0.30 * set,
-        head_pitch: 0.30,
-        hip: [0.45 + 0.20 * set, 0.20 + 0.15 * set],
-        knee: [0.50 + 0.25 * set, 0.40 + 0.25 * set],
-        shoulder: [1.00 - 0.20 * set, 1.00 - 0.25 * set + 0.18 * round],
-        arm_out: [0.05, 0.05 + 0.10 * round],
-        elbow: [0.70 - 0.30 * set, 0.85 - 0.45 * set - 0.18 * round],
-        ..STANDING
+    let round = Vec3::new((c * TAU * 6.0).cos(), (c * TAU * 6.0).sin(), 0.0) * wind;
+    if low {
+        let p = Pose {
+            lean: 0.75 + 0.12 * set,
+            head_pitch: 0.10,
+            arm_out: [0.12, 0.0],
+            ..KNEELING
+        };
+        return p.hand(0, 0.56 + 0.10 * set, 0.24).hand(
+            1,
+            0.56 + 0.10 * set + 0.05 * round.x,
+            0.26 + 0.06 * round.y,
+        );
     }
+    let p = Pose {
+        lean: 0.16 + 0.14 * set,
+        head_pitch: 0.28,
+        hip: [0.35 + 0.15 * set, 0.12 + 0.15 * set],
+        knee: [0.40 + 0.20 * set, 0.30 + 0.20 * set],
+        arm_out: [0.02, -0.06],
+        ..STANDING
+    };
+    let y = 0.92 - 0.12 * set;
+    p.hand(0, 0.44, y - 0.05)
+        .hand(1, 0.44 + 0.05 * round.x, y + 0.06 * round.y)
+}
+
+/// Bending to the scattered sticks, picking up an armful and laying it down again in line.
+fn tidying(c: f32) -> Pose {
+    let c = c.fract();
+    let pick = pulse(c, 0.0, 0.46);
+    let lay = pulse(c, 0.50, 0.98);
+    let down = pick.max(lay);
+    let p = Pose {
+        lean: 0.12 + 0.80 * down,
+        twist: 0.45 * lay - 0.15 * pick,
+        head_pitch: 0.10 * down,
+        hip: [0.10 + 0.95 * down, 0.10 + 0.75 * down],
+        knee: [0.15 + 1.35 * down, 0.15 + 1.25 * down],
+        arm_out: [0.05, 0.05],
+        ..STANDING
+    };
+    let y = 0.95 - 0.70 * down;
+    p.hand(0, 0.32 + 0.22 * down, y)
+        .hand(1, 0.32 + 0.22 * down, y)
+}
+
+/// Kneeling to spread leaves, patting them down.
+fn laying_leaves(c: f32) -> Pose {
+    let [l, r] = by_turns(c);
+    let p = Pose {
+        lean: 0.78,
+        head_pitch: 0.10,
+        arm_out: [0.10 + 0.25 * l, 0.10 + 0.25 * r],
+        ..KNEELING
+    };
+    p.hand(0, 0.45 + 0.20 * l, 0.16 + 0.10 * r)
+        .hand(1, 0.45 + 0.20 * r, 0.16 + 0.10 * l)
+}
+
+/// How far round the fish on a spit are: half a turn at a time.
+pub fn roast_turn(c: f32) -> f32 {
+    (c.floor() + ease((c.fract() - 0.55) / 0.30)) * PI
 }
 
 fn eating(c: f32) -> Pose {
@@ -535,9 +632,12 @@ fn sleeping(c: f32) -> Pose {
         lean: 0.18 + 0.02 * (c * TAU).sin(),
         head_pitch: 0.2,
         hip: [0.75, 0.55],
+        // On the left side, with the upper leg and arm let down on the lower ones.
+        hip_out: [0.0, -0.26],
         knee: [1.15, 0.95],
-        shoulder: [0.9, 1.1],
-        elbow: [1.5, 1.7],
+        shoulder: [0.9, 0.8],
+        arm_out: [0.0, -0.75],
+        elbow: [1.5, 1.2],
         ..STANDING
     }
 }
@@ -563,12 +663,13 @@ fn carried(c: f32) -> Pose {
 fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
     match task {
         Some(TaskKind::Pick) => (0.35, 1.0),
-        Some(TaskKind::Nuts) => (0.28, 1.0),
+        Some(TaskKind::Nuts | TaskKind::Store) => (0.28, 1.0),
         Some(TaskKind::Gather) => (0.22, 1.0),
         Some(TaskKind::Cut) => (0.50, 1.0),
         Some(TaskKind::Make) => (1.10, 1.0),
-        Some(TaskKind::Store | TaskKind::Lay | TaskKind::Tidy) => (0.45, 1.0),
-        Some(TaskKind::Leaves | TaskKind::Hang) => (0.30, 1.0),
+        Some(TaskKind::Lay) => (0.45, 1.0),
+        Some(TaskKind::Leaves) => (0.30, 1.0),
+        Some(TaskKind::Hang | TaskKind::Tidy) => (0.20, 1.0),
         Some(TaskKind::Build) => (0.35, 1.0),
         // The stick is turned a few times a minute.
         Some(TaskKind::Cook) => (0.06, 0.3),
@@ -601,17 +702,19 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) ->
         Some(TaskKind::Sleep) => sleeping(c),
         Some(TaskKind::Rest) => resting(c, id),
         Some(TaskKind::Pick) => picking(c, id),
-        Some(TaskKind::Nuts) => nutting(c),
+        Some(TaskKind::Nuts | TaskKind::Store) => nutting(c),
         Some(TaskKind::Fish) => spear_fishing(c, m.rate),
         Some(TaskKind::Drink) => drinking(c),
         Some(TaskKind::Gather) => gathering_wood(c),
         Some(TaskKind::Cut) => chopping(c),
         Some(TaskKind::Make) => knapping(c),
+        Some(TaskKind::Cook) if with.spit => turning_a_spit(c),
         Some(TaskKind::Cook) => cooking(c),
         Some(TaskKind::Hang) => hanging(c),
-        Some(TaskKind::Build) => building(c),
+        Some(TaskKind::Build) => building(c, with.low),
+        Some(TaskKind::Tidy) => tidying(c),
+        Some(TaskKind::Lay) => laying_leaves(c),
         Some(TaskKind::Leaves) => nutting(c),
-        Some(TaskKind::Store | TaskKind::Lay | TaskKind::Tidy) => storing(c),
         Some(TaskKind::EatStore) => eating(c),
         Some(TaskKind::Carried) => carried(c),
         Some(TaskKind::Walk) | None => standing(c),
@@ -619,7 +722,7 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) ->
 }
 
 /// What the hands and back hold during a task.
-fn props(task: Option<TaskKind>, moving: bool, with: Carrying) -> Vec<Held> {
+fn props(task: Option<TaskKind>, moving: bool, cycle: f32, with: Carrying) -> Vec<Held> {
     let mut out = Vec::new();
     let working = !moving;
     match task {
@@ -630,8 +733,21 @@ fn props(task: Option<TaskKind>, moving: bool, with: Carrying) -> Vec<Held> {
             out.push(Held::LeftHand(Part::Cobble));
         }
         Some(TaskKind::Pick) if working => out.push(Held::Ground(Part::Basket)),
-        Some(TaskKind::Pick | TaskKind::Nuts) => out.push(Held::Hip(Part::Basket)),
+        Some(TaskKind::Pick | TaskKind::Nuts | TaskKind::Store) => {
+            out.push(Held::Hip(Part::Basket))
+        }
         Some(TaskKind::Gather) => out.push(Held::LeftHand(Part::Sticks)),
+        Some(TaskKind::Cook) if working && !with.spit => out.push(Held::Between(Part::Skewer)),
+        Some(TaskKind::Hang) if working => {
+            out.push(Held::Below(0, Part::FishString));
+            // On its way up to the pole.
+            if (0.20..0.70).contains(&cycle.fract()) {
+                out.push(Held::Below(1, Part::OneFish));
+            }
+        }
+        Some(TaskKind::Tidy) if working && (0.24..0.72).contains(&cycle.fract()) => {
+            out.push(Held::Between(Part::Sticks));
+        }
         Some(TaskKind::Walk) => {
             if with.log {
                 out.push(Held::Shoulder(Part::Log));
@@ -640,8 +756,12 @@ fn props(task: Option<TaskKind>, moving: bool, with: Carrying) -> Vec<Held> {
                 out.push(Held::Back(Part::Sticks));
             } else if with.food {
                 out.push(Held::Hip(Part::Basket));
+            } else if with.leaves {
+                out.push(Held::Between(Part::Leaves));
             }
-            if with.axe && !with.log && !with.wood {
+            if with.fish && !with.wood {
+                out.push(Held::Below(1, Part::FishString));
+            } else if with.axe && !with.log && !with.wood && !with.leaves {
                 out.push(Held::RightHand(Part::Axe));
             }
         }
@@ -653,6 +773,10 @@ fn props(task: Option<TaskKind>, moving: bool, with: Carrying) -> Vec<Held> {
 enum Held {
     RightHand(Part),
     LeftHand(Part),
+    /// Straight down from hand 0 or 1.
+    Below(usize, Part),
+    /// Midway between the hands, turned as the body is.
+    Between(Part),
     Hip(Part),
     Ground(Part),
     Back(Part),
@@ -665,7 +789,7 @@ pub fn place_parts(
     pose: &Pose,
     root: Mat4,
     task: Option<TaskKind>,
-    moving: bool,
+    (moving, cycle): (bool, f32),
     with: Carrying,
     head_scale: f32,
     mut put: impl FnMut(Part, Mat4),
@@ -700,8 +824,14 @@ pub fn place_parts(
         put(Part::Forearm, fore);
         hands[i] = fore * at(Vec3::Y * -FOREARM);
     }
-    for held in props(task, moving, with) {
+    let palm = |i: usize| (root.inverse() * hands[i]).transform_point3(Vec3::ZERO);
+    for held in props(task, moving, cycle, with) {
         match held {
+            Held::Below(i, p) => put(p, root * at(palm(i))),
+            Held::Between(p) => {
+                let turn = Mat4::from_rotation_y(pose.twist);
+                put(p, root * at((palm(0) + palm(1)) * 0.5) * turn);
+            }
             Held::LeftHand(p) => put(p, hands[0]),
             Held::RightHand(p) => put(p, hands[1]),
             Held::Hip(p) => put(p, hips * at(Vec3::new(0.27, 0.0, 0.08))),
@@ -1089,6 +1219,19 @@ pub fn lie_down(ground: Quat) -> Quat {
     ground * Quat::from_rotation_x(-PI * 0.5) * Quat::from_rotation_y(PI * 0.5)
 }
 
+const FRESH: [f32; 3] = [0.60, 0.66, 0.66];
+
+/// A fish with its tail at `tail` and its head along `way`; `side` is its flat side's normal.
+fn push_fish(m: &mut ModelMeshData, tail: Vec3, way: Vec3, side: Vec3, color: [f32; 3]) {
+    let turn = Mat4::from_cols(
+        (-way).cross(side).extend(0.0),
+        (-way).extend(0.0),
+        side.extend(0.0),
+        tail.extend(1.0),
+    );
+    m.push_mesh(&fish_mesh(), turn, color);
+}
+
 /// Unit mesh for a part, with its joint at the origin and limbs hanging down -Y.
 pub fn part_mesh(part: Part) -> ModelMeshData {
     let mut m = ModelMeshData::default();
@@ -1335,6 +1478,55 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
         Part::Cobble => {
             m.push_blob(v(0.0, -0.02, 0.03), 0.05, 0.04, 0.055, 6, 4, ROCK_GREY, 0.0);
         }
+        Part::Skewer => {
+            let along = v(0.0, 0.10, 1.0).normalize();
+            m.push_pole(along * -0.22, along * 0.98, 0.011, 0.008, 5, HUT_LOG, 0.0);
+            // On the stick through its back, belly to the fire.
+            push_fish(&mut m, along * 0.96, -along, Vec3::X, [0.66, 0.44, 0.24]);
+        }
+        Part::FishString => {
+            m.push_pole(
+                Vec3::ZERO,
+                v(0.0, -0.10, 0.0),
+                0.004,
+                0.004,
+                4,
+                SHELTER_MAT,
+                0.0,
+            );
+            for (k, y) in [-0.05, -0.09, -0.06].into_iter().enumerate() {
+                let a = k as f32 * TAU / 3.0 + 0.4;
+                let out = v(a.cos(), 0.0, a.sin());
+                push_fish(&mut m, out * 0.035 + Vec3::Y * y, -Vec3::Y, out, FRESH);
+            }
+        }
+        Part::OneFish => push_fish(&mut m, Vec3::ZERO, -Vec3::Y, Vec3::X, FRESH),
+        Part::Leaves => {
+            m.push_blob(
+                v(0.0, 0.10, 0.02),
+                0.25,
+                0.17,
+                0.17,
+                9,
+                6,
+                [0.24, 0.25, 0.11],
+                0.0,
+            );
+            for i in 0..150_u32 {
+                let h = |k: u32| visual_hash01(i.wrapping_mul(7_919) ^ (k * 104_729));
+                let up = 1.0 - 2.0 * (i as f32 + 0.5) / 150.0;
+                let a = i as f32 * 2.399_963;
+                let n = v(
+                    a.cos() * (1.0 - up * up).sqrt(),
+                    up,
+                    a.sin() * (1.0 - up * up).sqrt(),
+                );
+                let stalk = v(0.0, 0.10, 0.02) + n * v(0.25, 0.17, 0.17);
+                let way = n.cross(v(h(1) - 0.5, h(2) - 0.5, h(3) - 0.5)).normalize();
+                let c = [0.36 + 0.16 * h(4), 0.40 + 0.06 * h(5), 0.17];
+                push_leaf(&mut m, stalk, way, n, 0.11 + 0.04 * h(6), c, 0.0);
+            }
+        }
     }
     m
 }
@@ -1407,11 +1599,19 @@ mod tests {
     fn feet(pose: &Pose, moving: bool) -> [Vec3; 2] {
         let mut out = Vec::new();
         let with = Carrying::default();
-        place_parts(pose, Mat4::IDENTITY, None, moving, with, 1.0, |part, m| {
-            if part == Part::Shin {
-                out.push(m.transform_point3(Vec3::Y * -SHIN));
-            }
-        });
+        place_parts(
+            pose,
+            Mat4::IDENTITY,
+            None,
+            (moving, 0.0),
+            with,
+            1.0,
+            |part, m| {
+                if part == Part::Shin {
+                    out.push(m.transform_point3(Vec3::Y * -SHIN));
+                }
+            },
+        );
         [out[0], out[1]]
     }
 
@@ -1420,15 +1620,23 @@ mod tests {
         let with = Carrying::default();
         let pose = pose_for(task, motion(task, moving, t), id, with);
         let mut out = Vec::new();
-        place_parts(&pose, Mat4::IDENTITY, task, moving, with, 1.0, |part, m| {
-            let end = match part {
-                Part::Shin => -SHIN,
-                Part::Thigh => -THIGH,
-                Part::Forearm => -FOREARM,
-                _ => return,
-            };
-            out.push((part, m.transform_point3(Vec3::Y * end).y));
-        });
+        place_parts(
+            &pose,
+            Mat4::IDENTITY,
+            task,
+            (moving, 0.0),
+            with,
+            1.0,
+            |part, m| {
+                let end = match part {
+                    Part::Shin => -SHIN,
+                    Part::Thigh => -THIGH,
+                    Part::Forearm => -FOREARM,
+                    _ => return,
+                };
+                out.push((part, m.transform_point3(Vec3::Y * end).y));
+            },
+        );
         out
     }
 
@@ -1452,11 +1660,19 @@ mod tests {
             m.cycle = c;
             let pose = pose_for(task, m, 1, with);
             let mut at = Vec3::ZERO;
-            place_parts(&pose, Mat4::IDENTITY, task, false, with, 1.0, |part, m| {
-                if part == Part::Axe {
-                    at = m.transform_point3(Vec3::new(0.0, -0.03, 0.52));
-                }
-            });
+            place_parts(
+                &pose,
+                Mat4::IDENTITY,
+                task,
+                (false, 0.0),
+                with,
+                1.0,
+                |part, m| {
+                    if part == Part::Axe {
+                        at = m.transform_point3(Vec3::new(0.0, -0.03, 0.52));
+                    }
+                },
+            );
             at
         };
         let strike = head(0.8);

@@ -8,9 +8,10 @@ use glam::{Vec2, Vec3};
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
-use valley_core::engine::{DaySummary, DeathCause, ValleyState, plant_at_work};
+use valley_core::engine::{DaySummary, DeathCause, Forager, ValleyState, plant_at_work};
 use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
+use valley_core::leaves::leaves_of_a_tree;
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
 use valley_core::places::CropClass;
@@ -24,6 +25,7 @@ use valley_core::units::PointCm;
 use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
+use crate::camp::{Goods, home_way, plan};
 use crate::ground::Ground;
 use crate::landscape::build_terrain;
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
@@ -107,8 +109,6 @@ pub struct PersonSnap {
     pub world_pos: [f32; 3],
     pub hearth_pos: [f32; 3],
     pub facing_xz: [f32; 2],
-    /// When resting/sleeping inside or beside a hut, aligns head `-door_dir` / feet `+door_dir`.
-    pub shelter_door_dir: Option<[f32; 3]>,
     pub task: Option<TaskKind>,
     pub group_id: Option<usize>,
     pub height_cm: i32,
@@ -121,6 +121,7 @@ pub struct PersonSnap {
     pub carrying: Carrying,
     pub route: Option<RouteMotion>,
     pub store_kcal: i64,
+    pub goods: Goods,
     pub sex: Sex,
     pub age_years: f32,
 }
@@ -131,6 +132,7 @@ pub struct GroupSnap {
     pub flag_pos: [f32; 3],
     pub fire_lit: bool,
     pub fire_wood_kg: i32,
+    pub spits: i32,
     pub living_members: usize,
 }
 
@@ -141,6 +143,8 @@ pub struct HutSnap {
     pub normal: [f32; 3],
     pub door_dir: [f32; 3],
     pub logs: i32,
+    /// How much of it is covered with leaves, 0 to 1.
+    pub covered: f32,
     pub abandoned: bool,
 }
 
@@ -713,6 +717,16 @@ fn finished_day(state: &ValleyState, d: &DaySummary, before: &MacroDay) -> Macro
     }
 }
 
+/// The tree someone picks leaves from: the nearest that has any, as in the engine's leaves.rs.
+fn tree_picked(state: &ValleyState, p: &Forager) -> Option<usize> {
+    let task = p.task.as_ref().filter(|t| t.kind == TaskKind::Leaves)?;
+    let left = leaves_of_a_tree(&state.config, state.minute);
+    let trees = state.layout.places.plants_from(task.place_id?, p.position);
+    trees
+        .into_iter()
+        .find(|&t| state.stocks.tree(&state.config, t).leaves_left(left) > 0)
+}
+
 pub fn extract_live_snapshot(
     state: &ValleyState,
     half_cm: f32,
@@ -806,27 +820,32 @@ pub fn extract_live_snapshot(
         };
 
         let load = load_of(&p.task_actor());
+        let goods = Goods::of(state, p);
         persons.push(PersonSnap {
             id: p.id,
             world_pos,
             hearth_pos,
             facing_xz,
-            shelter_door_dir: None,
             task: task_kind,
             group_id: p.group_id,
             height_cm: p.nature.height_cm.0,
             weight_kg: p.nature.weight_kg.0,
             carried_by,
             walking,
-            plant: plant_at_work(state, p.id, state.minute),
+            plant: plant_at_work(state, p.id, state.minute).or_else(|| tree_picked(state, p)),
             carrying: Carrying {
                 wood: load.wood.0 > 0,
                 log: load.log > 0,
-                food: load.berries_kcal.0 + load.nuts_kcal.0 + load.fish_kcal.0 > 0,
+                food: load.berries_kcal.0 + load.nuts_kcal.0 > 0,
+                fish: load.fish_kcal.0 > 0,
+                leaves: load.leaves.0 > 0,
                 axe: p.axe.is_some(),
+                spit: goods.cooking.is_some_and(|c| c.on_spit),
+                low: matches!(goods.building, Some((Structure::Floor, _))),
             },
             route,
             store_kcal: sk,
+            goods,
             sex: p.nature.sex,
             age_years: am as f32 / 1_000.0,
         });
@@ -885,6 +904,7 @@ pub fn extract_live_snapshot(
             flag_pos,
             fire_lit: g.fire_lit,
             fire_wood_kg: g.fire_wood.0,
+            spits: g.spits,
             living_members,
         });
     }
@@ -892,7 +912,6 @@ pub fn extract_live_snapshot(
     let mut huts = Vec::with_capacity(state.huts.len());
     let mut ground = Ground::new(mesh, half_cm);
     let mut whole_huts = 0usize;
-    let mut hut_door_by_builder: BTreeMap<usize, ([f32; 3], [f32; 3])> = BTreeMap::new();
     for h in &state.huts {
         let abandoned = h.abandoned_minute.is_some();
         if !abandoned && h.logs >= state.config.hut_logs {
@@ -901,42 +920,28 @@ pub fn extract_live_snapshot(
         let y_cm = mesh_height(mesh, h.position.x.0, h.position.y.0);
         let world_pos = Camera::cm_to_world(h.position.x.0, y_cm, h.position.y.0, half_cm);
         let n_vec = ground.normal(world_pos.x, world_pos.z, 1.2);
-        // Point the open shelter doorway directly toward the builder's campfire (or nearest active fire).
-        let fire_pos = state
+        // The doorway is towards the builder's fire.
+        let flag = state
             .foragers
             .get(h.builder_id)
-            .and_then(|b| b.group_id)
-            .and_then(|gid| group_flag_by_id.get(&gid).copied())
-            .or_else(|| {
-                groups
-                    .iter()
-                    .min_by(|a, b| {
-                        let da = Vec3::from_array(a.flag_pos).distance_squared(world_pos);
-                        let db = Vec3::from_array(b.flag_pos).distance_squared(world_pos);
-                        da.total_cmp(&db)
-                    })
-                    .map(|g| g.flag_pos)
-            });
-        let raw_dir = match fire_pos {
-            Some(fp) => Vec3::new(fp[0] - world_pos.x, 0.0, fp[2] - world_pos.z),
-            None => Vec3::Z,
-        };
+            .and_then(|b| group_flag_by_id.get(&b.group_id?))
+            .map(|&f| plan(Vec3::from_array(f)));
+        let (way, _) = home_way(plan(world_pos), flag);
+        let raw_dir = Vec3::new(way.x, 0.0, way.y);
         let proj = raw_dir - n_vec * raw_dir.dot(n_vec);
         let door_dir = proj.normalize_or(Vec3::Z).to_array();
-        if !abandoned && h.logs > 0 {
-            hut_door_by_builder.insert(h.builder_id, (world_pos.to_array(), door_dir));
-        }
         huts.push(HutSnap {
             builder_id: h.builder_id,
             world_pos: world_pos.to_array(),
             normal: n_vec.to_array(),
             door_dir,
             logs: h.logs,
+            covered: h.leaves.0 as f32 / state.config.hut_leaves.0.max(1) as f32,
             abandoned,
         });
     }
 
-    // Backfill each person's exact ground normal, facing direction, and shelter orientation.
+    // Backfill each person's facing direction.
     for p in &mut persons {
         let px_cm = (p.world_pos[0] * 100.0 + half_cm).round() as i32;
         let py_cm = (p.world_pos[2] * 100.0 + half_cm).round() as i32;
@@ -945,25 +950,6 @@ pub fn extract_live_snapshot(
             if let Some(dir) = toward_water(mesh, px_cm, py_cm) {
                 p.facing_xz = dir;
             }
-        } else if let Some((hpos, door_dir)) = hut_door_by_builder.get(&p.id)
-            && Vec3::from_array(p.world_pos).distance_squared(Vec3::from_array(*hpos)) < 2.25
-        {
-            p.shelter_door_dir = Some(*door_dir);
-            p.facing_xz = [door_dir[0], door_dir[2]];
-        } else if let Some(parent_door) = state.foragers.get(p.id).and_then(|f| {
-            [f.mother_id, f.father_id]
-                .into_iter()
-                .flatten()
-                .find_map(|pid| {
-                    hut_door_by_builder.get(&pid).and_then(|(hp, dd)| {
-                        (Vec3::from_array(p.world_pos).distance_squared(Vec3::from_array(*hp))
-                            < 2.25)
-                            .then_some(*dd)
-                    })
-                })
-        }) {
-            p.shelter_door_dir = Some(parent_door);
-            p.facing_xz = [parent_door[0], parent_door[2]];
         } else if let Some(gid) = p.group_id
             && let Some(fp) = group_flag_by_id.get(&gid)
             && p.route.is_none()

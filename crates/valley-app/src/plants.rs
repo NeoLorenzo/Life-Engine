@@ -40,6 +40,8 @@ pub enum PlantState {
     Stock(u8),
     /// A tree that has not been felled.
     Standing,
+    /// One with this percentage of the leaves within reach picked.
+    Picked(u8),
     /// A felled tree and the logs of it still lying there.
     Felled { logs_left: u8 },
 }
@@ -120,7 +122,11 @@ pub fn plant_states(state: &ValleyState) -> impl Iterator<Item = PlantState> {
         let full = capacity_of(config, kind);
         of_kind(kind).map(move |plant| stock(stocks.food[plant], full))
     };
-    let standing = tree_states(state).map(|tree| match tree.felled {
+    let leaves = config.leaf_kg_per_year.0.max(1);
+    let standing = tree_states(state).map(move |tree| match tree.felled {
+        None if tree.leaves_taken > 0 => {
+            PlantState::Picked((tree.leaves_taken * 100 / leaves).clamp(1, 99) as u8)
+        }
         None => PlantState::Standing,
         Some(_) => PlantState::Felled {
             logs_left: tree.logs.clamp(0, 255) as u8,
@@ -257,6 +263,8 @@ pub struct PlantScene {
     seats: Vec<Seat>,
     /// In the order of the instance buffer, so that neighbours can share a draw.
     chunks: Vec<Chunk>,
+    /// Which plant sits at each slot of the instance buffer.
+    order: Vec<u32>,
     changed: Vec<usize>,
 }
 
@@ -395,18 +403,44 @@ fn state_value(state: PlantState) -> f32 {
     match state {
         PlantState::Stock(percent) => f32::from(percent) * 0.01,
         PlantState::Standing => STANDING,
+        PlantState::Picked(percent) => STANDING + f32::from(percent) * 0.01,
         PlantState::Felled { logs_left } => (f32::from(logs_left) / FELLED_LOGS as f32).min(1.0),
     }
 }
 
-fn instance(plant: &DrawnPlant, look: usize) -> [f32; 8] {
+/// A number from 0 to 1 that is always the same for one plant and `k`.
+fn roll_of(plant: &DrawnPlant, k: u32) -> f32 {
     let cell = (plant.pos.x * 100.0) as i32 as u32 ^ ((plant.pos.z * 100.0) as i32 as u32) << 12;
-    let roll = |k: u32| visual_hash01(cell ^ k.wrapping_mul(0x9e37_79b1));
+    visual_hash01(cell ^ k.wrapping_mul(0x9e37_79b1))
+}
+
+/// The way the plant is turned about its foot.
+fn yaw_of(plant: &DrawnPlant) -> f32 {
+    roll_of(plant, 1) * std::f32::consts::TAU
+}
+
+/// Points of the plan along the logs still lying by a felled tree.
+pub fn log_points(plant: &DrawnPlant) -> Vec<Vec2> {
+    let PlantState::Felled { logs_left } = plant.state else {
+        return Vec::new();
+    };
+    let along = Vec2::from_angle(-yaw_of(plant)) * plant.size;
+    let foot = Vec2::new(plant.pos.x, plant.pos.z);
+    flora::logs()
+        .iter()
+        .take(usize::from(logs_left))
+        .flat_map(|log| (0..5).map(move |k| log.ends[0].lerp(log.ends[1], k as f32 / 4.0)))
+        .map(|p| foot + along * p.x)
+        .collect()
+}
+
+fn instance(plant: &DrawnPlant, look: usize) -> [f32; 8] {
+    let roll = |k: u32| roll_of(plant, k);
     [
         plant.pos.x,
         plant.pos.y,
         plant.pos.z,
-        roll(1) * std::f32::consts::TAU,
+        yaw_of(plant),
         plant.size,
         plant.size * (0.88 + 0.24 * roll(2)),
         state_value(plant.state),
@@ -478,6 +512,7 @@ impl PlantScene {
             plants,
             seats,
             chunks,
+            order,
             changed: Vec::new(),
         };
         (scene, instances)
@@ -485,6 +520,18 @@ impl PlantScene {
 
     pub fn get(&self, index: usize) -> Option<&DrawnPlant> {
         self.plants.get(index)
+    }
+
+    /// Every plant within `reach` metres of a point.
+    pub fn near(&self, at: Vec2, reach: f32) -> impl Iterator<Item = &DrawnPlant> {
+        let flat = |p: Vec3| Vec2::new(p.x, p.z);
+        self.chunks
+            .iter()
+            .filter(move |c| flat(c.center).distance(at) < c.radius + reach)
+            .flat_map(|c| c.ranges)
+            .flat_map(|(first, count)| first as usize..(first + count) as usize)
+            .map(|slot| &self.plants[self.order[slot] as usize])
+            .filter(move |p| flat(p.pos).distance_squared(at) < reach * reach)
     }
 
     pub fn set_state(&mut self, index: usize, state: PlantState) {

@@ -7,10 +7,7 @@ use std::f32::consts::TAU;
 use glam::{Mat3, Mat4, Vec3};
 use valley_core::mesh::{GroundMesh, mesh_height};
 
-use crate::season::{
-    EMBER_DARK, EMBER_GLOW, FIREWOOD_BROWN, FLAME_ORANGE, HUT_LOG, LEATHER_DARK, NUT_BROWN,
-    ROCK_GREY, SHELTER_MAT, SHELTER_RIDGE, SHELTER_THATCH, SHELTER_THATCH_ALT, TRUNK_BROWN,
-};
+use crate::season::{EMBER_DARK, EMBER_GLOW, FIREWOOD_BROWN, FLAME_ORANGE, ROCK_GREY};
 
 /// Stride: 10 floats (`pos[3], normal[3], color[3], kind[1]`) = 40 bytes.
 pub const TERRAIN_FLOATS_PER_VERT: usize = 10;
@@ -46,6 +43,27 @@ impl ModelMeshData {
         for p in [a, b, c] {
             self.floats.extend_from_slice(&[
                 p.x, p.y, p.z, n.x, n.y, n.z, color[0], color[1], color[2], mat_kind,
+            ]);
+        }
+    }
+
+    /// Adds another mesh, moved by `at`, with its tinted parts in `color` for good.
+    pub fn push_mesh(&mut self, other: &ModelMeshData, at: Mat4, color: [f32; 3]) {
+        for v in other.floats.as_chunks::<MODEL_FLOATS_PER_VERT>().0 {
+            let p = at.transform_point3(Vec3::new(v[0], v[1], v[2]));
+            let n = at.transform_vector3(Vec3::new(v[3], v[4], v[5]));
+            let tint = if v[9] == 3.0 { color } else { [1.0; 3] };
+            self.floats.extend_from_slice(&[
+                p.x,
+                p.y,
+                p.z,
+                n.x,
+                n.y,
+                n.z,
+                v[6] * tint[0],
+                v[7] * tint[1],
+                v[8] * tint[2],
+                0.0,
             ]);
         }
     }
@@ -220,35 +238,6 @@ impl ModelMeshData {
             }
         }
     }
-
-    /// Thick slab/panel defined by four outer corners `(a, b, c, d)` extruded by `thickness` along normal.
-    #[allow(clippy::too_many_arguments)]
-    pub fn push_thick_quad(
-        &mut self,
-        a: Vec3,
-        b: Vec3,
-        c: Vec3,
-        d: Vec3,
-        thickness: f32,
-        color: [f32; 3],
-        mat_kind: f32,
-    ) {
-        let n = (b - a).cross(c - a).normalize_or(Vec3::Y) * (thickness * 0.5);
-        let a0 = a - n;
-        let b0 = b - n;
-        let c0 = c - n;
-        let d0 = d - n;
-        let a1 = a + n;
-        let b1 = b + n;
-        let c1 = c + n;
-        let d1 = d + n;
-        self.push_quad(a1, b1, c1, d1, color, mat_kind);
-        self.push_quad(d0, c0, b0, a0, color, mat_kind);
-        self.push_quad(a0, b0, b1, a1, color, mat_kind);
-        self.push_quad(b0, c0, c1, b1, color, mat_kind);
-        self.push_quad(c0, d0, d1, c1, color, mat_kind);
-        self.push_quad(d0, a0, a1, d1, color, mat_kind);
-    }
 }
 
 /// Right-handed orthonormal basis whose local `+Y` aligns with `normal` and local `+Z` faces
@@ -347,256 +336,6 @@ pub fn append_draped_ring(
     }
 }
 
-fn push_shelter_frame_stage1(m: &mut ModelMeshData) {
-    // Ground-sunk A-frame crossed fork poles at front (+Z = +1.30) and back (-Z = -1.30).
-    // Doorway opens toward +Z (toward campfire). Base width ~2.20 m, ridge height 1.70 m.
-    let ridge_y = 1.70;
-    let half_w = 1.12;
-    let half_l = 1.28;
-    let sink = -0.55;
-    for z in [-half_l, half_l] {
-        // Left pole extending slightly above ridge into a crossed V-fork.
-        m.push_pole(
-            Vec3::new(-half_w, sink, z),
-            Vec3::new(0.18, ridge_y + 0.24, z),
-            0.068,
-            0.048,
-            5,
-            HUT_LOG,
-            0.0,
-        );
-        // Right pole crossing past the ridge.
-        m.push_pole(
-            Vec3::new(half_w, sink, z),
-            Vec3::new(-0.18, ridge_y + 0.24, z),
-            0.068,
-            0.048,
-            5,
-            HUT_LOG,
-            0.0,
-        );
-    }
-    // Horizontal ridge pole resting cleanly in the front & rear crossed forks.
-    m.push_pole(
-        Vec3::new(0.0, ridge_y - 0.02, -half_l - 0.22),
-        Vec3::new(0.0, ridge_y - 0.02, half_l + 0.26),
-        0.064,
-        0.060,
-        6,
-        HUT_LOG,
-        0.0,
-    );
-    // Subtle dark lashing collars at both fork apexes.
-    for z in [-half_l, half_l] {
-        m.push_blob(
-            Vec3::new(0.0, ridge_y, z),
-            0.095,
-            0.095,
-            0.095,
-            5,
-            2,
-            LEATHER_DARK,
-            0.0,
-        );
-    }
-}
-
-fn push_shelter_rafters_stage2(m: &mut ModelMeshData) {
-    let ridge_y = 1.69;
-    let half_w = 1.16;
-    let sink = -0.55;
-    for &z in &[-0.86, -0.43, 0.0, 0.43, 0.86] {
-        m.push_pole(
-            Vec3::new(-half_w, sink, z),
-            Vec3::new(-0.04, ridge_y, z),
-            0.052,
-            0.036,
-            5,
-            HUT_LOG,
-            0.0,
-        );
-        m.push_pole(
-            Vec3::new(half_w, sink, z),
-            Vec3::new(0.04, ridge_y, z),
-            0.052,
-            0.036,
-            5,
-            HUT_LOG,
-            0.0,
-        );
-    }
-    // Horizontal side purlins tying rafters together.
-    for side in [-1.0_f32, 1.0_f32] {
-        m.push_pole(
-            Vec3::new(side * 0.68, 0.72, -1.30),
-            Vec3::new(side * 0.68, 0.72, 1.30),
-            0.036,
-            0.034,
-            5,
-            TRUNK_BROWN,
-            0.0,
-        );
-    }
-    // Two vertical rear gable poles closing the back end structure.
-    for x in [-0.46_f32, 0.46_f32] {
-        m.push_pole(
-            Vec3::new(x, sink, -1.28),
-            Vec3::new(x, 0.96, -1.28),
-            0.044,
-            0.036,
-            5,
-            HUT_LOG,
-            0.0,
-        );
-    }
-}
-
-fn push_shelter_floor_mat(m: &mut ModelMeshData) {
-    // Low bracken/hide sleeping floor inside the shelter, readable through the open +Z doorway.
-    m.push_box(
-        Vec3::new(0.0, 0.02, -0.10),
-        Vec3::new(0.68, 0.04, 1.02),
-        SHELTER_MAT,
-        0.0,
-    );
-}
-
-fn push_shelter_rear_gable(m: &mut ModelMeshData) {
-    // Solid sloped triangular rear gable wall (-Z end) extending below y = 0.
-    let a = Vec3::new(-1.18, -0.45, -1.31);
-    let b = Vec3::new(1.18, -0.45, -1.31);
-    let apex = Vec3::new(0.0, 1.74, -1.28);
-    let thickness = Vec3::new(0.0, 0.0, -0.10);
-    m.push_tri(
-        a + thickness,
-        apex + thickness,
-        b + thickness,
-        SHELTER_THATCH,
-        0.0,
-    );
-    m.push_tri(a, b, apex, SHELTER_RIDGE, 0.0);
-    m.push_quad(
-        a,
-        a + thickness,
-        apex + thickness,
-        apex,
-        SHELTER_THATCH_ALT,
-        0.0,
-    );
-    m.push_quad(
-        apex,
-        apex + thickness,
-        b + thickness,
-        b,
-        SHELTER_THATCH_ALT,
-        0.0,
-    );
-}
-
-fn push_shelter_roof_span(m: &mut ModelMeshData, z0: f32, z1: f32, full: bool) {
-    // Sloped layered bough/thatch roof panels on both sides, skirted to y = -0.48 so slopes stay grounded.
-    let eave_y = -0.48;
-    let eave_x = 1.24;
-    let ridge_y = 1.74;
-    let ridge_x = 0.05;
-    let col_main = if full {
-        SHELTER_THATCH
-    } else {
-        SHELTER_THATCH_ALT
-    };
-    // Left roof slope (-X)
-    m.push_thick_quad(
-        Vec3::new(-eave_x, eave_y, z0),
-        Vec3::new(-ridge_x, ridge_y, z0),
-        Vec3::new(-ridge_x, ridge_y, z1),
-        Vec3::new(-eave_x, eave_y, z1),
-        0.11,
-        col_main,
-        0.0,
-    );
-    // Right roof slope (+X)
-    m.push_thick_quad(
-        Vec3::new(eave_x, eave_y, z1),
-        Vec3::new(ridge_x, ridge_y, z1),
-        Vec3::new(ridge_x, ridge_y, z0),
-        Vec3::new(eave_x, eave_y, z0),
-        0.11,
-        col_main,
-        0.0,
-    );
-    if full {
-        // Layered horizontal bough/bark shingle bands for crisp low-poly silhouette.
-        for (x_f, y_f, col) in [
-            (0.92, 0.25, SHELTER_THATCH_ALT),
-            (0.62, 0.80, SHELTER_RIDGE),
-            (0.32, 1.32, SHELTER_THATCH_ALT),
-        ] {
-            m.push_thick_quad(
-                Vec3::new(-x_f - 0.14, y_f - 0.20, z0 + 0.04),
-                Vec3::new(-x_f + 0.08, y_f + 0.20, z0 + 0.04),
-                Vec3::new(-x_f + 0.08, y_f + 0.20, z1 - 0.04),
-                Vec3::new(-x_f - 0.14, y_f - 0.20, z1 - 0.04),
-                0.08,
-                col,
-                0.0,
-            );
-            m.push_thick_quad(
-                Vec3::new(x_f + 0.14, y_f - 0.20, z1 - 0.04),
-                Vec3::new(x_f - 0.08, y_f + 0.20, z1 - 0.04),
-                Vec3::new(x_f - 0.08, y_f + 0.20, z0 + 0.04),
-                Vec3::new(x_f + 0.14, y_f - 0.20, z0 + 0.04),
-                0.08,
-                col,
-                0.0,
-            );
-        }
-        // Mossy ridge cap along top peak.
-        m.push_box(
-            Vec3::new(0.0, ridge_y + 0.05, (z0 + z1) * 0.5),
-            Vec3::new(0.16, 0.08, (z1 - z0) * 0.5 + 0.06),
-            SHELTER_RIDGE,
-            0.0,
-        );
-    }
-}
-
-/// Hut stage 1 (`1..=5` logs): bare crossed A-frame fork poles + ridge pole.
-pub fn mesh_hut_stage1() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    push_shelter_frame_stage1(&mut m);
-    m
-}
-
-/// Hut stage 2 (`6..=11` logs): bare A-frame + diagonal leaning side rafters + rear frame.
-pub fn mesh_hut_stage2() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    push_shelter_frame_stage1(&mut m);
-    push_shelter_rafters_stage2(&mut m);
-    m
-}
-
-/// Hut stage 3 (`12..=17` logs): partial rear bough covering + closed rear gable + sleeping mat.
-pub fn mesh_hut_stage3() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    push_shelter_frame_stage1(&mut m);
-    push_shelter_rafters_stage2(&mut m);
-    push_shelter_rear_gable(&mut m);
-    push_shelter_roof_span(&mut m, -1.36, 0.15, false);
-    push_shelter_floor_mat(&mut m);
-    m
-}
-
-/// Hut stage 4 (`>= 18` logs / complete): full Mesolithic A-frame bough shelter with open +Z doorway.
-pub fn mesh_hut_stage4() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    push_shelter_frame_stage1(&mut m);
-    push_shelter_rafters_stage2(&mut m);
-    push_shelter_rear_gable(&mut m);
-    push_shelter_roof_span(&mut m, -1.38, 1.46, true);
-    push_shelter_floor_mat(&mut m);
-    m
-}
-
 /// Real-scale Mesolithic campfire (~0.84 m stone ring diameter + ash pit + ember glow + crossed wood).
 pub fn mesh_hearth() -> ModelMeshData {
     let mut m = ModelMeshData::default();
@@ -658,31 +397,5 @@ pub fn mesh_flame() -> ModelMeshData {
         m.push_pole(foot, waist, r * 0.6, r, 6, color, 2.0);
         m.push_pole(waist, tip, r, 0.0, 6, color, 2.0);
     }
-    m
-}
-
-/// Compact woven/heaped nut store pile (~0.84 m diameter × ~0.34 m tall base mesh, sunk into ground).
-pub fn mesh_nut_store() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    m.push_cone(Vec3::new(0.0, -0.06, 0.0), 0.42, 0.38, 7, NUT_BROWN, 0.0);
-    m.push_blob(
-        Vec3::new(0.14, 0.07, 0.10),
-        0.22,
-        0.14,
-        0.19,
-        5,
-        2,
-        [0.54, 0.36, 0.18],
-        0.0,
-    );
-    m.push_cylinder(
-        Vec3::new(-0.08, -0.06, -0.08),
-        0.26,
-        0.28,
-        0.18,
-        6,
-        SHELTER_MAT,
-        0.0,
-    );
     m
 }
