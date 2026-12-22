@@ -6,6 +6,7 @@ The owner asked for a small prey animal that is drawn and moves about, caught on
   1. **Mountain hares live in the valley.** They were in northern Europe in the Mesolithic [1]; brown hares and rabbits came later. Each hare is a real animal with a place, an age and a sex, never a decoration.
      - **Simple brain.** It rests by day in a hollow under cover, comes out from dusk to dawn, feeds at a few spots in its own home range, and goes back. It runs from people who come close. It uses the same few runs between its spots, as hares do.
      - It eats grass and low plants in summer, twigs and bark in winter. The land sets how many it can feed; single plants do not disappear.
+     - Young hares settle where there is most room, and move on to emptier land until they are grown (added while building: without it, land emptied by traps never filled again).
      - Hares breed in spring and summer, faster when there are few of them, and die of age and hunger. If people trap too many, they really run out.
   2. **People make wooden deadfall traps.** A heavy bundle of wood is propped up on a trigger of three sticks, on a run where they have seen hares or their droppings. No rope is needed. Noose traps can follow once people can make cord (being planned in another session).
      - A hare is caught only when it really walks under a set trap and trips it. Most are killed at once. Some are only pinned, and the person who comes kills them with a stone.
@@ -64,7 +65,7 @@ Built in its own worktree and merged when finished, so the desktop app never hol
 
 ## Sources
 
-Sources 2 to 6 were read only as search summaries and must be checked against the page before their numbers go into `CALIBRATION.md`.
+Sources 1, 4 and 6 were checked against the page. Sources 2, 3 and 5 were read only as search summaries, because the pages could not be opened, so their numbers are not in `CALIBRATION.md`.
 
 1. Mountain hare. https://en.wikipedia.org/wiki/Mountain_hare (weight, foods). In Mesolithic deposits: https://core.tdar.org/document/451583/adventures-of-the-mountain-hare-an-ancient-dna-study (summary only)
 2. Bedson and others (2022): 1 to 6 per km² in most habitats, 50 to 200 on Scottish grouse moors. https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8968167/

@@ -432,3 +432,29 @@ Sources added for step 19.4:
 
 68. FAO. Fermented fish in Africa: drying. http://www.fao.org/4/t0685e/T0685E06.htm
 69. Stockfish, a tertiary source. https://en.wikipedia.org/wiki/Stockfish
+
+## Step 19.5: hares, traps and hides
+
+| Setting | Value | Reason | Quality |
+|---|---|---|---|
+| `hares_per_km2` | 25 | Chosen by the owner for a valley without foxes. The pages with sourced densities could not be opened to check their numbers, so none is quoted here | Owner's choice |
+| `hare_grams` | 3.3 kg | Mountain hares weigh 2 to 5.3 kg [70] | Tertiary source |
+| `hare_kcal`, `hare_kcal_per_kg` | 2,000 kcal a hare, 1,300 a kg | 129 kcal in 100 g of raw hare [71]; about half the animal is meat | Measured, then estimate |
+| `hare_young_per_year`, `hare_grown_days`, `hare_life_days` | 5 for each female in 365 days, grown in 180 days, at most 5 years | They live by the day, so a 90-day game year brings a quarter of a real year's young | Estimate |
+| `hare_range_hectares` | 20 ha | Good land without foxes | Estimate |
+| Young hares moving on | They look one run further on about once a week and move where there is more room | Without it, land emptied by traps never filled again | Estimate |
+| `trap_wood`, `trap_build_minutes`, `trap_reset_minutes`, `trap_stands_days` | 15 kg, 30 minutes, 5 minutes, 30 days | A bundle that kills a hare, on three sticks | Estimate |
+| `trap_catch_per_mille` | 3% of the hares that come along the run trip the trap | A hare notices a new thing on its path | Estimate |
+| `trap_kill_per_mille`, `trap_idea_per_mille` | 75% killed at once; 2% have the idea when they find a run | | Estimate |
+| `hare_keeps_warm_hours`, `hare_keeps_cold_hours` | 1 day and 4 days | Raw meat | Estimate |
+| `skin_hare_minutes`, `scrape_minutes`, `skin_dry_days`, `soften_minutes` | 15 minutes, 30 minutes, 2 days, 1 hour | A small, thin skin | Estimate |
+| `skin_keeps_warm_hours`, `skin_keeps_cold_hours` | 2 days and 8 days | A fresh skin that nobody scraped | Estimate |
+| `bed_skins` | 10 soft skins do the work of a leaf bed | | Estimate |
+
+Pattern check, reported and never tuned to: 0.25 to 0.39 hares caught per 100 trap nights over ten years, and about 1.1 in the first 180 days, while hares are still many. British fox snares caught 0.85 hares per 100 snare nights by chance [72].
+
+Sources added for step 19.5:
+
+70. Mountain hare, a tertiary source. https://en.wikipedia.org/wiki/Mountain_hare
+71. Norwegian food table: hare, raw. http://www.matvaretabellen.no/en/hare-raw/
+72. Defra and GWCT snare studies compared. https://www.gwct.org.uk/media/199147/defra_and_gwct_snare_studies_compared_by_results_1.pdf

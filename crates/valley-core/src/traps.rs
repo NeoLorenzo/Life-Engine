@@ -334,11 +334,7 @@ pub fn notice_signs(
             if trapping.signs.len() >= MAX_SIGNS
                 || distance_sq(at, hearth) > near
                 || trapping.signs.iter().any(|s| s.run == run)
-                || state
-                    .traps
-                    .list
-                    .iter()
-                    .any(|t| t.owner == id && t.run == run)
+                || state.traps.list.iter().any(|t| t.run == run)
                 || !state.hares.use_run(run)
             {
                 continue;

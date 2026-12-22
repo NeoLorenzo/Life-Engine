@@ -2351,11 +2351,11 @@ mod tests {
             ("hare-home", 3, |_, s| {
                 walking(s, |p| p.carrying.hare && p.carrying.skins)
             }),
-            ("hare-spit", 3, |_, s| {
+            ("hare-spit", 3, |c, s| {
                 let mut people = s.persons.iter();
-                let on = |p: &&PersonSnap| p.goods.cooking.is_some_and(|c| c.on_spit && c.hare);
-                let at = plan(Vec3::from_array(people.find(on)?.hearth_pos));
-                view(at, 0.5, Vec2::new(1.0, 0.4), 3.4, 0.3)
+                let p = people.find(|p| p.goods.cooking.is_some_and(|k| k.on_spit && k.hare))?;
+                let (at, way) = c.cook_seat(p.id)?;
+                view(at + way * 0.8, 0.5, right_of(way), 3.6, 0.30)
             }),
             ("trap-build", 1, |_, s| {
                 at_trap(s, |t| {

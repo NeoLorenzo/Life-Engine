@@ -226,11 +226,14 @@ fn walkers_notice_the_runs_they_cross() {
     notice_signs(&mut s, 0, Minute(600), &[(from, 0), (to, 300_000)]);
     assert!(s.foragers[0].trapping.knows);
 
-    // Whoever passes a trap sees how it works.
+    // Whoever passes a trap sees how it works, and that this run is taken.
     s.config.trap_idea_per_mille = PerMille(0);
     put_trap(&mut s, 0, runs[0], true);
+    s.foragers[1].hearth = from;
     notice_signs(&mut s, 1, Minute(700), &[(from, 0), (to, 300_000)]);
-    assert!(s.foragers[1].trapping.knows);
+    let trapping = &s.foragers[1].trapping;
+    assert!(trapping.knows);
+    assert!(trapping.signs.iter().all(|g| g.run != runs[0]));
 }
 
 /// Somebody who knows of traps and of a run near home with wood by it.
