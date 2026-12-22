@@ -8,7 +8,7 @@ use crate::calendar::day_of;
 use crate::config::ValleyConfig;
 use crate::deer::{BESIDE_MOTHER, Deer, Deers, Herd, Species, Stay, What, year_part};
 use crate::engine::ValleyState;
-use crate::geometry::distance;
+use crate::geometry::{distance, is_far};
 use crate::hares::hash;
 use crate::layout::ValleyLayout;
 use crate::rng::{RngStream, StreamKind};
@@ -270,18 +270,20 @@ impl Deers {
                 slot - 1
             };
         }
+        let stay = Stay {
+            from: second,
+            node,
+            came: None,
+            start: self.land.node(node),
+            doing: vec![(second, What::Feed)],
+        };
         self.herds.push(Herd {
             id,
             species,
             members,
             home,
-            plan: vec![Stay {
-                from: second,
-                node,
-                came: None,
-                start: self.land.node(node),
-                doing: vec![(second, What::Feed)],
-            }],
+            roams: stay.around(&self.land),
+            plan: vec![stay],
             planned_to: second + 1_800 + i64::from(hash(id, second, 1) % 5_400),
             going: Default::default(),
             waits: false,
@@ -357,7 +359,10 @@ impl Deers {
                 let part = parts[s][usize::from(herd.home)];
                 let range: Vec<u16> = (0..self.land.grounds as u16)
                     .filter(|&g| parts[s][usize::from(g)] == part)
-                    .filter(|&g| distance(self.land.node(g), home).0 <= herd.species.range_cm())
+                    .filter(|&g| {
+                        let (at, range) = (self.land.node(g), herd.species.range_cm());
+                        !is_far(at, home, i64::from(range)) && distance(at, home).0 <= range
+                    })
                     .collect();
                 let left = |g: u16| i64::from(self.food[s][usize::from(g)]);
                 let all = range.iter().map(|&g| left(g)).sum::<i64>().max(1);
@@ -927,6 +932,7 @@ impl Deers {
                 .rposition(|s| s.from < second - DAY_SECONDS)
                 .unwrap_or(0);
             herd.plan.drain(..old.saturating_sub(1));
+            herd.roams = herd.around_plan(&self.land).unwrap_or(herd.roams);
             herd.wary.retain(|w| w.1 > second);
             herd.alarms.retain(|a| a.until > second - DAY_SECONDS);
         }

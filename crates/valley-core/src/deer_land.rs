@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::config::ValleyConfig;
 use crate::deer::Species;
-use crate::geometry::{distance, distance_sq};
+use crate::geometry::{distance, distance_sq, is_far};
 use crate::hares::{away_from_line, line_is_walkable};
 use crate::layout::{ValleyLayout, on_main_land};
 use crate::mesh::{
@@ -333,6 +333,9 @@ impl DeerLand {
         for (at, to_ground, to_way) in fires.chain(huts) {
             let reach = i64::from(LONGEST_WAY_CM) + to_ground;
             for a in 0..self.nodes.len() as u16 {
+                if is_far(self.node(a), at, reach) {
+                    continue;
+                }
                 let far = i64::from(distance(self.node(a), at).0);
                 if far > reach {
                     continue;
@@ -362,6 +365,18 @@ impl DeerLand {
     /// How close somebody at `person` must be for deer at `deer` to notice them: less far the more
     /// trees and bushes stand between.
     pub fn noticed_cm(&self, species: Species, deer: PointCm, person: PointCm) -> i64 {
+        self.noticed_from(species, deer, person, 0)
+    }
+
+    /// `noticed_cm`, or anything less than `least` where it is less than that.
+    pub(crate) fn noticed_from(
+        &self,
+        species: Species,
+        deer: PointCm,
+        person: PointCm,
+        least: i64,
+    ) -> i64 {
+        let noticed = |hidden: i64| species.flight_cm() * 12 / (12 + hidden);
         let places = &self.layout.places;
         let middle = crate::hares::between(deer, person, 1, 2);
         let whole = i64::from(distance(deer, person).0);
@@ -380,10 +395,16 @@ impl DeerLand {
             middle.y.0,
             (whole / 2) as i32 + PATCH_CM,
             |patch| {
-                if !is_near(places.patch_middle(patch), i64::from(PATCH_CM)) {
+                // The corners of a patch are nearly three quarters of its side from its middle.
+                if !is_near(places.patch_middle(patch), i64::from(PATCH_CM) * 3 / 4)
+                    || noticed(hidden) < least
+                {
                     return;
                 }
                 for id in places.places_in(patch) {
+                    if noticed(hidden) < least {
+                        return;
+                    }
                     let wide = match places.kind[id] {
                         PlaceKind::WoodStand => 50,
                         PlaceKind::HazelThicket => 150,
@@ -401,7 +422,7 @@ impl DeerLand {
                 }
             },
         );
-        species.flight_cm() * 12 / (12 + hidden)
+        noticed(hidden)
     }
 
     /// Visits the plants and stones near `p`, with how far a deer keeps from each.

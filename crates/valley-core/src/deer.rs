@@ -11,7 +11,7 @@ use crate::config::ValleyConfig;
 use crate::deer_land::{Bank, DeerLand, Shut};
 pub use crate::deer_land::{GROUND_RADIUS_CM, SHORE_RADIUS_CM};
 use crate::engine::ValleyState;
-use crate::geometry::distance;
+use crate::geometry::{distance, is_far};
 use crate::hares::{away_from_line, between, hash, seconds_for};
 use crate::layout::ValleyLayout;
 use crate::routes::NavMap;
@@ -248,6 +248,38 @@ pub(crate) struct Alarm {
     at: PointCm,
 }
 
+/// A box round some places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Around {
+    low: PointCm,
+    high: PointCm,
+}
+
+impl Around {
+    fn of(points: impl IntoIterator<Item = PointCm>) -> Option<Self> {
+        let mut points = points.into_iter();
+        let first = points.next()?;
+        let mut all = Self {
+            low: first,
+            high: first,
+        };
+        points.for_each(|p| all.take_in(p));
+        Some(all)
+    }
+
+    fn take_in(&mut self, p: PointCm) {
+        self.low = PointCm::new(self.low.x.min(p.x), self.low.y.min(p.y));
+        self.high = PointCm::new(self.high.x.max(p.x), self.high.y.max(p.y));
+    }
+
+    fn is_within(&self, reach: i64, other: &Self) -> bool {
+        let gap = |a: Cm, b: Cm, c: Cm, d: Cm| i64::from((c.0 - b.0).max(a.0 - d.0).max(0));
+        let x = gap(self.low.x, self.high.x, other.low.x, other.high.x);
+        let y = gap(self.low.y, self.high.y, other.low.y, other.high.y);
+        x * x + y * y <= reach * reach
+    }
+}
+
 /// Deer that keep together. The first of its members is the one the others follow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Herd {
@@ -257,6 +289,8 @@ pub struct Herd {
     /// The ground in the middle of its range.
     pub home: u16,
     pub(crate) plan: Vec<Stay>,
+    /// Round where each stay of the plan starts and its ground or drinking place.
+    pub(crate) roams: Around,
     /// When the last bout of the plan ends.
     pub(crate) planned_to: i64,
     /// Grounds it goes to one after another before it does anything else.
@@ -411,6 +445,17 @@ impl Stay {
             }
         }
         fed
+    }
+}
+
+impl Stay {
+    pub(crate) fn around(&self, land: &DeerLand) -> Around {
+        let mut all = Around {
+            low: self.start,
+            high: self.start,
+        };
+        all.take_in(land.node(self.node));
+        all
     }
 }
 
@@ -679,19 +724,15 @@ impl Herd {
         &self,
         land: &DeerLand,
         (from, to): (i64, i64),
-        (low, high): (PointCm, PointCm),
+        walk: &Around,
         reach: i64,
     ) -> bool {
-        // In each stay it is somewhere between where that starts and where it is going.
-        self.plan[self.stay(from)..=self.stay(to)].iter().any(|s| {
-            let goal = self.middle(land, s);
-            let apart = |a: Cm, b: Cm, low: Cm, high: Cm| {
-                i64::from((low.0 - a.0.max(b.0)).max(a.0.min(b.0) - high.0).max(0))
-            };
-            let x = apart(s.start.x, goal.x, low.x, high.x);
-            let y = apart(s.start.y, goal.y, low.y, high.y);
-            x * x + y * y <= reach * reach
-        })
+        // In each stay it is somewhere between where that starts and the ground it is going to.
+        let reach = reach + i64::from(GROUND_RADIUS_CM);
+        self.roams.is_within(reach, walk)
+            && self.plan[self.stay(from)..=self.stay(to)]
+                .iter()
+                .any(|s| s.around(land).is_within(reach, walk))
     }
 
     fn centre(&self, land: &DeerLand, second: i64) -> PointCm {
@@ -719,13 +760,24 @@ impl Herd {
     }
 
     /// Forgets the plan from `second` on, and goes on from there to `node`.
-    fn turn_to(&mut self, second: i64, stay: Stay) {
+    fn turn_to(&mut self, land: &DeerLand, second: i64, stay: Stay) {
         self.plan.retain(|s| s.from < second);
         if let Some(last) = self.plan.last_mut() {
             last.doing.retain(|d| d.0 < second);
         }
         self.alarms.retain(|a| a.from < second);
+        self.add_stay(land, stay);
+    }
+
+    fn add_stay(&mut self, land: &DeerLand, stay: Stay) {
+        self.roams.take_in(stay.start);
+        self.roams.take_in(land.node(stay.node));
         self.plan.push(stay);
+    }
+
+    /// The box round the whole plan as it is now.
+    pub(crate) fn around_plan(&self, land: &DeerLand) -> Option<Around> {
+        Around::of(self.plan.iter().flat_map(|s| [s.start, land.node(s.node)]))
     }
 
     /// When the bout that a second falls in ends.
@@ -903,6 +955,7 @@ impl Deers {
         let ends = herd.bout_ends(second);
         let start = herd.centre(&self.land, second);
         herd.turn_to(
+            &self.land,
             second,
             Stay {
                 from: second,
@@ -944,6 +997,7 @@ impl Deers {
         self.note_places(&members, second);
         let herd = &mut self.herds[h];
         herd.turn_to(
+            &land,
             second,
             Stay {
                 from: second,
@@ -991,13 +1045,14 @@ impl Deers {
             } else {
                 let came = Some((last.node, Gait::Walk));
                 let start = herd.centre(land, from);
-                herd.plan.push(Stay {
+                let stay = Stay {
                     from,
                     node: to,
                     came,
                     start,
                     doing: vec![(from, what)],
-                });
+                };
+                herd.add_stay(land, stay);
                 let i = herd.plan.len() - 1;
                 herd.planned_to = herd.gathered(land, i) + lasts;
             }
@@ -1152,6 +1207,16 @@ impl Deers {
             if herd.members.is_empty() || herd.plan.is_empty() {
                 faults.push(format!("group {} of deer is empty", herd.id));
             }
+            if herd.around_plan(&self.land).is_some_and(|mut all| {
+                all.take_in(herd.roams.low);
+                all.take_in(herd.roams.high);
+                all != herd.roams
+            }) {
+                faults.push(format!(
+                    "group {} of deer roams further than noted",
+                    herd.id
+                ));
+            }
             if herd.members.iter().any(|&m| {
                 self.get(m)
                     .is_none_or(|d| d.herd != herd.id || d.species != herd.species)
@@ -1182,22 +1247,15 @@ pub fn walk_past(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i64)]
     let ValleyState { deer, config, .. } = state;
     let start = minute.0 * 60;
     let end = way.last().map_or(0, |w| w.1 / 1_000);
-    let corners = || way.iter().map(|w| w.0);
-    let (Some(west), Some(east)) = (corners().map(|p| p.x).min(), corners().map(|p| p.x).max())
-    else {
+    let Some(walk) = Around::of(way.iter().map(|w| w.0)) else {
         return;
     };
-    let (Some(low), Some(high)) = (corners().map(|p| p.y).min(), corners().map(|p| p.y).max())
-    else {
-        return;
-    };
-    let walk = (PointCm::new(west, low), PointCm::new(east, high));
     for h in 0..deer.herds.len() {
         let species = deer.herds[h].species;
         let size = deer.herds[h].members.len() as i64;
         let wide = 390 * (size * 100).isqrt() / 10;
         let reach = 2 * species.flight_cm() + wide + 1;
-        if !deer.herds[h].comes_near(&deer.land, (start, start + end), walk, reach) {
+        if !deer.herds[h].comes_near(&deer.land, (start, start + end), &walk, reach) {
             continue;
         }
         let (mut t, mut leg) = (0, 0);
@@ -1224,7 +1282,7 @@ pub fn walk_past(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i64)]
                 t += 5;
                 continue;
             }
-            let noticed = deer.land.noticed_cm(species, centre, walker);
+            let noticed = deer.land.noticed_from(species, centre, walker, far / 2);
             if far <= noticed {
                 deer.flee(config, h, second, walker);
             } else if far <= 2 * noticed {
@@ -1271,10 +1329,15 @@ pub(crate) fn deer_look_about(state: &mut ValleyState, minute: Minute) {
     let second = minute.0 * 60;
     for h in 0..deer.herds.len() {
         let herd = &deer.herds[h];
+        let flight = herd.species.flight_cm();
         let centre = herd.centre(&deer.land, second);
-        let close = sitting.iter().copied().find(|&p| {
-            i64::from(distance(p, centre).0) <= herd.species.flight_cm()
-                && i64::from(distance(p, centre).0) <= deer.land.noticed_cm(herd.species, centre, p)
+        let mut sitting = sitting.iter().copied();
+        let close = sitting.find(|&p| {
+            if is_far(p, centre, flight) {
+                return false;
+            }
+            let far = i64::from(distance(p, centre).0);
+            far <= flight && far <= deer.land.noticed_from(herd.species, centre, p, far)
         });
         if let Some(person) = close {
             deer.flee(config, h, second, person);
