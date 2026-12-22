@@ -1,17 +1,18 @@
-//! Cooking at the fire. Raw fish is no food: someone has to cook it over burning wood, a few at a
-//! time on a stick in the hand or many at once on a spit.
+//! Cooking at the fire. Raw fish and hare are no food: someone has to cook them over burning wood, a
+//! few at a time on a stick in the hand or many at once on a spit. Hare is richer than fish but in
+//! thicker pieces, so a kcal of either takes as long.
 
 use crate::config::ValleyConfig;
 use crate::drying::take_down;
 use crate::engine::{FireTendEvent, Forager, ValleyEvent, ValleyState};
 use crate::fire::{FireEvent, campfire_burn};
-use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal, take_raw};
+use crate::food::{FoodLot, add_lots, raw_kcal, take_raw};
 use crate::forager::at_hearth;
 use crate::kin::{can_walk, parents_at_hearth};
 use crate::nature::{PersonNature, Personality, trait_factor};
 use crate::tasks::TaskKind;
 use crate::trade::wood_matters;
-use crate::units::{Kcal, Kg, Minute, PointCm};
+use crate::units::{Kg, Minute, PointCm};
 use crate::work::tend_fire;
 
 /// Longest someone sits cooking before they look at what else there is to do.
@@ -404,23 +405,19 @@ pub(crate) fn abandon_building(state: &mut ValleyState, id: usize, minute: Minut
     take_down(state, id, minute)
 }
 
-/// Turns up to `kcal` of the raw fish `id` holds, the oldest first, into cooked fish. Returns how
-/// much was cooked.
+/// Cooks up to `kcal` of the raw fish and hare `id` holds, the oldest first. Returns how much was
+/// cooked.
 pub(crate) fn cook_carried(state: &mut ValleyState, id: usize, kcal: i64, minute: Minute) -> i64 {
     let person = &mut state.foragers[id];
     let cooked = kcal.min(raw_kcal(&person.carried));
     if cooked <= 0 {
         return 0;
     }
-    take_raw(&mut person.carried, cooked);
-    person.carried = add_lots(
-        &person.carried,
-        &[FoodLot::new(
-            FoodKind::CookedFish,
-            Kcal(cooked as i32),
-            minute,
-        )],
-    );
+    let done: Vec<FoodLot> = take_raw(&mut person.carried, cooked)
+        .into_iter()
+        .map(|(food, kcal)| FoodLot::new(food.cooked(), kcal, minute))
+        .collect();
+    person.carried = add_lots(&person.carried, &done);
     state.totals.cooked_kcal += cooked;
     state.today.cooked_kcal += cooked;
     cooked
@@ -498,7 +495,8 @@ pub fn built_wood(state: &ValleyState) -> i64 {
                     .map_or(0, |b| i64::from(b.what.wood(&state.config).0))
         })
         .sum();
-    camps + people
+    let traps = state.traps.list.len() as i64 * i64::from(state.config.trap_wood.0);
+    camps + people + traps
 }
 
 #[cfg(test)]

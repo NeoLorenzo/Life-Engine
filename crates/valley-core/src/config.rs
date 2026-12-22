@@ -342,6 +342,41 @@ pub struct ValleyConfig {
     /// The longest a hare can live. Any age up to it is as likely.
     pub hare_life_days: i32,
 
+    // Traps, meat & skins
+    /// Food in one grown hare.
+    pub hare_kcal: Kcal,
+    /// Food in a kg of its meat.
+    pub hare_kcal_per_kg: Kcal,
+    /// Hours raw hare keeps in the warm and in the cold half of the year.
+    pub hare_keeps_warm_hours: i32,
+    pub hare_keeps_cold_hours: i32,
+    /// Wood in one trap: the bundle that falls, and the sticks that hold it up.
+    pub trap_wood: Kg,
+    /// Work to build a trap, and to set it again.
+    pub trap_build_minutes: Minute,
+    pub trap_reset_minutes: Minute,
+    /// Days a trap stands that its owner does not come to.
+    pub trap_stands_days: i32,
+    /// How often somebody who finds the run of a hare hits on the idea of a trap.
+    pub trap_idea_per_mille: PerMille,
+    /// How often a hare that comes along the run of a set trap goes under it and trips it.
+    pub trap_catch_per_mille: PerMille,
+    /// Share of trapped hares killed at once. The others are only pinned.
+    pub trap_kill_per_mille: PerMille,
+    /// Work to skin and gut a hare.
+    pub skin_hare_minutes: Minute,
+    /// Hours a fresh skin keeps in the warm and in the cold half of the year.
+    pub skin_keeps_warm_hours: i32,
+    pub skin_keeps_cold_hours: i32,
+    /// Work to scrape a fresh skin and stretch it out.
+    pub scrape_minutes: Minute,
+    /// Days a stretched skin takes to dry.
+    pub skin_dry_days: i32,
+    /// Work to rub a dry skin with brains and smoke it soft.
+    pub soften_minutes: Minute,
+    /// Soft skins that do the work of a full bed of leaves.
+    pub bed_skins: i32,
+
     // Places, wood, huts & axes
     /// Plants and stones per hectare of valley, lakes included. About a third of the default valley
     /// is water, so the dry land holds half as many again: 250 trees, 30 hazels.
@@ -677,6 +712,24 @@ impl Default for ValleyConfig {
             hare_young_per_year: 5,
             hare_grown_days: 180,
             hare_life_days: 1_825,
+            hare_kcal: Kcal(2_000),
+            hare_kcal_per_kg: Kcal(1_300),
+            hare_keeps_warm_hours: 24,
+            hare_keeps_cold_hours: 96,
+            trap_wood: Kg(15),
+            trap_build_minutes: Minute(30),
+            trap_reset_minutes: Minute(5),
+            trap_stands_days: 30,
+            trap_idea_per_mille: PerMille(20),
+            trap_catch_per_mille: PerMille(30),
+            trap_kill_per_mille: PerMille(750),
+            skin_hare_minutes: Minute(15),
+            skin_keeps_warm_hours: 48,
+            skin_keeps_cold_hours: 192,
+            scrape_minutes: Minute(30),
+            skin_dry_days: 2,
+            soften_minutes: Minute(60),
+            bed_skins: 10,
 
             trees_per_hectare: 170,
             hazels_per_hectare: 20,
@@ -1743,6 +1796,105 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         default: 1_825,
         get: |c| i64::from(c.hare_life_days),
     },
+    TimingSpec {
+        name: "hare_keeps_warm_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 240,
+        default: 24,
+        get: |c| i64::from(c.hare_keeps_warm_hours),
+    },
+    TimingSpec {
+        name: "hare_keeps_cold_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 720,
+        default: 96,
+        get: |c| i64::from(c.hare_keeps_cold_hours),
+    },
+    TimingSpec {
+        name: "trap_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 480,
+        default: 30,
+        get: |c| c.trap_build_minutes.0,
+    },
+    TimingSpec {
+        name: "trap_reset_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 240,
+        default: 5,
+        get: |c| c.trap_reset_minutes.0,
+    },
+    TimingSpec {
+        name: "trap_stands_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 2,
+        max: 365,
+        default: 30,
+        get: |c| i64::from(c.trap_stands_days),
+    },
+    TimingSpec {
+        name: "skin_hare_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 240,
+        default: 15,
+        get: |c| c.skin_hare_minutes.0,
+    },
+    TimingSpec {
+        name: "skin_keeps_warm_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 480,
+        default: 48,
+        get: |c| i64::from(c.skin_keeps_warm_hours),
+    },
+    TimingSpec {
+        name: "skin_keeps_cold_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 1_440,
+        default: 192,
+        get: |c| i64::from(c.skin_keeps_cold_hours),
+    },
+    TimingSpec {
+        name: "scrape_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 480,
+        default: 30,
+        get: |c| c.scrape_minutes.0,
+    },
+    TimingSpec {
+        name: "skin_dry_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 30,
+        default: 2,
+        get: |c| i64::from(c.skin_dry_days),
+    },
+    TimingSpec {
+        name: "soften_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 960,
+        default: 60,
+        get: |c| c.soften_minutes.0,
+    },
 ];
 
 impl ValleyConfig {
@@ -1829,6 +1981,18 @@ impl ValleyConfig {
             ("hares_per_km2", self.hares_per_km2, 0, 200),
             ("hare_range_hectares", self.hare_range_hectares, 5, 300),
             ("hare_grams", self.hare_grams, 1_000, 6_000),
+            ("hare_kcal", self.hare_kcal.0, 500, 10_000),
+            ("hare_kcal_per_kg", self.hare_kcal_per_kg.0, 500, 5_000),
+            ("trap_wood", self.trap_wood.0, 5, 60),
+            ("trap_idea_per_mille", self.trap_idea_per_mille.0, 0, 1_000),
+            (
+                "trap_catch_per_mille",
+                self.trap_catch_per_mille.0,
+                0,
+                1_000,
+            ),
+            ("trap_kill_per_mille", self.trap_kill_per_mille.0, 0, 1_000),
+            ("bed_skins", self.bed_skins, 1, 100),
         ] {
             if value < min || value > max {
                 errors.push(format!("{name} ({value}) out of range [{min}..={max}]"));

@@ -53,6 +53,9 @@ use crate::tasks::{ActionReason, StartTaskParams, TaskKind, position_at_map, sta
 use crate::tidy::{settle_stack, stack_wood};
 use crate::ties::{TieContext, TieEvent, ask, count_together, offer, pair_at};
 use crate::trade::{next_short_of_wood, swap};
+use crate::traps::{
+    TrapEvent, TrapNews, look_at_traps, notice_signs, show_catch, work_left, work_on_trap,
+};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::ways::{WalkFound, remember_walk};
@@ -211,6 +214,7 @@ fn schedule_task(
     let mut route_id: Option<usize> = None;
     let mut found: Option<WalkFound> = None;
     let mut end = minute.0 + 60;
+    let mut before_events = Vec::new();
 
     if choice.kind == TaskKind::Walk
         && let Some(target) = choice.target
@@ -279,6 +283,13 @@ fn schedule_task(
                 ));
             }
             pass_through(state, minute, &way);
+            if notice_signs(state, id, minute, &way) {
+                before_events.push(ValleyEvent::Trap(TrapEvent {
+                    minute,
+                    forager_id: id,
+                    news: TrapNews::Thought,
+                }));
+            }
             route_id = Some(rid);
             found = Some(w);
         } else {
@@ -392,7 +403,9 @@ fn schedule_task(
                 .max(1);
     }
 
-    let mut before_events = Vec::new();
+    if choice.kind == TaskKind::Trap {
+        end = minute.0 + work_left(state, id);
+    }
     if choice.kind == TaskKind::Cook {
         let burns = light_fire(state, id, minute, &mut before_events);
         assert!(burns, "a cook has a fire or the wood for one");
@@ -810,6 +823,9 @@ fn credit_task(
         worked_at = picked.last;
         state.foragers[id].leaves.0 += picked.amount;
         state.totals.gathered_leaves += i64::from(picked.amount);
+    }
+    if task.kind == TaskKind::Trap {
+        produced = work_on_trap(state, id, elapsed, minute, events);
     }
     if task.kind == TaskKind::Build
         && let Some(built) = work_on_building(state, id, elapsed, minute)
@@ -1400,7 +1416,14 @@ pub(crate) fn person_wake_with_workspace(
     };
     count_eaten(&mut state.today.eaten, &eaten_lots);
 
+    if ended_task
+        .as_ref()
+        .is_some_and(|t| t.kind == TaskKind::Walk)
+    {
+        look_at_traps(state, id, minute);
+    }
     if at_hearth(&state.foragers[id]) {
+        show_catch(state, id);
         put_by(state, id, minute, &mut events);
         if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
             drop_leaves(state, id);

@@ -43,6 +43,7 @@ pub mod terrain;
 pub mod tidy;
 pub mod ties;
 pub mod trade;
+pub mod traps;
 pub mod units;
 pub mod view;
 pub mod wake;

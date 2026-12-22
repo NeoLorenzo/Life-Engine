@@ -318,12 +318,14 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         + carried_total_kcal
         + stored_total_kcal
         + hanging_kcal;
-    let energy_diff =
-        (state.totals.initial_kcal + state.totals.regrown_kcal + state.totals.fish_grown_kcal)
-            - (end_energy_total
-                + state.totals.metabolized_kcal
-                + state.totals.lost_kcal
-                + state.totals.spoiled_kcal);
+    let energy_diff = (state.totals.initial_kcal
+        + state.totals.regrown_kcal
+        + state.totals.fish_grown_kcal
+        + state.totals.hare_kcal)
+        - (end_energy_total
+            + state.totals.metabolized_kcal
+            + state.totals.lost_kcal
+            + state.totals.spoiled_kcal);
     if energy_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::EnergyConservation,
@@ -415,11 +417,14 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     }
 
     let hares = &state.hares;
-    let hare_diff = hares.born - hares.list.len() as i64 - hares.died;
-    if hare_diff != 0 {
+    let traps = &state.traps;
+    let hare_diff = hares.born - hares.list.len() as i64 - hares.died - traps.trapped;
+    let held = traps.list.iter().filter(|t| t.holds.is_some()).count() as i64;
+    let catch_diff = traps.trapped - held - traps.skinned - traps.rotted;
+    if hare_diff != 0 || catch_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::HareConservation,
-            format!("valley hare conservation discrepancy: {hare_diff}"),
+            format!("valley hare conservation discrepancy: {hare_diff}, {catch_diff} caught"),
         ));
     }
 

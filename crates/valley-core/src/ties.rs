@@ -859,6 +859,8 @@ mod tests {
             nuts_kcal: Kcal::ZERO,
             fish_kcal: Kcal::ZERO,
             dried_fish_kcal: Kcal::ZERO,
+            hare_kcal: Kcal::ZERO,
+            dried_hare_kcal: Kcal::ZERO,
             log: 0,
             leaves: Kg::ZERO,
             child_kg: Kg::ZERO,

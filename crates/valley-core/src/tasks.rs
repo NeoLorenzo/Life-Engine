@@ -32,6 +32,8 @@ pub enum TaskKind {
     Tidy,
     /// Putting up something out of sticks at home.
     Build,
+    /// Building a trap, setting it again, or skinning what is in it.
+    Trap,
     Store,
     EatStore,
     Carried,
@@ -116,6 +118,11 @@ pub enum ActionReason {
     CoveringTheHut,
     StackingWood,
     GoingToStackWood,
+    GoingToBuildATrap,
+    BuildingATrap,
+    CheckingTraps,
+    SettingATrap,
+    SkinningAHare,
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -134,6 +141,8 @@ pub struct Load {
     pub nuts_kcal: Kcal,
     pub fish_kcal: Kcal,
     pub dried_fish_kcal: Kcal,
+    pub hare_kcal: Kcal,
+    pub dried_hare_kcal: Kcal,
     pub log: i32,
     pub leaves: Kg,
     pub child_kg: Kg,
@@ -214,6 +223,8 @@ pub struct TaskActor<'a> {
     pub nuts_kcal: Kcal,
     pub fish_kcal: Kcal,
     pub dried_fish_kcal: Kcal,
+    pub hare_kcal: Kcal,
+    pub dried_hare_kcal: Kcal,
     pub log: i32,
     pub leaves: Kg,
     pub child_kg: Kg,
@@ -277,6 +288,8 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
         nuts_kcal: actor.nuts_kcal,
         fish_kcal: actor.fish_kcal,
         dried_fish_kcal: actor.dried_fish_kcal,
+        hare_kcal: actor.hare_kcal,
+        dried_hare_kcal: actor.dried_hare_kcal,
         log: actor.log,
         leaves: actor.leaves,
         child_kg: actor.child_kg,
@@ -286,12 +299,13 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
 /// Total carried load in whole kilograms (`forager.ts:loadKg`).
 #[inline]
 pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
-    // Dried fish as the fresh fish that weighs the same.
-    let fish = Kcal(
-        load.fish_kcal.0
-            + (i64::from(load.dried_fish_kcal.0) * i64::from(config.dried_weight_per_mille.0)
-                / 1_000) as i32,
-    );
+    // Dried food and hare as the fresh fish that weighs the same.
+    let dried = |kcal: Kcal| i64::from(kcal.0) * i64::from(config.dried_weight_per_mille.0) / 1_000;
+    let hare = i64::from(load.hare_kcal.0) + dried(load.dried_hare_kcal);
+    let fish = i64::from(load.fish_kcal.0)
+        + dried(load.dried_fish_kcal)
+        + hare * i64::from(config.fish_kcal_per_kg.0) / i64::from(config.hare_kcal_per_kg.0);
+    let fish = Kcal(fish as i32);
     Kg(load.wood.0
         + food_kg(config, load.berries_kcal, load.nuts_kcal, fish).0
         + load.log * config.log_kg.0
@@ -342,7 +356,8 @@ pub fn task_rates(
         | TaskKind::Hang
         | TaskKind::Build
         | TaskKind::Lay
-        | TaskKind::Tidy => personal.make_kcal_per_hour,
+        | TaskKind::Tidy
+        | TaskKind::Trap => personal.make_kcal_per_hour,
         TaskKind::Rest | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
             personal.rest_kcal_per_hour
         }
@@ -514,6 +529,8 @@ mod tests {
             nuts_kcal: Kcal(0),
             fish_kcal: Kcal(0),
             dried_fish_kcal: Kcal(0),
+            hare_kcal: Kcal(0),
+            dried_hare_kcal: Kcal(0),
             log: 0,
             leaves: Kg::ZERO,
             child_kg: Kg(0),

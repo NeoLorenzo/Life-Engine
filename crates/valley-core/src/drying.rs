@@ -1,4 +1,5 @@
-//! Fish dried on racks by the fire, and the floor of sticks that keeps a store off the damp ground.
+//! Fish and hare dried on racks by the fire, and the floor of sticks that keeps a store off the damp
+//! ground.
 
 use crate::config::ValleyConfig;
 use crate::cooking::{Structure, burns_for};
@@ -8,9 +9,10 @@ use crate::forager::at_hearth;
 use crate::stores::{put_into_store, store_kcal};
 use crate::units::{Kcal, Minute, PointCm};
 
-/// Fish hung up in one go, and how far it has dried.
+/// Raw food of one kind hung up in one go, and how far it has dried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hanging {
+    pub food: FoodKind,
     pub kcal: Kcal,
     pub dried: i64,
 }
@@ -168,18 +170,19 @@ pub(crate) fn put_by(
     }
     let enough = dry_enough(&state.config);
     let person = &mut state.foragers[id];
-    let dry: i64 = person
-        .larder
-        .hanging
-        .iter()
-        .filter(|h| h.dried >= enough)
-        .map(|h| i64::from(h.kcal.0))
-        .sum();
+    let done = |h: &&Hanging| h.dried >= enough;
+    let mut dry = 0;
+    for food in [FoodKind::Fish, FoodKind::Hare] {
+        let hung = person.larder.hanging.iter().filter(done);
+        let kcal: i32 = hung.filter(|h| h.food == food).map(|h| h.kcal.0).sum();
+        if kcal > 0 {
+            let lot = FoodLot::new(food.dried(), Kcal(kcal), minute);
+            person.carried.push(lot);
+            dry += i64::from(kcal);
+        }
+    }
     if dry > 0 {
         person.larder.hanging.retain(|h| h.dried < enough);
-        person
-            .carried
-            .push(FoodLot::new(FoodKind::DriedFish, Kcal(dry as i32), minute));
         state.totals.dried_kcal += dry;
         state.today.dried_kcal += dry;
     }
@@ -189,7 +192,7 @@ pub(crate) fn put_by(
     }
 }
 
-/// Hangs up to `kcal` of the raw fish `id` holds, the oldest first. Returns how much was hung.
+/// Hangs up to `kcal` of the raw food `id` holds, the oldest first. Returns how much was hung.
 pub(crate) fn hang_carried(state: &mut ValleyState, id: usize, kcal: i64) -> i64 {
     debug_assert!(at_hearth(&state.foragers[id]));
     let person = &mut state.foragers[id];
@@ -199,11 +202,13 @@ pub(crate) fn hang_carried(state: &mut ValleyState, id: usize, kcal: i64) -> i64
     if hung <= 0 {
         return 0;
     }
-    crate::food::take_raw(&mut person.carried, hung);
-    person.larder.hanging.push(Hanging {
-        kcal: Kcal(hung as i32),
-        dried: 0,
-    });
+    for (food, kcal) in crate::food::take_raw(&mut person.carried, hung) {
+        person.larder.hanging.push(Hanging {
+            food,
+            kcal,
+            dried: 0,
+        });
+    }
     hung
 }
 
@@ -213,11 +218,14 @@ pub(crate) fn take_down(state: &mut ValleyState, id: usize, minute: Minute) -> V
     let person = &mut state.foragers[id];
     let old = std::mem::replace(&mut person.larder, Larder::none(person.hearth));
     state.totals.left_wood += old.wood(&state.config);
-    let kcal = old.hanging_kcal();
-    if kcal == 0 {
-        return Vec::new();
+    let mut lots: Vec<FoodLot> = Vec::new();
+    for hung in old.hanging {
+        match lots.iter_mut().find(|lot| lot.food == hung.food) {
+            Some(lot) => lot.kcal.0 += hung.kcal.0,
+            None => lots.push(FoodLot::new(hung.food, hung.kcal, minute)),
+        }
     }
-    vec![FoodLot::new(FoodKind::Fish, Kcal(kcal as i32), minute)]
+    lots
 }
 
 /// The racks and floor of someone who has died pass to `heir` at the same hearth. With nobody to

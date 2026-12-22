@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use crate::axes::{HutPlan, nearest_known, sale_price, worth_to};
 use crate::bank_search::{body_box, body_distance_bound, is_puddle, nearest_banks_scratch};
 use crate::body::water_thresholds_ref;
-use crate::calendar::{day_of_year, days_to_window, dusk_minute, window_days};
+use crate::calendar::{day_of_year, days_to_window, dusk_minute, is_warm_half, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
 use crate::cooking::{
@@ -35,6 +35,7 @@ use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, speed_for_load};
 use crate::tidy::{Mess, mess_bearable};
 use crate::trade::{buying_pays, known_terms, night_wood, selling_pays, spare_wood, wanted_wood};
+use crate::traps::{OwnTrap, TRAP_WOOD_CM, TrapNeed, build_minutes};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::water::CellHeap;
@@ -165,6 +166,7 @@ pub struct ForagerView<'a> {
     fire: HomeFire,
     bedding: Bedding,
     mess: Mess,
+    traps: Vec<OwnTrap>,
 }
 
 impl<'a> ForagerView<'a> {
@@ -209,6 +211,7 @@ impl<'a> ForagerView<'a> {
             firelight: false,
             bedding: Bedding::default(),
             mess: Mess::default(),
+            traps: Vec::new(),
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -241,6 +244,12 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_mess(mut self, mess: Mess) -> Self {
         self.mess = mess;
+        self
+    }
+
+    /// The traps they have set.
+    pub fn with_traps(mut self, traps: Vec<OwnTrap>) -> Self {
+        self.traps = traps;
         self
     }
 
@@ -304,6 +313,8 @@ pub fn load_of_forager(forager: &Forager) -> Load {
         nuts_kcal: Kcal(food.nuts as i32),
         fish_kcal: Kcal((food.fish + food.cooked_fish) as i32),
         dried_fish_kcal: Kcal(food.dried_fish as i32),
+        hare_kcal: Kcal((food.hare + food.cooked_hare) as i32),
+        dried_hare_kcal: Kcal(food.dried_hare as i32),
         log: forager.log,
         leaves: forager.leaves,
         child_kg: forager.child_kg,
@@ -1332,7 +1343,7 @@ fn wood_to_cook(
     })
 }
 
-/// Dried fish in someone's store that goes off uneaten unless they start on it now, at the rate they
+/// Dried fish and hare in someone's store that goes off uneaten unless they start on it now, at the rate they
 /// and their children eat.
 fn dried_fish_due(view: &ForagerView<'_>) -> i64 {
     let (config, person) = (view.config, view.person);
@@ -1340,7 +1351,7 @@ fn dried_fish_due(view: &ForagerView<'_>) -> i64 {
     let keeps = i64::from(shelf_life_of(config, FoodKind::DriedFish)) * 60;
     let (mut due, mut older) = (0, 0);
     for lot in &person.store {
-        if lot.food == FoodKind::DriedFish {
+        if lot.food.is_dried() {
             older += i64::from(lot.kcal.0);
             let left = (lot.harvest_tick.0 + keeps - view.minute.0).max(0);
             due = due.max(older - a_day * left / MINUTES_PER_DAY);
@@ -2200,6 +2211,132 @@ fn leaf_work(
     work
 }
 
+/// Nights a new trap has to earn back the work it takes.
+const TRAP_NIGHTS: i64 = 10;
+
+/// Food they expect from one trap in a night, in thousandths of a kcal. The careful think of
+/// their traps more.
+fn trap_night_worth(view: &ForagerView<'_>) -> i64 {
+    let nature = &view.person.nature;
+    let hares = view
+        .person
+        .trapping
+        .expected_per_mille(nature.expected_stock_per_mille);
+    let care = trait_factor(
+        view.config.conscientiousness_rule,
+        nature.traits.conscientiousness,
+    );
+    hares * i64::from(view.config.hare_kcal.0) * i64::from(care) / 1_000
+}
+
+/// Skinning what a trap holds, or setting it again.
+fn work_at_trap(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    let needs = view.traps.iter().find_map(|t| t.needs)?;
+    Some(TaskChoice {
+        kind: TaskKind::Trap,
+        ..TaskChoice::rest(match needs {
+            TrapNeed::Skinning => ActionReason::SkinningAHare,
+            TrapNeed::Setting => ActionReason::SettingATrap,
+        })
+    })
+}
+
+/// Going round their traps, once they expect more food in them than the time is worth to them:
+/// `hour` kcal an hour.
+fn trap_round(
+    view: &ForagerView<'_>,
+    hour: i32,
+    speed: i32,
+    shared: &mut SharedNavScratch,
+) -> Option<TaskChoice> {
+    let (config, person) = (view.config, view.person);
+    let mut due: Vec<&OwnTrap> = view.traps.iter().filter(|t| t.nights > 0).collect();
+    if due.is_empty() {
+        return None;
+    }
+    let walk = |a: PointCm, b: PointCm| estimate_minutes(config, a, b, speed, 0).0;
+    let keeps = if is_warm_half(config, view.minute) {
+        config.hare_keeps_warm_hours
+    } else {
+        config.hare_keeps_cold_hours
+    };
+    // What was caught before that has gone bad.
+    let fresh_nights = i64::from(keeps / 24).max(1);
+    let worth = trap_night_worth(view);
+    let home = walk(person.position, person.hearth);
+    let (mut here, mut minutes, mut food) = (person.position, 0, 0);
+    let mut first = None;
+    while let Some(i) = (0..due.len()).min_by_key(|&i| (distance_sq(due[i].at, here), i)) {
+        let trap = due.swap_remove(i);
+        minutes += walk(here, trap.at);
+        food += worth * trap.nights.min(fresh_nights);
+        here = trap.at;
+        let first = *first.get_or_insert(trap.at);
+        if food * 60 > (minutes + walk(here, person.hearth) - home) * i64::from(hour) * 1_000 {
+            return can_visit(view, first, speed, &mut shared.height_cache)
+                .then(|| TaskChoice::walk_to(first, ActionReason::CheckingTraps));
+        }
+    }
+    None
+}
+
+/// Building one more trap on a run they know, once they expect more food from it than the time it
+/// takes them is worth to them: `hour` kcal an hour.
+fn trap_site(
+    view: &ForagerView<'_>,
+    hour: i32,
+    speed: i32,
+    shared: &mut SharedNavScratch,
+) -> Option<TaskChoice> {
+    let (config, person) = (view.config, view.person);
+    if !person.trapping.knows || person.nature.work_per_mille.0 < 1_000 {
+        return None;
+    }
+    let walk = |a: PointCm, b: PointCm| estimate_minutes(config, a, b, speed, 0).0;
+    let worth = trap_night_worth(view) * TRAP_NIGHTS;
+    let work = build_minutes(config, person.skills.wood_rate);
+    let home = walk(person.position, person.hearth);
+    let site = person
+        .trapping
+        .signs
+        .iter()
+        .filter(|sign| sign.minute <= view.minute)
+        .filter(|sign| {
+            let round = view
+                .traps
+                .iter()
+                .map(|t| t.at)
+                .chain([person.hearth])
+                .map(|p| 2 * walk(p, sign.at))
+                .min()
+                .unwrap_or(0);
+            let trip = walk(person.position, sign.at) + walk(sign.at, person.hearth) - home;
+            worth * 60 > (trip + work + TRAP_NIGHTS * round) * i64::from(hour) * 1_000
+        })
+        .filter(|sign| wood_by(view, sign.at) >= config.trap_wood.0)
+        .min_by_key(|sign| (distance_sq(sign.at, person.position), sign.run))?;
+    if site.at == person.position {
+        return Some(TaskChoice {
+            kind: TaskKind::Trap,
+            ..TaskChoice::rest(ActionReason::BuildingATrap)
+        });
+    }
+    can_visit(view, site.at, speed, &mut shared.height_cache)
+        .then(|| TaskChoice::walk_to(site.at, ActionReason::GoingToBuildATrap))
+}
+
+/// Fallen wood they expect under the trees they know around a place.
+fn wood_by(view: &ForagerView<'_>, at: PointCm) -> i32 {
+    let (places, memory) = (view.places, &view.person.memory);
+    let mut wood = 0;
+    places.for_each_patch_within(at.x.0, at.y.0, TRAP_WOOD_CM, |patch| {
+        for id in places.places_of(patch, PlaceKind::WoodStand) {
+            wood += memory.checked_at(places, id).map_or(0, |seen| seen.stock);
+        }
+    });
+    wood
+}
+
 fn wood_goal(
     view: &ForagerView<'_>,
     speed: i32,
@@ -2454,7 +2591,21 @@ pub fn decide_task_with_workspace(
     {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingALoadHome);
     }
+    if let Some(work) = work_at_trap(view) {
+        return work;
+    }
     let raw = raw_kcal(&person.carried) > 0;
+    // The hungry cook what they have before they look for more.
+    if !(raw && person.hungry)
+        && let Some(round) = trap_round(
+            view,
+            food_per_hour(view.config, &person.skills, view.minute),
+            speed,
+            shared,
+        )
+    {
+        return round;
+    }
     if raw
         && !view.fire.ready
         && let Some(wood) = wood_to_cook(view, speed, kcache, shared, &mut first_tri)
@@ -2515,6 +2666,19 @@ pub fn decide_task_with_workspace(
         && let Some(leaves) = leaf_work(view, speed, kcache, shared, &mut first_tri)
     {
         return leaves;
+    }
+    if !person.hungry
+        && !person.short_of_wood
+        && family == 0
+        && !raw
+        && let Some(trap) = trap_site(
+            view,
+            food_per_hour(view.config, &person.skills, view.minute),
+            speed,
+            shared,
+        )
+    {
+        return trap;
     }
 
     let store_choice = if !person.hungry && !person.short_of_wood {
@@ -2644,6 +2808,15 @@ pub fn decide_task_with_workspace(
         if let Some(mut visit) = visit_choice(view, speed, &mut shared.height_cache) {
             visit.promote_spare_axe = promote_spare_axe;
             return visit;
+        }
+        // An hour with nothing to do costs them only what they burn by not resting.
+        let spare_hour = pcfg.walk_kcal_per_hour.0 - pcfg.rest_kcal_per_hour.0;
+        if !raw
+            && let Some(mut trap) = trap_round(view, spare_hour, speed, shared)
+                .or_else(|| trap_site(view, spare_hour, speed, shared))
+        {
+            trap.promote_spare_axe = promote_spare_axe;
+            return trap;
         }
         if let Some(frontier) = nearest_frontier_scratch(
             view.nav,

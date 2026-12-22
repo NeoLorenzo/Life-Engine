@@ -1,14 +1,15 @@
 //! FIFO carried food lots, spoilage, mass accounting, and source rate scaling
 //! ported from `archive/ts-browser-life19:src/valley/food.ts`.
 
+use crate::calendar::is_warm_half;
 use crate::config::ValleyConfig;
 use crate::places::thicket_capacity;
 pub use crate::tasks::food_kg;
 use crate::units::{Kcal, Minute};
 use crate::view::PlaceKind;
 
-/// The foods: berries from bushes, hazelnuts from hazels, and fish from water bodies, which is raw
-/// until someone cooks it.
+/// The foods: berries from bushes, hazelnuts from hazels, and fish from water bodies and hares from
+/// traps, which are raw until someone cooks them.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FoodKind {
@@ -17,15 +18,21 @@ pub enum FoodKind {
     Fish = 2,
     CookedFish = 3,
     DriedFish = 4,
+    Hare = 5,
+    CookedHare = 6,
+    DriedHare = 7,
 }
 
 impl FoodKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Berries,
         Self::Nuts,
         Self::Fish,
         Self::CookedFish,
         Self::DriedFish,
+        Self::Hare,
+        Self::CookedHare,
+        Self::DriedHare,
     ];
 
     #[inline]
@@ -36,13 +43,39 @@ impl FoodKind {
     /// Whether people eat it as it is.
     #[inline]
     pub const fn is_ready(self) -> bool {
-        !matches!(self, Self::Fish)
+        !matches!(self, Self::Fish | Self::Hare)
+    }
+
+    /// Fish or meat that was dried on a rack.
+    #[inline]
+    pub const fn is_dried(self) -> bool {
+        matches!(self, Self::DriedFish | Self::DriedHare)
+    }
+
+    /// What it is once someone has cooked it.
+    #[inline]
+    pub const fn cooked(self) -> Self {
+        match self {
+            Self::Fish => Self::CookedFish,
+            Self::Hare => Self::CookedHare,
+            other => other,
+        }
+    }
+
+    /// What it is once it has dried on a rack.
+    #[inline]
+    pub const fn dried(self) -> Self {
+        match self {
+            Self::Fish => Self::DriedFish,
+            Self::Hare => Self::DriedHare,
+            other => other,
+        }
     }
 
     /// Whether it lasts long enough to put by for the winter.
     #[inline]
     pub const fn keeps(self) -> bool {
-        matches!(self, Self::Nuts | Self::DriedFish)
+        matches!(self, Self::Nuts) || self.is_dried()
     }
 }
 
@@ -87,15 +120,20 @@ pub struct FoodByKind {
     pub fish: i64,
     pub cooked_fish: i64,
     pub dried_fish: i64,
+    /// Raw hare.
+    pub hare: i64,
+    pub cooked_hare: i64,
+    pub dried_hare: i64,
 }
 
-/// Kilocalories grouped by origin (fresh berries, fresh nuts, nuts from a store, fish).
+/// Kilocalories grouped by origin (fresh berries, fresh nuts, food from a store, fish, hares).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FoodBySource {
     pub berries: i64,
     pub nuts: i64,
     pub store: i64,
     pub fish: i64,
+    pub hare: i64,
 }
 
 /// Daily eaten-food counters updated by [`count_eaten`].
@@ -105,6 +143,7 @@ pub struct EatenTotals {
     pub eaten_nuts_kcal: i64,
     pub eaten_store_kcal: i64,
     pub eaten_fish_kcal: i64,
+    pub eaten_hare_kcal: i64,
 }
 
 /// Result of dropping spoiled lots from a FIFO lot list.
@@ -140,9 +179,7 @@ pub fn capacity_of(config: &ValleyConfig, food: FoodKind) -> Kcal {
     match food {
         FoodKind::Berries => thicket_capacity(config, PlaceKind::BerryThicket),
         FoodKind::Nuts => thicket_capacity(config, PlaceKind::HazelThicket),
-        FoodKind::Fish | FoodKind::CookedFish | FoodKind::DriedFish => {
-            panic!("Fish capacity requires a particular water body")
-        }
+        _ => panic!("{food:?} does not grow in a thicket"),
     }
 }
 
@@ -152,7 +189,7 @@ pub const fn full_rate_of(forage_rate: i32, nut_rate: i32, fish_rate: i32, food:
     match food {
         FoodKind::Berries => forage_rate,
         FoodKind::Nuts => nut_rate,
-        FoodKind::Fish | FoodKind::CookedFish | FoodKind::DriedFish => fish_rate,
+        _ => fish_rate,
     }
 }
 
@@ -185,7 +222,7 @@ pub fn ready_kcal(lots: &[FoodLot]) -> i64 {
     carried_kcal(lots) - raw_kcal(lots)
 }
 
-/// Kilocalories of raw fish across `lots`.
+/// Kilocalories of raw fish and hare across `lots`.
 #[inline]
 pub fn raw_kcal(lots: &[FoodLot]) -> i64 {
     lots.iter()
@@ -194,15 +231,25 @@ pub fn raw_kcal(lots: &[FoodLot]) -> i64 {
         .sum()
 }
 
-/// Takes `kcal` of the raw food in `lots` out of them, the oldest first.
-pub(crate) fn take_raw(lots: &mut Vec<FoodLot>, kcal: i64) {
+/// Takes `kcal` of the raw food in `lots` out of them, the oldest first. Returns how much of each
+/// kind that was.
+pub(crate) fn take_raw(lots: &mut Vec<FoodLot>, kcal: i64) -> Vec<(FoodKind, Kcal)> {
     let mut left = kcal;
+    let mut taken: Vec<(FoodKind, Kcal)> = Vec::new();
     for lot in lots.iter_mut().filter(|lot| !lot.food.is_ready()) {
-        let part = left.min(i64::from(lot.kcal.0));
-        lot.kcal = Kcal(lot.kcal.0 - part as i32);
-        left -= part;
+        let part = left.min(i64::from(lot.kcal.0)) as i32;
+        if part == 0 {
+            continue;
+        }
+        lot.kcal = Kcal(lot.kcal.0 - part);
+        left -= i64::from(part);
+        match taken.iter_mut().find(|(food, _)| *food == lot.food) {
+            Some((_, kcal)) => kcal.0 += part,
+            None => taken.push((lot.food, Kcal(part))),
+        }
     }
     lots.retain(|lot| lot.kcal.0 > 0);
+    taken
 }
 
 /// Kilocalories of each food kind across `lots`.
@@ -215,22 +262,37 @@ pub fn carried_by_food(lots: &[FoodLot]) -> FoodByKind {
             FoodKind::Fish => kcal.fish += i64::from(lot.kcal.0),
             FoodKind::CookedFish => kcal.cooked_fish += i64::from(lot.kcal.0),
             FoodKind::DriedFish => kcal.dried_fish += i64::from(lot.kcal.0),
+            FoodKind::Hare => kcal.hare += i64::from(lot.kcal.0),
+            FoodKind::CookedHare => kcal.cooked_hare += i64::from(lot.kcal.0),
+            FoodKind::DriedHare => kcal.dried_hare += i64::from(lot.kcal.0),
         }
     }
     kcal
 }
 
-/// Hours a food keeps once harvested; `0` means it keeps indefinitely.
+/// Hours a food keeps once harvested; `0` means it keeps indefinitely. Raw hare keeps longer than
+/// this in the cold: see [`keeps_hours`].
 #[inline]
 pub const fn shelf_life_of(config: &ValleyConfig, food: FoodKind) -> i32 {
     match food {
         FoodKind::Berries => config.berry_shelf_life_hours,
         FoodKind::Nuts => config.nut_shelf_life_hours,
         FoodKind::Fish => config.fish_shelf_life_hours,
-        FoodKind::CookedFish => config.cooked_fish_shelf_life_hours,
-        FoodKind::DriedFish => {
+        FoodKind::CookedFish | FoodKind::CookedHare => config.cooked_fish_shelf_life_hours,
+        FoodKind::DriedFish | FoodKind::DriedHare => {
             24 * config.days_per_year * config.dried_fish_shelf_life_per_mille.0 / 1_000
         }
+        FoodKind::Hare => config.hare_keeps_warm_hours,
+    }
+}
+
+/// Hours `lot` keeps, by the half of the year it is from. `0` means it keeps indefinitely.
+#[inline]
+pub const fn keeps_hours(config: &ValleyConfig, lot: &FoodLot) -> i32 {
+    if matches!(lot.food, FoodKind::Hare) && !is_warm_half(config, lot.harvest_tick) {
+        config.hare_keeps_cold_hours
+    } else {
+        shelf_life_of(config, lot.food)
     }
 }
 
@@ -244,13 +306,17 @@ pub const fn kcal_per_kg_of(config: &ValleyConfig, food: FoodKind) -> Kcal {
         FoodKind::DriedFish => {
             Kcal(config.fish_kcal_per_kg.0 * 1_000 / config.dried_weight_per_mille.0)
         }
+        FoodKind::Hare | FoodKind::CookedHare => config.hare_kcal_per_kg,
+        FoodKind::DriedHare => {
+            Kcal(config.hare_kcal_per_kg.0 * 1_000 / config.dried_weight_per_mille.0)
+        }
     }
 }
 
 /// Whether `lot` has spoiled by `minute` according to its food's shelf life.
 #[inline]
 pub const fn spoiled_by(config: &ValleyConfig, lot: &FoodLot, minute: Minute) -> bool {
-    let hours = shelf_life_of(config, lot.food);
+    let hours = keeps_hours(config, lot);
     hours > 0 && lot.harvest_tick.0 <= minute.0 - 60 * (hours as i64)
 }
 
@@ -258,7 +324,7 @@ pub const fn spoiled_by(config: &ValleyConfig, lot: &FoodLot, minute: Minute) ->
 pub fn spoils_in(config: &ValleyConfig, lots: &[FoodLot], minute: Minute) -> Option<i64> {
     let mut soonest: Option<i64> = None;
     for lot in lots {
-        let hours = shelf_life_of(config, lot.food);
+        let hours = keeps_hours(config, lot);
         if hours == 0 {
             continue;
         }
@@ -292,7 +358,7 @@ pub fn spoil(config: &ValleyConfig, lots: &[FoodLot], minute: Minute) -> SpoilRe
 }
 
 /// Takes up to `kcal` of ready food from the oldest lots first without mutating the input slice.
-/// Raw fish stays where it is. Taken lots preserve food kind, harvest tick, and `from_store`.
+/// Raw food stays where it is. Taken lots preserve food kind, harvest tick, and `from_store`.
 pub fn take_oldest(lots: &[FoodLot], kcal: i64) -> TakeResult {
     let mut taken = Vec::new();
     let mut rest = Vec::new();
@@ -362,6 +428,9 @@ pub fn by_source(lots: &[FoodLot]) -> FoodBySource {
                 FoodKind::Fish | FoodKind::CookedFish | FoodKind::DriedFish => {
                     kcal.fish += amount;
                 }
+                FoodKind::Hare | FoodKind::CookedHare | FoodKind::DriedHare => {
+                    kcal.hare += amount;
+                }
             }
         }
     }
@@ -375,6 +444,7 @@ pub fn count_eaten(totals: &mut EatenTotals, lots: &[FoodLot]) {
     totals.eaten_nuts_kcal += kcal.nuts;
     totals.eaten_store_kcal += kcal.store;
     totals.eaten_fish_kcal += kcal.fish;
+    totals.eaten_hare_kcal += kcal.hare;
 }
 
 #[cfg(test)]
@@ -478,8 +548,7 @@ mod tests {
                 berries: 100,
                 nuts: 500,
                 fish: 400,
-                cooked_fish: 0,
-                dried_fish: 0,
+                ..FoodByKind::default()
             }
         );
         let mut eaten = EatenTotals::default();
@@ -491,7 +560,37 @@ mod tests {
                 eaten_nuts_kcal: 300,
                 eaten_store_kcal: 200,
                 eaten_fish_kcal: 400,
+                eaten_hare_kcal: 0,
             }
         );
+    }
+
+    #[test]
+    fn raw_hare_keeps_a_day_in_the_warm_and_four_in_the_cold() {
+        let config = ValleyConfig::default();
+        let left = |day: i64| {
+            let day = Minute::from_days(crate::calendar::run_day_of(&config, 1, day));
+            let lots = [FoodLot::new(FoodKind::Hare, Kcal(2_000), day)];
+            spoils_in(&config, &lots, day)
+        };
+        let year = i64::from(config.days_per_year);
+        assert_eq!(left(year / 4), Some(24 * 60));
+        assert_eq!(left(year * 3 / 4), Some(4 * 24 * 60));
+    }
+
+    #[test]
+    fn raw_food_is_taken_by_kind_and_nothing_else_is_touched() {
+        let mut lots = vec![
+            FoodLot::new(FoodKind::Hare, Kcal(100), Minute(0)),
+            FoodLot::new(FoodKind::Nuts, Kcal(500), Minute(0)),
+            FoodLot::new(FoodKind::Fish, Kcal(300), Minute(1)),
+        ];
+        let taken = take_raw(&mut lots, 250);
+        assert_eq!(
+            taken,
+            vec![(FoodKind::Hare, Kcal(100)), (FoodKind::Fish, Kcal(150))]
+        );
+        assert_eq!(carried_kcal(&lots), 650);
+        assert_eq!(eat_carried(&lots, 1_000).taken_kcal, 500);
     }
 }

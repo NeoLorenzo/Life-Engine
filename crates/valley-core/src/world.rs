@@ -26,6 +26,7 @@ use crate::stores::spoil_store;
 use crate::tasks::RateChange;
 use crate::tidy::lose_damp_wood;
 use crate::ties::fade_ties;
+use crate::traps::{age_traps, catch_ahead};
 use crate::units::Minute;
 use crate::wake::{address, person_wake_with_workspace};
 use crate::work::{tend_fire, warmth_at};
@@ -48,6 +49,7 @@ pub(crate) fn world_wake_with_workspace(
         Vec::new()
     };
 
+    age_traps(state, minute);
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
         for id in 0..state.foragers.len() {
@@ -271,6 +273,7 @@ pub(crate) fn world_wake_with_workspace(
         }
     }
     dry_racks(state, minute);
+    catch_ahead(state, minute);
 
     events
 }

@@ -51,6 +51,7 @@ use crate::ties::{
     companions_on,
 };
 use crate::trade::{HeardTerms, QuoteEvent, SwapEvent, SwapTotals, TraderState};
+use crate::traps::{TrapEvent, Trapping, Traps, own_traps};
 use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::wake::{arrival, dependent_children_of, person_wake_with_workspace};
@@ -263,6 +264,7 @@ pub enum ValleyEvent {
     Cooked(CookedEvent),
     Built(BuiltEvent),
     Hung(HungEvent),
+    Trap(TrapEvent),
     Together(TogetherEvent),
     Gift(GiftEvent),
     Refusal(RefusalEvent),
@@ -318,6 +320,7 @@ impl ValleyEvent {
             Self::Cooked(e) => Some(e.forager_id),
             Self::Built(e) => Some(e.forager_id),
             Self::Hung(e) => Some(e.forager_id),
+            Self::Trap(e) => Some(e.forager_id),
             Self::Together(e) => Some(e.forager_id),
             Self::Gift(e) => Some(e.giver_id),
             Self::Refusal(e) => Some(e.forager_id),
@@ -366,6 +369,8 @@ pub struct ValleyTotals {
     pub initial_kcal: i64,
     pub regrown_kcal: i64,
     pub fish_grown_kcal: i64,
+    /// Meat of the hares that people skinned.
+    pub hare_kcal: i64,
     pub lost_kcal: i64,
     pub metabolized_kcal: i64,
     pub gathered_kcal: i64,
@@ -436,6 +441,7 @@ pub struct DaySummary {
     pub gathered_berries_kcal: i64,
     pub gathered_nuts_kcal: i64,
     pub gathered_fish_kcal: i64,
+    pub gathered_hare_kcal: i64,
     pub cooked_kcal: i64,
     pub dried_kcal: i64,
     pub wood_stock: i64,
@@ -674,6 +680,7 @@ pub struct Forager {
     pub building: Option<Building>,
     /// Their racks, and the floor under their store.
     pub larder: Larder,
+    pub trapping: Trapping,
     /// Leaves they are carrying.
     pub leaves: Kg,
     /// The bed they lie on at home.
@@ -746,6 +753,8 @@ impl Forager {
             nuts_kcal: Kcal(food.nuts as i32),
             fish_kcal: Kcal((food.fish + food.cooked_fish) as i32),
             dried_fish_kcal: Kcal(food.dried_fish as i32),
+            hare_kcal: Kcal((food.hare + food.cooked_hare) as i32),
+            dried_hare_kcal: Kcal(food.dried_hare as i32),
             log: self.log,
             leaves: self.leaves,
             child_kg: self.child_kg,
@@ -948,6 +957,7 @@ pub struct ValleyState {
     pub fish: Vec<FishStock>,
     pub fish_kcal: i64,
     pub hares: Hares,
+    pub traps: Traps,
     pub stocks: PlaceStocks,
     pub foragers: Vec<Forager>,
     pub groups: Vec<Group>,
@@ -1396,6 +1406,7 @@ impl ValleyState {
         .with_home_fire(home_fire(self, id, minute))
         .with_bedding(bedding_of(self, id))
         .with_mess(mess_seen(self, id))
+        .with_traps(own_traps(self, id, minute))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -1544,6 +1555,7 @@ fn empty_day(
         gathered_berries_kcal: 0,
         gathered_nuts_kcal: 0,
         gathered_fish_kcal: 0,
+        gathered_hare_kcal: 0,
         cooked_kcal: 0,
         dried_kcal: 0,
         wood_stock: sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len()),
@@ -1684,7 +1696,8 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
         | TaskKind::Build
         | TaskKind::Leaves
         | TaskKind::Lay
-        | TaskKind::Tidy => {
+        | TaskKind::Tidy
+        | TaskKind::Trap => {
             state.today.seconds.chores += seconds;
         }
         TaskKind::Sleep => {
@@ -1914,6 +1927,7 @@ pub fn create_valley_with_shore(
         fish,
         fish_kcal,
         hares,
+        traps: Traps::default(),
         stocks,
         foragers,
         groups,
@@ -2511,6 +2525,7 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.gathered_berries_kcal);
     h.write_i64(d.gathered_nuts_kcal);
     h.write_i64(d.gathered_fish_kcal);
+    h.write_i64(d.gathered_hare_kcal);
     h.write_i64(d.cooked_kcal);
     h.write_i64(d.dried_kcal);
     h.write_i64(d.wood_stock);
@@ -2568,6 +2583,7 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.eaten.eaten_nuts_kcal);
     h.write_i64(d.eaten.eaten_store_kcal);
     h.write_i64(d.eaten.eaten_fish_kcal);
+    h.write_i64(d.eaten.eaten_hare_kcal);
     h.write_i64(d.fire_dark_hours);
     h.write_i64(d.logs_cut);
     h.write_i64(d.axes_made);
@@ -2599,6 +2615,7 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     h.write_i64(t.initial_kcal);
     h.write_i64(t.regrown_kcal);
     h.write_i64(t.fish_grown_kcal);
+    h.write_i64(t.hare_kcal);
     h.write_i64(t.lost_kcal);
     h.write_i64(t.metabolized_kcal);
     h.write_i64(t.gathered_kcal);
@@ -2669,6 +2686,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(hut.leaves.0);
     }
     state.hares.digest(&mut |v| combined_h.write_i64(v));
+    state.traps.digest(&mut |v| combined_h.write_i64(v));
     ValleyDigest {
         days,
         totals,
