@@ -212,6 +212,10 @@ pub(crate) fn wading_corridor(
             break;
         }
         let (px, py) = buffers.points[t];
+        let corners = [0, 1, 2].map(|e| {
+            let v = mesh.tv[3 * t + e] as usize;
+            (i64::from(mesh.vx[v]) * 2, i64::from(mesh.vy[v]) * 2)
+        });
         for e in 0..3 {
             let side = 3 * t + e;
             let Ok(next) = usize::try_from(mesh.tn[side]) else {
@@ -220,14 +224,9 @@ pub(crate) fn wading_corridor(
             if buffers.closed[next] == stamp || nav.wade[next] > wade || !knows(knowledge, next) {
                 continue;
             }
-            let corner = |e: usize| {
-                let v = mesh.tv[3 * t + e % 3] as usize;
-                (i64::from(mesh.vx[v]) * 2, i64::from(mesh.vy[v]) * 2)
-            };
-            let (x2, y2) = crossing(corner(e), corner(e + 1), (px, py), (to_x2, to_y2));
+            let (x2, y2) = crossing(corners[e], corners[(e + 1) % 3], (px, py), (to_x2, to_y2));
             let step = scaled_dist_ceil(px, py, x2, y2);
             let cost = buffers.costs[t] + step * weight[usize::from(nav.wade[t])] / 1_000;
-            let least = cost + scaled_dist_floor(x2, y2, to_x2, to_y2);
             if buffers.seen[next] != stamp
                 || cost < buffers.costs[next]
                 || (cost == buffers.costs[next] && (t as i32) < buffers.parents[next])
@@ -236,6 +235,7 @@ pub(crate) fn wading_corridor(
                 buffers.costs[next] = cost;
                 buffers.parents[next] = t as i32;
                 buffers.points[next] = (x2, y2);
+                let least = cost + scaled_dist_floor(x2, y2, to_x2, to_y2);
                 buffers.heap.push(next as u32, least);
             }
         }

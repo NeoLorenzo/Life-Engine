@@ -39,6 +39,11 @@ fn nearest_on(a: PointCm, b: PointCm, c: PointCm) -> PointCm {
 
 fn touches(a: PointCm, b: PointCm, trunk: &Trunk) -> bool {
     let room = trunk.room - SLACK_CM;
+    // Most trees are nowhere near the line, and this says so without a division.
+    let apart = |a: i32, b: i32, at: i32| i64::from((a.min(b) - at).max(at - a.max(b)));
+    if apart(a.x.0, b.x.0, trunk.at.x.0) >= room || apart(a.y.0, b.y.0, trunk.at.y.0) >= room {
+        return false;
+    }
     room > 0 && (distance_sq(nearest_on(a, b, trunk.at), trunk.at) as i64) < room * room
 }
 
@@ -225,12 +230,20 @@ pub fn round_trunks(
                     {
                         continue;
                     }
-                    let from_start = (distance_sq(start, at).isqrt()) as i64;
-                    let mut room = clear.min(from_start);
-                    if at == end && from_start > clear {
+                    // Someone who starts or ends nearer than that has less room.
+                    let within = |p: PointCm| {
+                        let square = distance_sq(p, at) as i64;
+                        if square >= clear * clear {
+                            clear
+                        } else {
+                            (square as u64).isqrt() as i64
+                        }
+                    };
+                    let mut room = within(start);
+                    if at == end && distance_sq(start, at) as i64 >= (clear + 1) * (clear + 1) {
                         stop = length - clear;
                     } else {
-                        room = room.min(distance_sq(end, at).isqrt() as i64);
+                        room = room.min(within(end));
                     }
                     let trunk = Trunk { at, room };
                     if touches(a, b, &trunk) && at != end {
