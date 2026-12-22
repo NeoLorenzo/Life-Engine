@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use glam::Vec3;
 use valley_core::calendar::{season_of, year_of};
+use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
 use valley_core::mesh::mesh_height;
 use valley_core::nature::Sex;
@@ -304,6 +305,14 @@ const fn death_icon(cause: DeathCause) -> Icon {
     }
 }
 
+const fn structure_icon(what: Structure) -> Icon {
+    match what {
+        Structure::Spit => Icon::Cook,
+        Structure::Rack => Icon::Rack,
+        Structure::Floor => Icon::Store,
+    }
+}
+
 const fn task_icon(reason: ActionReason) -> Icon {
     use ActionReason as R;
     match reason {
@@ -320,7 +329,12 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::GatheringFoodForTheFamily
         | R::TakingFoodHomeToTheFamily => Icon::Berries,
         R::GatheringNuts | R::GatheringNutsForTheStore | R::TakingNutsHomeToStore => Icon::Nut,
-        R::Fishing => Icon::Fish,
+        R::Fishing | R::FishingToDry => Icon::Fish,
+        R::Cooking | R::TakingFishHomeToCook | R::FetchingWoodToCook => Icon::Cook,
+        R::HangingFish => Icon::Rack,
+        R::Building(what) | R::GoingHomeToBuild(what) | R::FetchingWoodToBuild(what) => {
+            structure_icon(what)
+        }
         R::Gathering | R::SeekingWood | R::TakingALogHome | R::CuttingALog | R::SeekingATree => {
             Icon::Wood
         }
@@ -413,6 +427,18 @@ fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
             &[e.forager_id],
             vec![who(e.forager_id), say(" put food in the store")],
         ),
+        ValleyEvent::Built(e) => told(
+            structure_icon(e.what),
+            &[e.forager_id],
+            vec![
+                who(e.forager_id),
+                say(match e.what {
+                    Structure::Spit => " built a cooking spit",
+                    Structure::Rack => " built a drying rack",
+                    Structure::Floor => " laid a floor for their store",
+                }),
+            ],
+        ),
         ValleyEvent::Made(e) => told(
             Icon::Axe,
             &[e.forager_id],
@@ -494,13 +520,17 @@ impl Reporter {
                 .map(world),
         };
         let mut small = VecDeque::new();
+        let mut now = self.doing.clone();
         for event in &state.last_interval {
             let minute = event_minute(event, state);
+            let doing = match event {
+                ValleyEvent::TaskStart(e) => Some((e.forager_id, e.task.reason)),
+                _ => None,
+            };
             // People take up the same task again whenever something stirs them: tell only changes.
-            let again = matches!(event, ValleyEvent::TaskStart(e)
-                if self.doing.insert(e.forager_id, e.task.reason) == Some(e.task.reason));
+            let again = doing.is_some_and(|(id, reason)| now.insert(id, reason) == Some(reason));
             if !again && let Some(told) = small_news(&self.homes, event) {
-                small.push_back(news(minute, true, told));
+                small.push_back((doing, news(minute, true, told)));
                 if small.len() > MINOR_PER_STEP {
                     small.pop_front();
                 }
@@ -510,7 +540,13 @@ impl Reporter {
             }
             follow_homes(&mut self.homes, event);
         }
-        self.news.extend(small);
+        for (doing, item) in small {
+            // What came between may have been too much to tell.
+            let told = doing.is_some_and(|(id, r)| self.doing.insert(id, r) == Some(r));
+            if !told {
+                self.news.push(item);
+            }
+        }
         for hut in state.huts.iter().filter(|h| is_whole(state, h.logs)) {
             if self.whole_huts.insert(hut.id) {
                 let told = Told {
@@ -559,6 +595,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Gift(e) => e.minute,
         ValleyEvent::Refusal(e) => e.minute,
         ValleyEvent::Stored(e) => e.minute,
+        ValleyEvent::Built(e) => e.minute,
         ValleyEvent::Made(e) => e.minute,
         ValleyEvent::Sale(e) => e.minute,
         ValleyEvent::Learnt(e) => e.minute,
