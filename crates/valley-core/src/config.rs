@@ -5,7 +5,7 @@
 //! across `days_per_year = 8, 90, 365`.
 
 use crate::geometry::{isqrt_u64, ring_of};
-use crate::lore::{SKILL_RULES, Skill, SkillRule, SkillSet};
+use crate::lore::{ASSUMED, SKILL_RULES, Skill, SkillRule, SkillSet};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PerMille};
 
 /// Exact !Kung Siler mean yearly mortality hazards per million for ages `0..=110`
@@ -416,6 +416,8 @@ pub struct ValleyConfig {
     pub berry_kcal_per_kg: Kcal,
     pub nut_kcal_per_kg: Kcal,
     pub fish_kcal_per_kg: Kcal,
+    /// Share of the energy in cooked fish or meat that someone gets from it raw.
+    pub raw_yield_per_mille: PerMille,
     /// Fish one person cooks at a time on a stick in the hand.
     pub cook_hand_kg: Kg,
     /// Fish one person cooks at a time on a spit.
@@ -803,7 +805,7 @@ impl Default for ValleyConfig {
             soften_minutes: Minute(60),
             bed_skins: 10,
 
-            founder_skills: SkillSet::of(&[Skill::Nuts, Skill::Fire]),
+            founder_skills: ASSUMED,
             skill_rules: SKILL_RULES,
             learns_from_age_milli: 4_000,
             spear_wood: Kg(2),
@@ -828,6 +830,7 @@ impl Default for ValleyConfig {
             berry_kcal_per_kg: Kcal(600),
             nut_kcal_per_kg: Kcal(2_500),
             fish_kcal_per_kg: Kcal(600),
+            raw_yield_per_mille: PerMille(850),
             cook_hand_kg: Kg(1),
             cook_spit_kg: Kg(5),
             spit_wood: Kg(3),
@@ -2231,6 +2234,11 @@ impl ValleyConfig {
     }
 
     fn validate_lore(&self, errors: &mut Vec<String>) {
+        for skill in ASSUMED.iter() {
+            if !self.founder_skills.has(skill) {
+                errors.push(format!("founders must know {}", skill.name()));
+            }
+        }
         for skill in self.founder_skills.iter() {
             if !self.founder_skills.allows(skill) {
                 errors.push(format!(
@@ -2638,6 +2646,7 @@ impl ValleyConfig {
             || self.berry_kcal_per_kg <= Kcal(0)
             || self.nut_kcal_per_kg <= Kcal(0)
             || self.fish_kcal_per_kg <= Kcal(0)
+            || !(1..=1_000).contains(&self.raw_yield_per_mille.0)
             || self.cook_hand_kg <= Kg(0)
             || self.cook_spit_kg <= self.cook_hand_kg
             || self.spit_wood <= Kg(0)

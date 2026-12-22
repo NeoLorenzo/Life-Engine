@@ -10,7 +10,7 @@ use crate::engine::{Forager, Pregnancy, ValleyEvent, ValleyState};
 use crate::geometry::distance_sq;
 use crate::growth::{age_milli, age_years, death_hazard, growing};
 use crate::layout::{Talents, ValleyLayout};
-use crate::lore::{Lore, Skill, SkillSet};
+use crate::lore::{ASSUMED, Lore, Skill, SkillSet};
 use crate::nature::{
     NatureDraws, PersonNature, Sex, body_factor, derive_nature, draw_nature_shared,
     personality_factor,
@@ -88,12 +88,19 @@ pub fn person_skills(
     talents: Talents,
     start: ExperienceState,
     known: SkillSet,
+    minute: Minute,
     work: crate::units::PerMille,
 ) -> InitialSkills {
     let craft_today = vec![0i64; config.axe_techniques.len()];
-    let lore = Lore::arriving_with(known);
-    let foods = lore.foods(known.has(Skill::FishSpear));
-    let skills = skills_of(config, &start.experience, lore.known_axes(), foods, work);
+    let lore = Lore::arriving_with(known, minute);
+    let spears_fish = known.has(Skill::FishSpear);
+    let skills = skills_of(
+        config,
+        &start.experience,
+        lore.known_axes(),
+        spears_fish,
+        work,
+    );
     InitialSkills {
         talents,
         learn: learn_of(config, talents),
@@ -398,7 +405,8 @@ pub fn newborn(
         config,
         talents,
         start,
-        SkillSet::default(),
+        ASSUMED,
+        born.minute,
         nature.work_per_mille,
     );
     let mut child = new_person(

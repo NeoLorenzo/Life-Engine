@@ -9,7 +9,7 @@ use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::config::ValleyConfig;
 use crate::cooking::{
-    COOK_MINUTES, CookedEvent, Structure, begin_building, by_hand_per_hour, cook_carried,
+    COOK_MINUTES, CookedEvent, Structure, begin_building, by_hand_per_hour, cook_carried, eats_raw,
     inherit_spits, light_fire, spent_before_eating, wood_seen, work_on_building,
 };
 use crate::cord::{
@@ -26,7 +26,7 @@ use crate::engine::{
 use crate::fire::{campfire_burn, feed_fire, fire_care};
 use crate::food::{
     FoodKind, FoodLot, add_lots, carried_kcal, count_eaten, eat_carried, raw_kcal, ready_kcal,
-    spoil,
+    spoil, take_raw,
 };
 use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, next_hungry, nut_room_kcal,
@@ -1544,6 +1544,23 @@ pub(crate) fn person_wake_with_workspace(
         (eaten.taken_kcal, eaten.taken)
     };
     count_eaten(&mut state.today.eaten, &eaten_lots);
+    let raw = if keeps_food {
+        0
+    } else {
+        eats_raw(state, id, minute)
+    };
+    let mut eaten_kcal = eaten_kcal;
+    if raw > 0 {
+        let taken: Vec<FoodLot> = take_raw(&mut state.foragers[id].carried, raw)
+            .into_iter()
+            .map(|(food, kcal)| FoodLot::new(food, kcal, minute))
+            .collect();
+        count_eaten(&mut state.today.eaten, &taken);
+        let gained = raw * i64::from(state.config.raw_yield_per_mille.0) / 1_000;
+        state.foragers[id].energy_kcal.0 += gained as i32;
+        state.totals.undigested_kcal += raw - gained;
+        eaten_kcal += gained;
+    }
     lore::after_eating(state, id, &eaten_lots, rotted, minute, &mut events);
 
     if ended_task

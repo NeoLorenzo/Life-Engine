@@ -870,112 +870,6 @@ fn explore(
     }
 }
 
-/// Someone who knows no food to be had looks further for some. Where there is nothing new to see in
-/// time, they go and look at what might be food instead: bushes with berries on them, or water large
-/// enough for fish. Being there, with time on their hands, is what may show them how.
-fn seek_food(
-    view: &ForagerView<'_>,
-    speed: i32,
-    kcache: &mut KnowledgeCache,
-    shared: &mut SharedNavScratch,
-    first_tri: &mut Option<Option<usize>>,
-) -> TaskChoice {
-    let new_ground = explore(
-        view,
-        ActionReason::SeekingFood,
-        false,
-        speed,
-        kcache,
-        shared,
-    );
-    if new_ground.reason == ActionReason::SeekingFood {
-        return new_ground;
-    }
-    puzzling_food(view, speed, kcache, shared, first_tri).unwrap_or(new_ground)
-}
-
-/// The nearest thing someone knows of that might be food, though they do not know how to get it.
-fn puzzling_food(
-    view: &ForagerView<'_>,
-    speed: i32,
-    kcache: &mut KnowledgeCache,
-    shared: &mut SharedNavScratch,
-    first_tri: &mut Option<Option<usize>>,
-) -> Option<TaskChoice> {
-    let person = view.person;
-    if person.nature.work_per_mille.0 < 1_000 {
-        return None;
-    }
-    let from = person.position;
-    let mut best: Option<(i32, PointCm, bool)> = None;
-    if !person.knows(Skill::Berries) {
-        let kind = PlaceKind::BerryThicket;
-        let expect = StockExpecter::for_person(view.config, person, kind, view.minute);
-        let share = person.expected_share(view.config);
-        let at = |id: usize| PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
-        let found = nearest_known(
-            view.places,
-            &person.memory,
-            from,
-            kind,
-            i64::from(person.nature.exploring_range_cm.0)
-                + i64::from(distance(from, person.hearth).0),
-            |id, _| {
-                let seen = person.memory.checked_at(view.places, id);
-                expect.expected(view.places.plant_count(id), seen, share) > 0
-                    && can_visit(view, at(id), speed, &mut shared.height_cache)
-                    && reachability_place(view, Some(id), at(id), first_tri, kcache, shared)
-            },
-        );
-        best = found.map(|(id, cm)| (cm, at(id), view.places.is_at(from, id)));
-    }
-    if !person.knows(Skill::HandFishing) {
-        let mut waters: Vec<(i32, i32)> = person
-            .memory
-            .known_banks
-            .known_body_set()
-            .iter()
-            .filter(|&&body| !is_puddle(view.nav, view.config, body))
-            .filter_map(|&body| Some((body_distance_bound(view.nav, from, body)?.0, body)))
-            .collect();
-        waters.sort_unstable();
-        for (least, body) in waters {
-            if best.is_some_and(|b| b.0 <= least) {
-                break;
-            }
-            let bank = nearest_banks_scratch(
-                view.nav,
-                view.config,
-                from,
-                &person.memory.knowledge,
-                &person.memory.known_banks,
-                speed,
-                1,
-                Some(body),
-                kcache,
-                shared,
-            );
-            let Some(point) = bank.first().map(|b| b.bank.point) else {
-                continue;
-            };
-            let cm = distance(from, point).0;
-            if best.is_none_or(|b| cm < b.0)
-                && can_visit(view, point, speed, &mut shared.height_cache)
-                && reachability(view, point, first_tri, kcache, shared)
-            {
-                best = Some((cm, point, cm <= view.config.reach_cm.0));
-            }
-        }
-    }
-    best.map(|(_, point, here)| {
-        if here {
-            TaskChoice::rest(ActionReason::SeekingFood)
-        } else {
-            TaskChoice::walk_to(point, ActionReason::SeekingFood)
-        }
-    })
-}
-
 fn water_goal(
     view: &ForagerView<'_>,
     severe: bool,
@@ -1232,7 +1126,7 @@ pub fn food_sources(
 
     for (kind, full) in [
         (PlaceKind::HazelThicket, person.skills.nut_rate),
-        (PlaceKind::BerryThicket, person.skills.berry_rate),
+        (PlaceKind::BerryThicket, person.skills.forage_rate),
     ] {
         let expect = StockExpecter::for_person(config, person, kind, minute);
         if !expect.in_window {
@@ -2227,7 +2121,7 @@ fn food_goal_body(
         }
     }
 
-    let full_berries = person.skills.berry_rate;
+    let full_berries = person.skills.forage_rate;
     let full_nuts = person.skills.nut_rate;
     let places = view.places;
     let speed_i128 = i128::from(speed.max(1));
@@ -2681,7 +2575,7 @@ fn food_per_hour(config: &ValleyConfig, skills: &DerivedSkills, minute: Minute) 
     };
     let mut best = skills.fish_rate;
     if in_season(config.berry_season) {
-        best = best.max(skills.berry_rate);
+        best = best.max(skills.forage_rate);
     }
     if in_season(config.nut_season) {
         best = best.max(skills.nut_rate);
@@ -2718,9 +2612,6 @@ fn leaf_work(
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
     let (config, person) = (view.config, view.person);
-    if !person.knows(Skill::LeafBed) {
-        return None;
-    }
     let load = leaf_load(config, &person.nature);
     let skills = &person.skills;
     let food_rate = food_per_hour(config, skills, view.minute);
@@ -3110,7 +3001,14 @@ fn children_first_goal(
             return Some(choice);
         }
         if carried == 0 {
-            return Some(seek_food(view, speed, kcache, shared, first_tri));
+            return Some(explore(
+                view,
+                ActionReason::SeekingFood,
+                false,
+                speed,
+                kcache,
+                shared,
+            ));
         }
     }
     (!at_hearth(person)).then(take_home)
@@ -3564,7 +3462,14 @@ pub fn decide_task_with_workspace(
                         if raw_afield {
                             return take_catch_home();
                         }
-                        seek_food(view, speed, kcache, shared, &mut first_tri)
+                        explore(
+                            view,
+                            ActionReason::SeekingFood,
+                            false,
+                            speed,
+                            kcache,
+                            shared,
+                        )
                     })
                 } else {
                     wood_goal(view, speed, kcache, shared, &mut first_tri).unwrap_or_else(|| {

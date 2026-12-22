@@ -385,6 +385,8 @@ pub struct ValleyTotals {
     pub metabolized_kcal: i64,
     pub gathered_kcal: i64,
     pub spoiled_kcal: i64,
+    /// Energy in fish and meat eaten raw that did nobody any good.
+    pub undigested_kcal: i64,
     pub initial_wood: i64,
     pub regrown_wood: i64,
     pub gathered_wood: i64,
@@ -791,7 +793,7 @@ impl Forager {
             gain_remainder: self.gain_remainder.clone(),
             ideas: self.ideas(),
             known: self.known(),
-            foods: self.foods(),
+            spears_fish: self.spears_fish(),
             practiced_today: self.practiced_today,
             craft_today: self.craft_today.clone(),
             seconds_today: self.seconds_today,
@@ -1917,6 +1919,7 @@ pub fn create_valley_with_shore(
             talents[id].talents,
             start,
             known,
+            Minute::ZERO,
             natures[id].work_per_mille,
         );
         let initial_energy = natures[id].initial_reserve_kcal;
@@ -2789,6 +2792,7 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     h.write_i64(t.metabolized_kcal);
     h.write_i64(t.gathered_kcal);
     h.write_i64(t.spoiled_kcal);
+    h.write_i64(t.undigested_kcal);
     h.write_i64(t.initial_wood);
     h.write_i64(t.regrown_wood);
     h.write_i64(t.gathered_wood);

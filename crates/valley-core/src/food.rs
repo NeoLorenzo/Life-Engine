@@ -506,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn raw_fish_is_never_eaten() {
+    fn ready_food_goes_before_raw_fish() {
         let lots = [
             FoodLot::new(FoodKind::Fish, Kcal(900), Minute(0)),
             FoodLot::new(FoodKind::CookedFish, Kcal(300), Minute(5)),

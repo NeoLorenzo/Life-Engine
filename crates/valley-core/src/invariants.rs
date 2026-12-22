@@ -328,7 +328,8 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         - (end_energy_total
             + state.totals.metabolized_kcal
             + state.totals.lost_kcal
-            + state.totals.spoiled_kcal);
+            + state.totals.spoiled_kcal
+            + state.totals.undigested_kcal);
     if energy_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::EnergyConservation,

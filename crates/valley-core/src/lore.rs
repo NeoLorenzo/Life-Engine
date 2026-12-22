@@ -1,5 +1,7 @@
-//! What people know how to do. Founders know how to gather nuts and make a fire. Everything else
-//! somebody finds out, and others pick it up from them.
+//! What people know how to do. Whatever an ape does with its bare body is no skill, as everyone can:
+//! gathering nuts and berries, catching fish with their hands, eating them raw, heaping up leaves
+//! to lie on. Fire is assumed. Everything that takes a tool, a change to a material or something
+//! built, somebody finds out, and others pick it up from them.
 //!
 //! To add a skill: a variant in [`Skill`], its name and what it needs, a row in [`SKILL_RULES`], a
 //! call to [`wonder`] where someone's situation could give them the idea, and what watching a task
@@ -16,7 +18,7 @@ use crate::growth::age_milli;
 use crate::hares::away_from_line;
 use crate::hides::skin_work_of;
 use crate::rng::{RngStream, StreamKind};
-use crate::skills::{Foods, Way, skills_of};
+use crate::skills::skills_of;
 use crate::tasks::{ActionReason, TaskKind, TaskRecord};
 use crate::units::{Cm, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
@@ -25,12 +27,8 @@ use crate::view::PlaceKind;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum Skill {
-    /// Gathering, cracking and storing hazelnuts.
-    Nuts,
     /// Making a fire, and roasting over it on a stick held in the hand.
     Fire,
-    Berries,
-    HandFishing,
     FishSpear,
     Spit,
     /// Striking sharp flakes off a stone.
@@ -43,7 +41,6 @@ pub enum Skill {
     Strap,
     Rack,
     Floor,
-    LeafBed,
     FlakedAxe,
     TranchetAxe,
     GroundAxe,
@@ -56,12 +53,9 @@ pub enum Skill {
 pub const AXES: [Skill; 3] = [Skill::FlakedAxe, Skill::TranchetAxe, Skill::GroundAxe];
 
 impl Skill {
-    pub const COUNT: usize = 20;
+    pub const COUNT: usize = 16;
     pub const ALL: [Self; Self::COUNT] = [
-        Self::Nuts,
         Self::Fire,
-        Self::Berries,
-        Self::HandFishing,
         Self::FishSpear,
         Self::Spit,
         Self::Flakes,
@@ -71,7 +65,6 @@ impl Skill {
         Self::Strap,
         Self::Rack,
         Self::Floor,
-        Self::LeafBed,
         Self::FlakedAxe,
         Self::TranchetAxe,
         Self::GroundAxe,
@@ -83,10 +76,9 @@ impl Skill {
     /// What someone has to know before this can occur to them, or be shown to them.
     pub const fn needs(self) -> &'static [Self] {
         match self {
-            Self::Nuts | Self::Fire | Self::Berries | Self::HandFishing => &[],
-            Self::Flakes | Self::LeafBed => &[],
-            Self::FishSpear => &[Self::Fire, Self::HandFishing],
-            Self::Spit => &[Self::Fire],
+            Self::Fire | Self::Flakes => &[],
+            // The point is hardened in the fire.
+            Self::FishSpear | Self::Spit => &[Self::Fire],
             Self::Bark | Self::Traps | Self::SoftSkins => &[Self::Flakes],
             Self::Cord | Self::Rack | Self::Floor => &[Self::Flakes, Self::Bark],
             Self::Tray | Self::Strap => &[Self::Flakes, Self::Bark, Self::Cord],
@@ -100,10 +92,7 @@ impl Skill {
 
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Nuts => "gathering nuts",
             Self::Fire => "making fire",
-            Self::Berries => "picking berries",
-            Self::HandFishing => "fishing by hand",
             Self::FishSpear => "fishing with a spear",
             Self::Spit => "cooking on a spit",
             Self::Flakes => "striking flakes",
@@ -113,7 +102,6 @@ impl Skill {
             Self::Strap => "making a carrying strap",
             Self::Rack => "drying food on a rack",
             Self::Floor => "storing food off the ground",
-            Self::LeafBed => "making a bed of leaves",
             Self::FlakedAxe => "making a flaked axe",
             Self::TranchetAxe => "making a tranchet axe",
             Self::GroundAxe => "grinding a stone axe",
@@ -142,9 +130,14 @@ impl Skill {
     }
 }
 
+/// What everybody has from the start, founder or born here, without finding it out.
+pub const ASSUMED: SkillSet = SkillSet::of(&[Skill::Fire]);
+
 /// A set of skills.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct SkillSet(u32);
+pub struct SkillSet(u64);
+
+const _: () = assert!(Skill::COUNT <= u64::BITS as usize);
 
 impl SkillSet {
     pub const fn of(skills: &[Skill]) -> Self {
@@ -196,26 +189,22 @@ const fn rule(idea_per_million: i32, seen: i32, shown: i32) -> SkillRule {
 
 /// One rule for each skill, in the order of [`Skill::ALL`]. See `docs/CALIBRATION.md`, step 19.7.
 pub const SKILL_RULES: [SkillRule; Skill::COUNT] = [
-    rule(500_000, 900, 600), // Nuts
-    rule(20_000, 300, 200),  // Fire
-    rule(500_000, 900, 600), // Berries: for each time they pass some, when starving
-    rule(300_000, 600, 300), // HandFishing: for each time at the water, when starving
-    rule(20_000, 300, 200),  // FishSpear: for each hour of fishing by hand
-    rule(50_000, 600, 400),  // Spit: for each hour of roasting by hand
-    rule(2_000, 200, 100),   // Flakes: for each outcrop passed, and each day's nuts cracked
-    rule(5_000, 300, 200),   // Bark: for each load of sticks
-    rule(2_000, 200, 100),   // Cord: for each load of sticks, and each time they peel bark
-    rule(10_000, 200, 100),  // Tray: for each time their hands were full of food
-    rule(10_000, 300, 200),  // Strap: for each time their arms were full of wood
-    rule(20_000, 300, 200),  // Rack: for each time fish of theirs went bad, and ten hours at a spit
-    rule(20_000, 600, 300),  // Floor: for each time their stored food went bad
-    rule(50_000, 900, 600),  // LeafBed: for each night on bare ground
-    rule(1_000, 100, 50),    // FlakedAxe: for each load of sticks
-    rule(0, 100, 50),        // TranchetAxe: comes from work on axes
-    rule(0, 100, 50),        // GroundAxe: comes from work on axes
-    rule(10_000, 100, 50),   // Hut: for each night in the open, with an axe or the making of one
-    rule(0, 300, 100),       // Traps: comes from the runs of hares
-    rule(20_000, 200, 100),  // SoftSkins: for each time they brought home a raw skin
+    rule(0, 0, 0),          // Fire: everybody has it from the start
+    rule(20_000, 300, 200), // FishSpear: for each hour of fishing by hand
+    rule(50_000, 600, 400), // Spit: for each hour of roasting by hand
+    rule(2_000, 200, 100),  // Flakes: for each outcrop passed, and each day's nuts cracked
+    rule(5_000, 300, 200),  // Bark: for each load of sticks
+    rule(2_000, 200, 100),  // Cord: for each load of sticks, and each time they peel bark
+    rule(10_000, 200, 100), // Tray: for each time their hands were full of food
+    rule(10_000, 300, 200), // Strap: for each time their arms were full of wood
+    rule(20_000, 300, 200), // Rack: for each time fish of theirs went bad, and ten hours at a spit
+    rule(20_000, 600, 300), // Floor: for each time their stored food went bad
+    rule(1_000, 100, 50),   // FlakedAxe: for each load of sticks
+    rule(0, 100, 50),       // TranchetAxe: comes from work on axes
+    rule(0, 100, 50),       // GroundAxe: comes from work on axes
+    rule(10_000, 100, 50),  // Hut: for each night in the open, with an axe or the making of one
+    rule(0, 300, 100),      // Traps: comes from the runs of hares
+    rule(20_000, 200, 100), // SoftSkins: for each time they brought home a raw skin
 ];
 
 /// How someone came by a skill.
@@ -248,11 +237,11 @@ pub struct Learned {
 pub struct Lore([Option<Learned>; Skill::COUNT]);
 
 impl Lore {
-    /// What someone knows who arrives knowing `skills`.
-    pub fn arriving_with(skills: SkillSet) -> Self {
+    /// What someone knows who arrives, or is born, knowing `skills` at `minute`.
+    pub fn arriving_with(skills: SkillSet, minute: Minute) -> Self {
         let mut lore = Self::default();
         for skill in skills.iter() {
-            lore.gain(skill, How::Start, None, Minute(0), true);
+            lore.gain(skill, How::Start, None, minute, true);
         }
         lore
     }
@@ -281,21 +270,6 @@ impl Lore {
     /// The axe techniques they have mastered, one bit for each.
     pub fn known_axes(&self) -> u32 {
         self.axe_bits(Self::knows)
-    }
-
-    /// The foods someone knows how to get, with or without a spear in their hand.
-    pub fn foods(&self, spear: bool) -> Foods {
-        Foods {
-            nuts: self.knows(Skill::Nuts),
-            berries: self.knows(Skill::Berries),
-            fish: if self.knows(Skill::FishSpear) && spear {
-                Way::Spear
-            } else if self.knows(Skill::HandFishing) {
-                Way::ByHand
-            } else {
-                Way::Unknown
-            },
-        }
     }
 
     /// The axe techniques among these skills, one bit for each.
@@ -356,9 +330,9 @@ impl Forager {
         self.lore.known_axes()
     }
 
-    /// The foods they know how to get.
-    pub fn foods(&self) -> Foods {
-        self.lore.foods(self.spear.is_some())
+    /// Whether they fish with a spear, and not with their hands.
+    pub fn spears_fish(&self) -> bool {
+        self.spear.is_some() && self.knows(Skill::FishSpear)
     }
 
     /// Works out again what an hour of their work brings, after they learned something or their
@@ -368,7 +342,7 @@ impl Forager {
             config,
             &self.experience,
             self.ideas(),
-            self.foods(),
+            self.spears_fish(),
             self.nature.work_per_mille,
         );
     }
@@ -481,12 +455,6 @@ pub(crate) fn wonder(
     }
 }
 
-/// How much food `person`'s body is short of, in thousandths of all it can hold.
-fn hunger(person: &Forager) -> i64 {
-    let full = i64::from(person.nature.reserve_max_kcal.0).max(1);
-    ((full - i64::from(person.energy_kcal.0)) * ONE / full).clamp(0, ONE)
-}
-
 /// How near someone walks by a bush or a stone and still sees what is on or under it.
 const PASSING: Cm = Cm(300);
 /// The food of about a day, to count the nuts someone cracked in days.
@@ -534,10 +502,6 @@ pub(crate) fn on_the_way(
     if person.nature.work_per_mille.0 < 1_000 {
         return;
     }
-    let hungry = hunger(person);
-    if !person.knows(Skill::Berries) && passes(state, way, PlaceKind::BerryThicket) {
-        wonder(state, id, Skill::Berries, hungry, minute, events);
-    }
     if !state.foragers[id].knows(Skill::Flakes) && passes(state, way, PlaceKind::StoneOutcrop) {
         wonder(state, id, Skill::Flakes, ONE, minute, events);
     }
@@ -558,45 +522,7 @@ pub(crate) fn after_task(
     let hours = elapsed * ONE / 60;
     let person = &state.foragers[id];
     match task.kind {
-        TaskKind::Drink => {
-            let body = task
-                .place_id
-                .and_then(|pid| person.memory.known_banks.get_in(&state.nav, pid))
-                .map(|bank| bank.body_id);
-            let hungry = hunger(person);
-            if state
-                .fish
-                .iter()
-                .any(|f| Some(f.body_id) == body && f.stock > 0)
-            {
-                wonder(state, id, Skill::HandFishing, hungry, minute, events);
-            }
-        }
-        // Sitting hungry by the bushes or the water, looking for something to eat.
-        TaskKind::Rest if task.reason == ActionReason::SeekingFood => {
-            let hungry = hunger(person) * hours / ONE;
-            let here = person.position;
-            let places = &state.layout.places;
-            let patch = places.patch_at(here.x.0, here.y.0);
-            let berries = places
-                .places_of(patch, PlaceKind::BerryThicket)
-                .any(|id| state.stocks.food_stock[id] > 0 && places.is_at(here, id));
-            let mut fish = false;
-            person.memory.known_banks.for_each_in(&state.nav, |bank| {
-                fish |= distance(bank.point, here) <= state.config.reach_cm
-                    && state
-                        .fish
-                        .iter()
-                        .any(|f| f.body_id == bank.body_id && f.stock > 0);
-            });
-            if berries {
-                wonder(state, id, Skill::Berries, hungry, minute, events);
-            }
-            if fish {
-                wonder(state, id, Skill::HandFishing, hungry, minute, events);
-            }
-        }
-        TaskKind::Fish if person.foods().fish == Way::ByHand => {
+        TaskKind::Fish if !person.spears_fish() => {
             wonder(state, id, Skill::FishSpear, hours, minute, events);
         }
         TaskKind::Cook if task.production_per_hour <= by_hand_per_hour(&state.config) => {
@@ -632,12 +558,8 @@ pub(crate) fn after_task(
         }
         TaskKind::Sleep => {
             let night = elapsed * ONE / 480;
-            let bare = person.bed.leaves.0 == 0;
             let axe = person.axe.is_some() || person.known() != 0;
             let open = axe && state.untied_hut(id).is_none() && !state.hut_whole(id);
-            if bare {
-                wonder(state, id, Skill::LeafBed, night, minute, events);
-            }
             if open {
                 wonder(state, id, Skill::Hut, night, minute, events);
             }
@@ -687,18 +609,12 @@ pub(crate) fn after_spoiling(
 /// What there is to learn from watching `person` at `task`.
 fn shown_by(config: &ValleyConfig, person: &Forager, task: &TaskRecord) -> Option<Skill> {
     let skill = match task.kind {
-        TaskKind::Nuts | TaskKind::Store => Skill::Nuts,
-        TaskKind::Pick => Skill::Berries,
-        TaskKind::Fish => match person.foods().fish {
-            Way::Spear => Skill::FishSpear,
-            _ => Skill::HandFishing,
-        },
+        TaskKind::Fish if person.spears_fish() => Skill::FishSpear,
         TaskKind::Cook if task.production_per_hour > by_hand_per_hour(config) => Skill::Spit,
         TaskKind::Knap => Skill::Flakes,
         TaskKind::Strip => Skill::Bark,
         TaskKind::Twist => Skill::Cord,
         TaskKind::Hang => Skill::Rack,
-        TaskKind::Leaves | TaskKind::Lay => Skill::LeafBed,
         TaskKind::Make => AXES[task.technique?],
         TaskKind::Trap => Skill::Traps,
         TaskKind::Skins => skin_work_of(task.reason).map(|_| Skill::SoftSkins)?,
@@ -833,9 +749,6 @@ pub(crate) fn lore_violations(state: &ValleyState) -> Vec<String> {
                 errors.push(format!("person {}: {name} from one who cannot", p.id));
             }
         }
-        if p.foods().fish == Way::Spear && !p.knows(Skill::HandFishing) {
-            errors.push(format!("person {}: a spear but no idea of fish", p.id));
-        }
     }
     errors
 }
@@ -853,7 +766,7 @@ mod tests {
             set.iter().collect::<Vec<_>>(),
             [Skill::Fire, Skill::Bark, Skill::SoftSkins]
         );
-        assert!(!set.allows(Skill::Bark) && set.allows(Skill::Berries));
+        assert!(!set.allows(Skill::Bark) && set.allows(Skill::Spit));
     }
 
     #[test]
@@ -899,24 +812,16 @@ mod tests {
     fn a_situation_suggests_only_what_belongs_to_it() {
         let mut state = quick();
         let mut events = Vec::new();
-        let sleep = at(&state, TaskKind::Sleep, ActionReason::Satiated);
-        after_task(&mut state, 0, &sleep, Minute(480), &mut events);
-        let start = SkillSet::of(&[Skill::Nuts, Skill::Fire]);
+        let fishing = at(&state, TaskKind::Fish, ActionReason::Satiated);
+        after_task(&mut state, 0, &fishing, Minute(480), &mut events);
         assert_eq!(
             state.foragers[0].lore.known_set(),
-            start.with(Skill::LeafBed)
+            ASSUMED.with(Skill::FishSpear)
         );
-        // A spear is no use to someone who does not know fish as food.
-        wonder(
-            &mut state,
-            1,
-            Skill::FishSpear,
-            ONE,
-            Minute(60),
-            &mut events,
-        );
-        assert_eq!(state.foragers[1].lore.known_set(), start);
-        for skill in [Skill::HandFishing, Skill::FishSpear] {
+        // Nobody peels bark without an edge to cut it.
+        wonder(&mut state, 1, Skill::Bark, ONE, Minute(60), &mut events);
+        assert_eq!(state.foragers[1].lore.known_set(), ASSUMED);
+        for skill in [Skill::Flakes, Skill::Bark] {
             wonder(&mut state, 1, skill, ONE, Minute(60), &mut events);
             assert!(state.foragers[1].knows(skill));
         }
@@ -935,7 +840,7 @@ mod tests {
         learn(
             &mut state,
             0,
-            Skill::LeafBed,
+            Skill::Flakes,
             How::Invented,
             None,
             Minute(0),
@@ -947,12 +852,12 @@ mod tests {
             p.nature.work_per_mille = PerMille(300);
             p.mother_id = Some(0);
         }
-        let laying = at(&state, TaskKind::Lay, ActionReason::Satiated);
+        let knapping = at(&state, TaskKind::Knap, ActionReason::Satiated);
         for id in [1, 2, 3] {
-            lesson(&mut state, 0, &laying, id, 60, Minute(60), &mut events);
+            lesson(&mut state, 0, &knapping, id, 60, Minute(60), &mut events);
         }
         let way = |id: usize| {
-            let l = state.foragers[id].lore.learned(Skill::LeafBed)?;
+            let l = state.foragers[id].lore.learned(Skill::Flakes)?;
             Some((l.how, l.from))
         };
         assert_eq!(way(1), Some((How::Parent, Some(0))));
@@ -967,13 +872,13 @@ mod tests {
         learn(
             &mut state,
             0,
-            Skill::LeafBed,
+            Skill::Flakes,
             How::Invented,
             None,
             Minute(0),
             &mut events,
         );
-        let laying = at(&state, TaskKind::Lay, ActionReason::Satiated);
+        let knapping = at(&state, TaskKind::Knap, ActionReason::Satiated);
         let resting = at(&state, TaskKind::Rest, ActionReason::Satiated);
         let here = state.foragers[0].position;
         for p in &mut state.foragers {
@@ -982,8 +887,8 @@ mod tests {
         }
         state.foragers[0].position = here;
         state.foragers[1].position = PointCm::new(Cm(here.x.0 + 1_999), here.y);
-        beside_others(&mut state, 0, &laying, Minute(60), &mut events);
-        let know = |id: usize| state.foragers[id].knows(Skill::LeafBed);
+        beside_others(&mut state, 0, &knapping, Minute(60), &mut events);
+        let know = |id: usize| state.foragers[id].knows(Skill::Flakes);
         assert!(know(1) && (2..state.foragers.len()).all(|id| !know(id)));
     }
 }

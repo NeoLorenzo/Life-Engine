@@ -4,21 +4,40 @@ use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyRunner;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::lore::{How, Skill, SkillSet, first_found};
-use valley_core::tasks::{ActionReason, TaskKind};
-use valley_core::units::{Cm, Kcal, Minute, PerMille};
+use valley_core::units::{Cm, Kcal, PerMille};
 
+/// What an ape does with its bare body is no skill: everyone can. Fire is assumed.
 #[test]
-fn founders_know_only_nuts_and_fire() {
+fn people_arrive_with_fire_and_what_a_bare_body_can_do() {
     let s = ValleyRunner::create(ValleyConfig::default()).unwrap().state;
-    for p in &s.foragers {
-        for skill in Skill::ALL {
-            let start = matches!(skill, Skill::Nuts | Skill::Fire);
-            assert_eq!(p.knows(skill), start, "person {} {skill:?}", p.id);
-        }
-        assert_eq!(p.lore.learned(Skill::Nuts).unwrap().how, How::Start);
-        assert!(p.skills.nut_rate > 0);
-        assert_eq!((p.skills.berry_rate, p.skills.fish_rate), (0, 0));
+    let skilled = ValleyRunner::create(ValleyConfig::default().skilled())
+        .unwrap()
+        .state;
+    for (p, with_spear) in s.foragers.iter().zip(&skilled.foragers) {
+        assert_eq!(p.lore.known_set(), SkillSet::of(&[Skill::Fire]));
+        assert_eq!(p.lore.learned(Skill::Fire).unwrap().how, How::Start);
+        assert!(p.skills.nut_rate > 0 && p.skills.forage_rate > 0);
+        // They catch fish with their hands, which is slower than with a spear.
+        assert!((1..with_spear.skills.fish_rate).contains(&p.skills.fish_rate));
         assert_eq!((p.ideas(), p.known()), (0, 0));
+    }
+}
+
+/// Somebody born in the valley can do from the start what the founders could.
+#[test]
+fn children_are_born_with_the_same() {
+    let mut s = ValleyRunner::create(ValleyConfig::default()).unwrap();
+    s.advance_days(100);
+    let born: Vec<_> = s
+        .state
+        .foragers
+        .iter()
+        .filter(|p| p.mother_id.is_some())
+        .collect();
+    assert!(!born.is_empty());
+    for p in born {
+        let fire = p.lore.learned(Skill::Fire).unwrap();
+        assert_eq!((fire.how, fire.minute), (How::Start, p.birth_minute));
     }
 }
 
@@ -40,15 +59,14 @@ fn nobody_does_what_they_do_not_know() {
     let mut s = ValleyRunner::create(config).unwrap();
     s.advance_days(12);
     let s = s.state;
-    assert_eq!(s.fish.iter().map(|f| f.caught).sum::<i64>(), 0);
+    // They fish with their hands and lie on leaves all the same.
+    assert!(s.fish.iter().map(|f| f.caught).sum::<i64>() > 0);
+    assert!(s.foragers.iter().any(|p| p.bed.leaves.0 > 0));
     assert!(s.traps.list.is_empty() && s.huts.is_empty());
     for p in &s.foragers {
-        assert_eq!(
-            p.lore.known_set(),
-            SkillSet::of(&[Skill::Nuts, Skill::Fire])
-        );
+        assert_eq!(p.lore.known_set(), SkillSet::of(&[Skill::Fire]));
         assert_eq!(p.gear.flakes, 0);
-        assert!(p.building.is_none() && p.axe.is_none());
+        assert!(p.building.is_none() && p.axe.is_none() && p.spear.is_none());
     }
 }
 
@@ -60,7 +78,6 @@ fn the_hungry_fish_by_hand_even_when_it_is_slow() {
     config.founders = 1;
     config.trap_idea_per_mille = PerMille(0);
     config.hand_fish_kcal_per_hour = Kcal(170);
-    config.founder_skills = SkillSet::of(&[Skill::Nuts, Skill::Fire, Skill::HandFishing]);
     for rule in &mut config.skill_rules {
         rule.idea_per_million = 0;
     }
@@ -76,46 +93,6 @@ fn the_hungry_fish_by_hand_even_when_it_is_slow() {
     s.state.totals.initial_kcal -= i64::from(spent);
     s.advance_days(2);
     assert!(s.state.fish.iter().map(|f| f.caught).sum::<i64>() > 0);
-    assert_eq!(check_valley_invariants(&s.state), Ok(()));
-}
-
-/// Someone who knows no food in season goes and looks at what might be food, even where there is no
-/// new ground left to see.
-#[test]
-fn the_hungry_go_and_look_at_what_might_be_food() {
-    let mut config = ValleyConfig::default().sized(Cm(300_000));
-    config.founders = 1;
-    config.trap_idea_per_mille = PerMille(0);
-    for rule in &mut config.skill_rules {
-        rule.idea_per_million = 0;
-    }
-    let mut s = ValleyRunner::create(config).unwrap();
-    let p = &mut s.state.foragers[0];
-    p.memory.own_knowledge().fill_all();
-    let spent = p.energy_kcal.0 / 2;
-    p.energy_kcal = Kcal(p.energy_kcal.0 - spent);
-    p.hungry = true;
-    s.state.totals.initial_kcal -= i64::from(spent);
-    let (mut looking, mut at_home) = (0, 0);
-    for half_hour in 1..=48 {
-        s.advance_to(Minute(half_hour * 30));
-        let p = &s.state.foragers[0];
-        let Some(task) = p.task.as_ref().filter(|t| t.kind == TaskKind::Rest) else {
-            continue;
-        };
-        match task.reason {
-            ActionReason::SeekingFood => {
-                assert_ne!(p.position, p.hearth);
-                looking += 1;
-            }
-            ActionReason::NoKnownRoute => at_home += 1,
-            _ => {}
-        }
-    }
-    assert!(
-        looking > 10 && at_home == 0,
-        "looking {looking}, idle at home {at_home}"
-    );
     assert_eq!(check_valley_invariants(&s.state), Ok(()));
 }
 

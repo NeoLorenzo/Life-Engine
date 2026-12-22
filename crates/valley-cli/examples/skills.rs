@@ -24,7 +24,7 @@ fn report(seed: u32, skilled: bool, days: i64) -> String {
     let who = if skilled {
         "skilled founders"
     } else {
-        "founders with nuts and fire"
+        "founders with fire and their hands"
     };
     let mut out = format!("== seed {seed}, {who}, {days} days\n");
     let mut half: [Option<i64>; Skill::COUNT] = [None; Skill::COUNT];
@@ -70,6 +70,17 @@ fn report(seed: u32, skilled: bool, days: i64) -> String {
         }
     }
     let s = &run.state;
+    let lost = i64::from(1_000 - s.config.raw_yield_per_mille.0);
+    let raw = s.totals.undigested_kcal * 1_000 / lost.max(1);
+    let fish_and_hare: i64 = s
+        .days
+        .iter()
+        .map(|d| d.eaten.eaten_fish_kcal + d.eaten.eaten_hare_kcal)
+        .sum();
+    let _ = writeln!(
+        out,
+        "of {fish_and_hare} kcal of fish and hare, {raw} eaten raw"
+    );
     for p in s.foragers.iter().filter(|p| !p.alive) {
         let day = p.death_minute.map_or(0, |m| m.0 / MINUTES_PER_DAY);
         let _ = writeln!(
