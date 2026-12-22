@@ -6,9 +6,9 @@
 
 use std::f32::consts::{PI, TAU};
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
-use crate::geometry::ModelMeshData;
+use crate::geometry::{MODEL_FLOATS_PER_VERT, ModelMeshData};
 use crate::season::{BIRCH_TRUNK, ROCK_GREY, TRUNK_BROWN, visual_hash01};
 
 /// Material kinds read by the shader. Others are described in `geometry.rs`.
@@ -21,9 +21,34 @@ const PART: f32 = 7.0;
 
 /// Logs drawn beside a stump when all are left.
 pub const FELLED_LOGS: usize = 3;
+/// Branches under a tree when nobody has gathered any.
+pub const STICKS: usize = 14;
 
 fn part(i: usize, of: usize) -> f32 {
     PART + (i as f32 / of as f32).min(0.99) + 0.005
+}
+
+/// A straight piece of wood lying on the ground, each end at the height of the ground there.
+pub struct Lying {
+    pub ends: [Vec2; 2],
+    r: f32,
+}
+
+/// Adds one piece of wood. The kind of its second end is one more than that of its first, which tells
+/// the shader where on the ground each vertex belongs. See `ground_rise` in `valley.wgsl`.
+fn push_lying(m: &mut ModelMeshData, wood: &Lying, taper: f32, color: [f32; 3], kind: f32) {
+    let ends = [(wood.ends[0], wood.r), (wood.ends[1], wood.r * taper)];
+    // A little of it is pressed into the turf.
+    let [a, b] = ends.map(|(p, r)| Vec3::new(p.x, r * 0.75, p.y));
+    let first = m.floats.len();
+    let sides = if wood.r > 0.1 { 8 } else { 5 };
+    m.push_pole(a, b, wood.r, wood.r * taper, sides, color, kind);
+    for vertex in m.floats[first..].as_chunks_mut::<MODEL_FLOATS_PER_VERT>().0 {
+        let p = Vec3::new(vertex[0], vertex[1], vertex[2]);
+        if p.distance_squared(b) < p.distance_squared(a) {
+            vertex[MODEL_FLOATS_PER_VERT - 1] += 1.0;
+        }
+    }
 }
 
 fn fruit(i: u32, of: u32) -> f32 {
@@ -488,34 +513,48 @@ pub fn felled_tree() -> ModelMeshData {
         PART,
     );
     m.push_cone(v(0.0, 0.42, 0.0), 0.165, 0.13, 8, cut, PART);
-    for i in 0..FELLED_LOGS {
-        let (from, r) = (0.8 + 2.6 * i as f32, 0.19 - 0.03 * i as f32);
-        let side = 0.12 * (i as f32 - 1.0);
-        let (a, b) = (v(from, r, side), v(from + 2.4, r, side * 0.4));
-        m.push_pole(a, b, r, r * 0.9, 8, TRUNK_BROWN, part(i, FELLED_LOGS));
+    for (i, log) in logs().iter().enumerate() {
+        push_lying(&mut m, log, 0.9, TRUNK_BROWN, part(i, FELLED_LOGS));
+        let a = v(log.ends[0].x, log.r * 0.75, log.ends[0].y);
         let end = v(0.01, 0.0, 0.0);
-        m.push_pole(a - end, a, r, r, 8, cut, part(i, FELLED_LOGS));
+        m.push_pole(a - end, a, log.r, log.r, 8, cut, part(i, FELLED_LOGS));
     }
     m
 }
 
+/// The logs of a felled tree, in a line from its stump.
+pub fn logs() -> [Lying; FELLED_LOGS] {
+    std::array::from_fn(|i| {
+        let from = 0.8 + 2.6 * i as f32;
+        let side = 0.12 * (i as f32 - 1.0);
+        Lying {
+            ends: [Vec2::new(from, side), Vec2::new(from + 2.4, side * 0.4)],
+            r: 0.19 - 0.03 * i as f32,
+        }
+    })
+}
+
 /// Fallen branches lying round a point, fewer as they are carried off.
 pub fn wood_pile() -> ModelMeshData {
-    const STICKS: usize = 14;
     let mut m = ModelMeshData::default();
-    for i in 0..STICKS {
-        let h = |k: u32| visual_hash01(i as u32 * 131 + k);
-        let a = i as f32 * 2.4 + h(7);
-        let mid = Vec3::new(a.cos(), 0.0, a.sin()) * (0.5 + 2.3 * h(1).sqrt());
-        let b = h(2) * TAU;
-        let half = Vec3::new(b.cos(), 0.04, b.sin()) * (0.45 + 0.45 * h(3));
-        let up = Vec3::Y * (0.05 + 0.07 * h(4));
-        let brown = scaled(TRUNK_BROWN, 0.85 + 0.4 * h(5));
-        let r = 0.02 + 0.025 * h(6);
-        let (from, to) = (mid - half + up, mid + half + up);
-        m.push_pole(from, to, r, r * 0.5, 5, brown, part(i, STICKS));
+    for (i, stick) in sticks().iter().enumerate() {
+        let brown = scaled(TRUNK_BROWN, 0.85 + 0.4 * visual_hash01(i as u32 * 131 + 5));
+        push_lying(&mut m, stick, 0.5, brown, part(i, STICKS));
     }
     m
+}
+
+/// Where the branches of [`wood_pile`] lie.
+pub fn sticks() -> [Lying; STICKS] {
+    std::array::from_fn(|i| {
+        let h = |k: u32| visual_hash01(i as u32 * 131 + k);
+        let mid = Vec2::from_angle(i as f32 * 2.4 + h(7)) * (0.5 + 2.3 * h(1).sqrt());
+        let half = Vec2::from_angle(h(2) * TAU) * (0.45 + 0.45 * h(3));
+        Lying {
+            ends: [mid - half, mid + half],
+            r: 0.02 + 0.025 * h(6),
+        }
+    })
 }
 
 /// One loose stone fit for an axe, gone once it is picked up.
@@ -534,15 +573,16 @@ pub fn loose_stone() -> ModelMeshData {
     m
 }
 
-/// Bilberry clump, about 0.7 m, with as many berries as are left to pick.
+/// Bilberry clump, about 0.6 m, with as many berries as are left to pick. Its skirts reach into the
+/// ground, or it would seem to hover.
 pub fn berry_bush() -> ModelMeshData {
     let mut m = ModelMeshData::default();
     let v = Vec3::new;
     for (i, (p, r)) in [
-        (v(0.0, 0.36, 0.0), 0.52),
-        (v(0.46, 0.27, 0.26), 0.40),
-        (v(-0.42, 0.26, -0.20), 0.40),
-        (v(-0.14, 0.24, 0.44), 0.36),
+        (v(0.0, 0.29, 0.0), 0.52),
+        (v(0.46, 0.18, 0.26), 0.40),
+        (v(-0.42, 0.17, -0.20), 0.40),
+        (v(-0.14, 0.15, 0.44), 0.36),
     ]
     .into_iter()
     .enumerate()
@@ -563,7 +603,7 @@ pub fn berry_bush() -> ModelMeshData {
     for i in 0..16u32 {
         let a = i as f32 * 2.4;
         let r = 0.16 + 0.42 * visual_hash01(i * 17);
-        let p = v(a.cos() * r, 0.70 - 0.55 * r, a.sin() * r);
+        let p = v(a.cos() * r, 0.63 - 0.55 * r, a.sin() * r);
         m.push_blob(
             p,
             0.035,

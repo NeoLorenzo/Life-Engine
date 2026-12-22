@@ -6,6 +6,8 @@ mod charts;
 mod feed;
 mod flora;
 mod geometry;
+mod ground;
+mod icons;
 mod landscape;
 mod metrics;
 mod people;
@@ -87,6 +89,9 @@ struct Cli {
     /// Seconds of watching between the pictures of a sheet.
     #[arg(long, default_value_t = 0.25)]
     frame_step: f32,
+    /// Show everyday events in the events list too.
+    #[arg(long, default_value_t = false)]
+    everyday: bool,
 }
 
 fn main() -> eframe::Result<()> {
@@ -133,6 +138,7 @@ fn main() -> eframe::Result<()> {
         play_frames: cli.play_frames,
         frames: cli.frames,
         frame_step: cli.frame_step,
+        everyday: cli.everyday,
     });
 
     let mut wgpu_cfg = WgpuConfiguration::default();
