@@ -11,6 +11,7 @@ use crate::routes::{
     corridor_route_with_rates_scratch, dry_corridor_scratch, known_components_ref, knows,
     line_corridor, route_triangle_scratch, standing_triangle_scratch,
 };
+use crate::terrain::{DEEPER, GRASS, SHALLOWS, terrain_percent_of};
 use crate::units::{Kg, Minute, PointCm};
 use crate::wading::{LAND, wades, wading_corridor};
 
@@ -191,7 +192,7 @@ pub fn find_walk_scratch(
     if let Some(corridor) = straight {
         let straight_on = dry(&corridor);
         let walk = planned(corridor, WalkPlan::Straight, shared);
-        if straight_on {
+        if straight_on || barely_wet(config, &walk.route) {
             return Some(walk);
         }
         wet = Some(walk);
@@ -235,6 +236,22 @@ pub fn find_walk_scratch(
     .filter(|corridor| best.is_none() || !dry(corridor))
     .map(|corridor| planned(corridor, WalkPlan::Steered, shared));
     quicker(best, ford)
+}
+
+/// True when the water on a walk adds no more than a twentieth to its time, so no other way could
+/// be clearly quicker.
+fn barely_wet(config: &ValleyConfig, route: &Route) -> bool {
+    let grass = i64::from(terrain_percent_of(config, GRASS));
+    let lost: i64 = route
+        .segments
+        .iter()
+        .filter(|s| s.ground == SHALLOWS || s.ground == DEEPER)
+        .map(|s| {
+            let percent = i64::from(terrain_percent_of(config, s.ground));
+            s.time_units * (percent - grass).max(0) / percent
+        })
+        .sum();
+    lost * 20 <= route.time_units
 }
 
 /// Finds a route corridor to `target`, reusing a remembered habitual way unless invalid or due

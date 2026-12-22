@@ -206,6 +206,9 @@ fn light_left(config: &ValleyConfig, person: &Forager, minute: Minute) -> i64 {
     }
 }
 
+/// Least length of a stretch of a walk, in the search for the hares and signs along it.
+const STRETCH_CM: u64 = 300;
+
 /// The walk to the bank for someone stopped halfway through a ford, or `None` on land.
 fn ashore(state: &ValleyState, id: usize) -> Option<TaskChoice> {
     let person = &state.foragers[id];
@@ -355,11 +358,16 @@ fn schedule_task(
             state.route_paths.insert(rid, w.route.to_route_path());
             state.routes.insert(rid, w.route.clone());
             let mut way = vec![(state.foragers[id].position, 0)];
-            for s in &w.route.segments {
-                way.push((
-                    PointCm::new(Cm(s.x1), Cm(s.y1)),
-                    way[way.len() - 1].1 + s.time_units,
-                ));
+            // What someone passes is found by the stretch, and the short steps round a tree make none.
+            let mut spent = 0;
+            for (i, s) in w.route.segments.iter().enumerate() {
+                spent += s.time_units;
+                let at = PointCm::new(Cm(s.x1), Cm(s.y1));
+                if i + 1 == w.route.segments.len()
+                    || distance_sq(way[way.len() - 1].0, at) >= STRETCH_CM * STRETCH_CM
+                {
+                    way.push((at, spent));
+                }
             }
             pass_through(state, minute, &way);
             if notice_signs(state, id, minute, &way) {

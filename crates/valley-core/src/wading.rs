@@ -11,7 +11,7 @@ use crate::mesh::{GROUND_AREA, GroundMesh, plane_height, triangle_at};
 use crate::nature::PersonNature;
 use crate::routes::{
     Knowledge, NavMap, Route, SearchBuffers, knows, on_walkable_ground, scaled_dist_ceil,
-    scaled_dist_floor, triangle_distance_zero,
+    scaled_dist_floor,
 };
 use crate::terrain::{DEEPER, GRASS, SHALLOWS, Terrain, height_at, terrain_percent_of};
 use crate::units::{Cm, PointCm};
@@ -112,13 +112,23 @@ fn deepest_cm(config: &ValleyConfig, terrain: &Terrain, mesh: &GroundMesh, t: us
     let ends = |of: [i32; 3]| (of[0].min(of[1]).min(of[2]), of[0].max(of[1]).max(of[2]));
     let ((x0, x1), (y0, y1)) = (ends(xs), ends(ys));
     for y in (y0..=y1).step_by(DEPTH_STEP_CM as usize) {
-        for x in (x0..=x1).step_by(DEPTH_STEP_CM as usize) {
+        // Where this row enters and leaves the triangle.
+        let (mut left, mut right) = (x1, x0);
+        for e in 0..3 {
+            let (a, b) = ((xs[e], ys[e]), (xs[(e + 1) % 3], ys[(e + 1) % 3]));
+            if a.1 == b.1 || !(a.1.min(b.1)..=a.1.max(b.1)).contains(&y) {
+                continue;
+            }
+            let over = i64::from(b.0 - a.0) * i64::from(y - a.1);
+            let x = a.0 + over.div_euclid(i64::from(b.1 - a.1)) as i32;
+            (left, right) = (left.min(x), right.max(x));
+        }
+        let skip = (left - x0 + DEPTH_STEP_CM - 1) / DEPTH_STEP_CM * DEPTH_STEP_CM;
+        for x in (x0 + skip..=right).step_by(DEPTH_STEP_CM as usize) {
             if deepest > config.wade_depth_cm.0 {
                 return deepest;
             }
-            if triangle_distance_zero(mesh, t, x, y) {
-                deepest = deepest.max(depth(x, y));
-            }
+            deepest = deepest.max(depth(x, y));
         }
     }
     deepest

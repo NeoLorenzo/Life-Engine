@@ -73,6 +73,8 @@ pub struct PlaceTable {
     plant_start: Vec<u32>,
     pub plant_x: Vec<i32>,
     pub plant_y: Vec<i32>,
+    /// First tree of each patch, and the end of the last one's. Trees are in order of patch.
+    tree_start: Vec<u32>,
     /// The first plant that is a tree, and the sort of each tree from there on.
     first_tree: usize,
     tree_kinds: Vec<TreeKind>,
@@ -111,13 +113,9 @@ impl PlaceTable {
     }
 
     /// Every tree in a patch, those nobody can walk to among them.
+    #[inline]
     pub fn trees_in(&self, patch: usize) -> Range<usize> {
-        let of = |kind: PlaceKind| self.kind.partition_point(|&k| (k as u8) < kind as u8);
-        let (from, to) = (of(PlaceKind::WoodStand), of(PlaceKind::StoneOutcrop));
-        let stands = &self.patch[from..to];
-        let start = from + stands.partition_point(|&p| (p as usize) < patch);
-        let end = from + stands.partition_point(|&p| p as usize <= patch);
-        self.plant_start[start] as usize..self.plant_start[end] as usize
+        self.tree_start[patch] as usize..self.tree_start[patch + 1] as usize
     }
 
     /// The plants of one place.
@@ -589,6 +587,7 @@ pub fn build_places(
         patch_start: Vec::with_capacity(patches * patches + 1),
         patch_places: Vec::new(),
         plant_start: vec![0],
+        tree_start: Vec::new(),
         plant_x: Vec::new(),
         plant_y: Vec::new(),
         first_tree: plants[0].len() + plants[1].len(),
@@ -634,6 +633,24 @@ pub fn build_places(
         table.patch_places.extend(ids);
     }
     table.patch_start.push(table.patch_places.len() as u32);
+    let trees = &table.plant_x[table.first_tree..][..table.tree_kinds.len()];
+    let mut in_order = trees
+        .iter()
+        .zip(&table.plant_y[table.first_tree..])
+        .peekable();
+    let mut next = table.first_tree as u32;
+    let mut tree_start = Vec::with_capacity(patches * patches + 1);
+    for patch in 0..patches * patches {
+        tree_start.push(next);
+        while in_order
+            .next_if(|&(&x, &y)| table.patch_at(x, y) == patch)
+            .is_some()
+        {
+            next += 1;
+        }
+    }
+    tree_start.push(next);
+    table.tree_start = tree_start;
     table.set_tree_kinds(|_| TreeKind::Broadleaf);
     table
 }
