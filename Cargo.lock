@@ -3521,6 +3521,7 @@ dependencies = [
  "glam",
  "image",
  "valley-core",
+ "valley-video",
 ]
 
 [[package]]

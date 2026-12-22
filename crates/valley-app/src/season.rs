@@ -444,6 +444,11 @@ mod tests {
     }
 
     #[test]
+    fn rendered_videos_give_every_group_the_same_colour() {
+        assert_eq!(GROUP_PALETTE, valley_video::renderer::GROUP_PALETTE);
+    }
+
+    #[test]
     fn deciduous_foliage_is_bare_in_winter_and_full_in_summer() {
         let summer = foliage_at(HAZEL, 0.35);
         let winter = foliage_at(HAZEL, 0.85);

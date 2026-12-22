@@ -147,15 +147,33 @@ impl MapLayout {
     }
 }
 
-const GROUP_PALETTE: [(u8, u8, u8); 8] = [
-    (176, 82, 45),  // terracotta
-    (42, 118, 128), // deep teal
-    (138, 72, 112), // muted plum
-    (172, 128, 38), // warm ochre
-    (68, 124, 68),  // moss green
-    (62, 92, 152),  // slate cobalt
-    (158, 56, 62),  // oxide rust
-    (112, 96, 68),  // umber bronze
+/// One colour for each group, repeating after 24: a copy of `GROUP_PALETTE` in the viewer app's
+/// `season.rs`, where a test keeps the two the same.
+pub const GROUP_PALETTE: [[u8; 3]; 24] = [
+    [251, 144, 106], // terracotta
+    [215, 121, 186], // raspberry
+    [63, 225, 191],  // mint
+    [88, 139, 224],  // cobalt
+    [140, 123, 218], // violet
+    [186, 120, 109], // brick
+    [185, 209, 98],  // lime
+    [190, 189, 250], // lilac
+    [22, 165, 110],  // fern
+    [80, 150, 182],  // slate
+    [232, 187, 135], // sand
+    [252, 137, 157], // rose
+    [197, 119, 15],  // rust
+    [19, 220, 246],  // cyan
+    [236, 165, 252], // orchid
+    [121, 154, 45],  // moss
+    [160, 124, 176], // plum
+    [157, 212, 167], // sage
+    [137, 207, 241], // ice
+    [152, 141, 78],  // khaki
+    [241, 174, 199], // blossom
+    [212, 172, 50],  // ochre
+    [64, 190, 253],  // sky
+    [4, 161, 155],   // teal
 ];
 
 fn solid_paint(r: u8, g: u8, b: u8, a: u8) -> Paint<'static> {
@@ -696,8 +714,8 @@ impl ValleyRenderer {
             };
             fill_circle(pixmap, x, y, r + 1.0, &halo_paint);
             if let Some(gid) = p.group_id {
-                let rgb = GROUP_PALETTE[gid % GROUP_PALETTE.len()];
-                let paint = solid_paint(rgb.0, rgb.1, rgb.2, 255);
+                let [r8, g8, b8] = GROUP_PALETTE[gid % GROUP_PALETTE.len()];
+                let paint = solid_paint(r8, g8, b8, 255);
                 fill_circle(pixmap, x, y, r, &paint);
             } else {
                 fill_circle(pixmap, x, y, r, &loner_paint);
@@ -856,7 +874,7 @@ fn draw_static_legend(pixmap: &mut Pixmap, layout: &MapLayout) {
         ([238, 108, 28], "LIT FIRE", false),
         ([136, 88, 52], "HUT", true),
         ([212, 168, 46], "NUT STORE", false),
-        ([176, 82, 45], "GROUP MEMBER", false),
+        (GROUP_PALETTE[0], "GROUP MEMBER", false),
         ([36, 32, 28], "LONER", false),
     ];
 

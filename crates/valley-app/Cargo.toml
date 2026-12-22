@@ -13,5 +13,8 @@ glam = "0.34.3"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 valley-core = { path = "../valley-core" }
 
+[dev-dependencies]
+valley-video = { path = "../valley-video" }
+
 [lints]
 workspace = true
