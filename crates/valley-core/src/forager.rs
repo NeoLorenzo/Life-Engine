@@ -1274,7 +1274,8 @@ fn food_goal_inner(
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
     let mut choice = food_goal_body(view, for_store, to_pay, speed, kcache, shared, first_tri)?;
-    if choice.kind != TaskKind::Fish {
+    // Fishing starts with the walk to the water.
+    if choice.reason != ActionReason::Fishing {
         return Some(choice);
     }
     if for_store {

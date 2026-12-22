@@ -114,3 +114,12 @@ fn a_store_loses_less_on_a_floor() {
     let (ground, floor) = (lost(false), lost(true));
     assert_eq!((ground, floor), (40, 8));
 }
+
+#[test]
+fn people_by_a_lake_put_up_racks_and_dry_fish() {
+    let s = create_valley(ValleyConfig::default()).expect("create valley");
+    let end = step_valley(&s, Minute(6 * 1_440));
+    assert!(end.foragers.iter().any(|p| p.larder.racks > 0));
+    assert!(end.totals.dried_kcal > 0);
+    books_balance(&end);
+}
