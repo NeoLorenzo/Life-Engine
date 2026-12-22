@@ -9,16 +9,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
+use crate::cooking::{abandon_building, inherit_spits};
 use crate::engine::{Forager, ValleyEvent, ValleyState, ValleyWorkspace};
+use crate::food::kcal_per_kg_of;
 use crate::forager::{FoodSource, at_hearth, food_sources, route_for_scratch};
 use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, day_need};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
+use crate::leaves::{cover_of, drop_leaves, hut_over};
 use crate::nature::trait_factor;
 use crate::routes::learn_triangle;
 use crate::social::{choose_camp_flag, choose_hut_site, dissolve_if_alone, new_group};
 use crate::stores::{day_kcal, store_kcal};
-use crate::tasks::{TaskKind, food_kg};
+use crate::tasks::TaskKind;
 use crate::trade::NIGHT_HOURS;
 use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
 
@@ -330,7 +333,10 @@ impl Evening<'_> {
             .sum();
         let stored: i64 = home
             .people()
-            .map(|id| store_kcal(&state.foragers[id].store))
+            .map(|id| {
+                let p = &state.foragers[id];
+                store_kcal(&p.store) + p.larder.hanging_kcal()
+            })
             .sum();
         let left = (stored - load * i64::from(config.nut_kcal_per_kg.0)).max(0);
         // Until they have built again they sleep colder, and eat more for it.
@@ -340,19 +346,28 @@ impl Evening<'_> {
         } else {
             config.cold_sleep_kcal_per_hour.0 - config.hut_sleep_kcal_per_hour.0
         };
-        let sheltered = !has_hut_there && state.hut_whole(head.id);
-        let chill = if sheltered {
-            i64::from(colder) * i64::from(NIGHT_HOURS) * home.people().count() as i64
-        } else {
-            0
-        };
+        let cover = hut_over(state, head.id)
+            .filter(|_| !has_hut_there)
+            .map_or(0, |hut| cover_of(config, state.huts[hut].leaves).0);
+        let chill = i64::from(colder)
+            * i64::from(NIGHT_HOURS)
+            * home.people().count() as i64
+            * i64::from(cover)
+            / 1_000;
         let cold = chill * 60 / i64::from(head.skills.fish_rate.max(1));
         let speed = i64::from(head.nature.walk_cm_per_second.0.max(1)) * 60;
         let walk = i64::from(distance(head.hearth, place).0) / speed;
         let refill = left * 60 / i64::from(head.skills.nut_rate.max(1));
         // The walk, and the morning spent packing and waiting for the others.
         let lost = (walk + PACKING_MINUTES) * home.heads.len() as i64;
-        cold + (refill + lost) / i64::from(config.home_outlook_days)
+        // Racks and floors stay behind, so whoever built one has it to build again.
+        let rebuild: i64 = home
+            .heads
+            .iter()
+            .map(|&id| &state.foragers[id])
+            .map(|p| p.larder.rebuild_minutes(config, p.skills.wood_rate))
+            .sum();
+        cold + (refill + lost + rebuild) / i64::from(config.home_outlook_days)
     }
 }
 
@@ -729,6 +744,7 @@ pub(crate) fn set_off(
             person.visiting = None;
             person.trip = None;
             person.store_trip = false;
+            person.fire_seen = Kg::ZERO;
             if !whole_camp {
                 enter(state, p, to, minute);
             }
@@ -737,7 +753,9 @@ pub(crate) fn set_off(
     if whole_camp && let Some(gid) = from {
         let group = &mut state.groups[gid];
         group.flag = plan.flag;
-        state.totals.left_wood += i64::from(group.fire_wood.0);
+        state.totals.left_wood += i64::from(group.fire_wood.0)
+            + i64::from(group.spits) * i64::from(state.config.spit_wood.0);
+        group.spits = 0;
         group.fire_wood = Kg::ZERO;
         group.fire_lit = false;
         // Whoever did not come along has yet to hear where they went.
@@ -752,6 +770,7 @@ pub(crate) fn set_off(
         let dissolved = dissolve_if_alone(&mut state.groups, &mut members, gid, minute);
         state.apply_social_members(members);
         if let Some(d) = dissolved {
+            inherit_spits(state, gid, d.survivor_id);
             state.today.dissolutions += 1;
             events.push(ValleyEvent::GroupDissolved(d));
         }
@@ -885,9 +904,12 @@ fn tell_of_water(state: &mut ValleyState, teller: usize, listener: usize, flag: 
 fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
     let mut lots = Vec::new();
     for id in home.people() {
+        lots.append(&mut abandon_building(state, id, state.minute));
+        drop_leaves(state, id);
         lots.append(&mut state.foragers[id].store);
         let wood = std::mem::replace(&mut state.foragers[id].wood, Kg::ZERO);
         state.foragers[id].trip_wood = Kg::ZERO;
+        state.foragers[id].stacked = Kg::ZERO;
         state.foragers[id].short_of_wood = false;
         match from {
             Some(gid) => {
@@ -902,11 +924,11 @@ fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
     for &id in &home.heads {
         let person = &mut state.foragers[id];
         let room = Kg((person.nature.load_capacity_kg.0 - person.child_kg.0).max(0));
-        let mut held = Kcal::ZERO;
-        let per_kg = state.config.nut_kcal_per_kg;
+        // Grams, as foods weigh differently.
+        let mut held = 0i64;
         while let Some(lot) = lots.first_mut() {
-            let fits = i64::from(room.0 - food_kg(&state.config, Kcal::ZERO, held, Kcal::ZERO).0)
-                * i64::from(per_kg.0);
+            let per_kg = i64::from(kcal_per_kg_of(&state.config, lot.food).0);
+            let fits = (i64::from(room.0) * 1_000 - held) * per_kg / 1_000;
             let take = i64::from(lot.kcal.0).min(fits);
             if take <= 0 {
                 break;
@@ -914,7 +936,7 @@ fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
             let mut part = *lot;
             part.kcal = Kcal(take as i32);
             person.carried.push(part);
-            held = Kcal(held.0 + take as i32);
+            held += (take * 1_000 + per_kg - 1) / per_kg;
             lot.kcal = Kcal(lot.kcal.0 - take as i32);
             if lot.kcal.0 == 0 {
                 lots.remove(0);

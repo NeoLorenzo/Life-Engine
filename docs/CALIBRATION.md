@@ -164,7 +164,8 @@ Permanent water now follows the generated land. The former north-edge lake area 
 | Glacial water setting | Lakes in hollows and connected downhill reaches | [GEUS Sakskøbing map and description](https://eng.geus.dk/media/13287/map6_p01-42.pdf) supports the regional setting. Generated sizes/depths still need a selected real comparison window. | Geographic basis; dimensions uncalibrated |
 | `riverCatchmentM2`, `riverDepthCm` | 250,000 m²; 50 cm prescribed depth | [Danish stream research](https://www2.dmu.dk/1_Viden/2_Publikationer/3_ovrige/rapporter/PhD_MLP_Web.pdf) supplies stream/habitat context. The threshold and depth are not measured discharge or fitted channel dimensions. | Choice and estimate |
 | Represented width | One 5 m terrain cell | Many real streams are narrower. Width is a resolution limit; channels block walking because there is no wading yet. | Explicit discretisation limit |
-| `fishMinAreaM2` | 1,000 m² | Smaller pools remain water but contain no modelled fish stock. Eligible bodies start full; empty stocks are not reseeded. | Choice |
+| `poolMinAreaM2` | 1,000 m² | Smaller lakes that no river meets have dried up and leave bare clearings. They were 150 waters per km², where [kettle holes in north-east Germany reach 40 per km²](https://doi.org/10.1002/hyp.13699), and typically less than 50 cm deep; [19 of 20 kettle holes sampled there dried out completely](https://doi.org/10.1002/eco.1929) (abstract only). About 16 per km² remain. The area itself is a choice, equal to `fishMinAreaM2`; no yearly filling and drying is modelled, and the few pools under it that are deeper than 1 m dry up too. | Choice, checked against field studies |
+| `fishMinAreaM2` | 1,000 m² | Smaller pools on rivers and short river reaches remain water but contain no modelled fish stock. Eligible bodies start full; empty stocks are not reseeded. | Choice |
 | `fishKgPerHectare`, `fishGrowthPercentPerYear` | 100; 40 | Existing northern-lake evidence above supports the order of magnitude. A separate stock belongs to each lake/reach. River values remain provisional. | Lake estimates, provisionally extended |
 | `waterBaseMlPerDay` | 2,000 ml net resting replacement | [EFSA 2010](https://efsa.onlinelibrary.wiley.com/doi/abs/10.2903/j.efsa.2010.1459) gives adequate total intake of 2.0 L/day for adult women and 2.5 L/day for adult men under moderate conditions, including food moisture. Those values do not directly establish this net drinking requirement. | Reference range plus model estimate |
 | `waterExtraMlPerKcal` | 1 ml per kcal above resting expenditure | Food moisture and metabolic water are absorbed into the net requirement; heat and humidity are not modelled. Four hours picking instead of resting add 440 ml. | Estimate and exact model consequence |
@@ -400,3 +401,34 @@ Sources added for Step 19.2. All were opened and read, in full or in the part ci
 4. https://www.colorado.edu/today/2017/02/01/cant-get-sleep-wilderness-weekend-can-help
 
 The judged values are in minutes a day so that they can be set against time spent getting food. None depends on how many people a camp has.
+
+## Step 19.4: cooking, dried fish, leaf beds and tidying
+
+Approved in [the specification](DELTA_SPEC_COOKING_DRYING_BEDS_AND_ORDER.md). Few of these have a measured source, so most are estimates to look at again. The food value of fish stays at 600 kcal a kg and now stands for cooked fish.
+
+| Setting | Value | Reason | Quality |
+|---|---|---|---|
+| `cook_minutes`, `cook_hand_kg`, `cook_spit_kg` | 30 minutes; 1 kg by hand, 5 kg on a spit | A whole fish of a few hundred grams over embers | Estimate |
+| `spit_wood`, `spit_build_minutes` | 3 kg, 20 minutes | Two forked sticks and a crossbar | Estimate |
+| `rack_wood`, `rack_build_minutes`, `rack_kg` | 15 kg, 2 hours, holds 20 kg fresh | A row of sticks on two trestles | Estimate |
+| `hang_kg_per_hour` | 10 kg | Gutting, splitting and hanging | Estimate |
+| `dry_days_warm`, `dry_days_cold`, `dry_days_fire` | 3, 10 and 1 days | Small fish dry in 2 to 3 days and large in 4 to 5 in hot dry weather, over 7 in wet [68]. The cold half and the smoke of a fire are estimates | Measured in Africa, then estimate |
+| `dried_weight_per_mille` | 250‰ | About 80% of the water goes in stockfish [69] | Tertiary source |
+| `dried_fish_shelf_life_per_mille` | Half a year | Nearly six months [68] | Measured |
+| `cooked_fish_shelf_life_hours` | 48 | Between fresh and dried | Estimate |
+| `floor_wood`, `floor_build_minutes` | 15 kg, 1 hour | A platform of sticks about a metre across | Estimate |
+| `ground_loss_per_mille`, `floor_loss_per_mille` | 5‰ and 1‰ a day | Damp and mice | Estimate |
+| `leaf_kg_per_year`, `leaf_season` | 5 kg within reach of the ground on one tree; on the tree or freshly fallen from 100‰ to 720‰ of the year, about 25 April to 8 December, then rotting away until spring | Only low branches can be reached. The dates are those the viewer draws | Estimate |
+| `leaf_load`, `leaf_kg_per_hour`, `leaf_lay_kg_per_hour` | 10 kg bundle; gathers 20 and lays 60 kg an hour | Leaves are bulky | Estimate |
+| `bed_leaves`, `bed_kg_days` | 10 kg, crushed in 30 days | About 5 cm of pressed leaves under a sleeper | Estimate |
+| `bare_ground_kcal_per_hour` | 10 | Heat flow into soil from a lying body, with and without 5 cm of pressed leaves | Derived |
+| `hut_leaves`, `hut_leaf_days` | 40 kg; 1 kg rots in 5 days | A cover over the logs that lasts a little over half a year | Estimate |
+| `stack_kg_per_hour` | 60 | Same as laying leaves | Estimate |
+| `damp_loss_per_mille` | 50‰ a day of wood left lying in camp | Damp, trodden and scattered sticks | Estimate |
+| `mess_kg`, `mess_rule` | Most people clear 25 kg of loose sticks, about one load; very careful people nearly any, careless people about 50 kg | Conscientiousness includes orderliness | Estimate |
+| `night_fire_rule` | A worried or careful person (one standard deviation) lays 25% more than the night burns, at most 75% | Same trait effects as elsewhere | Estimate |
+
+Sources added for step 19.4:
+
+68. FAO. Fermented fish in Africa: drying. http://www.fao.org/4/t0685e/T0685E06.htm
+69. Stockfish, a tertiary source. https://en.wikipedia.org/wiki/Stockfish

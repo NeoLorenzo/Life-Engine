@@ -46,6 +46,8 @@ pub enum Icon {
     People,
     Walk,
     Wait,
+    Cook,
+    Rack,
 }
 
 /// Draws on a 16 by 16 grid laid over a square of the screen.
@@ -316,6 +318,35 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
                 (6.6, 13.0),
                 (6.0, 11.2),
             ]);
+        }
+        Icon::Cook => {
+            // A fish on a stick over flames.
+            pen.line(&[(0.8, 5.0), (15.2, 5.0)]);
+            pen.solid(&[
+                (3.6, 5.0),
+                (6.2, 2.8),
+                (9.4, 3.0),
+                (11.2, 5.0),
+                (9.4, 7.0),
+                (6.2, 7.2),
+            ]);
+            pen.solid(&[(10.6, 5.0), (13.4, 2.8), (13.4, 7.2)]);
+            pen.outline(&[
+                (8.0, 9.0),
+                (11.0, 12.4),
+                (9.6, 15.0),
+                (6.4, 15.0),
+                (5.0, 12.4),
+            ]);
+        }
+        Icon::Rack => {
+            pen.line(&[(1.0, 14.8), (3.0, 1.6), (5.0, 14.8)]);
+            pen.line(&[(11.0, 14.8), (13.0, 1.6), (15.0, 14.8)]);
+            pen.line(&[(1.0, 3.6), (15.0, 3.6)]);
+            for x in [6.2, 9.8] {
+                pen.solid(&[(x, 4.0), (x + 1.3, 6.4), (x, 9.0), (x - 1.3, 6.4)]);
+                pen.solid(&[(x, 8.4), (x + 1.2, 10.4), (x - 1.2, 10.4)]);
+            }
         }
         Icon::Berries => {
             pen.dot(4.6, 11.0, 2.8);

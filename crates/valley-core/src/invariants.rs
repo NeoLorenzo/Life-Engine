@@ -4,6 +4,7 @@
 //! structural bounds in O(entities) integer operations — intentionally NOT a duplicate
 //! full behavioural replay engine.
 
+use crate::cooking::built_wood;
 use crate::engine::{DeathCause, ValleyEvent, ValleyState};
 use crate::food::carried_kcal;
 use crate::geometry::distance;
@@ -27,6 +28,7 @@ pub enum InvariantKind {
     WaterConservation,
     FoodStockConservation,
     WoodStockConservation,
+    LeafConservation,
     LogStockConservation,
     StoneStockConservation,
     StructuralBounds,
@@ -308,8 +310,13 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         .map(|p| carried_kcal(&p.carried))
         .sum();
     let stored_total_kcal: i64 = state.foragers.iter().map(|p| store_kcal(&p.store)).sum();
-    let end_energy_total =
-        food_on_places + state.fish_kcal + body_kcal + carried_total_kcal + stored_total_kcal;
+    let hanging_kcal: i64 = state.foragers.iter().map(|p| p.larder.hanging_kcal()).sum();
+    let end_energy_total = food_on_places
+        + state.fish_kcal
+        + body_kcal
+        + carried_total_kcal
+        + stored_total_kcal
+        + hanging_kcal;
     let energy_diff =
         (state.totals.initial_kcal + state.totals.regrown_kcal + state.totals.fish_grown_kcal)
             - (end_energy_total
@@ -348,6 +355,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             - (place_wood
                 + person_wood
                 + fire_wood
+                + built_wood(state)
                 + state.totals.burned_wood
                 + state.totals.axe_wood
                 + state.totals.left_wood);
@@ -367,6 +375,30 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         violations.push(InvariantViolation::new(
             InvariantKind::LogStockConservation,
             format!("valley log conservation discrepancy: {log_diff}"),
+        ));
+    }
+
+    let taken_leaves: i64 = state
+        .stocks
+        .trees
+        .values()
+        .map(|t| i64::from(t.leaves_taken))
+        .sum();
+    let kept_leaves: i64 = state
+        .foragers
+        .iter()
+        .map(|p| i64::from(p.leaves.0 + p.bed.leaves.0))
+        .chain(state.huts.iter().map(|h| i64::from(h.leaves.0)))
+        .sum();
+    let totals = &state.totals;
+    let leaf_diff = totals.gathered_leaves - (kept_leaves + totals.rotted_leaves);
+    if leaf_diff != 0 || totals.gathered_leaves != totals.regrown_leaves + taken_leaves {
+        violations.push(InvariantViolation::new(
+            InvariantKind::LeafConservation,
+            format!(
+                "valley leaf conservation discrepancy: {leaf_diff} kg kept, {} kg on trees",
+                totals.gathered_leaves - totals.regrown_leaves - taken_leaves
+            ),
         ));
     }
 
@@ -400,7 +432,8 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
                 ),
             ));
         }
-        if person.wood < Kg::ZERO || person.log < 0 || person.stone < 0 {
+        if person.wood < Kg::ZERO || person.stacked < Kg::ZERO || person.log < 0 || person.stone < 0
+        {
             violations.push(InvariantViolation::new(
                 InvariantKind::StructuralBounds,
                 format!("person {} negative carried material", person.id),
@@ -671,6 +704,8 @@ pub fn check_interval_invariants(
             ValleyEvent::Conceived(conceived) => {
                 let blocked_by_nursing = after.foragers.iter().any(|child| {
                     child.mother_id == Some(conceived.forager_id)
+                        // A child who has died, even at this midnight, no longer holds it off.
+                        && child.death_minute.is_none_or(|died| died > conceived.minute)
                         && child.birth_minute < conceived.minute
                         && age_of(config, child, conceived.minute) < config.amenorrhea_milli_years
                         && (child.birth_minute.0 > conceived.minute.0 - MINUTES_PER_DAY

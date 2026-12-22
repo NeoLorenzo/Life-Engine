@@ -523,10 +523,13 @@ fn family_keeps_the_hut_and_store_of_someone_who_dies() {
         builder_id: 1,
         position: home,
         logs: s.config.hut_logs,
+        leaves: s.config.hut_leaves,
         begun_minute: Minute(0),
         abandoned_minute: None,
     });
     s.totals.initial_logs += i64::from(s.config.hut_logs);
+    s.totals.gathered_leaves = i64::from(s.config.hut_leaves.0);
+    s.totals.regrown_leaves = s.totals.gathered_leaves;
     s.foragers[1].hut_id = Some(0);
     s.foragers[1].store = nuts(9_000);
     s.foragers[1].energy_kcal = Kcal(0);
@@ -588,6 +591,10 @@ fn outgoing_people_visit_another_camp_they_know() {
     let id = 1;
     let wood = s.foragers[id].nature.wood_stock_target;
     s.foragers[id].wood = wood;
+    // Nothing lies about in camp to clear away first.
+    for person in &mut s.foragers {
+        person.stacked = person.wood;
+    }
     s.foragers[id].short_of_wood = false;
     s.foragers[id].store = nuts(5_000_000);
     s.foragers[id].memory.known_flags.push(s.groups.len() - 1);

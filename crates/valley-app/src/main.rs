@@ -2,10 +2,12 @@
 #![forbid(unsafe_code)]
 
 mod camera;
+mod camp;
 mod charts;
 mod feed;
 mod flora;
 mod geometry;
+mod goods;
 mod ground;
 mod icons;
 mod landscape;

@@ -2,7 +2,7 @@
 //! ported from `archive/ts-browser-life19:src/valley/huts.ts`.
 
 use crate::config::ValleyConfig;
-use crate::units::{MINUTES_PER_DAY, Minute, PointCm};
+use crate::units::{Kg, MINUTES_PER_DAY, Minute, PointCm};
 
 /// A hut standing where it was begun, holding its laid logs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +11,8 @@ pub struct Hut {
     pub builder_id: usize,
     pub position: PointCm,
     pub logs: i32,
+    /// Leaves laid over the logs.
+    pub leaves: Kg,
     pub begun_minute: Minute,
     /// The minute its builder's hearth moved away from it, or `None`.
     pub abandoned_minute: Option<Minute>,
@@ -161,6 +163,7 @@ pub fn lay_log(
                 builder_id: forager_id,
                 position: hearth,
                 logs: 0,
+                leaves: Kg::ZERO,
                 begun_minute: minute,
                 abandoned_minute: None,
             });

@@ -322,6 +322,8 @@ pub struct ValleyConfig {
     pub river_catchment_m2: i32,
     pub river_depth_cm: Cm,
     pub drink_bank_height_cm: Cm,
+    /// Lakes smaller than this that no river meets have dried up: their hollows are bare clearings.
+    pub pool_min_area_m2: i32,
     pub fish_min_area_m2: i32,
     pub fish_kg_per_hectare: i32,
     pub initial_water_deficit_ml: Ml,
@@ -347,6 +349,28 @@ pub struct ValleyConfig {
     pub berry_kcal_per_kg: Kcal,
     pub nut_kcal_per_kg: Kcal,
     pub fish_kcal_per_kg: Kcal,
+    /// Fish one person cooks at a time on a stick in the hand.
+    pub cook_hand_kg: Kg,
+    /// Fish one person cooks at a time on a spit.
+    pub cook_spit_kg: Kg,
+    /// Sticks in a spit.
+    pub spit_wood: Kg,
+    /// The pole and sticks in a drying rack.
+    pub rack_wood: Kg,
+    /// Fresh fish a drying rack holds.
+    pub rack_kg: Kg,
+    /// Fish one person splits and hangs in an hour.
+    pub hang_kg_per_hour: Kg,
+    /// Weight fish keeps when dried.
+    pub dried_weight_per_mille: PerMille,
+    /// Sticks in the floor under a store.
+    pub floor_wood: Kg,
+    /// Leaves in a full bed.
+    pub bed_leaves: Kg,
+    /// Leaves over a whole hut.
+    pub hut_leaves: Kg,
+    /// Leaves someone can hold in one bundle.
+    pub leaf_load: Kg,
 
     // Bodies & personality
     pub woman_height_cm: Cm,
@@ -371,6 +395,12 @@ pub struct ValleyConfig {
     pub neuroticism_rule: TraitRule,
     /// Share of a year's food kept in store against a bad harvest, by neuroticism.
     pub bad_year_rule: TraitRule,
+    /// How much more than a night's wood the worried and the careful want by the fire.
+    pub night_fire_rule: TraitRule,
+    /// How much of `mess_kg` someone puts up with, by conscientiousness.
+    pub mess_rule: TraitRule,
+    /// Loose sticks in camp that most people clear away.
+    pub mess_kg: Kg,
     pub openness_rule: TraitRule,
     pub openness_expect_rule: TraitRule,
     pub openness_invent_rule: TraitRule,
@@ -411,6 +441,8 @@ pub struct ValleyConfig {
     pub daylight_swing_per_mille: PerMille,
     pub dusk_margin_minutes: Minute,
     pub berry_season: SeasonWindow,
+    /// When the trees are in leaf.
+    pub leaf_season: SeasonWindow,
     pub nut_season: SeasonWindow,
     pub poor_year_per_mille: PerMille,
     pub good_year_per_mille: PerMille,
@@ -426,8 +458,29 @@ pub struct ValleyConfig {
     pub berry_shelf_life_hours: i32,
     pub nut_shelf_life_hours: i32,
     pub fish_shelf_life_hours: i32,
+    pub cooked_fish_shelf_life_hours: i32,
+    /// Time to cook one batch of fish.
+    pub cook_minutes: Minute,
+    pub spit_build_minutes: Minute,
+    pub rack_build_minutes: Minute,
+    pub floor_build_minutes: Minute,
+    /// Days fish takes to dry in the half of the year with the longer days, in the other half, and
+    /// in the smoke of a burning fire.
+    pub dry_days_warm: i32,
+    pub dry_days_cold: i32,
+    pub dry_days_fire: i32,
+    pub dried_fish_shelf_life_per_mille: PerMille,
+    /// Stored food lost each day to damp and mice, on the bare ground and on a floor of sticks.
+    pub ground_loss_per_mille: PerMille,
+    /// Loose firewood that rots each day.
+    pub damp_loss_per_mille: PerMille,
+    pub floor_loss_per_mille: PerMille,
     pub terms_memory_hours: i32,
     pub hut_log_days: i32,
+    /// Days in which a hut's cover loses one kg of leaves to rot.
+    pub hut_leaf_days: i32,
+    /// Days in which a sleeper crushes one kg of their bed.
+    pub bed_kg_days: i32,
     pub leisure_walk_days: i32,
     /// Days between visits to another camp, for a person of average extraversion.
     pub visit_days: i32,
@@ -456,6 +509,8 @@ pub struct ValleyConfig {
     pub fire_sleep_kcal_per_hour: Kcal,
     pub hut_sleep_kcal_per_hour: Kcal,
     pub cold_sleep_kcal_per_hour: Kcal,
+    /// What the bare ground draws from a sleeper, on top of the cold of the night.
+    pub bare_ground_kcal_per_hour: Kcal,
     pub rest_kcal_per_hour: Kcal,
     pub walk_kcal_per_hour: Kcal,
     pub pick_kcal_per_hour: Kcal,
@@ -469,6 +524,9 @@ pub struct ValleyConfig {
     pub store_kcal_per_day: Kcal,
     pub pregnancy_kcal_per_day: Kcal,
     pub wood_per_hour: Kg,
+    pub leaf_kg_per_hour: Kg,
+    pub leaf_lay_kg_per_hour: Kg,
+    pub stack_kg_per_hour: Kg,
     pub fire_wood_per_hour: Kg,
     pub campfire_wood_per_hour: Kg,
     pub water_base_ml_per_day: Ml,
@@ -487,6 +545,8 @@ pub struct ValleyConfig {
     pub berry_kcal_per_year: Kcal,
     pub hazel_kcal_per_year: Kcal,
     pub tree_deadfall_kg_per_year: Kg,
+    /// Leaves one tree grows each year within reach of the ground.
+    pub leaf_kg_per_year: Kg,
     pub fish_growth_percent_per_year: i32,
     pub berry_year_factors: CropFactors,
     pub hazel_year_factors: CropFactors,
@@ -592,6 +652,7 @@ impl Default for ValleyConfig {
             river_catchment_m2: 250_000,
             river_depth_cm: Cm(50),
             drink_bank_height_cm: Cm(100),
+            pool_min_area_m2: 1_000,
             fish_min_area_m2: 1_000,
             fish_kg_per_hectare: 100,
             initial_water_deficit_ml: Ml(0),
@@ -613,6 +674,17 @@ impl Default for ValleyConfig {
             berry_kcal_per_kg: Kcal(600),
             nut_kcal_per_kg: Kcal(2_500),
             fish_kcal_per_kg: Kcal(600),
+            cook_hand_kg: Kg(1),
+            cook_spit_kg: Kg(5),
+            spit_wood: Kg(3),
+            rack_wood: Kg(15),
+            rack_kg: Kg(20),
+            hang_kg_per_hour: Kg(10),
+            dried_weight_per_mille: PerMille(250),
+            floor_wood: Kg(15),
+            bed_leaves: Kg(10),
+            hut_leaves: Kg(40),
+            leaf_load: Kg(10),
 
             woman_height_cm: Cm(154),
             man_height_cm: Cm(165),
@@ -667,6 +739,19 @@ impl Default for ValleyConfig {
                 low: 0,
                 high: 750,
             },
+            night_fire_rule: TraitRule {
+                base: 1_000,
+                effect: 250,
+                low: 1_000,
+                high: 1_750,
+            },
+            mess_rule: TraitRule {
+                base: 1_000,
+                effect: -700,
+                low: 50,
+                high: 5_000,
+            },
+            mess_kg: Kg(25),
             openness_rule: TraitRule {
                 base: 1_000,
                 effect: 500,
@@ -780,6 +865,10 @@ impl Default for ValleyConfig {
                 start_per_mille: PerMille(330),
                 end_per_mille: PerMille(450),
             },
+            leaf_season: SeasonWindow {
+                start_per_mille: PerMille(100),
+                end_per_mille: PerMille(720),
+            },
             nut_season: SeasonWindow {
                 start_per_mille: PerMille(450),
                 end_per_mille: PerMille(580),
@@ -797,8 +886,22 @@ impl Default for ValleyConfig {
             berry_shelf_life_hours: 48,
             nut_shelf_life_hours: 8_760,
             fish_shelf_life_hours: 24,
+            cooked_fish_shelf_life_hours: 48,
+            cook_minutes: Minute(30),
+            spit_build_minutes: Minute(20),
+            rack_build_minutes: Minute(120),
+            floor_build_minutes: Minute(60),
+            dry_days_warm: 3,
+            dry_days_cold: 10,
+            dry_days_fire: 1,
+            dried_fish_shelf_life_per_mille: PerMille(500),
+            ground_loss_per_mille: PerMille(5),
+            damp_loss_per_mille: PerMille(50),
+            floor_loss_per_mille: PerMille(1),
             terms_memory_hours: 24,
             hut_log_days: 60,
+            hut_leaf_days: 5,
+            bed_kg_days: 3,
             leisure_walk_days: 7,
             visit_days: 10,
             home_outlook_days: 15,
@@ -821,6 +924,7 @@ impl Default for ValleyConfig {
             fire_sleep_kcal_per_hour: Kcal(70),
             hut_sleep_kcal_per_hour: Kcal(75),
             cold_sleep_kcal_per_hour: Kcal(90),
+            bare_ground_kcal_per_hour: Kcal(10),
             rest_kcal_per_hour: Kcal(90),
             walk_kcal_per_hour: Kcal(250),
             pick_kcal_per_hour: Kcal(200),
@@ -834,6 +938,9 @@ impl Default for ValleyConfig {
             store_kcal_per_day: Kcal(2_500),
             pregnancy_kcal_per_day: Kcal(300),
             wood_per_hour: Kg(15),
+            leaf_kg_per_hour: Kg(20),
+            leaf_lay_kg_per_hour: Kg(60),
+            stack_kg_per_hour: Kg(60),
             fire_wood_per_hour: Kg(1),
             campfire_wood_per_hour: Kg(1),
             water_base_ml_per_day: Ml(2_000),
@@ -851,6 +958,7 @@ impl Default for ValleyConfig {
             berry_kcal_per_year: Kcal(450),
             hazel_kcal_per_year: Kcal(3_750),
             tree_deadfall_kg_per_year: Kg(2),
+            leaf_kg_per_year: Kg(5),
             fish_growth_percent_per_year: 40,
             berry_year_factors: CropFactors {
                 poor: PerMille(500),
@@ -983,6 +1091,132 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 720,
         default: 24,
         get: |c| i64::from(c.fish_shelf_life_hours),
+    },
+    TimingSpec {
+        name: "cooked_fish_shelf_life_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 720,
+        default: 48,
+        get: |c| i64::from(c.cooked_fish_shelf_life_hours),
+    },
+    TimingSpec {
+        name: "cook_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 240,
+        default: 30,
+        get: |c| c.cook_minutes.0,
+    },
+    TimingSpec {
+        name: "spit_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 20,
+        get: |c| c.spit_build_minutes.0,
+    },
+    TimingSpec {
+        name: "rack_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 120,
+        get: |c| c.rack_build_minutes.0,
+    },
+    TimingSpec {
+        name: "floor_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 60,
+        get: |c| c.floor_build_minutes.0,
+    },
+    TimingSpec {
+        name: "hang_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 100,
+        default: 10,
+        get: |c| i64::from(c.hang_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "dry_days_warm",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 3,
+        get: |c| i64::from(c.dry_days_warm),
+    },
+    TimingSpec {
+        name: "dry_days_cold",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 10,
+        get: |c| i64::from(c.dry_days_cold),
+    },
+    TimingSpec {
+        name: "dry_days_fire",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 1,
+        get: |c| i64::from(c.dry_days_fire),
+    },
+    TimingSpec {
+        name: "dried_fish_shelf_life_per_mille",
+        anchor: Anchor::Year,
+        scale: TimingScale::MilliYearsToDays,
+        min: 1,
+        max: 5_000,
+        default: 500,
+        get: |c| i64::from(c.dried_fish_shelf_life_per_mille.0),
+    },
+    TimingSpec {
+        name: "stack_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 1_000,
+        default: 60,
+        get: |c| i64::from(c.stack_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "damp_loss_per_mille",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 0,
+        max: 1_000,
+        default: 50,
+        get: |c| i64::from(c.damp_loss_per_mille.0),
+    },
+    TimingSpec {
+        name: "ground_loss_per_mille",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 0,
+        max: 1_000,
+        default: 5,
+        get: |c| i64::from(c.ground_loss_per_mille.0),
+    },
+    TimingSpec {
+        name: "floor_loss_per_mille",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 0,
+        max: 1_000,
+        default: 1,
+        get: |c| i64::from(c.floor_loss_per_mille.0),
     },
     TimingSpec {
         name: "terms_memory_hours",
@@ -1390,6 +1624,60 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.hazel_kcal_per_year.0),
     },
     TimingSpec {
+        name: "leaf_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 1000,
+        default: 20,
+        get: |c| i64::from(c.leaf_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "leaf_lay_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 1000,
+        default: 60,
+        get: |c| i64::from(c.leaf_lay_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "bed_kg_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 1000,
+        default: 3,
+        get: |c| i64::from(c.bed_kg_days),
+    },
+    TimingSpec {
+        name: "hut_leaf_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 1000,
+        default: 5,
+        get: |c| i64::from(c.hut_leaf_days),
+    },
+    TimingSpec {
+        name: "bare_ground_kcal_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 0,
+        max: 100,
+        default: 10,
+        get: |c| i64::from(c.bare_ground_kcal_per_hour.0),
+    },
+    TimingSpec {
+        name: "leaf_kg_per_year",
+        anchor: Anchor::Year,
+        scale: TimingScale::AnnualRate,
+        min: 0,
+        max: 1000,
+        default: 5,
+        get: |c| i64::from(c.leaf_kg_per_year.0),
+    },
+    TimingSpec {
         name: "tree_deadfall_kg_per_year",
         anchor: Anchor::Year,
         scale: TimingScale::AnnualRate,
@@ -1505,6 +1793,7 @@ impl ValleyConfig {
 
         for (name, window) in [
             ("berry_season", self.berry_season),
+            ("leaf_season", self.leaf_season),
             ("nut_season", self.nut_season),
         ] {
             if window.start_per_mille.0 < 0
@@ -1803,10 +2092,11 @@ impl ValleyConfig {
             );
         }
         if self.drink_bank_height_cm < Cm(0)
+            || self.pool_min_area_m2 < 0
             || self.fish_kg_per_hectare < 0
             || self.water_extra_ml_per_kcal < Ml(0)
         {
-            errors.push("drink_bank_height_cm, fish_kg_per_hectare, and water_extra_ml_per_kcal must not be negative".to_string());
+            errors.push("drink_bank_height_cm, pool_min_area_m2, fish_kg_per_hectare, and water_extra_ml_per_kcal must not be negative".to_string());
         }
     }
 
@@ -1828,6 +2118,16 @@ impl ValleyConfig {
             || self.berry_kcal_per_kg <= Kcal(0)
             || self.nut_kcal_per_kg <= Kcal(0)
             || self.fish_kcal_per_kg <= Kcal(0)
+            || self.cook_hand_kg <= Kg(0)
+            || self.cook_spit_kg <= self.cook_hand_kg
+            || self.spit_wood <= Kg(0)
+            || self.rack_wood <= Kg(0)
+            || self.rack_kg <= Kg(0)
+            || self.floor_wood <= Kg(0)
+            || self.bed_leaves <= Kg(0)
+            || self.hut_leaves <= Kg(0)
+            || self.leaf_load <= Kg(0)
+            || self.dried_weight_per_mille <= PerMille(0)
         {
             errors.push(
                 "positive physical sizes, stocks, speeds, and counts must be > 0".to_string(),
@@ -1982,6 +2282,8 @@ impl ValleyConfig {
             ("conscientiousness_rule", self.conscientiousness_rule),
             ("neuroticism_rule", self.neuroticism_rule),
             ("bad_year_rule", self.bad_year_rule),
+            ("night_fire_rule", self.night_fire_rule),
+            ("mess_rule", self.mess_rule),
             ("openness_rule", self.openness_rule),
             ("openness_expect_rule", self.openness_expect_rule),
             ("openness_invent_rule", self.openness_invent_rule),

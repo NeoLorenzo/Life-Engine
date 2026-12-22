@@ -7,21 +7,42 @@ pub use crate::tasks::food_kg;
 use crate::units::{Kcal, Minute};
 use crate::view::PlaceKind;
 
-/// The three foods: berries from bushes, hazelnuts from hazels, and fish from water bodies.
+/// The foods: berries from bushes, hazelnuts from hazels, and fish from water bodies, which is raw
+/// until someone cooks it.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FoodKind {
     Berries = 0,
     Nuts = 1,
     Fish = 2,
+    CookedFish = 3,
+    DriedFish = 4,
 }
 
 impl FoodKind {
-    pub const ALL: [Self; 3] = [Self::Berries, Self::Nuts, Self::Fish];
+    pub const ALL: [Self; 5] = [
+        Self::Berries,
+        Self::Nuts,
+        Self::Fish,
+        Self::CookedFish,
+        Self::DriedFish,
+    ];
 
     #[inline]
     pub const fn index(self) -> usize {
         self as usize
+    }
+
+    /// Whether people eat it as it is.
+    #[inline]
+    pub const fn is_ready(self) -> bool {
+        !matches!(self, Self::Fish)
+    }
+
+    /// Whether it lasts long enough to put by for the winter.
+    #[inline]
+    pub const fn keeps(self) -> bool {
+        matches!(self, Self::Nuts | Self::DriedFish)
     }
 }
 
@@ -62,7 +83,10 @@ impl FoodLot {
 pub struct FoodByKind {
     pub berries: i64,
     pub nuts: i64,
+    /// Raw fish.
     pub fish: i64,
+    pub cooked_fish: i64,
+    pub dried_fish: i64,
 }
 
 /// Kilocalories grouped by origin (fresh berries, fresh nuts, nuts from a store, fish).
@@ -116,7 +140,9 @@ pub fn capacity_of(config: &ValleyConfig, food: FoodKind) -> Kcal {
     match food {
         FoodKind::Berries => thicket_capacity(config, PlaceKind::BerryThicket),
         FoodKind::Nuts => thicket_capacity(config, PlaceKind::HazelThicket),
-        FoodKind::Fish => panic!("Fish capacity requires a particular water body"),
+        FoodKind::Fish | FoodKind::CookedFish | FoodKind::DriedFish => {
+            panic!("Fish capacity requires a particular water body")
+        }
     }
 }
 
@@ -126,7 +152,7 @@ pub const fn full_rate_of(forage_rate: i32, nut_rate: i32, fish_rate: i32, food:
     match food {
         FoodKind::Berries => forage_rate,
         FoodKind::Nuts => nut_rate,
-        FoodKind::Fish => fish_rate,
+        FoodKind::Fish | FoodKind::CookedFish | FoodKind::DriedFish => fish_rate,
     }
 }
 
@@ -153,6 +179,32 @@ pub fn carried_kcal(lots: &[FoodLot]) -> i64 {
     lots.iter().map(|lot| i64::from(lot.kcal.0)).sum()
 }
 
+/// Kilocalories across `lots` that someone can eat as they are.
+#[inline]
+pub fn ready_kcal(lots: &[FoodLot]) -> i64 {
+    carried_kcal(lots) - raw_kcal(lots)
+}
+
+/// Kilocalories of raw fish across `lots`.
+#[inline]
+pub fn raw_kcal(lots: &[FoodLot]) -> i64 {
+    lots.iter()
+        .filter(|lot| !lot.food.is_ready())
+        .map(|lot| i64::from(lot.kcal.0))
+        .sum()
+}
+
+/// Takes `kcal` of the raw food in `lots` out of them, the oldest first.
+pub(crate) fn take_raw(lots: &mut Vec<FoodLot>, kcal: i64) {
+    let mut left = kcal;
+    for lot in lots.iter_mut().filter(|lot| !lot.food.is_ready()) {
+        let part = left.min(i64::from(lot.kcal.0));
+        lot.kcal = Kcal(lot.kcal.0 - part as i32);
+        left -= part;
+    }
+    lots.retain(|lot| lot.kcal.0 > 0);
+}
+
 /// Kilocalories of each food kind across `lots`.
 pub fn carried_by_food(lots: &[FoodLot]) -> FoodByKind {
     let mut kcal = FoodByKind::default();
@@ -161,6 +213,8 @@ pub fn carried_by_food(lots: &[FoodLot]) -> FoodByKind {
             FoodKind::Berries => kcal.berries += i64::from(lot.kcal.0),
             FoodKind::Nuts => kcal.nuts += i64::from(lot.kcal.0),
             FoodKind::Fish => kcal.fish += i64::from(lot.kcal.0),
+            FoodKind::CookedFish => kcal.cooked_fish += i64::from(lot.kcal.0),
+            FoodKind::DriedFish => kcal.dried_fish += i64::from(lot.kcal.0),
         }
     }
     kcal
@@ -173,6 +227,10 @@ pub const fn shelf_life_of(config: &ValleyConfig, food: FoodKind) -> i32 {
         FoodKind::Berries => config.berry_shelf_life_hours,
         FoodKind::Nuts => config.nut_shelf_life_hours,
         FoodKind::Fish => config.fish_shelf_life_hours,
+        FoodKind::CookedFish => config.cooked_fish_shelf_life_hours,
+        FoodKind::DriedFish => {
+            24 * config.days_per_year * config.dried_fish_shelf_life_per_mille.0 / 1_000
+        }
     }
 }
 
@@ -182,7 +240,10 @@ pub const fn kcal_per_kg_of(config: &ValleyConfig, food: FoodKind) -> Kcal {
     match food {
         FoodKind::Berries => config.berry_kcal_per_kg,
         FoodKind::Nuts => config.nut_kcal_per_kg,
-        FoodKind::Fish => config.fish_kcal_per_kg,
+        FoodKind::Fish | FoodKind::CookedFish => config.fish_kcal_per_kg,
+        FoodKind::DriedFish => {
+            Kcal(config.fish_kcal_per_kg.0 * 1_000 / config.dried_weight_per_mille.0)
+        }
     }
 }
 
@@ -230,15 +291,19 @@ pub fn spoil(config: &ValleyConfig, lots: &[FoodLot], minute: Minute) -> SpoilRe
     }
 }
 
-/// Takes up to `kcal` from the oldest lots first without mutating the input slice.
-/// Taken lots preserve food kind, harvest tick, and `from_store`.
+/// Takes up to `kcal` of ready food from the oldest lots first without mutating the input slice.
+/// Raw fish stays where it is. Taken lots preserve food kind, harvest tick, and `from_store`.
 pub fn take_oldest(lots: &[FoodLot], kcal: i64) -> TakeResult {
     let mut taken = Vec::new();
     let mut rest = Vec::new();
     let mut wanted = kcal.max(0);
     for &lot in lots {
         let available = i64::from(lot.kcal.0);
-        let part = wanted.min(available);
+        let part = if lot.food.is_ready() {
+            wanted.min(available)
+        } else {
+            0
+        };
         wanted -= part;
         if part > 0 {
             taken.push(FoodLot {
@@ -294,7 +359,9 @@ pub fn by_source(lots: &[FoodLot]) -> FoodBySource {
             match lot.food {
                 FoodKind::Berries => kcal.berries += amount,
                 FoodKind::Nuts => kcal.nuts += amount,
-                FoodKind::Fish => kcal.fish += amount,
+                FoodKind::Fish | FoodKind::CookedFish | FoodKind::DriedFish => {
+                    kcal.fish += amount;
+                }
             }
         }
     }
@@ -379,6 +446,18 @@ mod tests {
     }
 
     #[test]
+    fn raw_fish_is_never_eaten() {
+        let lots = [
+            FoodLot::new(FoodKind::Fish, Kcal(900), Minute(0)),
+            FoodLot::new(FoodKind::CookedFish, Kcal(300), Minute(5)),
+        ];
+        assert_eq!((ready_kcal(&lots), raw_kcal(&lots)), (300, 900));
+        let eaten = eat_carried(&lots, 2_000);
+        assert_eq!(eaten.taken, vec![lots[1]]);
+        assert_eq!(eaten.rest, vec![lots[0]]);
+    }
+
+    #[test]
     fn counts_mass_via_tasks_food_kg_and_eaten_by_source() {
         let config = ValleyConfig::flat_land();
         assert_eq!(food_kg(&config, Kcal(600), Kcal(2_500), Kcal(600)), Kg(3));
@@ -398,7 +477,9 @@ mod tests {
             FoodByKind {
                 berries: 100,
                 nuts: 500,
-                fish: 400
+                fish: 400,
+                cooked_fish: 0,
+                dried_fish: 0,
             }
         );
         let mut eaten = EatenTotals::default();

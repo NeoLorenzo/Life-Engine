@@ -36,6 +36,7 @@ fn knows_bare_bushes(p: &mut Forager, places: &PlaceTable, minute: i64) {
                 minute,
                 stock: 0,
                 logs: 0,
+                leaves_gone: 0,
             };
             p.memory.checked[kind as usize].insert(id as u32, bare);
         }
@@ -276,6 +277,8 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
             days_per_year: dpy,
             berry_kcal_per_year: Kcal::ZERO,
             hazel_kcal_per_year: Kcal::ZERO,
+            // Nor is fish worth drying: how much people store depends on the length of the winter.
+            dried_fish_shelf_life_per_mille: PerMille(1),
             // A year of 8 days starts on a slightly different date, with a slightly longer day.
             daylight_swing_per_mille: PerMille::ZERO,
             ..ValleyConfig::default()

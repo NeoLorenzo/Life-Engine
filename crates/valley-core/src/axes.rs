@@ -3,7 +3,7 @@
 
 use crate::calendar::minute_of_day;
 use crate::config::ValleyConfig;
-use crate::food::{FoodLot, add_lots, carried_kcal, take_oldest};
+use crate::food::{FoodLot, add_lots, ready_kcal, take_oldest};
 use crate::geometry::distance;
 use crate::huts::{Hut, wants_logs};
 use crate::nature::{PersonNature, person_config};
@@ -486,7 +486,7 @@ pub fn plan_hut_ref(
                 return Some(HutPlan::AwaitAxe);
             }
             let price = sale_price(heard.price, worth);
-            return Some(if carried_kcal(actor.carried) < price {
+            return Some(if ready_kcal(actor.carried) < price {
                 HutPlan::BuyFood
             } else {
                 HutPlan::AwaitSale
@@ -918,7 +918,7 @@ fn try_sale(
         actors[seller_idx].energy_kcal,
         &actors[seller_idx].carried,
     );
-    if carried_kcal(&actors[buyer_idx].carried) < price || seller_room < price {
+    if ready_kcal(&actors[buyer_idx].carried) < price || seller_room < price {
         return Vec::new();
     }
 
@@ -1138,7 +1138,7 @@ pub fn exchange_axes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::FoodKind;
+    use crate::food::{FoodKind, carried_kcal};
     use crate::nature::{BodyDraw, Personality, Sex, derive_nature};
     use crate::places::build_places;
     use crate::units::Cm;
@@ -1195,6 +1195,7 @@ mod tests {
             builder_id: builder,
             position: pos,
             logs: cfg.hut_logs,
+            leaves: Kg::ZERO,
             begun_minute: Minute::ZERO,
             abandoned_minute: None,
         }

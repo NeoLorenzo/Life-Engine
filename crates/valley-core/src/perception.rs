@@ -10,6 +10,7 @@ use crate::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
 use crate::forager::expected_food_stock;
 use crate::geometry::distance_sq;
+use crate::leaves::leaves_of_a_tree;
 use crate::places::{PlaceStocks, PlaceTable};
 use crate::routes::{
     BankMemory, Knowledge, KnowledgeCache, NavMap, Route, SharedNavScratch, TIME_UNITS_PER_MINUTE,
@@ -87,6 +88,8 @@ pub struct Checked {
     pub minute: i64,
     pub stock: i32,
     pub logs: i32,
+    /// Leaves missing from what its trees would hold untouched.
+    pub leaves_gone: i32,
 }
 
 /// Mutable spatial memory fields updated by [`observe_at`], using `Arc` copy-on-write for
@@ -441,6 +444,13 @@ pub fn observe_at_scratch(
             PlaceKind::StoneOutcrop => ctx.stocks.stone_stock[place_id],
         };
         let logs = ctx.stocks.log_stock[place_id];
+        let leaves_gone = match kind {
+            PlaceKind::WoodStand => {
+                let per_tree = leaves_of_a_tree(ctx.config, minute);
+                ctx.stocks.leaves_gone(ctx.places, place_id, per_tree)
+            }
+            _ => 0,
+        };
         let season = match kind {
             PlaceKind::BerryThicket => Some((&mut memory.berry_crop, ctx.config.berry_season)),
             PlaceKind::HazelThicket => Some((&mut memory.nut_crop, ctx.config.nut_season)),
@@ -471,6 +481,7 @@ pub fn observe_at_scratch(
                 minute: minute.0,
                 stock,
                 logs,
+                leaves_gone,
             },
         );
         if record_events {
@@ -1071,7 +1082,9 @@ mod tests {
             berries_kcal: Kcal(0),
             nuts_kcal: Kcal(0),
             fish_kcal: Kcal(0),
+            dried_fish_kcal: Kcal(0),
             log: 0,
+            leaves: Kg::ZERO,
             child_kg: Kg(0),
         };
         start_task(

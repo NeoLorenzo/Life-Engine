@@ -160,6 +160,7 @@ fn a_felled_tree_leaves_its_crown_is_cut_up_and_grows_back_whole() {
             logs: cfg.logs_per_tree - 1,
             wood: cfg.tree_wood_kg.0 + cfg.fell_wood.0,
             felled: Some(Minute(600)),
+            leaves_taken: 0,
         }
     );
     for _ in 1..cfg.logs_per_tree {

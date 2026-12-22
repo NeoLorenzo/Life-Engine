@@ -6,7 +6,7 @@ use crate::config::ValleyConfig;
 use crate::geometry::distance_sq_xy;
 use crate::rng::{mix_seed, normalize_seed, random_int};
 use crate::units::Cm;
-use crate::water::{WaterGrid, cardinal_cells, derive_water};
+use crate::water::{WaterGrid, cardinal_cells, derive_water, dry_small_pools};
 
 const TERRAIN_STREAM_SALT: u32 = 0x5445_5252;
 const BROAD_STREAM_SALT: u32 = 0x4252_4f41;
@@ -916,6 +916,9 @@ pub fn generate_terrain(config: &ValleyConfig) -> Result<Terrain, TerrainError> 
         config.river_depth_cm,
     )
     .map_err(|e| TerrainError(e.0))?;
+    // Pools are judged by their true surface, which only their banks give.
+    let banks = build_banks(&water, &height);
+    dry_small_pools(&mut water, &banks.area2, i64::from(config.pool_min_area_m2));
     let shore = build_banks(&water, &height);
     for (index, body) in water.bodies.iter_mut().enumerate() {
         body.area_m2 = (shore.area2[index] / 20_000) as i64;

@@ -5,6 +5,8 @@
 use crate::body::first_threshold_minute_map;
 use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
+use crate::cooking::{cooks_at, light_fire};
+use crate::drying::{dry_racks, lose_to_the_ground};
 use crate::engine::{
     FireTendEvent, FishRegrowthEvent, HarvestEvent, RateChangeEvent, RegrowthEvent,
     StoreSpoiledEvent, ValleyEvent, ValleyState, ValleyWorkspace,
@@ -14,12 +16,14 @@ use crate::fish::fish_growth;
 use crate::forager::at_hearth;
 use crate::huts::weather_huts;
 use crate::kin::fire_warms;
+use crate::leaves::{crush_beds_and_covers, night_rate};
 use crate::lifecycle::lifecycle;
 use crate::nature::person_config;
 use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
 use crate::stores::spoil_store;
-use crate::tasks::{RateChange, night_cost_of};
+use crate::tasks::RateChange;
+use crate::tidy::lose_damp_wood;
 use crate::ties::fade_ties;
 use crate::units::Minute;
 use crate::wake::{address, person_wake_with_workspace};
@@ -46,6 +50,9 @@ pub(crate) fn world_wake_with_workspace(
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
         for id in 0..state.foragers.len() {
+            let lost = lose_to_the_ground(state, id);
+            state.totals.spoiled_kcal += lost;
+            state.today.store_spoiled_kcal += lost;
             let kcal = spoil_store(&state.config, &mut state.foragers[id].store, minute);
             if kcal == 0 {
                 continue;
@@ -87,6 +94,9 @@ pub(crate) fn world_wake_with_workspace(
             events.push(ValleyEvent::Weather(ev));
         }
 
+        crush_beds_and_covers(state, minute);
+        lose_damp_wood(state);
+
         // New year's harvest draw.
         if day_of_year(&state.config, minute) == 0 {
             let harvest = harvest_of(&state.config, year_of(&state.config, minute));
@@ -120,6 +130,7 @@ pub(crate) fn world_wake_with_workspace(
         state.totals.lost_kcal += grown.lost[0] + grown.lost[1];
         state.totals.regrown_wood += grown.wood;
         state.totals.regrown_logs += grown.logs;
+        state.totals.regrown_leaves += grown.leaves;
         state.today.crop_berries_kcal += grown.crop[0];
         state.today.crop_nuts_kcal += grown.crop[1];
         state.today.lost_berries_kcal += grown.lost[0];
@@ -173,9 +184,21 @@ pub(crate) fn world_wake_with_workspace(
         events.push(ValleyEvent::Fire(fire));
     }
 
-    // Personal fires and sleep rate updates.
     let daylight = is_daylight(&state.config, minute);
     let count = state.foragers.len();
+    // By day a fire burns only for whoever cooks at it.
+    if daylight {
+        for p in &mut state.foragers {
+            p.warm = false;
+        }
+    }
+    for id in 0..count {
+        if cooks_at(&state.foragers[id], minute) && !light_fire(state, id, minute, &mut events) {
+            address(state, id, minute);
+        }
+    }
+
+    // Personal fires and sleep rate updates.
     for id in 0..count {
         if !state.foragers[id].alive
             || state.foragers[id]
@@ -210,7 +233,7 @@ pub(crate) fn world_wake_with_workspace(
         let sheltered = state.sheltered_at(id);
         let pcfg = person_config(&state.config, &state.foragers[id].nature);
         let task = state.foragers[id].task.as_ref().unwrap();
-        let rate = night_cost_of(&pcfg, task.kind, warmth_at(daylight, fire, sheltered));
+        let rate = night_rate(state, &pcfg, id, task.kind, daylight, fire);
         let previous = task
             .rate_changes
             .last()
@@ -220,6 +243,7 @@ pub(crate) fn world_wake_with_workspace(
             task.rate_changes.push(RateChange {
                 minute,
                 energy_per_hour: rate,
+                warmth: warmth_at(daylight, fire, sheltered),
             });
             events.push(ValleyEvent::RateChange(RateChangeEvent {
                 minute,
@@ -243,6 +267,7 @@ pub(crate) fn world_wake_with_workspace(
             }
         }
     }
+    dry_racks(state, minute);
 
     events
 }

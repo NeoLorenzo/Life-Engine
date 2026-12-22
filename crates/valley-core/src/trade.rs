@@ -2,7 +2,7 @@
 //! ported from `archive/ts-browser-life19:src/valley/trade.ts`.
 
 use crate::config::{TraitRule, ValleyConfig};
-use crate::food::{FoodLot, add_lots, carried_kcal, take_oldest};
+use crate::food::{FoodLot, add_lots, carried_kcal, ready_kcal, take_oldest};
 use crate::geometry::distance_sq;
 use crate::nature::trait_factor;
 use crate::units::{Kcal, Kg, Minute, PointCm};
@@ -281,7 +281,7 @@ pub fn swap_wood(seller: &TraderState, buyer: &TraderState, kcal_per_wood: i32) 
         return Kg::ZERO;
     }
     let price = i64::from(kcal_per_wood);
-    let max_buy = carried_kcal(&buyer.carried).div_euclid(price);
+    let max_buy = ready_kcal(&buyer.carried).div_euclid(price);
     let max_room =
         room_kcal(seller.reserve_max_kcal, seller.energy_kcal, &seller.carried).div_euclid(price);
     Kg(
@@ -358,7 +358,7 @@ pub fn swap(
             traders[seller_idx].energy_kcal,
             &traders[seller_idx].carried,
         );
-        let buyer_carried = carried_kcal(&traders[buyer_idx].carried);
+        let buyer_carried = ready_kcal(&traders[buyer_idx].carried);
         let made = SwapEvent {
             seller_share_per_mille: share,
             minute,
@@ -416,7 +416,7 @@ pub fn swap(
                 traders[trader_idx].wood_stock_target,
             )
             .0 == 0
-                || carried_kcal(&traders[trader_idx].carried) == 0
+                || ready_kcal(&traders[trader_idx].carried) == 0
         };
         if done {
             break;

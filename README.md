@@ -21,13 +21,13 @@ Launches directly into the canonical Life 19 run (`seed 20260813`, 40 founders, 
 cargo run --release -p valley-app
 ```
 
-Optional CLI flags: `--seed`, `--days-per-year`, `--world-km`, `--founders`, `--scattered`, `--width`, `--height`, and headless capture verification (`--screenshot out.png --sim-days 30 --hour 12 --open-panel macro|food|people|work|skills|person --camp-closeup --watch walking --distance 6 --speed-idx 5`; see `--help`).
+Optional CLI flags: `--seed`, `--days-per-year`, `--world-km`, `--founders`, `--scattered`, `--width`, `--height`, and headless capture verification (`--screenshot out.png --sim-days 30 --hour 12 --open-panel macro|food|people|work|skills|person --camp-closeup --watch walking --distance 6 --speed-idx 5 --frames 12 --frame-step 0.25`; see `--help`).
 
 People move according to their task. Every tree, bush, stone and stick on the ground is the simulation's own: people use it, and using it changes it. Grass is only ground cover.
 
-Speeds run from real time (one second a second) to as fast as the machine can go. Walkers cover ground at true speed up to 6 hr/s. Their arms and legs speed up more gently, to eight times life at most, because at full speed they would only flicker.
+Speeds run from real time (one second a second) to as fast as the machine can go. In real time people move as in life. Sped up, they work visibly faster, up to about 1 hr/s, where one movement on screen stands for many. From 6 hr/s you see a time-lapse: five times a second, everyone exactly where they are and doing what they are doing.
 
-The **Events** list at the top right tells what happens all over the valley: camps set up, joined, moved, split, merged and broken up, partners, pregnancies, births, deaths, huts finished and each year's harvest. Tick *Everyday events* for meals, gifts, refusals and changes of task. Click an event to go there.
+The **Events** list at the top right shows what happened all over the valley, newest first: camps, partners, births, deaths, huts, racks and each year's harvest. The bar and group name are in the group's colour, the same as its clothes and camp ring; the icon says what kind of event it was. Tick *Everyday events* for the small things too, such as meals, gifts and changes of task. Click a row to go there.
 
 Controls: `Space` play/pause · `.` step +1 min · `LMB drag` / `WASD` / Arrows pan · `RMB drag` / `Q`/`E` orbit · scroll zoom · click person to inspect/follow · `F` lock camera · `R` reset camera.
 

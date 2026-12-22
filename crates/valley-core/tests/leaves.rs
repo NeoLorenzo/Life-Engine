@@ -1,0 +1,133 @@
+//! People pick leaves for the beds and huts that keep them warm at night.
+
+use valley_core::calendar::run_day_of;
+use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
+use valley_core::config::ValleyConfig;
+use valley_core::engine::{ValleyState, create_valley, step_valley};
+use valley_core::huts::Hut;
+use valley_core::invariants::check_valley_invariants;
+use valley_core::leaves::Bed;
+use valley_core::units::{Kg, MINUTES_PER_DAY, Minute};
+
+/// Founders with full stomachs at their hearths on `day`, with plenty of wood.
+fn camp(founders: i32, day: i64, hour: i64) -> ValleyState {
+    let start = Minute(day * MINUTES_PER_DAY + hour * 60);
+    let mut cfg = ValleyConfig::flat_land();
+    cfg.founders = founders;
+    let mut s = create_valley(cfg).expect("create valley");
+    s.minute = start;
+    s.queue = WakeQueue::new();
+    let mut fed = 0;
+    let places = &s.layout.places;
+    for p in &mut s.foragers {
+        p.memory.own_knowledge().fill_all();
+        for patch in 0..places.patches.pow(2) {
+            p.memory.learn_patch(places, patch);
+        }
+        p.last_wake_minute = start;
+        p.position = p.hearth;
+        fed += i64::from(p.nature.reserve_max_kcal.0 - p.energy_kcal.0);
+        p.energy_kcal = p.nature.reserve_max_kcal;
+        p.wood = Kg(40);
+        s.queue.schedule(WakeEntry::new(
+            start,
+            WakePhase::Person,
+            p.id as u32,
+            WakeKind::End,
+        ));
+    }
+    // Each hourly wake-up schedules the next one.
+    s.queue.schedule(WakeEntry::new(
+        Minute(start.0 + 60),
+        WakePhase::World,
+        0,
+        WakeKind::World,
+    ));
+    s.totals.initial_kcal += fed;
+    s.totals.initial_wood += 40 * i64::from(founders);
+    s
+}
+
+/// A day before the trees come into leaf, when nobody can mend a bed.
+fn early_spring() -> i64 {
+    run_day_of(&ValleyConfig::flat_land(), 1, 2)
+}
+
+fn give_bed(s: &mut ValleyState, id: usize) {
+    let leaves = s.config.bed_leaves;
+    s.foragers[id].bed = Bed {
+        at: s.foragers[id].hearth,
+        leaves,
+    };
+}
+
+fn broken(s: &ValleyState) -> Vec<String> {
+    check_valley_invariants(s)
+        .err()
+        .into_iter()
+        .flatten()
+        .map(|v| format!("{v:?}"))
+        .collect()
+}
+
+#[test]
+fn people_make_beds_once_the_trees_are_in_leaf() {
+    let end = step_valley(&camp(2, 30, 6), Minute(33 * MINUTES_PER_DAY));
+    let beds: Vec<_> = end.foragers.iter().map(|p| p.bed.leaves.0).collect();
+    assert!(beds.iter().all(|&kg| kg > 0), "{beds:?}");
+    assert!(end.stocks.trees.values().any(|t| t.leaves_taken > 0));
+    assert_eq!(broken(&end), Vec::<String>::new());
+}
+
+#[test]
+fn nobody_goes_for_leaves_before_there_are_any() {
+    let day = early_spring();
+    let end = step_valley(&camp(2, day, 6), Minute((day + 2) * MINUTES_PER_DAY));
+    assert_eq!(end.totals.gathered_leaves, 0);
+}
+
+/// Food one person has left the morning after a night in early spring.
+fn left_in_the_morning(change: impl Fn(&mut ValleyState)) -> i32 {
+    let day = early_spring();
+    let mut s = camp(1, day, 6);
+    change(&mut s);
+    let end = step_valley(&s, Minute((day + 1) * MINUTES_PER_DAY + 6 * 60));
+    end.foragers[0].energy_kcal.0
+}
+
+#[test]
+fn a_bed_saves_food_at_night() {
+    let saved = left_in_the_morning(|s| give_bed(s, 0)) - left_in_the_morning(|_| ());
+    // Seven to nine hours of about 10 kcal.
+    assert!((65..=95).contains(&saved), "{saved}");
+}
+
+#[test]
+fn a_hut_keeps_nobody_warm_until_it_is_covered() {
+    let hut = |leaves: i32| {
+        left_in_the_morning(|s| {
+            give_bed(s, 0);
+            s.huts.push(Hut {
+                id: 0,
+                builder_id: 0,
+                position: s.foragers[0].hearth,
+                logs: s.config.hut_logs,
+                leaves: Kg(leaves),
+                begun_minute: Minute(0),
+                abandoned_minute: None,
+            });
+            s.foragers[0].hut_id = Some(0);
+            // No fire, so that all the warmth is the hut's.
+            s.foragers[0].wood = Kg(0);
+        })
+    };
+    let (bare, half, whole) = (hut(0), hut(20), hut(40));
+    assert!(bare < half && half < whole, "{bare} {half} {whole}");
+    assert_eq!(
+        bare,
+        left_in_the_morning(|s| {
+            give_bed(s, 0);
+            s.foragers[0].wood = Kg(0);
+        })
+    );
+}

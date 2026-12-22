@@ -11,7 +11,7 @@ use crate::calendar::{daily_share, day_of_year, window_day_index, year_of, years
 use crate::config::ValleyConfig;
 use crate::geometry::distance_sq_xy;
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
-use crate::units::{Cm, Kcal, MINUTES_PER_DAY, Minute, PerMille, PointCm};
+use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
 
 /// Year-to-year crop outcome class.
@@ -206,6 +206,20 @@ pub struct TreeState {
     pub logs: i32,
     pub wood: i32,
     pub felled: Option<Minute>,
+    /// Leaves of this year taken from its low branches or from under it.
+    pub leaves_taken: i32,
+}
+
+impl TreeState {
+    /// Leaves still within reach of the `per_tree` an untouched one has now.
+    #[inline]
+    pub fn leaves_left(&self, per_tree: Kg) -> i32 {
+        if self.felled.is_some() {
+            0
+        } else {
+            (per_tree.0 - self.leaves_taken).max(0)
+        }
+    }
 }
 
 /// What a person took from a place, and the plant they ended at.
@@ -295,7 +309,7 @@ impl PlaceStocks {
             .unwrap_or(whole_tree(config))
     }
 
-    fn set_tree(&mut self, config: &ValleyConfig, tree: usize, state: TreeState) {
+    pub(crate) fn set_tree(&mut self, config: &ValleyConfig, tree: usize, state: TreeState) {
         if state == whole_tree(config) {
             self.trees.remove(&(tree as u32));
         } else {
@@ -454,6 +468,7 @@ pub const fn whole_tree(config: &ValleyConfig) -> TreeState {
         logs: config.logs_per_tree,
         wood: config.tree_wood_kg.0,
         felled: None,
+        leaves_taken: 0,
     }
 }
 
@@ -476,6 +491,8 @@ pub struct RegrowSummary {
     pub lost: [i64; 2],
     pub crop: [i64; 2],
     pub overflow: [i64; 2],
+    /// Picked leaves that grew back.
+    pub leaves: i64,
 }
 
 /// Patches along one side of a valley.
@@ -714,9 +731,15 @@ pub fn regrow_places(
     }
 
     let whole = whole_tree(config);
+    // Trees leaf anew each spring.
+    let new_year = day == 0;
     let (wood_stock, log_stock) = (&mut stocks.wood_stock, &mut stocks.log_stock);
     stocks.trees.retain(|&tree, state| {
         let mut growth = PlaceGrowth::default();
+        if new_year {
+            summary.leaves += i64::from(state.leaves_taken);
+            state.leaves_taken = 0;
+        }
         if let Some(felled) = state.felled {
             if state.logs == 0 && minute.0 - felled.0 >= log_delay {
                 growth.logs = whole.logs;

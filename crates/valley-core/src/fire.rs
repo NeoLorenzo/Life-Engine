@@ -3,9 +3,10 @@
 
 use crate::calendar::{dawn_minute, dusk_minute, is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
+use crate::nature::{Personality, trait_factor};
 use crate::social::Group;
 use crate::trade::wood_target;
-use crate::units::{Kg, Minute};
+use crate::units::{Kg, Minute, PerMille};
 
 /// Event emitted for each standing group at the start of a night hour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +65,7 @@ pub const fn night_hours_left(config: &ValleyConfig, minute: Minute) -> i64 {
 }
 
 /// Wood a member at their hearth puts into a fire burning `burn` per hour: spare wood above
-/// `target`, plus stock wood up to what the fire still lacks for the rest of the night.
+/// `target`, plus stock wood up to what the fire still lacks of `care` times the rest of the night.
 pub fn feed_amount(
     config: &ValleyConfig,
     wood: Kg,
@@ -72,8 +73,9 @@ pub fn feed_amount(
     burn: Kg,
     minute: Minute,
     target: Kg,
+    care: PerMille,
 ) -> FeedAmount {
-    let need = i64::from(burn.0) * night_hours_left(config, minute);
+    let need = i64::from(burn.0) * night_hours_left(config, minute) * i64::from(care.0) / 1_000;
     let spare = (i64::from(wood.0) - i64::from(target.0)).max(0);
     let fw = i64::from(fire_wood.0);
     let low = fw < need;
@@ -87,6 +89,13 @@ pub fn feed_amount(
         spare_wood: Kg(given.min(spare) as i32),
         low,
     }
+}
+
+/// The share of a night's wood someone sees to it the fire has: a worried or careful person feeds it
+/// before it is low.
+pub fn fire_care(config: &ValleyConfig, traits: &Personality) -> PerMille {
+    let most = traits.neuroticism.max(traits.conscientiousness);
+    PerMille(trait_factor(config.night_fire_rule, most))
 }
 
 /// Runs all standing groups' fires at the start of an hour. At night each burns `campfire_burn`
@@ -124,6 +133,7 @@ pub fn burn_fires(config: &ValleyConfig, groups: &mut [Group], minute: Minute) -
 }
 
 /// Moves firewood from a member at their hearth into their group's fire; returns `None` if nothing is given.
+#[allow(clippy::too_many_arguments)]
 pub fn feed_fire(
     config: &ValleyConfig,
     group: &mut Group,
@@ -131,6 +141,7 @@ pub fn feed_fire(
     wood: &mut Kg,
     fire_given: &mut i64,
     wood_stock_target: Kg,
+    care: PerMille,
     minute: Minute,
 ) -> Option<FeedEvent> {
     let burn_per_hour = campfire_burn(config);
@@ -141,6 +152,7 @@ pub fn feed_fire(
         burn_per_hour,
         minute,
         wood_stock_target,
+        care,
     );
     if amount.wood.0 <= 0 {
         return None;
@@ -182,7 +194,15 @@ pub fn default_feed_amount(
     burn: Kg,
     minute: Minute,
 ) -> FeedAmount {
-    feed_amount(config, wood, fire_wood, burn, minute, wood_target(config))
+    feed_amount(
+        config,
+        wood,
+        fire_wood,
+        burn,
+        minute,
+        wood_target(config),
+        PerMille(1_000),
+    )
 }
 
 #[cfg(test)]
@@ -283,6 +303,7 @@ mod tests {
             &mut wood,
             &mut given,
             Kg(24),
+            PerMille(1_000),
             Minute(1_201),
         )
         .expect("feed event");
@@ -295,5 +316,23 @@ mod tests {
         assert_eq!(group.given[0], 6);
         assert!(sleeps_by_group_fire(Some(0)));
         assert!(!sleeps_by_group_fire(None));
+    }
+
+    #[test]
+    fn the_worried_feed_the_fire_beyond_the_night() {
+        let c = ValleyConfig::flat_land();
+        let given = |neuroticism: i32| {
+            let traits = Personality {
+                neuroticism,
+                ..Personality::default()
+            };
+            let care = fire_care(&c, &traits);
+            let burn = campfire_burn(&c);
+            feed_amount(&c, Kg(40), Kg(4), burn, Minute(1_201), Kg(40), care)
+                .wood
+                .0
+        };
+        assert!(given(2_000) > given(0));
+        assert_eq!(given(-2_000), given(0));
     }
 }
