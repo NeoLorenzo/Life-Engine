@@ -683,6 +683,7 @@ pub(crate) fn knows_bank_within(
         .is_some_and(|tree| within(tree, &known, from, reach_sq))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn visit_tree(
     tree: &BankTree,
     nav: &NavMap,
