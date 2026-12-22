@@ -12,6 +12,7 @@ use valley_core::food::FoodKind;
 use crate::camp::{Camps, Fire, Goods, Item, Plot, right_of, spit_line};
 use crate::geometry::{ModelMeshData, terrain_basis};
 use crate::ground::Ground;
+use crate::hares::hare_meshes;
 use crate::people::{Part, part_mesh};
 use crate::season::{ROCK_GREY, visual_hash01};
 use crate::snapshot::{HutSnap, LiveSnapshot};
@@ -50,10 +51,17 @@ pub enum Thing {
     Stone,
     /// A heap of nuts from afar.
     Dome,
+    HareBody,
+    HareHead,
+    HareEars,
+    HareHind,
+    HareFore,
+    /// A whole hare from afar.
+    HareFar,
     Nuts(usize),
 }
 
-pub const THINGS: usize = 8 + NUT_HEAP_KG.len();
+pub const THINGS: usize = 14 + NUT_HEAP_KG.len();
 
 impl Thing {
     pub fn slot(self) -> usize {
@@ -66,7 +74,13 @@ impl Thing {
             Self::Axe => 5,
             Self::Stone => 6,
             Self::Dome => 7,
-            Self::Nuts(size) => 8 + size,
+            Self::HareBody => 8,
+            Self::HareHead => 9,
+            Self::HareEars => 10,
+            Self::HareHind => 11,
+            Self::HareFore => 12,
+            Self::HareFar => 13,
+            Self::Nuts(size) => 14 + size,
         }
     }
 }
@@ -83,6 +97,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
         stone_mesh(),
         dome_mesh(),
     ];
+    out.extend(hare_meshes());
     out.extend(NUT_HEAP_KG.map(nut_heap_mesh));
     out
 }

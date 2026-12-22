@@ -11,6 +11,7 @@ mod flora;
 mod geometry;
 mod goods;
 mod ground;
+mod hares;
 mod icons;
 mod landscape;
 mod metrics;

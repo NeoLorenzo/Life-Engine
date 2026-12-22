@@ -27,13 +27,14 @@ use crate::geometry::{
 };
 use crate::goods::{THINGS, Thing, bed_lift, draw_camps, draw_hut, draw_roast, thing_meshes};
 use crate::ground::Ground;
+use crate::hares::{HareView, coat, draw_hares};
 use crate::landscape::{COVER_RADIUS_M, Cover, ground_cover};
 use crate::people::{
     Animator, Goal, PARTS, Tick, chop_reach_m, ease, lie_down, part_mesh, place_parts, roast_turn,
     spell, work_spot,
 };
 use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, STATE_FLOAT, plant_meshes};
-use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01};
+use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01, year_fraction};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
 const MSAA_SAMPLES: u32 = 4;
@@ -1618,6 +1619,19 @@ pub fn build_frame_data(
         scratch.buckets[MeshSlot::Things as usize + slot].extend_from_slice(floats);
     }
 
+    let hares = HareView {
+        config: &world.config,
+        half_cm: world.half_cm,
+        display_minute,
+        watched: scene_sec,
+        coat: coat(year_fraction(world.sky, display_minute)),
+        eye,
+    };
+    let buckets = &mut scratch.buckets[MeshSlot::Things as usize..];
+    draw_hares(&snap.hares, &hares, &mut ground, |thing, m, c| {
+        push_thing(buckets, thing, m, c);
+    });
+
     // People. NEVER swap characters to Sims diamonds at 1 day/s!
     // Exact 1:1 real-metre scale up close (<= 80 m), gentle boost only at wide valley overview.
     let person_visual_boost = if camera.distance <= 80.0 {
@@ -1967,6 +1981,7 @@ fn camp_ring_radius_m(g: &crate::snapshot::GroupSnap, snap: &LiveSnapshot) -> f3
 mod tests {
     use super::*;
     use crate::camp::{Goods, Item};
+    use crate::hares::{Stance, lying_dead, place_hare};
     use crate::plants::{PlantState, changed_states, plant_states};
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
@@ -1978,8 +1993,9 @@ mod tests {
         ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
     };
     use valley_core::food::FoodKind;
+    use valley_core::hares::Doing;
     use valley_core::mesh::{GROUND_AREA, triangle_at};
-    use valley_core::units::Minute;
+    use valley_core::units::{Minute, PointCm};
 
     const WIDTH: u32 = 1440;
     const HEIGHT: u32 = 900;
@@ -2611,6 +2627,106 @@ mod tests {
         }
         let missed: Vec<&str> = wishes.iter().map(|w| w.0).collect();
         println!("never seen: {missed:?}");
+    }
+
+    /// Pictures of hares, saved as `target/pictures/hare-*.png`: every way they hold themselves in a
+    /// row, in summer and in winter coat, and real ones by day, at dusk and running from somebody.
+    /// `cargo test --release -p valley-app hare_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn hare_pictures() {
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        let mut wanted = vec![
+            Doing::Resting,
+            Doing::Feeding,
+            Doing::Hopping,
+            Doing::Running,
+        ];
+        for minute in (10 * 60)..(30 * 60) {
+            advance_valley_with_cache(&mut state, Minute(minute), &mut workspace);
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            let metres =
+                |p: PointCm| Vec2::new(p.x.0 as f32 - half_cm, p.y.0 as f32 - half_cm) * 0.01;
+            let found: Vec<(Doing, Vec2)> = state
+                .hares
+                .poses(&state.config, minute * 60)
+                .map(|(_, p)| (p.doing, metres(p.point)))
+                .filter(|(doing, _)| wanted.contains(doing))
+                .collect();
+            for (doing, at) in found {
+                let Some(i) = wanted.iter().position(|&d| d == doing) else {
+                    continue;
+                };
+                wanted.remove(i);
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                let y = Ground::new(&world.nav.mesh, half_cm).height(at.x, at.y);
+                camera.target = Vec3::new(at.x, y + 0.15, at.y);
+                (camera.distance, camera.pitch) = (2.6, 0.45);
+                studio.frame(&mut world, &snap, &camera, 0.0);
+                studio.frame(&mut world, &snap, &camera, 0.0);
+                println!("{doing:?}: minute {minute} at {at}");
+                let path = dir.join(format!("hare-{doing:?}.png"));
+                image::save_buffer(
+                    &path,
+                    &studio.picture(),
+                    WIDTH,
+                    HEIGHT,
+                    image::ColorType::Rgba8,
+                )
+                .expect("saved");
+                if doing != Doing::Resting {
+                    continue;
+                }
+                for (name, fraction) in [("summer", 0.25), ("winter", 0.75)] {
+                    camera.distance = 3.4;
+                    camera.yaw = 0.0;
+                    camera.pitch = 0.22;
+                    studio.frame(&mut world, &snap, &camera, 0.0);
+                    let goods = &mut studio.scratch.goods;
+                    let mut ground = Ground::new(&world.nav.mesh, half_cm);
+                    for (k, stance) in Stance::all().iter().enumerate() {
+                        let x = at.x + (k as f32 - 3.5) * 0.62;
+                        let lay = ground.lay(x, at.y, 0.2);
+                        let root = if k == 7 {
+                            lying_dead(lay, 0.9)
+                        } else {
+                            lay * Mat4::from_rotation_y(1.1)
+                        };
+                        place_hare(root, stance, coat(fraction), |thing, m, c| {
+                            push_thing(goods, thing, m, c);
+                        });
+                    }
+                    studio.frame(&mut world, &snap, &camera, 0.0);
+                    let path = dir.join(format!("hare-row-{name}.png"));
+                    image::save_buffer(
+                        &path,
+                        &studio.picture(),
+                        WIDTH,
+                        HEIGHT,
+                        image::ColorType::Rgba8,
+                    )
+                    .expect("saved");
+                    studio.scratch.goods_at = None;
+                }
+            }
+            if wanted.is_empty() {
+                break;
+            }
+        }
+        println!("never seen: {wanted:?}");
     }
 
     /// Frame times for a 7 km valley with all its plants.

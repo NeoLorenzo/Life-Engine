@@ -11,6 +11,7 @@ use valley_core::cooking::Structure;
 use valley_core::engine::{DaySummary, DeathCause, Forager, ValleyState, plant_at_work};
 use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
+use valley_core::hares::Hares;
 use valley_core::leaves::leaves_of_a_tree;
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
@@ -44,6 +45,7 @@ pub struct StaticWorld {
     pub mean_height_m: f32,
     pub hut_logs_max: i32,
     pub sky: SkyParams,
+    pub config: ValleyConfig,
     /// Immutable navigation mesh shared zero-copy from `ValleyState` for terrain draping.
     pub nav: Arc<NavMap>,
     /// The ground under the lakes and rivers, for wading. See [`take_bed`].
@@ -302,6 +304,7 @@ pub struct LiveSnapshot {
     pub persons: Vec<PersonSnap>,
     pub groups: Vec<GroupSnap>,
     pub huts: Vec<HutSnap>,
+    pub hares: Hares,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
     pub plant_changes: Vec<(u32, PlantState)>,
     /// Active route polylines across all walking persons (capped for fast high-speed trails).
@@ -366,6 +369,7 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState, bed: Terrain) -> S
         mean_height_m,
         hut_logs_max: state.config.hut_logs.max(1),
         sky: SkyParams::from_config(&state.config),
+        config: state.config.clone(),
         nav: Arc::clone(&state.nav),
         bed,
         terrain,
@@ -998,6 +1002,7 @@ pub fn extract_live_snapshot(
         persons,
         groups,
         huts,
+        hares: state.hares.clone(),
         plant_changes,
         active_trails,
         followed,
