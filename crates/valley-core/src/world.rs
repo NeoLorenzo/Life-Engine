@@ -14,6 +14,7 @@ use crate::engine::{
 use crate::fire::burn_fires;
 use crate::fish::fish_growth;
 use crate::forager::at_hearth;
+use crate::hares::hares_at_midnight;
 use crate::huts::weather_huts;
 use crate::kin::fire_warms;
 use crate::leaves::{crush_beds_and_covers, night_rate};
@@ -160,6 +161,8 @@ pub(crate) fn world_wake_with_workspace(
                 remainder: growth.remainder,
             }));
         }
+
+        hares_at_midnight(state, minute);
 
         // Midnight lifecycle: growth, illness deaths, births due, conceptions.
         let lc_events = lifecycle(

@@ -19,6 +19,7 @@ pub mod food;
 pub mod forager;
 pub mod geometry;
 pub mod growth;
+pub mod hares;
 pub mod homes;
 pub mod huts;
 pub mod invariants;

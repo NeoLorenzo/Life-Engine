@@ -21,6 +21,7 @@ use crate::food::{EatenTotals, FoodLot, carried_by_food, carried_kcal};
 use crate::forager::{ForagerView, build_place_heights, walk_speed};
 use crate::geometry::distance_sq;
 use crate::growth::{age_milli, age_years, day_need};
+use crate::hares::{HareLand, Hares};
 use crate::huts::{AbandonEvent, Hut, WeatherEvent, hut_whole, sheltered_at};
 use crate::kin::{
     Family, can_walk, carrier_of, children_at_home, parents_at_hearth, relatedness_of,
@@ -946,6 +947,7 @@ pub struct ValleyState {
     pub water_withdrawals: BTreeMap<i32, i64>,
     pub fish: Vec<FishStock>,
     pub fish_kcal: i64,
+    pub hares: Hares,
     pub stocks: PlaceStocks,
     pub foragers: Vec<Forager>,
     pub groups: Vec<Group>,
@@ -1892,6 +1894,7 @@ pub fn create_valley_with_shore(
     let initial_stones = sum_slice(&stocks.stone_stock, 0, stocks.stone_stock.len());
 
     let fm = founder_metrics(&natures);
+    let hares = Hares::new(&config, HareLand::new(&config, &nav.mesh, &layout.places));
     Ok(ValleyState {
         founder_metrics: fm,
         config,
@@ -1910,6 +1913,7 @@ pub fn create_valley_with_shore(
         water_withdrawals: BTreeMap::new(),
         fish,
         fish_kcal,
+        hares,
         stocks,
         foragers,
         groups,
@@ -2664,6 +2668,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     for hut in &state.huts {
         combined_h.write_i32(hut.leaves.0);
     }
+    state.hares.digest(&mut |v| combined_h.write_i64(v));
     ValleyDigest {
         days,
         totals,

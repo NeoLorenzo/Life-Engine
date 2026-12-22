@@ -19,6 +19,8 @@ const AGE_STREAM_SALT: u32 = 0x4147_4553;
 const CONCEIVE_STREAM_SALT: u32 = 0x434f_4e43;
 const BIRTH_STREAM_SALT: u32 = 0x4249_5254;
 const FATE_STREAM_SALT: u32 = 0x4641_5445;
+const HARE_LAND_STREAM_SALT: u32 = 0x4841_4c41;
+const HARES_STREAM_SALT: u32 = 0x4841_5245;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
 #[inline]
@@ -118,6 +120,8 @@ pub enum StreamKind {
     Conceive { day: u32 },
     Birth { mother_id: u32, day: u32 },
     Fate { day: u32 },
+    HareLand,
+    Hares { day: u32 },
 }
 
 #[inline]
@@ -160,6 +164,10 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         }
         StreamKind::Fate { day } => {
             mix_seed(root ^ FATE_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
+        }
+        StreamKind::HareLand => mix_seed(root ^ HARE_LAND_STREAM_SALT),
+        StreamKind::Hares { day } => {
+            mix_seed(root ^ HARES_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
         }
     };
     normalize_seed(mixed)

@@ -328,6 +328,20 @@ pub struct ValleyConfig {
     pub fish_kg_per_hectare: i32,
     pub initial_water_deficit_ml: Ml,
 
+    // Hares
+    /// Hares the land can feed where nothing hunts them.
+    pub hares_per_km2: i32,
+    /// Ground one hare uses.
+    pub hare_range_hectares: i32,
+    /// Weight of a grown hare.
+    pub hare_grams: i32,
+    /// Young that live past weaning, for each female in 365 days.
+    pub hare_young_per_year: i32,
+    /// Days until a young hare has its full weight and breeds.
+    pub hare_grown_days: i32,
+    /// The longest a hare can live. Any age up to it is as likely.
+    pub hare_life_days: i32,
+
     // Places, wood, huts & axes
     /// Plants and stones per hectare of valley, lakes included. About a third of the default valley
     /// is water, so the dry land holds half as many again: 250 trees, 30 hazels.
@@ -656,6 +670,13 @@ impl Default for ValleyConfig {
             fish_min_area_m2: 1_000,
             fish_kg_per_hectare: 100,
             initial_water_deficit_ml: Ml(0),
+
+            hares_per_km2: 25,
+            hare_range_hectares: 20,
+            hare_grams: 3_300,
+            hare_young_per_year: 5,
+            hare_grown_days: 180,
+            hare_life_days: 1_825,
 
             trees_per_hectare: 170,
             hazels_per_hectare: 20,
@@ -1695,6 +1716,33 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         default: 40,
         get: |c| i64::from(c.fish_growth_percent_per_year),
     },
+    TimingSpec {
+        name: "hare_young_per_year",
+        anchor: Anchor::Year,
+        scale: TimingScale::AnnualRate,
+        min: 0,
+        max: 20,
+        default: 5,
+        get: |c| i64::from(c.hare_young_per_year),
+    },
+    TimingSpec {
+        name: "hare_grown_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 30,
+        max: 365,
+        default: 180,
+        get: |c| i64::from(c.hare_grown_days),
+    },
+    TimingSpec {
+        name: "hare_life_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 365,
+        max: 5_000,
+        default: 1_825,
+        get: |c| i64::from(c.hare_life_days),
+    },
 ];
 
 impl ValleyConfig {
@@ -1767,11 +1815,24 @@ impl ValleyConfig {
         self.validate_terrain_and_mesh(&mut errors);
         self.validate_places_and_work(&mut errors);
         self.validate_bodies_and_skills(&mut errors);
+        self.validate_hares(&mut errors);
 
         if errors.is_empty() {
             Ok(())
         } else {
             Err(errors)
+        }
+    }
+
+    fn validate_hares(&self, errors: &mut Vec<String>) {
+        for (name, value, min, max) in [
+            ("hares_per_km2", self.hares_per_km2, 0, 200),
+            ("hare_range_hectares", self.hare_range_hectares, 5, 300),
+            ("hare_grams", self.hare_grams, 1_000, 6_000),
+        ] {
+            if value < min || value > max {
+                errors.push(format!("{name} ({value}) out of range [{min}..={max}]"));
+            }
         }
     }
 

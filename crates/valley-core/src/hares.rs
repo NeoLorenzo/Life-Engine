@@ -1,0 +1,754 @@
+//! Mountain hares. Each one lies in a hollow by day and goes round the feeding spots of its range at
+//! night, always along the same runs. Its place at any second follows from its round alone, so a
+//! hare costs nothing between the nights. It runs from people who walk up to it.
+
+use std::sync::Arc;
+
+use crate::calendar::{dawn_minute, day_of, dusk_minute, is_warm_half, minute_of_day};
+use crate::config::ValleyConfig;
+use crate::engine::ValleyState;
+use crate::geometry::{distance, distance_sq};
+use crate::layout::on_main_land;
+use crate::mesh::{GROUND_AREA, GroundMesh, circle_walkable, walkable_triangle};
+use crate::places::{PATCH_CM, PlaceTable};
+use crate::rng::{RngStream, StreamKind, mix_seed};
+use crate::routes::line_corridor;
+use crate::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
+use crate::view::PlaceKind;
+
+/// Feeding spots on one hare's round.
+pub const ROUND: usize = 8;
+/// Dry open ground round every feeding spot, where hares feed and lie.
+pub const SPOT_RADIUS_CM: i32 = 2_500;
+/// Hares stay off spots this close to a hearth in use.
+pub const HEARTH_CLEARANCE_CM: i32 = 10_000;
+/// A lying or feeding hare runs when somebody comes this close.
+const FLUSH_CM: i64 = 1_500;
+/// Unhurried hopping, and flight. A mountain hare can reach about 17 m/s for a moment.
+const HOP_CM_PER_SECOND: i64 = 150;
+const FLIGHT_CM_PER_SECOND: i64 = 1_000;
+/// A feeding hare moves on a few metres this often.
+const GRAZE_SECONDS: i64 = 240;
+/// Time to go from the middle of a spot to where the hare settles in it.
+const SETTLE_SECONDS: i64 = 25;
+const STOP_SECONDS: i64 = 4;
+const HOLLOWS: usize = 8;
+const DAYS_PER_REAL_YEAR: i64 = 365;
+const NEWBORN_GRAMS: i64 = 100;
+
+/// Feeding spots and the runs between them, fixed when the valley is made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HareLand {
+    pub spots: Vec<PointCm>,
+    /// Spots a run leads to from each spot.
+    pub runs: Vec<Vec<u16>>,
+    /// Places to lie under cover, [`HOLLOWS`] for each spot.
+    hollows: Vec<PointCm>,
+    /// The spot in each square of the land, `side_cm` across.
+    squares: Vec<Option<u16>>,
+    side_cm: i32,
+    across: i32,
+    /// Hares the land can feed.
+    pub room: usize,
+}
+
+/// One hare.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hare {
+    pub id: u32,
+    pub female: bool,
+    pub birth: Minute,
+    /// When it dies if nothing gets it first.
+    pub death: Minute,
+    /// The spots it goes round, each joined to the next by a run.
+    pub round: [u16; ROUND],
+    /// How far into its round it is on day 0.
+    pub phase: u8,
+    flight: Option<Flight>,
+}
+
+/// A run from a disturbance to the next spot. Until `minute` the hare keeps to its old round.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Flight {
+    minute: Minute,
+    from: PointCm,
+    /// Middle of the spot it leaves, and of the spot it goes to.
+    by: PointCm,
+    to: PointCm,
+    old_phase: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Doing {
+    Resting,
+    Feeding,
+    Hopping,
+    Running,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pose {
+    pub point: PointCm,
+    pub doing: Doing,
+}
+
+/// All hares of the valley, in order of id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hares {
+    pub land: Arc<HareLand>,
+    pub list: Vec<Hare>,
+    pub next_id: u32,
+    pub born: i64,
+    pub died: i64,
+}
+
+/// Where a moment falls in the hares' day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Time {
+    /// Lying up, at the spot of this day.
+    Day(i64),
+    /// On the way from one spot of the round to the next.
+    Leg {
+        night: i64,
+        leg: i64,
+        /// Seconds since the leg began, its first second, and how long it lasts.
+        into: i64,
+        start: i64,
+        lasts: i64,
+    },
+}
+
+/// A night is one leg longer than the round, so that a hare lies up at another spot every day.
+const LEGS: i64 = ROUND as i64 + 1;
+
+fn time_at(config: &ValleyConfig, second: i64) -> Time {
+    let minute = Minute(second.div_euclid(60));
+    let day = day_of(minute);
+    let dusk = |day: i64| {
+        let start = day * MINUTES_PER_DAY;
+        (start + dusk_minute(config, Minute(start.max(0)))) * 60
+    };
+    let dawn = |day: i64| {
+        let start = day * MINUTES_PER_DAY;
+        (start + dawn_minute(config, Minute(start.max(0)))) * 60
+    };
+    let night = if second < dawn(day) {
+        day - 1
+    } else if second >= dusk(day) {
+        day
+    } else {
+        return Time::Day(day);
+    };
+    let from = dusk(night);
+    let lasts = ((dawn(night + 1) - from) / LEGS).max(1);
+    let leg = ((second - from) / lasts).min(LEGS - 1);
+    let start = from + leg * lasts;
+    Time::Leg {
+        night,
+        leg,
+        into: second - start,
+        start,
+        lasts,
+    }
+}
+
+impl Time {
+    /// Steps along the round from a hare's phase to the spot it is at or leaving.
+    fn step(self) -> i64 {
+        match self {
+            Self::Day(day) => day,
+            Self::Leg { night, leg, .. } => night + leg,
+        }
+    }
+}
+
+fn hash(a: u32, b: i64, c: i64) -> u32 {
+    mix_seed(mix_seed(a.wrapping_add(1)) ^ mix_seed((b as u32) ^ mix_seed(c as u32)))
+}
+
+/// `t` of `whole` parts of the way from `a` to `b`.
+fn between(a: PointCm, b: PointCm, t: i64, whole: i64) -> PointCm {
+    let along =
+        |a: i32, b: i32| a + (i64::from(b - a) * t.clamp(0, whole.max(1)) / whole.max(1)) as i32;
+    PointCm::new(Cm(along(a.x.0, b.x.0)), Cm(along(a.y.0, b.y.0)))
+}
+
+fn seconds_for(a: PointCm, b: PointCm, cm_per_second: i64) -> i64 {
+    (i64::from(distance(a, b).0) + cm_per_second - 1) / cm_per_second
+}
+
+impl HareLand {
+    pub fn new(config: &ValleyConfig, mesh: &GroundMesh, places: &PlaceTable) -> Self {
+        // A round of eight spots takes in about five squares of the grid.
+        let range_cm2 = i64::from(config.hare_range_hectares) * 100_000_000;
+        let side_cm = (range_cm2 / 5).isqrt() as i32;
+        let across = (config.valley_size_cm.0 / side_cm).max(1);
+        let mut rng = RngStream::for_substream(config.seed, StreamKind::HareLand);
+        let mut spots = Vec::new();
+        let mut squares = Vec::new();
+        for row in 0..across {
+            for col in 0..across {
+                // Keep off the edges of the square, so that spots stay apart.
+                let edge = (side_cm / 7).max(SPOT_RADIUS_CM);
+                let span = (side_cm - 2 * edge).max(1) as u32;
+                let spot = (0..12).find_map(|_| {
+                    let p = PointCm::new(
+                        Cm(col * side_cm + edge + rng.int(span) as i32),
+                        Cm(row * side_cm + edge + rng.int(span) as i32),
+                    );
+                    (on_main_land(mesh, p) && circle_walkable(mesh, p, Cm(SPOT_RADIUS_CM)))
+                        .then_some(p)
+                });
+                squares.push(spot.map(|_| spots.len() as u16));
+                spots.extend(spot);
+            }
+        }
+        let mut land = Self {
+            runs: vec![Vec::new(); spots.len()],
+            hollows: Vec::with_capacity(spots.len() * HOLLOWS),
+            spots,
+            squares,
+            side_cm,
+            across,
+            room: 0,
+        };
+        let longest = side_cm * 8 / 5;
+        for a in 0..land.spots.len() {
+            for b in land.spots_near(land.spots[a], longest) {
+                if usize::from(b) > a
+                    && line_is_walkable(mesh, land.spots[a], land.spots[usize::from(b)])
+                {
+                    land.runs[a].push(b);
+                    land.runs[usize::from(b)].push(a as u16);
+                }
+            }
+        }
+        for spot in 0..land.spots.len() {
+            let found = hollows_of(places, land.spots[spot], spot as u32);
+            land.hollows.extend(found);
+        }
+        let land_cm2 = mesh
+            .region_area2
+            .get(&mesh.main_region)
+            .map_or(0, |a| a / 2);
+        if land.runs.iter().any(|r| !r.is_empty()) {
+            land.room = (land_cm2 * i128::from(config.hares_per_km2) / 10_000_000_000) as usize;
+        }
+        land
+    }
+
+    /// Spots within `radius_cm` of a point.
+    pub fn spots_near(&self, at: PointCm, radius_cm: i32) -> Vec<u16> {
+        let square = |v: i32| v.div_euclid(self.side_cm).clamp(0, self.across - 1);
+        let (col0, col1) = (square(at.x.0 - radius_cm), square(at.x.0 + radius_cm));
+        let (row0, row1) = (square(at.y.0 - radius_cm), square(at.y.0 + radius_cm));
+        let near = i64::from(radius_cm).pow(2) as u64;
+        (row0..=row1)
+            .flat_map(|row| (col0..=col1).map(move |col| (row * self.across + col) as usize))
+            .filter_map(|i| self.squares[i])
+            .filter(|&s| distance_sq(self.spots[usize::from(s)], at) <= near)
+            .collect()
+    }
+
+    pub fn nearest_spot(&self, at: PointCm) -> Option<u16> {
+        (0..self.spots.len())
+            .min_by_key(|&i| distance_sq(self.spots[i], at))
+            .map(|i| i as u16)
+    }
+
+    fn spot(&self, id: u16) -> PointCm {
+        self.spots[usize::from(id)]
+    }
+
+    /// A round of joined spots beginning at `start`, or out along the runs and back the same way.
+    fn draw_round(
+        &self,
+        rng: &mut RngStream,
+        start: u16,
+        open: &dyn Fn(u16) -> bool,
+    ) -> Option<[u16; ROUND]> {
+        for _ in 0..40 {
+            let mut round = [start; ROUND];
+            let mut n = 1;
+            while n < ROUND {
+                let next: Vec<u16> = self.runs[usize::from(round[n - 1])]
+                    .iter()
+                    .copied()
+                    .filter(|s| open(*s) && !round[..n].contains(s))
+                    .collect();
+                if next.is_empty() {
+                    break;
+                }
+                round[n] = next[rng.int(next.len() as u32) as usize];
+                n += 1;
+            }
+            if n == ROUND && self.runs[usize::from(round[ROUND - 1])].contains(&start) {
+                return Some(round);
+            }
+        }
+        let mut round = [start; ROUND];
+        for n in 1..=ROUND / 2 {
+            let mut next: Vec<u16> = self.runs[usize::from(round[n - 1])]
+                .iter()
+                .copied()
+                .filter(|s| open(*s))
+                .collect();
+            if next.iter().any(|s| !round[..n].contains(s)) {
+                next.retain(|s| !round[..n].contains(s));
+            }
+            if next.is_empty() {
+                return None;
+            }
+            round[n] = next[rng.int(next.len() as u32) as usize];
+            round[ROUND - n] = round[n];
+        }
+        Some(round)
+    }
+}
+
+/// Lying places beside trees and bushes near the middle of a spot, or in the grass where there are none.
+fn hollows_of(places: &PlaceTable, spot: PointCm, tag: u32) -> [PointCm; HOLLOWS] {
+    let near = i64::from(SPOT_RADIUS_CM - 200).pow(2) as u64;
+    let mut cover = Vec::new();
+    places.for_each_patch_within(spot.x.0, spot.y.0, SPOT_RADIUS_CM + PATCH_CM, |patch| {
+        for id in places.places_in(patch) {
+            if places.kind[id] != PlaceKind::StoneOutcrop {
+                cover.extend(
+                    places
+                        .plants(id)
+                        .map(|p| places.plant_point(p))
+                        .filter(|p| distance_sq(*p, spot) <= near),
+                );
+            }
+        }
+    });
+    std::array::from_fn(|i| {
+        if cover.is_empty() {
+            return scatter(spot, hash(tag, i as i64, 7));
+        }
+        let tree = cover[i * cover.len() / HOLLOWS];
+        let far = i64::from(distance(tree, spot).0);
+        between(tree, spot, 60 + 25 * i as i64, far)
+    })
+}
+
+/// A place within [`SPOT_RADIUS_CM`] of the middle of a spot.
+fn scatter(spot: PointCm, draw: u32) -> PointCm {
+    let off = |v: u32| (v % 3_401) as i32 - 1_700;
+    PointCm::new(
+        Cm(spot.x.0 + off(draw & 0xffff)),
+        Cm(spot.y.0 + off(draw >> 16)),
+    )
+}
+
+fn line_is_walkable(mesh: &GroundMesh, a: PointCm, b: PointCm) -> bool {
+    let (Some(first), Some(last)) = (walkable_triangle(mesh, a), walkable_triangle(mesh, b)) else {
+        return false;
+    };
+    line_corridor(mesh, first, last, a, b, |t| mesh.area[t] == GROUND_AREA).is_some()
+}
+
+impl Hare {
+    /// The spot `step` steps along its round.
+    fn spot(&self, phase: u8, step: i64) -> u16 {
+        self.round[(i64::from(phase) + step).rem_euclid(ROUND as i64) as usize]
+    }
+
+    fn hollow(&self, land: &HareLand, spot: u16) -> PointCm {
+        let p = land.hollows[usize::from(spot) * HOLLOWS + self.id as usize % HOLLOWS];
+        // Two hares that choose the same tree lie a little apart.
+        let off = |v: u32| (v % 121) as i32 - 60;
+        let draw = hash(self.id, i64::from(spot), 3);
+        PointCm::new(Cm(p.x.0 + off(draw & 0xffff)), Cm(p.y.0 + off(draw >> 16)))
+    }
+
+    /// Where it feeds at a spot. It hops on a few metres every few minutes.
+    fn graze(&self, land: &HareLand, spot: u16, second: i64) -> Pose {
+        let turn = second.div_euclid(GRAZE_SECONDS);
+        let place = |turn: i64| scatter(land.spot(spot), hash(self.id, i64::from(spot), turn));
+        let (from, to) = (place(turn - 1), place(turn));
+        let into = second.rem_euclid(GRAZE_SECONDS);
+        let takes = seconds_for(from, to, HOP_CM_PER_SECOND);
+        Pose {
+            point: between(from, to, into, takes),
+            doing: if into < takes {
+                Doing::Hopping
+            } else {
+                Doing::Feeding
+            },
+        }
+    }
+
+    /// Where its round takes it, and the step of the spot it stands at, if it is at one.
+    fn planned(&self, land: &HareLand, phase: u8, time: Time, second: i64) -> (Pose, Option<i64>) {
+        let lying = |spot: u16| Pose {
+            point: self.hollow(land, spot),
+            doing: Doing::Resting,
+        };
+        let step = time.step();
+        let here = self.spot(phase, step);
+        let Time::Leg {
+            night,
+            leg,
+            into,
+            start,
+            lasts,
+        } = time
+        else {
+            return (lying(here), Some(step));
+        };
+        let there = self.spot(phase, step + 1);
+        // Hares do not all set off at once.
+        let wait = i64::from(hash(self.id, night, leg)) % (lasts / 3).max(1);
+        let leaves = if leg == 0 {
+            lying(here)
+        } else {
+            self.graze(land, here, into.min(wait) + start)
+        };
+        if into < wait {
+            return (leaves, Some(step));
+        }
+        let arrives = if leg == LEGS - 1 {
+            lying(there)
+        } else {
+            self.graze(land, there, second)
+        };
+        let (a, b) = (land.spot(here), land.spot(there));
+        let out = seconds_for(leaves.point, a, HOP_CM_PER_SECOND);
+        let along = seconds_for(a, b, HOP_CM_PER_SECOND);
+        let t = into - wait;
+        let point = if t < out {
+            between(leaves.point, a, t, out)
+        } else if t < out + along {
+            between(a, b, t - out, along)
+        } else if t < out + along + SETTLE_SECONDS {
+            between(b, arrives.point, t - out - along, SETTLE_SECONDS)
+        } else {
+            return (arrives, Some(step + 1));
+        };
+        let doing = Doing::Hopping;
+        (Pose { point, doing }, None)
+    }
+
+    fn pose_at(&self, land: &HareLand, time: Time, second: i64) -> (Pose, Option<i64>) {
+        let Some(flight) = &self.flight else {
+            return self.planned(land, self.phase, time, second);
+        };
+        let t = second - flight.minute.0 * 60;
+        if t < 0 {
+            return self.planned(land, flight.old_phase, time, second);
+        }
+        let (plan, step) = self.planned(land, self.phase, time, second);
+        let out = seconds_for(flight.from, flight.by, FLIGHT_CM_PER_SECOND);
+        let along = seconds_for(flight.by, flight.to, FLIGHT_CM_PER_SECOND);
+        let point = if t < out {
+            between(flight.from, flight.by, t, out)
+        } else if t < out + along {
+            between(flight.by, flight.to, t - out, along)
+        } else if t < out + along + STOP_SECONDS {
+            between(flight.to, plan.point, t - out - along, STOP_SECONDS)
+        } else {
+            return (plan, step);
+        };
+        let doing = Doing::Running;
+        (Pose { point, doing }, None)
+    }
+
+    /// Runs off at `minute` to the next spot of its round, and goes on from there.
+    fn flee(&mut self, land: &HareLand, minute: Minute, from: PointCm, step: i64) {
+        self.flight = Some(Flight {
+            minute,
+            from,
+            by: land.spot(self.spot(self.phase, step)),
+            to: land.spot(self.spot(self.phase, step + 1)),
+            old_phase: self.phase,
+        });
+        self.phase = (self.phase + 1) % ROUND as u8;
+    }
+
+    /// Weight. A young hare is full grown at about half a year.
+    pub fn grams(&self, config: &ValleyConfig, minute: Minute) -> i32 {
+        let full = i64::from(config.hare_grams);
+        let days = (minute.0 - self.birth.0).max(0) / MINUTES_PER_DAY;
+        let grown = i64::from(config.hare_grown_days);
+        let young = NEWBORN_GRAMS.min(full);
+        (young + (full - young) * days.min(grown) / grown) as i32
+    }
+
+    pub fn is_grown(&self, config: &ValleyConfig, minute: Minute) -> bool {
+        minute.0 - self.birth.0 >= i64::from(config.hare_grown_days) * MINUTES_PER_DAY
+    }
+}
+
+impl Hares {
+    /// Fills the land with as many hares as it can feed, of every age.
+    pub fn new(config: &ValleyConfig, land: HareLand) -> Self {
+        let mut hares = Self {
+            land: Arc::new(land),
+            list: Vec::new(),
+            next_id: 0,
+            born: 0,
+            died: 0,
+        };
+        let mut rng = RngStream::for_substream(config.seed, StreamKind::Hares { day: 0 });
+        let starts: Vec<u16> = (0..hares.land.spots.len() as u16)
+            .filter(|&s| !hares.land.runs[usize::from(s)].is_empty())
+            .collect();
+        let mut users = vec![0; hares.land.spots.len()];
+        let lifespan = hare_life_minutes(config);
+        for _ in 0..hares.land.room {
+            // Of a few rounds it could take, the one with the fewest other hares.
+            let round = (0..4)
+                .filter_map(|_| {
+                    let start = starts[rng.int(starts.len() as u32) as usize];
+                    hares.land.draw_round(&mut rng, start, &|_| true)
+                })
+                .min_by_key(|r| crowd(&users, r));
+            let Some(round) = round else { continue };
+            for s in round {
+                users[usize::from(s)] += 1;
+            }
+            // More of those alive on any day are long-lived ones.
+            let life = rng.int(lifespan).max(rng.int(lifespan)) + 1;
+            let birth = -i64::from(rng.int(life));
+            let hare = Hare {
+                id: hares.next_id,
+                female: rng.int(2) == 0,
+                birth: Minute(birth),
+                death: Minute(birth + i64::from(life)),
+                round,
+                phase: rng.int(ROUND as u32) as u8,
+                flight: None,
+            };
+            hares.next_id += 1;
+            hares.list.push(hare);
+        }
+        hares.born = hares.list.len() as i64;
+        hares
+    }
+
+    /// Where a hare is at a second of the run, and what it is doing.
+    pub fn pose(&self, config: &ValleyConfig, hare: &Hare, second: i64) -> Pose {
+        hare.pose_at(&self.land, time_at(config, second), second).0
+    }
+
+    /// Where every hare is, in order of id.
+    pub fn poses<'a>(
+        &'a self,
+        config: &ValleyConfig,
+        second: i64,
+    ) -> impl Iterator<Item = (&'a Hare, Pose)> + 'a {
+        let time = time_at(config, second);
+        self.list
+            .iter()
+            .map(move |h| (h, h.pose_at(&self.land, time, second).0))
+    }
+
+    /// Feeds everything that can differ between two runs to a digest.
+    pub fn digest(&self, write: &mut impl FnMut(i64)) {
+        write(self.born);
+        write(self.died);
+        for h in &self.list {
+            write(i64::from(h.id));
+            write(h.death.0);
+            write(i64::from(h.phase));
+            write(i64::from(h.round[0]));
+            write(h.flight.as_ref().map_or(-1, |f| f.minute.0));
+        }
+    }
+
+    fn users(&self) -> Vec<i32> {
+        let mut users = vec![0; self.land.spots.len()];
+        for s in self.list.iter().flat_map(|h| h.round) {
+            users[usize::from(s)] += 1;
+        }
+        users
+    }
+}
+
+fn hare_life_minutes(config: &ValleyConfig) -> u32 {
+    (i64::from(config.hare_life_days) * MINUTES_PER_DAY) as u32
+}
+
+/// Visits a night by all hares to the spots of a round.
+fn crowd(users: &[i32], round: &[u16; ROUND]) -> i32 {
+    round.iter().map(|&s| users[usize::from(s)]).sum()
+}
+
+/// Hares close to somebody's way run off as they pass. `way` holds the corners of the walk and the
+/// milliseconds after `minute` at which the walker gets to each.
+pub fn pass_through(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i64)]) {
+    let land = Arc::clone(&state.hares.land);
+    let mut met: Vec<(u16, usize)> = Vec::new();
+    for (i, pair) in way.windows(2).enumerate() {
+        let (a, b) = (pair[0].0, pair[1].0);
+        let middle = between(a, b, 1, 2);
+        let reach = i64::from(SPOT_RADIUS_CM) + FLUSH_CM;
+        let half = distance(a, b).0 / 2 + 1;
+        for spot in land.spots_near(middle, half + reach as i32) {
+            if away_from_line(land.spot(spot), a, b).0 <= reach {
+                met.push((spot, i));
+            }
+        }
+    }
+    for (spot, i) in met {
+        let ((a, start), (b, end)) = (way[i], way[i + 1]);
+        let (_, along, whole) = away_from_line(land.spot(spot), a, b);
+        let at = minute.0 * 60 + (start + (end - start) * along / whole.max(1)) / 1_000;
+        let when = Minute(at.div_euclid(60));
+        let second = when.0 * 60;
+        let time = time_at(&state.config, second);
+        let step = time.step();
+        for hare in &mut state.hares.list {
+            if hare.spot(hare.phase, step) != spot && hare.spot(hare.phase, step + 1) != spot {
+                continue;
+            }
+            if hare
+                .flight
+                .as_ref()
+                .is_some_and(|f| f.minute.0 + 1 >= when.0)
+            {
+                continue;
+            }
+            let (pose, Some(at_step)) = hare.pose_at(&land, time, second) else {
+                continue;
+            };
+            if hare.spot(hare.phase, at_step) == spot
+                && away_from_line(pose.point, a, b).0 <= FLUSH_CM
+            {
+                hare.flee(&land, when, pose.point, at_step);
+            }
+        }
+    }
+}
+
+/// How far `p` lies from the line `a`–`b` in cm, and how far along the line its nearest point is.
+fn away_from_line(p: PointCm, a: PointCm, b: PointCm) -> (i64, i64, i64) {
+    let whole = i64::from(distance(a, b).0);
+    if whole == 0 {
+        return (i64::from(distance(p, a).0), 0, 0);
+    }
+    let dot = i64::from(p.x.0 - a.x.0) * i64::from(b.x.0 - a.x.0)
+        + i64::from(p.y.0 - a.y.0) * i64::from(b.y.0 - a.y.0);
+    let along = (dot / whole).clamp(0, whole);
+    (
+        i64::from(distance(p, between(a, b, along, whole)).0),
+        along,
+        whole,
+    )
+}
+
+/// Midnight: old hares die, those with people at their spots move off, and females have young where
+/// there is food for them.
+pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
+    let land = Arc::clone(&state.hares.land);
+    let day = day_of(minute);
+    debug_assert_eq!(minute_of_day(minute), 0);
+    let mut rng = RngStream::for_substream(
+        state.config.seed,
+        StreamKind::Hares {
+            day: day.max(0) as u32,
+        },
+    );
+    let before = state.hares.list.len();
+    state.hares.list.retain(|h| h.death > minute);
+    state.hares.died += (before - state.hares.list.len()) as i64;
+
+    let mut taken = vec![false; land.spots.len()];
+    for p in state.foragers.iter().filter(|p| p.alive) {
+        for spot in land.spots_near(p.hearth, HEARTH_CLEARANCE_CM) {
+            taken[usize::from(spot)] = true;
+        }
+    }
+    let open = |s: u16| !taken[usize::from(s)];
+    let second = minute.0 * 60;
+    let time = time_at(&state.config, second);
+
+    for hare in &mut state.hares.list {
+        if hare.round.iter().all(|&s| open(s)) {
+            continue;
+        }
+        let (pose, Some(step)) = hare.pose_at(&land, time, second) else {
+            continue;
+        };
+        let here = hare.spot(hare.phase, step);
+        let ways: Vec<u16> = std::iter::once(here)
+            .chain(land.runs[usize::from(here)].iter().copied())
+            .filter(|&s| open(s))
+            .collect();
+        // With people all round it, it first gets away along any run.
+        let to = if ways.is_empty() {
+            let any = &land.runs[usize::from(here)];
+            any[rng.int(any.len() as u32) as usize]
+        } else {
+            ways[rng.int(ways.len() as u32) as usize]
+        };
+        let round = land
+            .draw_round(&mut rng, to, &open)
+            .or_else(|| land.draw_round(&mut rng, to, &|_| true));
+        let Some(round) = round else { continue };
+        hare.round = round;
+        hare.phase = (-step).rem_euclid(ROUND as i64) as u8;
+        hare.flight = Some(Flight {
+            minute,
+            from: pose.point,
+            by: land.spot(here),
+            to: land.spot(to),
+            old_phase: hare.phase,
+        });
+    }
+
+    if !is_warm_half(&state.config, minute) {
+        return;
+    }
+    let config = &state.config;
+    let mut users = state.hares.users();
+    let mut males = vec![false; land.spots.len()];
+    for hare in &state.hares.list {
+        if !hare.female && hare.is_grown(config, minute) {
+            for s in hare.round {
+                males[usize::from(s)] = true;
+            }
+        }
+    }
+    // Food for as many hares as an even spread of them would leave at one round.
+    let room = (land.room * ROUND * ROUND / land.spots.len().max(1)) as i32;
+    let life = hare_life_minutes(config);
+    for i in 0..state.hares.list.len() {
+        let mother = &state.hares.list[i];
+        if !mother.female
+            || !mother.is_grown(config, minute)
+            || !mother.round.iter().any(|&s| males[usize::from(s)])
+        {
+            continue;
+        }
+        // A year's young all come in its warm half.
+        let young = 2 * config.hare_young_per_year.max(0) as u64;
+        if !rng.chance_in(young, DAYS_PER_REAL_YEAR as u64) {
+            continue;
+        }
+        let step = time.step();
+        let here = mother.spot(mother.phase, step);
+        let round = land.draw_round(&mut rng, here, &open);
+        let draw = (rng.int(2) == 0, rng.int(life));
+        state.hares.born += 1;
+        let Some(round) = round.filter(|r| crowd(&users, r) + (ROUND as i32) <= room) else {
+            state.hares.died += 1;
+            continue;
+        };
+        for s in round {
+            users[usize::from(s)] += 1;
+        }
+        let id = state.hares.next_id;
+        state.hares.next_id += 1;
+        state.hares.list.push(Hare {
+            id,
+            female: draw.0,
+            birth: minute,
+            death: Minute(minute.0 + i64::from(draw.1) + 1),
+            round,
+            phase: (-step).rem_euclid(ROUND as i64) as u8,
+            flight: None,
+        });
+    }
+}

@@ -27,6 +27,7 @@ use crate::forager::{
     route_for_scratch, walk_speed,
 };
 use crate::geometry::distance_sq;
+use crate::hares::pass_through;
 use crate::homes::{set_off, weigh_home};
 use crate::huts::{lay_log, leave_hut_if_moved};
 use crate::kin::{
@@ -52,7 +53,7 @@ use crate::tasks::{ActionReason, StartTaskParams, TaskKind, position_at_map, sta
 use crate::tidy::{settle_stack, stack_wood};
 use crate::ties::{TieContext, TieEvent, ask, count_together, offer, pair_at};
 use crate::trade::{next_short_of_wood, swap};
-use crate::units::{Kcal, Kg, Minute, Ml, PointCm};
+use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::ways::{WalkFound, remember_walk};
 use crate::work::{tend_fire, warmth_at};
@@ -270,6 +271,14 @@ fn schedule_task(
             state.body_routes.insert(rid, w.route.to_body_route());
             state.route_paths.insert(rid, w.route.to_route_path());
             state.routes.insert(rid, w.route.clone());
+            let mut way = vec![(state.foragers[id].position, 0)];
+            for s in &w.route.segments {
+                way.push((
+                    PointCm::new(Cm(s.x1), Cm(s.y1)),
+                    way[way.len() - 1].1 + s.time_units,
+                ));
+            }
+            pass_through(state, minute, &way);
             route_id = Some(rid);
             found = Some(w);
         } else {

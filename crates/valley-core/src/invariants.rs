@@ -31,6 +31,7 @@ pub enum InvariantKind {
     LeafConservation,
     LogStockConservation,
     StoneStockConservation,
+    HareConservation,
     StructuralBounds,
     GenerationConsistency,
 }
@@ -410,6 +411,15 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         violations.push(InvariantViolation::new(
             InvariantKind::StoneStockConservation,
             format!("valley stone conservation discrepancy: {stone_diff}"),
+        ));
+    }
+
+    let hares = &state.hares;
+    let hare_diff = hares.born - hares.list.len() as i64 - hares.died;
+    if hare_diff != 0 {
+        violations.push(InvariantViolation::new(
+            InvariantKind::HareConservation,
+            format!("valley hare conservation discrepancy: {hare_diff}"),
         ));
     }
 
