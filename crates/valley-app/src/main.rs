@@ -1,4 +1,4 @@
-//! Native Windows 3D desktop viewer for Econ-Engine (Life 19).
+//! Native Windows 3D desktop viewer for Life-Engine (Life 19).
 #![forbid(unsafe_code)]
 
 mod camera;
@@ -24,7 +24,7 @@ use crate::ui::{InitialPanel, ScreenshotConfig, ValleyApp};
 #[derive(Debug, Parser)]
 #[command(
     name = "valley-app",
-    about = "Econ-Engine (Life 19) native 3D desktop viewer"
+    about = "Life-Engine (Life 19) native 3D desktop viewer"
 )]
 struct Cli {
     #[arg(long)]
@@ -101,14 +101,14 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([cli.width.max(640.0), cli.height.max(480.0)])
             .with_min_inner_size([800.0, 560.0])
-            .with_title("Econ-Engine · Life 19 (3D Live Valley)"),
+            .with_title("Life-Engine · Life 19 (3D Live Valley)"),
         wgpu_options: wgpu_cfg,
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
 
     eframe::run_native(
-        "Econ-Engine Valley",
+        "Life-Engine Valley",
         options,
         Box::new(move |cc| Ok(Box::new(ValleyApp::new(cc, settings, screenshot)))),
     )

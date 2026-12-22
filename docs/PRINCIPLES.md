@@ -1,6 +1,6 @@
 # Simulation Principles
 
-The goal of Econ-Engine (Life) is civilization emerging from strangers dropped on a generated landscape. Prioritise causal clarity, interpretability, emergence, and internal consistency over superficial realism.
+The goal of Life-Engine is civilization emerging from strangers dropped on a generated landscape. Prioritise causal clarity, interpretability, emergence, and internal consistency over superficial realism.
 
 ## 1. Emergence From Individuals
 
