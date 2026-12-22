@@ -681,6 +681,22 @@ pub fn walkable_triangle(
         return mesh_walkable_tri(mesh, p);
     }
     let know = knowledge.expect("checked Some");
+    lowest_at(mesh, p, |t| mesh.area[t] == GROUND_AREA && knows(know, t))
+}
+
+/// Lowest-numbered known triangle within `wade`'s reach holding `p`, else the lowest within
+/// [`NEAR_CM`]. On the line where a ford turns too deep, `p` is also on water nobody crosses.
+pub fn wadeable_triangle(
+    nav: &NavMap,
+    knowledge: &Knowledge,
+    wade: u8,
+    p: PointCm,
+) -> Option<usize> {
+    lowest_at(&nav.mesh, p, |t| nav.wade[t] <= wade && knows(knowledge, t))
+}
+
+/// Lowest-numbered triangle that is `ok` and holds `p`, else the lowest within [`NEAR_CM`].
+fn lowest_at(mesh: &GroundMesh, p: PointCm, ok: impl Fn(usize) -> bool) -> Option<usize> {
     let bc = mesh.bucket_cm.0;
     let b_max = mesh.buckets as i32 - 1;
     let by0 = (p.y.0 - NEAR_CM).div_euclid(bc).max(0);
@@ -697,7 +713,7 @@ pub fn walkable_triangle(
             let e = mesh.bucket_start[bucket + 1] as usize;
             for &t_i32 in &mesh.bucket_triangles[s..e] {
                 let t = t_i32 as usize;
-                if best.is_some_and(|b| t >= b) || mesh.area[t] != GROUND_AREA || !knows(know, t) {
+                if best.is_some_and(|b| t >= b) || !ok(t) {
                     continue;
                 }
                 if triangle_distance_zero(mesh, t, p.x.0, p.y.0) {
@@ -813,10 +829,8 @@ pub fn standing_triangle_scratch(
     point: PointCm,
     shared: &mut SharedNavScratch,
 ) -> Option<usize> {
-    route_triangle_scratch(nav, knowledge, point, None, shared).or_else(|| {
-        triangle_at(&nav.mesh, point.x.0, point.y.0)
-            .filter(|&t| nav.wade[t] <= wade && knows(knowledge, t))
-    })
+    route_triangle_scratch(nav, knowledge, point, None, shared)
+        .or_else(|| wadeable_triangle(nav, knowledge, wade, point))
 }
 
 /// Cached variant of [`route_triangle`] reusing `cache`'s local fallback ground cache.

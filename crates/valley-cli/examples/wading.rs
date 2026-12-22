@@ -68,7 +68,7 @@ fn main() {
                 continue;
             };
             walks += 1;
-            minutes += i64::from(route.minutes.0);
+            minutes += route.minutes.0;
             straight += f64::from(
                 distance(
                     PointCm::new(Cm(a.x0), Cm(a.y0)),

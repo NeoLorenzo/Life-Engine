@@ -7,11 +7,11 @@ use std::collections::BTreeSet;
 
 use crate::config::ValleyConfig;
 use crate::geometry::{distance, distance_sq};
-use crate::mesh::{GROUND_AREA, GroundMesh, plane_height, triangle_at};
+use crate::mesh::{GROUND_AREA, GroundMesh, plane_height};
 use crate::nature::PersonNature;
 use crate::routes::{
     Knowledge, NavMap, SearchBuffers, knows, on_walkable_ground, scaled_dist_ceil,
-    scaled_dist_floor, triangle_distance_zero, triangle_point,
+    scaled_dist_floor, triangle_distance_zero, triangle_point, wadeable_triangle,
 };
 use crate::terrain::{DEEPER, GRASS, SHALLOWS, Terrain, height_at, terrain_percent_of};
 use crate::units::{Cm, PointCm};
@@ -55,7 +55,7 @@ pub fn nearest_shore(nav: &NavMap, knowledge: &Knowledge, wade: u8, p: PointCm) 
     let mesh = &nav.mesh;
     let half = |x: i32, y: i32| (i64::from(x) * 2, i64::from(y) * 2);
     let from = half(p.x.0, p.y.0);
-    let mut todo = vec![triangle_at(mesh, p.x.0, p.y.0)?];
+    let mut todo = vec![wadeable_triangle(nav, knowledge, wade, p)?];
     let mut seen: BTreeSet<usize> = todo.iter().copied().collect();
     let mut shores = Vec::new();
     while let Some(t) = todo.pop() {
@@ -258,7 +258,7 @@ mod tests {
     use super::*;
     use crate::banks::build_banks;
     use crate::nature::{BodyDraw, Personality, Sex, derive_nature};
-    use crate::routes::build_nav;
+    use crate::routes::{SharedNavScratch, build_nav, standing_triangle_scratch};
     use crate::terrain::generate_terrain;
     use crate::units::{Kg, Minute};
     use crate::ways::{WalkFound, WalkPlan, find_walk};
@@ -428,13 +428,16 @@ mod tests {
                 .segments
                 .iter()
                 .filter(|s| (land.nav.mesh.area[s.triangle] != 0) == wet);
-            let (cm, time) = parts.fold((0i64, 0i64), |(cm, time), s| {
-                (cm + i64::from(s.length_cm.0), time + s.time_units)
-            });
-            cm as f64 / time as f64
+            parts.fold((0i128, 0i128), |(cm, time), s| {
+                (
+                    cm + i128::from(s.length_cm.0),
+                    time + i128::from(s.time_units),
+                )
+            })
         };
-        let slower = pace(false) / pace(true);
-        assert!((1.6..1.75).contains(&slower), "{slower}");
+        let ((dry_cm, dry_time), (wet_cm, wet_time)) = (pace(false), pace(true));
+        let slower_percent = 100 * dry_cm * wet_time / (wet_cm * dry_time);
+        assert!((160..175).contains(&slower_percent), "{slower_percent}");
         let rate = walk.route.segments[0].energy_per_hour;
         assert!(
             walk.route
@@ -470,6 +473,47 @@ mod tests {
             if let Some(shore) = nearest_shore(&nav, &knowledge, SHALLOW, ford) {
                 assert!(!in_water(&nav, shore), "{ford:?} to {shore:?}");
                 tried += 1;
+            }
+        }
+        assert!(tried > 1_000, "{tried}");
+    }
+
+    /// People stood for days on the very line where a ford turns too deep, until they died of thirst.
+    #[test]
+    fn someone_on_the_edge_of_deep_water_can_still_walk_out() {
+        let config = ValleyConfig {
+            seed: 3,
+            ..ValleyConfig::default()
+        };
+        let terrain = generate_terrain(&config).expect("terrain");
+        let nav = build_nav(&config, &terrain, &terrain.ground);
+        let mesh = &nav.mesh;
+        let mut knowledge = Knowledge::new_empty(mesh.triangles);
+        knowledge.fill_all();
+        let mut shared = SharedNavScratch::new();
+        let mut tried = 0;
+        for t in (0..mesh.triangles).filter(|&t| matches!(nav.wade[t], SHALLOW | DEEP)) {
+            let middle = PointCm::new(Cm(mesh.cx[t]), Cm(mesh.cy[t]));
+            if nearest_shore(&nav, &knowledge, DEEP, middle).is_none() {
+                continue;
+            }
+            for e in 0..3 {
+                if usize::try_from(mesh.tn[3 * t + e]).is_ok_and(|n| nav.wade[n] != CLOSED) {
+                    continue;
+                }
+                let [a, b] = [e, (e + 1) % 3].map(|e| mesh.tv[3 * t + e] as usize);
+                for part in [10, 25, 50, 75, 90] {
+                    let on = |a: i32, b: i32| Cm(a + (b - a) * part / 100);
+                    let edge = PointCm::new(on(mesh.vx[a], mesh.vx[b]), on(mesh.vy[a], mesh.vy[b]));
+                    let shore = nearest_shore(&nav, &knowledge, DEEP, edge);
+                    assert!(
+                        shore.is_some_and(|p| !in_water(&nav, p)),
+                        "{edge:?}: {shore:?}"
+                    );
+                    let on = standing_triangle_scratch(&nav, &knowledge, DEEP, edge, &mut shared);
+                    assert!(on.is_some_and(|t| nav.wade[t] <= DEEP), "{edge:?}: {on:?}");
+                    tried += 1;
+                }
             }
         }
         assert!(tried > 1_000, "{tried}");

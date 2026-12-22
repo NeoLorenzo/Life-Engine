@@ -3096,6 +3096,106 @@ mod tests {
         println!("never seen: {missed:?}");
     }
 
+    /// Someone wading a stream and someone passing a tree, from the side and from above.
+    ///
+    /// `cargo test --release -p valley-app walking_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a graphics card, and takes a while"]
+    fn walking_pictures() {
+        const EACH: usize = 3;
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/walking");
+        std::fs::create_dir_all(&dir).expect("folder");
+        let places = &state.layout.places;
+        let trunks: Vec<(usize, Vec2)> = (0..places.count)
+            .filter(|&id| places.kind[id] == PlaceKind::WoodStand)
+            .flat_map(|id| places.plants(id))
+            .map(|tree| {
+                let at = places.plant_point(tree);
+                let at = Vec2::new(at.x.0 as f32 - half_cm, at.y.0 as f32 - half_cm) * 0.01;
+                (tree, at)
+            })
+            .collect();
+        let mut taken = [0; 2];
+        let mut shown = std::collections::BTreeSet::new();
+        // By now people know the land across the nearest streams.
+        for minute in (12 * 1_440 + 9 * 60)..(14 * 1_440) {
+            advance_valley_with_cache(&mut state, Minute(minute), &mut workspace);
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            let moments = snap
+                .persons
+                .iter()
+                .flat_map(|p| (0..60).step_by(3).map(move |s| (p, s)));
+            for (p, second) in moments {
+                let Some(route) = p.route.as_ref().filter(|_| p.walking) else {
+                    continue;
+                };
+                let now = minute as f64 + f64::from(second) / 60.0;
+                let at = Vec3::from_array(route.sample(now).expect("there"));
+                let way = route.heading(now).unwrap_or(Vec3::X);
+                let water = Shallows::of(&world);
+                let deep = water.depth_m(at.x, at.z).unwrap_or(0.0);
+                let banks = [15.0, -15.0].map(|far| {
+                    let p = at + way * far;
+                    water.depth_m(p.x, p.z).is_none()
+                });
+                let here = Vec2::new(at.x, at.z);
+                let trunk = trunks.iter().find(|&&(tree, trunk)| {
+                    here.distance(trunk) < 0.75
+                        && state.stocks.tree(&state.config, tree).felled.is_none()
+                        && now - route.origin_minute > 1.0
+                });
+                let (what, name) = match trunk {
+                    _ if deep > 0.25 && banks == [true; 2] => (0, "stream"),
+                    Some(_) => (1, "tree"),
+                    _ => continue,
+                };
+                if taken[what] == EACH || !shown.insert((what, p.id)) {
+                    continue;
+                }
+                taken[what] += 1;
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                camera.target = Vec3::new(at.x, at.y + 0.6 - deep, at.z);
+                let gap = trunk.map(|t| t.1.distance(here));
+                println!(
+                    "{name} {}: minute {minute}, {} in {deep:.2} m, trunk {gap:?}",
+                    taken[what], p.id
+                );
+                for (view, turn, pitch, distance) in [
+                    ("side", 0.0, 0.20, 9.0),
+                    ("above", 0.0, 1.0, 4.5),
+                    ("close", 0.6, 0.15, 5.0),
+                ] {
+                    camera.yaw = (-way.z).atan2(way.x) + turn;
+                    (camera.pitch, camera.distance) = (pitch, distance);
+                    studio.frame(&mut world, &snap, &camera, 0.0);
+                    for _ in 0..second * 5 {
+                        studio.frame(&mut world, &snap, &camera, 0.2);
+                    }
+                    let path = dir.join(format!("{name}-{}-{view}.png", taken[what]));
+                    let rows = studio.picture();
+                    image::save_buffer(&path, &rows, WIDTH, HEIGHT, image::ColorType::Rgba8)
+                        .expect("saved");
+                }
+            }
+            if taken == [EACH; 2] {
+                break;
+            }
+        }
+        assert!(taken[0] > 0 && taken[1] > 0, "{taken:?}");
+    }
+
     /// Pictures of hares, saved as `target/pictures/hare-*.png`: every way they hold themselves in a
     /// row, in summer and in winter coat, and real ones by day, at dusk and running from somebody.
     /// `cargo test --release -p valley-app hare_pictures -- --ignored --nocapture`
