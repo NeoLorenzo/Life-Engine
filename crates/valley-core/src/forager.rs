@@ -13,8 +13,8 @@ use crate::calendar::{day_of_year, days_to_window, dusk_minute, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
 use crate::cooking::{
-    HomeFire, SPITS_ROUND_A_FIRE, Structure, by_hand_per_hour, on_spit_per_hour, spit_pays,
-    with_cooking,
+    HomeFire, SPITS_ROUND_A_FIRE, Structure, by_hand_per_hour, cooks_later, on_spit_per_hour,
+    spit_pays, with_cooking,
 };
 use crate::drying::{floor_pays, hang_per_hour, rack_pays};
 use crate::engine::{Forager, TripGoal};
@@ -33,6 +33,7 @@ use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
 use crate::stores::store_kcal;
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, speed_for_load};
+use crate::tidy::{Mess, mess_bearable};
 use crate::trade::{buying_pays, known_terms, night_wood, selling_pays, spare_wood, wanted_wood};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
@@ -163,6 +164,7 @@ pub struct ForagerView<'a> {
     firelight: bool,
     fire: HomeFire,
     bedding: Bedding,
+    mess: Mess,
 }
 
 impl<'a> ForagerView<'a> {
@@ -206,6 +208,7 @@ impl<'a> ForagerView<'a> {
             child_errand: None,
             firelight: false,
             bedding: Bedding::default(),
+            mess: Mess::default(),
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -231,6 +234,13 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_bedding(mut self, bedding: Bedding) -> Self {
         self.bedding = bedding;
+        self
+    }
+
+    /// The sticks lying about in the camp they stand in.
+    #[inline]
+    pub fn with_mess(mut self, mess: Mess) -> Self {
+        self.mess = mess;
         self
     }
 
@@ -1334,6 +1344,21 @@ fn fish_to_hang(view: &ForagerView<'_>, raw: i64) -> i64 {
         .max(0)
 }
 
+/// Before dusk, when even those waiting for others start to cook.
+const EVENING_MINUTES: i64 = 90;
+
+/// Whether someone who has all day for it cooks when the fire is more to their liking.
+fn puts_off_cooking(view: &ForagerView<'_>) -> bool {
+    let person = view.person;
+    let evening =
+        dusk_minute(view.config, view.minute) - person.dusk_margin(view.config).0 - EVENING_MINUTES;
+    !person.hungry
+        && person.group_id.is_some()
+        && view.family_day_kcal == 0
+        && minute_of_day(view.minute) < evening
+        && cooks_later(view.config, &person.nature.traits, view.fire.company)
+}
+
 /// Cooking or hanging the raw fish someone has at home, or first putting up a spit where that is
 /// quicker.
 fn cook_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
@@ -1353,6 +1378,9 @@ fn cook_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
             expected_stock: spare as i32,
             ..TaskChoice::rest(ActionReason::HangingFish)
         });
+    }
+    if puts_off_cooking(view) {
+        return None;
     }
     let spit = Structure::Spit;
     let begun = person
@@ -2045,6 +2073,25 @@ fn food_per_hour(config: &ValleyConfig, skills: &DerivedSkills, minute: Minute) 
     best
 }
 
+/// Stacking the sticks that lie about in camp, once there are more than this person can stand.
+fn tidy_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    let person = view.person;
+    let (at, loose) = view.mess.next?;
+    if person.hungry || view.mess.loose < mess_bearable(view.config, &person.nature.traits) {
+        return None;
+    }
+    Some(if at == person.position {
+        TaskChoice {
+            kind: TaskKind::Tidy,
+            production_per_hour: view.config.stack_kg_per_hour.0,
+            expected_stock: loose.0,
+            ..TaskChoice::rest(ActionReason::StackingWood)
+        }
+    } else {
+        TaskChoice::walk_to(at, ActionReason::GoingToStackWood)
+    })
+}
+
 /// Fetching leaves for the beds and the hut, once that saves more food in warmer nights than they
 /// would find in the time.
 fn leaf_work(
@@ -2321,7 +2368,9 @@ pub fn decide_task_with_workspace(
     if minute_of_day(view.minute)
         >= dusk_minute(view.config, view.minute) - person.dusk_margin(view.config).0
     {
-        return TaskChoice::rest(ActionReason::TooLateToSetOut);
+        return tidy_choice(view)
+            .filter(|tidy| tidy.kind == TaskKind::Tidy)
+            .unwrap_or(TaskChoice::rest(ActionReason::TooLateToSetOut));
     }
     if person.thirsty {
         return water_goal(view, false, speed, kcache, shared);
@@ -2374,7 +2423,7 @@ pub fn decide_task_with_workspace(
     let raw_afield = raw && !at_hearth(person);
     let enough = i64::from(person.energy_kcal.0) + carried_kcal(&person.carried)
         >= i64::from(person.nature.satiation_kcal.0);
-    if raw_afield && enough && family == 0 {
+    if raw_afield && enough && family == 0 && !puts_off_cooking(view) {
         return take_catch_home();
     }
     if !person.hungry
@@ -2402,6 +2451,12 @@ pub fn decide_task_with_workspace(
         };
     }
 
+    if family == 0
+        && !raw
+        && let Some(tidy) = tidy_choice(view)
+    {
+        return tidy;
+    }
     if !person.hungry
         && !person.short_of_wood
         && family == 0

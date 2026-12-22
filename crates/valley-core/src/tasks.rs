@@ -28,6 +28,8 @@ pub enum TaskKind {
     Leaves,
     /// Laying leaves on a bed or over a hut.
     Lay,
+    /// Stacking firewood that lies about.
+    Tidy,
     /// Putting up something out of sticks at home.
     Build,
     Store,
@@ -112,6 +114,8 @@ pub enum ActionReason {
     TakingLeavesHome,
     MakingABed,
     CoveringTheHut,
+    StackingWood,
+    GoingToStackWood,
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -333,9 +337,12 @@ pub fn task_rates(
         }
         TaskKind::Gather | TaskKind::Leaves => personal.gather_kcal_per_hour,
         TaskKind::Cut => personal.chop_kcal_per_hour,
-        TaskKind::Make | TaskKind::Cook | TaskKind::Hang | TaskKind::Build | TaskKind::Lay => {
-            personal.make_kcal_per_hour
-        }
+        TaskKind::Make
+        | TaskKind::Cook
+        | TaskKind::Hang
+        | TaskKind::Build
+        | TaskKind::Lay
+        | TaskKind::Tidy => personal.make_kcal_per_hour,
         TaskKind::Rest | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
             personal.rest_kcal_per_hour
         }

@@ -393,6 +393,12 @@ pub struct ValleyConfig {
     pub neuroticism_rule: TraitRule,
     /// Share of a year's food kept in store against a bad harvest, by neuroticism.
     pub bad_year_rule: TraitRule,
+    /// How much more than a night's wood the worried and the careful want by the fire.
+    pub night_fire_rule: TraitRule,
+    /// How much of `mess_kg` someone puts up with, by conscientiousness.
+    pub mess_rule: TraitRule,
+    /// Loose sticks in camp that most people clear away.
+    pub mess_kg: Kg,
     pub openness_rule: TraitRule,
     pub openness_expect_rule: TraitRule,
     pub openness_invent_rule: TraitRule,
@@ -464,6 +470,8 @@ pub struct ValleyConfig {
     pub dried_fish_shelf_life_per_mille: PerMille,
     /// Stored food lost each day to damp and mice, on the bare ground and on a floor of sticks.
     pub ground_loss_per_mille: PerMille,
+    /// Loose firewood that rots each day.
+    pub damp_loss_per_mille: PerMille,
     pub floor_loss_per_mille: PerMille,
     pub terms_memory_hours: i32,
     pub hut_log_days: i32,
@@ -516,6 +524,7 @@ pub struct ValleyConfig {
     pub wood_per_hour: Kg,
     pub leaf_kg_per_hour: Kg,
     pub leaf_lay_kg_per_hour: Kg,
+    pub stack_kg_per_hour: Kg,
     pub fire_wood_per_hour: Kg,
     pub campfire_wood_per_hour: Kg,
     pub water_base_ml_per_day: Ml,
@@ -727,6 +736,19 @@ impl Default for ValleyConfig {
                 low: 0,
                 high: 750,
             },
+            night_fire_rule: TraitRule {
+                base: 1_000,
+                effect: 250,
+                low: 1_000,
+                high: 1_750,
+            },
+            mess_rule: TraitRule {
+                base: 1_000,
+                effect: -700,
+                low: 50,
+                high: 5_000,
+            },
+            mess_kg: Kg(25),
             openness_rule: TraitRule {
                 base: 1_000,
                 effect: 500,
@@ -871,6 +893,7 @@ impl Default for ValleyConfig {
             dry_days_fire: 1,
             dried_fish_shelf_life_per_mille: PerMille(500),
             ground_loss_per_mille: PerMille(5),
+            damp_loss_per_mille: PerMille(50),
             floor_loss_per_mille: PerMille(1),
             terms_memory_hours: 24,
             hut_log_days: 60,
@@ -914,6 +937,7 @@ impl Default for ValleyConfig {
             wood_per_hour: Kg(15),
             leaf_kg_per_hour: Kg(20),
             leaf_lay_kg_per_hour: Kg(60),
+            stack_kg_per_hour: Kg(60),
             fire_wood_per_hour: Kg(1),
             campfire_wood_per_hour: Kg(1),
             water_base_ml_per_day: Ml(2_000),
@@ -1154,6 +1178,24 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 5_000,
         default: 500,
         get: |c| i64::from(c.dried_fish_shelf_life_per_mille.0),
+    },
+    TimingSpec {
+        name: "stack_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 1_000,
+        default: 60,
+        get: |c| i64::from(c.stack_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "damp_loss_per_mille",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 0,
+        max: 1_000,
+        default: 50,
+        get: |c| i64::from(c.damp_loss_per_mille.0),
     },
     TimingSpec {
         name: "ground_loss_per_mille",
@@ -2236,6 +2278,8 @@ impl ValleyConfig {
             ("conscientiousness_rule", self.conscientiousness_rule),
             ("neuroticism_rule", self.neuroticism_rule),
             ("bad_year_rule", self.bad_year_rule),
+            ("night_fire_rule", self.night_fire_rule),
+            ("mess_rule", self.mess_rule),
             ("openness_rule", self.openness_rule),
             ("openness_expect_rule", self.openness_expect_rule),
             ("openness_invent_rule", self.openness_invent_rule),

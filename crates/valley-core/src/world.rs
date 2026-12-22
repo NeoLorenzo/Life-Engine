@@ -23,6 +23,7 @@ use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
 use crate::stores::spoil_store;
 use crate::tasks::RateChange;
+use crate::tidy::lose_damp_wood;
 use crate::ties::fade_ties;
 use crate::units::Minute;
 use crate::wake::{address, person_wake_with_workspace};
@@ -94,6 +95,7 @@ pub(crate) fn world_wake_with_workspace(
         }
 
         crush_beds_and_covers(state, minute);
+        lose_damp_wood(state);
 
         // New year's harvest draw.
         if day_of_year(&state.config, minute) == 0 {

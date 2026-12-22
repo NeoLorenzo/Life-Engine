@@ -76,6 +76,8 @@ pub struct GiftEvent {
     pub giver_credit: i64,
     pub receiver_credit: i64,
     pub kin_per_mille: i32,
+    /// Given before anybody asked.
+    pub offered: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -517,7 +519,39 @@ pub fn give(
         giver_credit,
         receiver_credit,
         kin_per_mille,
+        offered: false,
     })
+}
+
+/// Goodwill it takes to offer food unasked, against giving it when asked.
+const OFFER_GOODWILL: i32 = 2;
+
+/// The first of `pair` offers the second, who is hungry, food they can spare.
+pub fn offer(
+    ctx: &mut TieContext<'_>,
+    pair: &mut [TiePerson],
+    minute: Minute,
+    kin_per_mille: i32,
+) -> Option<GiftEvent> {
+    let (giver, guest) = (&pair[0], &pair[1]);
+    let tie = tie_of(&giver.ties, guest.id);
+    let known = tie.familiarity > 0 || kin_per_mille > 0;
+    let goodwill = PerMille(giver.give_goodwill_per_mille.0 / OFFER_GOODWILL);
+    let spare = spare_of_ctx(giver, GiftGood::Food, minute, ctx.routes, ctx.routes_map);
+    if !known
+        || spare < 1
+        || lack_of(guest, GiftGood::Food) < 1
+        || !goodwill_covers(ctx.config, goodwill, tie, kin_per_mille)
+    {
+        return None;
+    }
+    match give(ctx, pair, 0, 1, GiftGood::Food, minute, kin_per_mille) {
+        TieEvent::Gift(gift) => Some(GiftEvent {
+            offered: true,
+            ..gift
+        }),
+        _ => None,
+    }
 }
 
 /// Waking person `asker_idx` asks nearby known people (kin/partners first, then strongest net tie)
@@ -1221,5 +1255,34 @@ mod tests {
         assert!(errors.contains("a tie to an impossible person"));
         assert!(errors.contains("too many ties"));
         assert!(errors.contains("time together differs"));
+    }
+
+    #[test]
+    fn a_kind_person_offers_food_where_another_waits_to_be_asked() {
+        let c = ValleyConfig::flat_land();
+        let offered = |goodwill: i32| {
+            let mut pair = vec![person(0, Sex::Female), person(1, Sex::Male)];
+            pair[0].give_goodwill_per_mille = PerMille(goodwill);
+            pair[0].energy_kcal = pair[0].satiation_kcal;
+            pair[0].carried = vec![FoodLot::new(FoodKind::Berries, Kcal(3_000), Minute(0))];
+            pair[1].energy_kcal = Kcal(pair[1].satiation_kcal.0 - 2_000);
+            // They have already had a good deal from the giver.
+            let owing = Tie {
+                familiarity: 600,
+                credit: 600 * i64::from(c.trust_per_mille.0) * 3 / 4 / 1_000,
+                ..NO_TIE
+            };
+            know(&mut pair, 0, 1, owing);
+            let mut totals = TieDayTotals::new(2);
+            let mut ctx = TieContext {
+                config: &c,
+                day_totals: &mut totals,
+                routes: None,
+                routes_map: None,
+            };
+            offer(&mut ctx, &mut pair, Minute(600), 0).map(|gift| gift.amount)
+        };
+        assert_eq!(offered(1_000), None);
+        assert_eq!(offered(2_000), Some(2_000));
     }
 }

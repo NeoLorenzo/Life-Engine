@@ -18,8 +18,10 @@ use crate::engine::{
     TaskStartEvent, ValleyEvent, ValleyState, ValleyWorkspace, Visit, WalkEvent, measure_task,
     release_route_if_unused,
 };
-use crate::fire::{campfire_burn, feed_fire};
-use crate::food::{FoodKind, add_lots, carried_kcal, count_eaten, eat_carried, raw_kcal, spoil};
+use crate::fire::{campfire_burn, feed_fire, fire_care};
+use crate::food::{
+    FoodKind, add_lots, carried_kcal, count_eaten, eat_carried, raw_kcal, ready_kcal, spoil,
+};
 use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, next_hungry, nut_room_kcal,
     route_for_scratch, walk_speed,
@@ -47,7 +49,8 @@ use crate::stores::{
     DependentChild, day_kcal, family_day_kcal, store_kcal, store_target, take_from_store,
 };
 use crate::tasks::{ActionReason, StartTaskParams, TaskKind, position_at_map, start_task};
-use crate::ties::{TieContext, TieEvent, ask, count_together, pair_at};
+use crate::tidy::{settle_stack, stack_wood};
+use crate::ties::{TieContext, TieEvent, ask, count_together, offer, pair_at};
 use crate::trade::{next_short_of_wood, swap};
 use crate::units::{Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
@@ -116,6 +119,62 @@ fn habitual_target(state: &ValleyState, person: &Forager, choice: &TaskChoice) -
     place_id < state.layout.places.count
         && state.layout.places.x[place_id] == target.x.0
         && state.layout.places.y[place_id] == target.y.0
+}
+
+/// Someone at home with food ready to eat offers it to the hungry in their camp before they ask.
+fn offer_food(
+    state: &mut ValleyState,
+    id: usize,
+    seen: &[usize],
+    minute: Minute,
+    events: &mut Vec<ValleyEvent>,
+) {
+    let person = &state.foragers[id];
+    if !at_hearth(person) || person.hungry || ready_kcal(&person.carried) == 0 {
+        return;
+    }
+    let guests: Vec<usize> = seen
+        .iter()
+        .copied()
+        .filter(|&o| {
+            let other = &state.foragers[o];
+            other.alive
+                && other.hungry
+                && ready_kcal(&other.carried) == 0
+                && person.group_id.is_some()
+                && other.group_id == person.group_id
+                && at_hearth(other)
+                && other
+                    .task
+                    .as_ref()
+                    .is_some_and(|t| t.kind != TaskKind::Sleep)
+                && other.nature.age_milli >= state.config.solid_food_milli_years
+        })
+        .collect();
+    for guest in guests {
+        let mut pair = vec![
+            state.foragers[id].tie_person(),
+            state.foragers[guest].tie_person(),
+        ];
+        let kin = closeness(&state.foragers, &state.foragers[id], &state.foragers[guest]);
+        let mut tie_day = state.tie_day_totals();
+        let mut ctx = TieContext {
+            config: &state.config,
+            day_totals: &mut tie_day,
+            routes: None,
+            routes_map: Some(&state.body_routes),
+        };
+        let Some(gift) = offer(&mut ctx, &mut pair, minute, kin) else {
+            continue;
+        };
+        state.apply_tie_day_totals(tie_day);
+        for person in pair {
+            let pid = person.id;
+            state.foragers[pid].apply_tie_person(person);
+        }
+        events.push(ValleyEvent::Gift(gift));
+        address(state, guest, minute);
+    }
 }
 
 fn schedule_task(
@@ -327,7 +386,7 @@ fn schedule_task(
         end = minute.0
             + ceil_div(i128::from(choice.expected_stock) * 60, rate).clamp(1, COOK_MINUTES);
     }
-    if matches!(choice.kind, TaskKind::Hang | TaskKind::Lay) {
+    if matches!(choice.kind, TaskKind::Hang | TaskKind::Lay | TaskKind::Tidy) {
         let rate = i128::from(choice.production_per_hour.max(1));
         end = minute.0 + ceil_div(i128::from(choice.expected_stock) * 60, rate).max(1);
     }
@@ -716,6 +775,10 @@ fn credit_task(
         let rate = i64::from(task.production_per_hour);
         lay_leaves(state, id, (rate * elapsed).div_euclid(60) as i32);
     }
+    if task.kind == TaskKind::Tidy {
+        let rate = i64::from(task.production_per_hour);
+        stack_wood(state, id, (rate * elapsed).div_euclid(60) as i32);
+    }
     if task.kind == TaskKind::Leaves
         && let Some(pid) = task.place_id
     {
@@ -846,6 +909,7 @@ fn credit_task(
             0
         };
         produced.wood = taken;
+        settle_stack(&mut state.foragers[id]);
         state.foragers[id].wood = Kg(state.foragers[id].wood.0 + taken);
         state.foragers[id].trip_wood = Kg(state.foragers[id].trip_wood.0 + taken);
         state.totals.gathered_wood += i64::from(taken);
@@ -1719,6 +1783,7 @@ pub(crate) fn person_wake_with_workspace(
     {
         end_ev.ate_kcal = Some(end_ev.ate_kcal.unwrap_or(0) + asked_ate);
     }
+    offer_food(state, id, &seen_people, minute, &mut events);
 
     if at_hearth(&state.foragers[id]) {
         let logs = state.foragers[id].log;
@@ -1753,6 +1818,7 @@ pub(crate) fn person_wake_with_workspace(
                 &mut p.wood,
                 &mut p.fire_given,
                 p.nature.wood_stock_target,
+                fire_care(&state.config, &p.nature.traits),
                 minute,
             ) {
                 state.today.fire_given_by_id[id] += i64::from(fed.wood.0);

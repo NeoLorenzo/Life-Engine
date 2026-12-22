@@ -567,7 +567,7 @@ fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
         Some(TaskKind::Gather) => (0.22, 1.0),
         Some(TaskKind::Cut) => (0.50, 1.0),
         Some(TaskKind::Make) => (1.10, 1.0),
-        Some(TaskKind::Store | TaskKind::Lay) => (0.45, 1.0),
+        Some(TaskKind::Store | TaskKind::Lay | TaskKind::Tidy) => (0.45, 1.0),
         Some(TaskKind::Leaves | TaskKind::Hang) => (0.30, 1.0),
         Some(TaskKind::Build) => (0.35, 1.0),
         // The stick is turned a few times a minute.
@@ -611,7 +611,7 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) ->
         Some(TaskKind::Hang) => hanging(c),
         Some(TaskKind::Build) => building(c),
         Some(TaskKind::Leaves) => nutting(c),
-        Some(TaskKind::Store | TaskKind::Lay) => storing(c),
+        Some(TaskKind::Store | TaskKind::Lay | TaskKind::Tidy) => storing(c),
         Some(TaskKind::EatStore) => eating(c),
         Some(TaskKind::Carried) => carried(c),
         Some(TaskKind::Walk) | None => standing(c),
@@ -1343,12 +1343,13 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
 mod tests {
     use super::*;
 
-    const TASKS: [Option<TaskKind>; 19] = [
+    const TASKS: [Option<TaskKind>; 20] = [
         Some(TaskKind::Cook),
         Some(TaskKind::Build),
         Some(TaskKind::Hang),
         Some(TaskKind::Leaves),
         Some(TaskKind::Lay),
+        Some(TaskKind::Tidy),
         None,
         Some(TaskKind::Sleep),
         Some(TaskKind::Rest),

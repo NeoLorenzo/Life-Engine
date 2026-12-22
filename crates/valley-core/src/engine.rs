@@ -44,6 +44,7 @@ use crate::skills::{
 use crate::social::{DissolveEvent, FoundEvent, Group, JoinEvent, SocialMember, starting_groups};
 use crate::stores::{StoredEvent, day_kcal, family_day_kcal, family_store_target, store_kcal};
 use crate::tasks::{RoutePath, TaskActor, TaskKind, TaskRecord, Warmth};
+use crate::tidy::mess_seen;
 use crate::ties::{
     GiftEvent, PairedEvent, RefusalEvent, TieDayTotals, TieMap, TiePerson, TogetherEvent,
     companions_on,
@@ -627,7 +628,10 @@ pub struct Forager {
     pub store_trip: bool,
     pub wood: Kg,
     pub short_of_wood: bool,
+    /// Wood gathered on this trip, still in their arms.
     pub trip_wood: Kg,
+    /// Wood at home that is stacked. The rest lies about.
+    pub stacked: Kg,
     pub trip: Option<TripGoal>,
     pub group_id: Option<usize>,
     pub joined_minute: Option<Minute>,
@@ -1389,6 +1393,7 @@ impl ValleyState {
         .with_child_errand(self.child_errand(id, minute))
         .with_home_fire(home_fire(self, id, minute))
         .with_bedding(bedding_of(self, id))
+        .with_mess(mess_seen(self, id))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -1672,7 +1677,12 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
             state.today.seconds.make += seconds;
             state.today.make_seconds_by_id[id] += seconds;
         }
-        TaskKind::Cook | TaskKind::Hang | TaskKind::Build | TaskKind::Leaves | TaskKind::Lay => {
+        TaskKind::Cook
+        | TaskKind::Hang
+        | TaskKind::Build
+        | TaskKind::Leaves
+        | TaskKind::Lay
+        | TaskKind::Tidy => {
             state.today.seconds.chores += seconds;
         }
         TaskKind::Sleep => {
@@ -2649,6 +2659,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_bool(p.larder.floor);
         combined_h.write_i32(p.leaves.0);
         combined_h.write_i32(p.bed.leaves.0);
+        combined_h.write_i32(p.stacked.0);
     }
     for hut in &state.huts {
         combined_h.write_i32(hut.leaves.0);

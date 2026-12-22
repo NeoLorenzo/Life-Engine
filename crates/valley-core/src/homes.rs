@@ -899,6 +899,7 @@ fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
         lots.append(&mut state.foragers[id].store);
         let wood = std::mem::replace(&mut state.foragers[id].wood, Kg::ZERO);
         state.foragers[id].trip_wood = Kg::ZERO;
+        state.foragers[id].stacked = Kg::ZERO;
         state.foragers[id].short_of_wood = false;
         match from {
             Some(gid) => {

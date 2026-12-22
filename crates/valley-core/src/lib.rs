@@ -39,6 +39,7 @@ pub mod social;
 pub mod stores;
 pub mod tasks;
 pub mod terrain;
+pub mod tidy;
 pub mod ties;
 pub mod trade;
 pub mod units;

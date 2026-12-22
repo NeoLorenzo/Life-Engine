@@ -1,4 +1,4 @@
-# Step 19.4: Cooking, dried fish, leaf beds, and tidy people (approved 2026-12-22, not built)
+# Step 19.4: Cooking, dried fish, leaf beds, and tidy people (approved and built 2026-12-22)
 
 To be built in this order. Each part is tested and measured before the next.
 
@@ -73,6 +73,18 @@ Drying does not add fish to the lakes. They grow back at most about 10 kg a hect
 ## What will be drawn
 
 Every item comes from the engine's state: spits with the fish on them, racks filling and emptying, store floors with a separate pile for each food, each bed at its real size, leaves missing from picked branches, loose sticks where they were dropped, and stacks as big as the wood in them.
+
+## What was built differently
+
+- A rack holds 20 kg of fresh fish, not 10, and takes 15 kg of gathered sticks with no separate pole. At 10 kg it seldom paid for its own building.
+- The rack stands by the fire, so the night fire smokes the fish. Nobody has to tend a separate smoky fire.
+- Splitting and hanging takes time (10 kg an hour).
+- A store's floor belongs to one person, like the store on it.
+- Nobody dries more than they would eat in the time it keeps.
+- The valley has no tree species, so every tree gives leaves.
+- A hut gives no warmth until its first leaves are on.
+- Stones are not stacked. A person keeps at most one, for an axe, so there is no pile of them to tidy.
+- A kind person offers cooked food to hungry people in their camp before being asked. They do not cook a neighbour's raw fish for them: hungry people cook at once themselves.
 
 ## Sources
 

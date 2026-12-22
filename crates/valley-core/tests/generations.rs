@@ -591,6 +591,10 @@ fn outgoing_people_visit_another_camp_they_know() {
     let id = 1;
     let wood = s.foragers[id].nature.wood_stock_target;
     s.foragers[id].wood = wood;
+    // Nothing lies about in camp to clear away first.
+    for person in &mut s.foragers {
+        person.stacked = person.wood;
+    }
     s.foragers[id].short_of_wood = false;
     s.foragers[id].store = nuts(5_000_000);
     s.foragers[id].memory.known_flags.push(s.groups.len() - 1);

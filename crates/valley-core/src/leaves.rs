@@ -7,7 +7,7 @@ use crate::engine::ValleyState;
 use crate::forager::at_hearth;
 use crate::huts::own_hut_whole;
 use crate::kin::{can_walk, children_at_home, parents_at_hearth};
-use crate::nature::PersonNature;
+use crate::nature::{PersonNature, trait_factor};
 use crate::places::{PlaceStocks, PlaceTable, Taken};
 use crate::tasks::{ActionReason, TaskKind, night_cost_of};
 use crate::trade::NIGHT_HOURS;
@@ -235,6 +235,13 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
             found.next = Some(LeafPlace::Hut(hut));
         }
     }
+    // The careful feel a thin bed sooner.
+    found.cost_kcal = found.cost_kcal
+        * i64::from(trait_factor(
+            config.conscientiousness_rule,
+            person.nature.traits.conscientiousness,
+        ))
+        / 1_000;
     let family = parents_at_hearth(&state.foragers, person)
         .into_iter()
         .chain(children_at_home(&state.foragers, person))

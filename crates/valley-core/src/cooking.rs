@@ -7,7 +7,8 @@ use crate::engine::{FireTendEvent, Forager, ValleyEvent, ValleyState};
 use crate::fire::{FireEvent, campfire_burn};
 use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal, take_raw};
 use crate::forager::at_hearth;
-use crate::kin::parents_at_hearth;
+use crate::kin::{can_walk, parents_at_hearth};
+use crate::nature::{Personality, trait_factor};
 use crate::tasks::TaskKind;
 use crate::trade::wood_matters;
 use crate::units::{Kcal, Kg, Minute, PointCm};
@@ -88,7 +89,16 @@ pub struct HomeFire {
     pub spits: i32,
     /// A spit nobody else is cooking on.
     pub spit_free: bool,
+    /// Others of the camp who are up and by the fire.
+    pub company: i32,
 }
+
+/// Share of the usual liking for company from which people wait for others to eat with.
+const OUTGOING: i32 = 1_500;
+/// Share of it below which they keep away from a busy fire.
+const QUIET: i32 = 500;
+/// Others at a fire that make it busy.
+const CROWD: i32 = 3;
 
 /// Fish cooked in an hour, in kcal, in batches of `kg`.
 const fn per_hour(config: &ValleyConfig, kg: Kg) -> i32 {
@@ -168,6 +178,29 @@ pub(crate) fn burns_for(state: &ValleyState, id: usize, minute: Minute) -> bool 
     }
 }
 
+fn company_at_fire(state: &ValleyState, id: usize) -> i32 {
+    let up = |o: &&Forager| {
+        o.id != id
+            && o.alive
+            && o.group_id == state.foragers[id].group_id
+            && at_hearth(o)
+            && can_walk(&state.config, o)
+            && o.task.as_ref().is_some_and(|t| t.kind != TaskKind::Sleep)
+    };
+    state.foragers.iter().filter(up).count() as i32
+}
+
+/// Whether someone who is not hungry leaves the cooking for later in the day: the outgoing want
+/// company at the fire, and the quiet wait until the crowd has gone.
+pub fn cooks_later(config: &ValleyConfig, traits: &Personality, company: i32) -> bool {
+    let outgoing = trait_factor(config.extraversion_rule, traits.extraversion);
+    if outgoing >= OUTGOING {
+        company == 0
+    } else {
+        outgoing <= QUIET && company >= CROWD
+    }
+}
+
 /// The fire `id` would cook at, as far as they know it.
 pub fn home_fire(state: &ValleyState, id: usize, minute: Minute) -> HomeFire {
     let config = &state.config;
@@ -202,6 +235,7 @@ pub fn home_fire(state: &ValleyState, id: usize, minute: Minute) -> HomeFire {
             wood,
             spits: group.spits,
             spit_free: group.spits > 0 && home && used() < group.spits,
+            company: if home { company_at_fire(state, id) } else { 0 },
         };
     }
     let keepers = fire_keepers(state, id);
@@ -224,6 +258,7 @@ pub fn home_fire(state: &ValleyState, id: usize, minute: Minute) -> HomeFire {
         wood: person.wood,
         spits,
         spit_free: spits > 0 && home && used() < spits,
+        company: 0,
     }
 }
 

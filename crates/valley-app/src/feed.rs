@@ -332,6 +332,7 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::Fishing | R::FishingToDry => Icon::Fish,
         R::Cooking | R::TakingFishHomeToCook | R::FetchingWoodToCook => Icon::Cook,
         R::HangingFish => Icon::Rack,
+        R::StackingWood | R::GoingToStackWood => Icon::Wood,
         R::GatheringLeaves | R::TakingLeavesHome | R::MakingABed | R::CoveringTheHut => Icon::Leaf,
         R::Building(what) | R::GoingHomeToBuild(what) | R::FetchingWoodToBuild(what) => {
             structure_icon(what)
@@ -399,7 +400,7 @@ fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
                 &[e.giver_id, e.receiver_id],
                 vec![
                     who(e.giver_id),
-                    say(" gave "),
+                    say(if e.offered { " offered " } else { " gave " }),
                     who(e.receiver_id),
                     say(" "),
                     Part::Name(amount),
@@ -784,6 +785,7 @@ mod tests {
                 giver_credit: 0,
                 receiver_credit: 0,
                 kin_per_mille: 0,
+                offered: false,
             });
             let told = small_news(&homes, &event).unwrap();
             (told.icon, told.camps)

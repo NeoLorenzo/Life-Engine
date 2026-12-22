@@ -432,7 +432,8 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
                 ),
             ));
         }
-        if person.wood < Kg::ZERO || person.log < 0 || person.stone < 0 {
+        if person.wood < Kg::ZERO || person.stacked < Kg::ZERO || person.log < 0 || person.stone < 0
+        {
             violations.push(InvariantViolation::new(
                 InvariantKind::StructuralBounds,
                 format!("person {} negative carried material", person.id),

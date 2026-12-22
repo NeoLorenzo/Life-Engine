@@ -163,6 +163,7 @@ pub fn new_person(
         wood: Kg::ZERO,
         short_of_wood: wood_matters(config),
         trip_wood: Kg::ZERO,
+        stacked: Kg::ZERO,
         trip: None,
         group_id: None,
         joined_minute: None,
