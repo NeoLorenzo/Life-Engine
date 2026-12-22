@@ -1,11 +1,10 @@
 //! The things of a camp under the pointer: which one it is, and what is in it.
 
 use glam::{Vec2, Vec3};
-use valley_core::cooking::Structure;
 use valley_core::food::FoodKind;
 
 use crate::camera::Camera;
-use crate::camp::{Camps, Goods, Item, Plot, plan};
+use crate::camp::{Camps, Goods, Item, Plot, household_goods, plan};
 use crate::flora;
 use crate::goods::{FISH_ON_A_RACK, food_hanging};
 use crate::ground::Ground;
@@ -102,8 +101,22 @@ impl Scene<'_> {
         self.snap.persons.iter().find(|p| p.id == id)
     }
 
-    fn goods(&self, id: usize) -> Option<&Goods> {
-        (self.works.goods.get(&id)).or_else(|| self.person(id).map(|p| &p.goods))
+    fn goods(&self, id: usize) -> Option<Goods> {
+        let person = self.person(id)?;
+        Some(household_goods(self.snap, &self.works.goods, person))
+    }
+
+    /// Everybody of the household that `id` keeps the stock of.
+    fn household(&self, id: usize) -> String {
+        let all = self.snap.persons.iter().filter(|p| p.household == id);
+        let mut names: Vec<String> = all.map(|p| (p.id + 1).to_string()).collect();
+        let Some(last) = names.pop() else {
+            return format!("Forager {}", id + 1);
+        };
+        if names.is_empty() {
+            return format!("Forager {last}");
+        }
+        format!("Household of foragers {} and {last}", names.join(", "))
     }
 
     fn pile_kg(&self, i: usize) -> usize {
@@ -132,10 +145,9 @@ impl Scene<'_> {
                 let g = self.goods(id)?;
                 let any = g.floor
                     || g.food_kg.iter().any(|&kg| kg > 0.0)
-                    || g.axes + g.stones + g.logs + g.flakes > 0
+                    || g.axes + g.stones + g.logs + g.flakes + g.trays > 0
                     || g.tied_m > 0.0
-                    || g.tray
-                    || matches!(g.building, Some((Structure::Floor, _)));
+                    || g.floor_begun.is_some();
                 any.then_some(())?;
                 (part(store, 0.40, Vec2::new(0.45, 0.68)), 0.35)
             }
@@ -285,7 +297,7 @@ impl Scene<'_> {
                 let n = self.goods(id)?.stacked_kg.max(0) as usize;
                 line("Sticks", n.to_string());
                 line("Weight", kilos(n as f32));
-                line("Belongs to", of(id));
+                line("Belongs to", self.household(id));
                 (
                     "Stacked firewood",
                     format!("{}, {}", sticks(n), kilos(n as f32)),
@@ -355,7 +367,7 @@ impl Scene<'_> {
                     (g.stones, "stone", "stones"),
                     (g.logs, "log", "logs"),
                     (g.flakes, "stone flake", "stone flakes"),
-                    (i32::from(g.tray), "bark tray", "bark trays"),
+                    (g.trays, "bark tray", "bark trays"),
                 ] {
                     if n > 0 {
                         let much = count(n as usize, one, many);
@@ -368,15 +380,13 @@ impl Scene<'_> {
                     line("Beside it", much.clone());
                     short.push(much);
                 }
-                let floor = match g.building {
-                    Some((Structure::Floor, share)) => {
-                        format!("being laid, {:.0}% done", share * 100.0)
-                    }
+                let floor = match g.floor_begun {
+                    Some(share) => format!("being laid, {:.0}% done", share * 100.0),
                     _ if g.floor => "raised, of sticks".to_string(),
                     _ => "bare ground".to_string(),
                 };
                 line("Floor", floor);
-                line("Belongs to", of(id));
+                line("Belongs to", self.household(id));
                 if short.is_empty() {
                     short.push("empty".to_string());
                 }
@@ -384,16 +394,16 @@ impl Scene<'_> {
             }
             Found::Rack(id, i) => {
                 let g = self.goods(id)?;
-                line("Belongs to", of(id));
-                match g.building {
-                    Some((Structure::Rack, share)) if i >= g.racks.max(0) as usize => {
+                line("Belongs to", self.household(id));
+                match g.rack_begun {
+                    Some(share) if i >= g.racks.max(0) as usize => {
                         line("Built", format!("{:.0}%", share * 100.0));
                         let short = format!("being built, {:.0}% done", share * 100.0);
                         ("Drying rack", short)
                     }
                     _ => {
                         let racks = g.racks.max(1) as usize;
-                        let here: Vec<(f32, bool)> = (food_hanging(g).into_iter().enumerate())
+                        let here: Vec<(f32, bool)> = (food_hanging(&g).into_iter().enumerate())
                             .filter(|(k, _)| (k / FISH_ON_A_RACK) % racks == i)
                             .map(|(_, food)| food)
                             .collect();
@@ -565,6 +575,13 @@ mod tests {
         let mut state = create_valley_with_shore(cfg, true).expect("valley");
         let bed = take_bed(&mut state);
         let mut workspace = ValleyWorkspace::for_valley(&state);
+        // Two of them are a couple.
+        let (hearth, group_id) = (state.foragers[0].hearth, state.foragers[0].group_id);
+        for id in [0, 1] {
+            let p = &mut state.foragers[id];
+            p.partner_id = Some(1 - id);
+            (p.hearth, p.position, p.group_id) = (hearth, hearth, group_id);
+        }
         advance_valley_with_cache(&mut state, Minute(3 * 1_440 + 720), &mut workspace);
         let world = extract_static_world(1, &state, bed);
         let mut seen = PlantsSeen::new(&state);
@@ -581,7 +598,7 @@ mod tests {
         };
         let size = Vec2::new(1_200.0, 800.0);
         let mut ground = Ground::new(&world.nav.mesh, half_cm);
-        let (mut found, mut all) = (0, 0);
+        let (mut found, mut all, mut shared) = (0, 0, 0);
         for thing in scene.all(Vec2::splat(1e6)) {
             let Some((plot, high)) = scene.outline(thing) else {
                 continue;
@@ -605,6 +622,18 @@ mod tests {
                     .lines
                     .contains(&("Sticks".to_string(), kg.to_string()))
             };
+            if let Found::Stack(id) | Found::Store(id) | Found::Rack(id, _) = thing {
+                let whose = facts.lines.iter().find(|(what, _)| what == "Belongs to");
+                let whose = &whose.expect("an owner").1;
+                let all = state.foragers.iter();
+                let all: Vec<_> = all.filter(|p| p.alive && p.household == id).collect();
+                shared += usize::from(all.len() > 1);
+                for p in all {
+                    let mut names = whose.split([',', ' ']);
+                    let name = (p.id + 1).to_string();
+                    assert!(names.any(|n| n == name), "{whose} without {name}");
+                }
+            }
             match thing {
                 Found::Stack(id) => assert!(sticks(state.foragers[id].stacked.0), "{facts:?}"),
                 Found::Bed(id) => {
@@ -617,7 +646,8 @@ mod tests {
                 _ => {}
             }
         }
-        println!("{found} of {all}");
+        println!("{found} of {all}, {shared} of a household");
+        assert!(shared > 0);
         assert!(all > 20 && found * 10 >= all * 9, "{found} of {all}");
     }
 }

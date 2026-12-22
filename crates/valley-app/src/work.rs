@@ -66,7 +66,8 @@ impl Work {
                 ..work
             },
             TaskKind::Hang => {
-                let most = raw_kcal(&p.carried).min(p.larder.room_kcal(config));
+                let larder = &state.foragers[p.household].larder;
+                let most = raw_kcal(&p.carried).min(larder.room_kcal(config));
                 let taken = take_raw(&mut p.carried.clone(), made.div_euclid(60).min(most));
                 let hangs = taken.into_iter().map(|(food, kcal)| {
                     let kg = kcal.0 as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
@@ -151,7 +152,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         axe: p.axe.is_some(),
         strap: p.gear.strap.is_some(),
         // At home these lie by the store.
-        tray: p.gear.tray.is_some() && !goods.tray,
+        tray: p.gear.tray.is_some() && goods.trays == 0,
         tied_m: if goods.tied_m > 0.0 { 0.0 } else { tied_m(p) },
         peeled_m: 0.0,
         twisted_m: 0.0,
@@ -339,7 +340,7 @@ impl Works {
                 }
             }
             Some(TaskKind::Lay) => self.lay(snap, camps, work, share as f32, &mut doing),
-            Some(TaskKind::Hang) => self.hang(camps, p, work, share as f32, &mut doing),
+            Some(TaskKind::Hang) => self.hang(snap, camps, p, work, share as f32, &mut doing),
             _ => {}
         }
         doing
@@ -382,8 +383,10 @@ impl Works {
         if p.task == Some(TaskKind::Tidy) {
             let mut left = work.kg as usize;
             let home = camps.home(p.id);
-            let others = snap.persons.iter().filter(|o| o.id != p.id);
-            for owner in std::iter::once(p).chain(others) {
+            // The stock of their household comes first.
+            let (own, others): (Vec<_>, Vec<_>) =
+                snap.persons.iter().partition(|o| o.id == p.household);
+            for owner in own.into_iter().chain(others) {
                 let (Some(loose), Some(store)) = (
                     camps.place(Item::Loose(owner.id)),
                     camps.place(Item::Store(owner.id)),
@@ -641,7 +644,15 @@ impl Works {
     }
 
     /// Each fish or half hare is opened on the ground, then hung in the next free place.
-    fn hang(&mut self, camps: &Camps, p: &PersonSnap, work: &Work, share: f32, doing: &mut Doing) {
+    fn hang(
+        &mut self,
+        snap: &LiveSnapshot,
+        camps: &Camps,
+        p: &PersonSnap,
+        work: &Work,
+        share: f32,
+        doing: &mut Doing,
+    ) {
         let kg: f32 = work.hangs.iter().map(|h| h.0).sum();
         let n = (kg / FISH_KG).round().max(1.0);
         let now = (share * n).min(n - 0.001);
@@ -671,7 +682,10 @@ impl Works {
         let halves = (0..gone).filter(|&i| is_hare(i)).count();
         doing.with.hares = doing.with.hares.saturating_sub(halves);
         doing.with.fish = doing.with.fish.saturating_sub(gone - halves);
-        let mut goods = p.goods.clone();
+        let Some(goods) = self.goods_of(snap, p.household) else {
+            return;
+        };
+        let racks = goods.racks;
         let hanging = goods.hanging.iter().map(|h| h.kg).sum::<f32>() + now.floor();
         if hung > 0.0 {
             let mut left = kg * hung / n;
@@ -683,10 +697,9 @@ impl Works {
                     goods.hanging.push(Hung { kg, dry, hare });
                 }
             }
-            self.goods.insert(p.id, goods);
         }
-        let (rack, across) = hung_at((hanging / FISH_KG).round() as usize, p.goods.racks);
-        doing.stand = camps.place(Item::Rack(p.id, rack)).map(|plot| {
+        let (rack, across) = hung_at((hanging / FISH_KG).round() as usize, racks);
+        doing.stand = camps.place(Item::Rack(p.household, rack)).map(|plot| {
             // From the side away from the fire.
             let fire = camps.home(p.id).map_or(plot.mid, |h| h.fire);
             let out = if plot.way.dot(plot.mid - fire) < 0.0 {
@@ -779,8 +792,12 @@ mod tests {
                     }
                     TaskKind::Tidy => {
                         assert_eq!(shown.sticks, p.carrying.sticks, "{what}");
-                        let goods = works.goods.get(&p.id).unwrap_or(&p.goods);
-                        assert_eq!(goods.stacked_kg, settled.goods.stacked_kg, "{what}");
+                        let of = |s: &LiveSnapshot| {
+                            let keeper = s.persons.iter().find(|o| o.id == p.household);
+                            keeper.expect("the keeper").goods.stacked_kg
+                        };
+                        let now = works.goods.get(&p.household).map(|g| g.stacked_kg);
+                        assert_eq!(now.unwrap_or(of(before)), of(after), "{what}");
                     }
                     TaskKind::Pick | TaskKind::Nuts => {
                         let kg = |c: &Carrying| c.berries_kg + c.nuts_kg;

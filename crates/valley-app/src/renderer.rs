@@ -2526,7 +2526,8 @@ mod tests {
     #[ignore = "pictures to look at; needs a graphics card"]
     fn camp_pictures() {
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 47] = [
+        let wishes: [(&str, i64, Wish); 48] = [
+            ("couple", 60, |c, s| by_day(s).then(|| a_couple(c, s))?),
             ("hare-home", 3, |_, s| {
                 walking(s, |p| p.carrying.hares > 0 && p.carrying.skins)
             }),
@@ -2766,7 +2767,7 @@ mod tests {
             ("strap", 1, |_, s| walking(s, |p| p.carrying.on_back > 8)),
             ("cord-at-home", 1, |c, s| {
                 let p = s.persons.iter().find(|p| {
-                    by_day(s) && p.goods.tied_m > 1.0 && p.goods.flakes > 0 && p.goods.tray
+                    by_day(s) && p.goods.tied_m > 1.0 && p.goods.flakes > 0 && p.goods.trays > 0
                 })?;
                 a_store(c, p.id)
             }),
@@ -2784,6 +2785,21 @@ mod tests {
             let way = Vec2::from_array(p.facing_xz);
             let from = right_of(way) - way * 0.6;
             view(at, 0.9, from, 3.8, 0.2).map(|v| View { who, ..v })
+        }
+        /// All a couple keeps at their hearth, from above.
+        fn a_couple(c: &Camps, s: &LiveSnapshot) -> Option<View> {
+            s.persons.iter().find_map(|p| {
+                let home = c.home(p.id)?;
+                let same = |o: &&PersonSnap| {
+                    o.id != p.id && o.household == p.id && c.home(o.id) == Some(home)
+                };
+                let other = s.persons.iter().find(same)?.id;
+                let of = |id| [Item::Store(id), Item::Rack(id, 0), Item::Rack(id, 1)];
+                let all = of(p.id).into_iter().chain(of(other));
+                let at: Vec<Vec2> = all.filter_map(|i| Some(c.place(i)?.mid)).collect();
+                let mid = at.iter().sum::<Vec2>() / at.len().max(1) as f32;
+                (!at.is_empty()).then(|| view(mid, 0.2, Vec2::new(0.3, 1.0), 9.0, 0.75))?
+            })
         }
         fn a_hut(s: &LiveSnapshot, covered: std::ops::Range<f32>) -> Option<View> {
             let fits = |h: &&crate::snapshot::HutSnap| {

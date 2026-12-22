@@ -127,6 +127,7 @@ pub fn new_person(
         birth_minute: p.birth_minute,
         mother_id: p.mother_id,
         father_id: p.father_id,
+        household: p.id,
         partner_id: None,
         pregnancy: None,
         last_fed_minute: -1,

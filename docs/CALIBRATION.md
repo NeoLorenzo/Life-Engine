@@ -559,3 +559,28 @@ In the joined valley 0.23 to 0.41 hares are caught per 100 trap nights, hares fa
 75. Cordage and basketry at La Draga, about 5300 BC: lime bast and nettle were both twisted into cord. https://ddd.uab.cat/pub/artpub/2023/7df72699be6e/1-s2.0-S2352409X23002675-main.pdf
 76. Review of Pointer and Harward on harvesting lime bast, EXARC Journal (2026). https://www.exarc.net/sites/default/files/2026-08/Book%20Review_%20Lime%20Bast%20Harvest%2C%20Preparation%20%26%20Use%20by%20Sally%20Pointer%20and%20Chiz%20Harward%20_%20The%20EXARC%20Journal.pdf
 77. Making cordage by hand. https://primitiveways.com/cordage.html
+
+## Step 19.8: one stock for each household, 2026-12-22
+
+[Specification](DELTA_SPEC_HOUSEHOLD_STOCK.md). No new number: a household's winter target is the sum of what its grown-ups each want, and its firewood target the most any of them wants. A family is a couple at one hearth and their children. Measured with `cargo run --release -p valley-cli --example households -- <seed> 90`, before → after, on day 90:
+
+| Valley | Food stored a family, kcal | Firewood a family, kg | Floors a family | Racks a family | Hours gathering nuts | Hours fishing to dry | Food spoiled, kcal |
+|---|---|---|---|---|---|---|---|
+| Default (20260813) | 82,051 → 89,588 | 37 → 21 | 1.85 → 1.00 | 1.77 → 1.07 | 7,150 → 7,243 | 13,026 → 13,649 | 1,363,901 → 1,693,442 |
+| Seed 1 | 91,692 → 96,429 | 37 → 22 | 1.67 → 0.82 | 1.92 → 1.00 | 7,103 → 7,408 | 15,494 → 14,674 | 1,699,970 → 1,540,173 |
+| Seed 3 | 138,447 → 135,096 | 34 → 19 | 1.93 → 1.00 | 1.27 → 0.85 | 7,132 → 7,688 | 9,978 → 8,720 | 1,122,046 → 1,326,641 |
+
+Families keep half the floors, racks and firewood they did. The food and the hours spent storing it stay about the same, because two people still eat for two. Each had planned only for themselves; it was the children who were counted twice. All were alive after 90 days but for one who died of illness in seed 3, before and after.
+
+Ten 90-day years, one run each, as alive / born / died, with deaths by hunger in brackets:
+
+| Valley | A stock each | One a household |
+|---|---|---|
+| Default (20260813) | 17 / 42 / 65 (39) | 15 / 44 / 69 (42) |
+| Seed 1 | 31 / 40 / 49 (34) | 11 / 36 / 65 (47) |
+| Seed 2 | 25 / 36 / 51 (33) | 22 / 39 / 57 (37) |
+| Seed 3 | 52 / 53 / 41 (11) | 57 / 51 / 34 (5) |
+| Seed 4 | 8 / 29 / 61 (49) | 12 / 32 / 60 (45) |
+| All five | 133 / 200 / 267 (166) | 117 / 202 / 285 (176) |
+
+The difference is nearly all in seed 1. One run a valley is too few to tell chance from a real cost, and there may be one: families no longer put by for their children twice, which was an accidental reserve. Nothing was tuned in answer.

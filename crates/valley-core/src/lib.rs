@@ -23,6 +23,7 @@ pub mod growth;
 pub mod hares;
 pub mod hides;
 pub mod homes;
+pub mod household;
 pub mod huts;
 pub mod invariants;
 pub mod kin;

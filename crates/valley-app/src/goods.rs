@@ -7,10 +7,11 @@ use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
-use valley_core::cooking::Structure;
 use valley_core::food::FoodKind;
 
-use crate::camp::{Camps, Fire, Goods, Item, Plot, SkinPiles, right_of, spit_line};
+use crate::camp::{
+    Camps, Fire, Goods, Item, Plot, SkinPiles, household_goods, right_of, spit_line,
+};
 use crate::fibre::{BUNCHES, nettles_mesh, scar_mesh};
 use crate::geometry::{ModelMeshData, terrain_basis};
 use crate::ground::Ground;
@@ -1041,7 +1042,7 @@ pub fn draw_camps(
         if away > DRAW_M {
             continue;
         }
-        let goods = midway.get(&p.id).unwrap_or(&p.goods);
+        let goods = &household_goods(snap, midway, p);
         if goods.bed_kg > 0
             && let Some(bed) = camps.bed(p)
         {
@@ -1275,10 +1276,10 @@ fn draw_store(
     };
     let (middle, wood) = (0.5 * (FLOOR_Z[0] + FLOOR_Z[1]), seat(WOOD_Z, 0.35));
     let floor = seat(middle, 0.6) * Mat4::from_translation(Vec3::Z * -middle);
-    let built = match goods.building {
-        _ if goods.floor => 1.0,
-        Some((Structure::Floor, share)) => share,
-        _ => 0.0,
+    let built = if goods.floor {
+        1.0
+    } else {
+        goods.floor_begun.unwrap_or(0.0)
     };
     if built > 0.0 {
         let sticks = floor_sticks();
@@ -1366,8 +1367,9 @@ fn draw_store(
             );
         }
     }
-    if goods.tray {
-        let at = Mat4::from_translation(Vec3::new(-0.66, 0.0, 0.55));
+    for i in 0..goods.trays.max(0) {
+        // One in another.
+        let at = Mat4::from_translation(Vec3::new(-0.66, 0.03 * i as f32, 0.55));
         put(
             Thing::Tray,
             floor * at * Mat4::from_rotation_y(PI * 0.5),
@@ -1415,10 +1417,10 @@ fn draw_racks(
         let Some(plot) = camps.place(Item::Rack(id, rack)) else {
             break;
         };
-        let share = match goods.building {
+        let share = match goods.rack_begun {
             _ if rack < racks => 1.0,
-            Some((Structure::Rack, share)) => share,
-            _ => break,
+            Some(share) => share,
+            None => break,
         };
         let sticks = rack_sticks(plot, |p| ground.height(p.x, p.y));
         let n = part_of(sticks.len(), share);

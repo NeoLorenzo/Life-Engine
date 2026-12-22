@@ -177,6 +177,10 @@ pub struct ForagerView<'a> {
     traps: Vec<OwnTrap>,
     skin_work: Option<SkinWork>,
     hut_to_tie: bool,
+    household_day_kcal: i64,
+    wood_target: Kg,
+    /// Whether somebody they live with is at a floor, and at a rack.
+    others_build: [bool; 2],
 }
 
 impl<'a> ForagerView<'a> {
@@ -225,6 +229,9 @@ impl<'a> ForagerView<'a> {
             traps: Vec::new(),
             skin_work: None,
             hut_to_tie: false,
+            household_day_kcal: day_kcal(config, person.nature.weight_kg) + family_day_kcal,
+            wood_target: person.nature.wood_stock_target,
+            others_build: [false; 2],
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -239,7 +246,22 @@ impl<'a> ForagerView<'a> {
         self
     }
 
-    /// Food in the stores of the partner or parents this person eats with.
+    /// What their household eats in a day and the firewood it means to have, and whether somebody
+    /// else of it is at a floor and at a rack.
+    #[inline]
+    pub fn with_household(
+        mut self,
+        day_kcal: i64,
+        wood_target: Kg,
+        others_build: [bool; 2],
+    ) -> Self {
+        self.household_day_kcal = day_kcal;
+        self.wood_target = wood_target;
+        self.others_build = others_build;
+        self
+    }
+
+    /// Food in the other stores this person eats from.
     #[inline]
     pub fn with_shared_store(mut self, kcal: i64) -> Self {
         self.shared_store_kcal = kcal;
@@ -1489,11 +1511,11 @@ fn wood_to_cook(
     })
 }
 
-/// Dried fish and hare in someone's store that goes off uneaten unless they start on it now, at the rate they
-/// and their children eat.
+/// Dried fish and hare in someone's store that goes off uneaten unless they start on it now, at the rate
+/// their household eats.
 fn dried_fish_due(view: &ForagerView<'_>) -> i64 {
     let (config, person) = (view.config, view.person);
-    let a_day = day_kcal(config, person.nature.weight_kg) + view.family_day_kcal;
+    let a_day = view.household_day_kcal;
     let keeps = i64::from(shelf_life_of(config, FoodKind::DriedFish)) * 60;
     let (mut due, mut older) = (0, 0);
     for lot in &person.store {
@@ -1870,6 +1892,7 @@ fn store_work(
     let first = if let Some(begun) = begun {
         Some(begun.what)
     } else if !larder.floor
+        && !view.others_build[0]
         && floor_pays(
             config,
             store_kcal(&person.store),
@@ -1897,6 +1920,9 @@ fn store_work(
     }
     if choice.reason == ActionReason::FishingToDry {
         if !racks_have_room(view) {
+            if view.others_build[1] {
+                return None;
+            }
             return build_at_home(view, Structure::Rack, speed, kcache, shared, first_tri);
         }
         let bundle = bundle_kcal(view);
@@ -3388,7 +3414,13 @@ pub fn decide_task_with_workspace(
     }
 
     if person.hungry || person.short_of_wood {
-        let work = choose_work(view.config, person, view.home_store_kcal(), view.minute);
+        let work = choose_work(
+            view.config,
+            person,
+            view.home_store_kcal(),
+            view.wood_target,
+            view.minute,
+        );
         match work {
             Work::Wait if raw_afield => return take_catch_home(),
             Work::Wait => return TaskChoice::rest(ActionReason::WaitingToSwap),
@@ -3442,8 +3474,7 @@ pub fn decide_task_with_workspace(
                     let terms =
                         known_terms(view.config, person.heard_terms, view.minute).unwrap_or(0);
                     choice.desired_carried_kcal = Some(
-                        i64::from(wanted_wood(person.wood, person.nature.wood_stock_target).0)
-                            * i64::from(terms),
+                        i64::from(wanted_wood(person.wood, view.wood_target).0) * i64::from(terms),
                     );
                 }
                 choice.set_trip = Some(trip);
@@ -3707,6 +3738,7 @@ pub fn choose_work(
     config: &ValleyConfig,
     person: &Forager,
     home_store_kcal: i64,
+    wood_target: Kg,
     minute: Minute,
 ) -> Work {
     if !person.hungry && filling_load(config, person) {
@@ -3731,7 +3763,7 @@ pub fn choose_work(
                 kcal_per_wood,
             )
         {
-            let spare = spare_wood(person.wood, person.nature.wood_stock_target).0;
+            let spare = spare_wood(person.wood, wood_target).0;
             if let Some(trip) = person.trip
                 && spare < trip.goal_spare_wood
             {
@@ -3770,9 +3802,7 @@ pub fn choose_work(
             kcal_per_wood,
         )
     {
-        if carried
-            < i64::from(wanted_wood(person.wood, person.nature.wood_stock_target).0)
-                * i64::from(kcal_per_wood)
+        if carried < i64::from(wanted_wood(person.wood, wood_target).0) * i64::from(kcal_per_wood)
             && !hands_full(config, person)
         {
             return Work::Do {

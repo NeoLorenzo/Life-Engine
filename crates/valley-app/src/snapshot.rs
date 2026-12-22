@@ -13,6 +13,7 @@ use valley_core::engine::{DaySummary, DeathCause, Forager, ValleyState, plant_at
 use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
 use valley_core::hares::Hares;
+use valley_core::household::{day_need_kcal, members, share_kcal};
 use valley_core::leaves::leaves_of_a_tree;
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
@@ -20,7 +21,7 @@ use valley_core::places::CropClass;
 use valley_core::routes::NavMap;
 use valley_core::skills::knows;
 use valley_core::sleep;
-use valley_core::stores::{store_days, store_kcal};
+use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, RoutePath, TaskKind, load_kg, load_of, position_at_map};
 use valley_core::terrain::{DIRT, STONE, Terrain};
 use valley_core::units::PointCm;
@@ -131,6 +132,8 @@ pub struct PersonSnap {
     pub route: Option<RouteMotion>,
     pub store_kcal: i64,
     pub goods: Goods,
+    /// Who keeps the stock of their household.
+    pub household: usize,
     pub sex: Sex,
     pub age_years: f32,
 }
@@ -194,6 +197,8 @@ pub struct FollowedDetail {
     pub carried_wood_kg: i32,
     pub store_kcal: i64,
     pub store_days: i64,
+    /// How many live off that store.
+    pub household_size: usize,
     pub height_cm: i32,
     pub weight_kg: i32,
     pub grip_kg: i32,
@@ -619,7 +624,10 @@ fn count_knowers(known: impl Iterator<Item = u32>) -> [f64; 3] {
 /// Levels right now. Daily totals stay at zero; charts leave this point out of those.
 fn live_day(state: &ValleyState, before: &MacroDay) -> MacroDay {
     let alive: Vec<_> = state.foragers.iter().filter(|p| p.alive).collect();
-    let stores: Vec<f64> = alive.iter().map(|p| store_kcal(&p.store) as f64).collect();
+    let stores: Vec<f64> = alive
+        .iter()
+        .map(|p| share_kcal(state, p.id) as f64)
+        .collect();
     let energy: Vec<f64> = alive.iter().map(|p| p.energy_kcal.0 as f64).collect();
     let (energy_min, energy_median, energy_max) = min_median_max(&energy);
     let living = alive.len() as f64;
@@ -855,8 +863,9 @@ pub fn extract_live_snapshot(
             carrying: carrying_of(state, p, &goods),
             work: Work::of(state, p),
             route,
-            store_kcal: sk,
+            store_kcal: share_kcal(state, p.id),
             goods,
+            household: p.household,
             sex: p.nature.sex,
             age_years: am as f32 / 1_000.0,
         });
@@ -1039,8 +1048,7 @@ fn extract_followed_detail(
     let actor = p.task_actor();
     let ld = load_of(&actor);
     let cur_load_kg = load_kg(&state.config, &ld).0;
-    let sk = store_kcal(&p.store);
-    let s_days = store_days(&state.config, p.nature.weight_kg, &p.store);
+    let stored = store_kcal(&state.foragers[p.household].store);
     let living_children = state
         .foragers
         .iter()
@@ -1157,8 +1165,9 @@ fn extract_followed_detail(
         load_cap_kg: p.nature.load_capacity_kg.0.max(1),
         carried_food_kcal: carried_total,
         carried_wood_kg: p.wood.0,
-        store_kcal: sk,
-        store_days: s_days,
+        store_kcal: stored,
+        store_days: stored / day_need_kcal(state, p.id).max(1),
+        household_size: members(state, p.id).count(),
         height_cm: p.nature.height_cm.0,
         weight_kg: p.nature.weight_kg.0,
         grip_kg: p.nature.grip_kg.0,

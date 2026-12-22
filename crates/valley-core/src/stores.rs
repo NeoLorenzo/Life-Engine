@@ -102,20 +102,6 @@ pub fn family_day_kcal(
     total
 }
 
-/// A person's seasonal store target including infants and pregnancy.
-#[inline]
-pub fn family_store_target(
-    config: &ValleyConfig,
-    weight_kg: Kg,
-    traits: &Personality,
-    pregnant: bool,
-    children_at_home: &[DependentChild],
-    minute: Minute,
-) -> i64 {
-    let family = family_day_kcal(config, pregnant, children_at_home, minute, true, true);
-    store_target(config, weight_kg, traits, minute, family)
-}
-
 /// Moves every carried lot of nuts and dried fish into `store` (kept sorted oldest-first by `harvest_tick`).
 /// Returns `None` when none is carried.
 pub fn put_into_store(
@@ -267,16 +253,16 @@ mod tests {
         let no_preg = family_day_kcal(&c, true, &children, minute, false, false);
         assert!(with_all > no_babies);
         assert_eq!(no_babies - no_preg, i64::from(c.pregnancy_kcal_per_day.0));
-        assert!(
-            family_store_target(
+        let target = |family| {
+            store_target(
                 &c,
                 c.reference_body_kg,
                 &Personality::default(),
-                true,
-                &children,
-                minute
-            ) > store_target(&c, c.reference_body_kg, &Personality::default(), minute, 0)
-        );
+                minute,
+                family,
+            )
+        };
+        assert!(target(with_all) > target(0));
     }
 
     #[test]

@@ -302,6 +302,7 @@ pub(crate) fn light_fire(
     if !wood_matters(&state.config) {
         return true;
     }
+    crate::household::take_up(state, id, minute);
     if let Some(gid) = state.foragers[id].group_id {
         let burn = campfire_burn(&state.config);
         let group = &mut state.groups[gid];
@@ -376,8 +377,9 @@ pub(crate) fn wood_seen(state: &ValleyState, id: usize) -> Kg {
         Some(gid) => state.groups[gid].fire_wood,
         None => fire_keepers(state, id)
             .into_iter()
-            .filter(|&k| k != id)
-            .map(|k| state.foragers[k].wood)
+            .map(|k| state.foragers[k].household)
+            .filter(|&home| home != state.foragers[id].household)
+            .map(|home| state.foragers[home].wood)
             .max()
             .unwrap_or(Kg::ZERO),
     }
@@ -404,7 +406,7 @@ fn leave_old_spits(state: &mut ValleyState, id: usize) {
 }
 
 /// Gives up what `id` has begun to build. Returns the wood in it.
-fn drop_building(state: &mut ValleyState, id: usize) -> i64 {
+pub(crate) fn drop_building(state: &mut ValleyState, id: usize) -> i64 {
     let Some(begun) = state.foragers[id].building.take() else {
         return 0;
     };

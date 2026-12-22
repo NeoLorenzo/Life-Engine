@@ -17,6 +17,7 @@ use crate::fish::fish_growth;
 use crate::forager::at_hearth;
 use crate::hares::hares_at_midnight;
 use crate::hides::age_skins;
+use crate::household::{settle, take_up};
 use crate::huts::weather_huts;
 use crate::kin::fire_warms;
 use crate::leaves::{crush_beds_and_covers, night_rate};
@@ -220,6 +221,7 @@ pub(crate) fn world_wake_with_workspace(
             continue;
         }
         if !daylight && state.foragers[id].group_id.is_none() && at_hearth(&state.foragers[id]) {
+            take_up(state, id, minute);
             let p = &mut state.foragers[id];
             let burned = tend_fire(
                 &state.config,
@@ -278,6 +280,7 @@ pub(crate) fn world_wake_with_workspace(
             }
         }
     }
+    settle(state, minute);
     dry_racks(state, minute);
     catch_ahead(state, minute);
 

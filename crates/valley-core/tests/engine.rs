@@ -533,7 +533,13 @@ fn hungry_person_eats_their_own_store_before_trading_wood_for_food() {
     // Without a store, selling wood is still the better way to eat.
     s.foragers[0].store.clear();
     assert!(matches!(
-        choose_work(&s.config, &s.foragers[0], 0, Minute(600)),
+        choose_work(
+            &s.config,
+            &s.foragers[0],
+            0,
+            s.foragers[0].nature.wood_stock_target,
+            Minute(600)
+        ),
         Work::Do {
             good: Good::Wood,
             for_trade: true,

@@ -35,6 +35,9 @@ use crate::geometry::distance_sq;
 use crate::hares::pass_through;
 use crate::hides::{SkinEvent, SkinWork, skin_work_left, work_on_skin};
 use crate::homes::{set_off, weigh_home};
+use crate::household::{
+    children_day_kcal, drop_second_floor, settle, speakers, take_up, winter_target, wood_target,
+};
 use crate::huts::{lay_log, leave_hut_if_moved};
 use crate::kin::{
     are_kin_foragers, can_walk, carrier_of, children_at_home, closeness, fire_warms,
@@ -52,9 +55,7 @@ use crate::routes::{chunk_of, estimate_minutes, nearest_frontier_scratch, route_
 use crate::skills::{InventTarget, invent_after, practice_budget};
 use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
-use crate::stores::{
-    DependentChild, day_kcal, family_day_kcal, store_kcal, store_target, take_from_store,
-};
+use crate::stores::{day_kcal, store_kcal, take_from_store};
 use crate::tasks::{ActionReason, StartTaskParams, TaskKind, position_at_map, start_task};
 use crate::tidy::{settle_stack, stack_wood};
 use crate::ties::{
@@ -620,23 +621,9 @@ fn schedule_task(
     task.whole_hut = Some(sheltered);
     task.production_per_hour = choice.production_per_hour;
     if choice.kind == TaskKind::Store {
-        let children = state.dependent_children(id);
+        let fam = children_day_kcal(state, id, minute);
+        let target = winter_target(state, id, minute);
         let person = &state.foragers[id];
-        let fam = family_day_kcal(
-            &state.config,
-            person.nature.pregnant,
-            &children,
-            minute,
-            true,
-            true,
-        );
-        let target = store_target(
-            &state.config,
-            person.nature.weight_kg,
-            &person.nature.traits,
-            minute,
-            fam,
-        );
         task.family_kcal = Some(Kcal(fam as i32));
         task.store_target = Some(Kcal(target as i32));
         task.store_kcal = Some(Kcal(store_kcal(&person.store) as i32));
@@ -1105,6 +1092,8 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
         return;
     }
 
+    let near: Vec<usize> = participants.iter().map(|&(oid, _)| oid).collect();
+    let silent = speakers(state, id, &near, minute);
     let mut local_idx = 0usize;
     let mut traders = Vec::with_capacity(participants.len());
     let mut axe_actors = Vec::with_capacity(participants.len());
@@ -1133,6 +1122,11 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
         t.position = point;
         t.energy_kcal = energy;
         t.alive = alive_now;
+        t.wood_stock_target = wood_target(state, oid);
+        if silent.contains(&oid) {
+            // Another speaks for their woodpile, so they neither sell nor buy.
+            t.wood = t.wood_stock_target;
+        }
         traders.push(t);
         let mut a = other.axe_actor(other_parents);
         a.position = point;
@@ -1168,7 +1162,11 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
     // Keep axe actors aligned with carried food/wood updated by swaps.
     for idx in 0..participants.len() {
         axe_actors[idx].carried = traders[idx].carried.clone();
-        axe_actors[idx].wood = traders[idx].wood;
+        axe_actors[idx].wood = if silent.contains(&near[idx]) {
+            state.foragers[state.foragers[near[idx]].household].wood
+        } else {
+            traders[idx].wood
+        };
     }
 
     let mut world_totals = state.axe_world_totals();
@@ -1221,7 +1219,9 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
         owner.heard_terms = traders[idx].heard_terms;
         // Take carried/wood from axe_actors (which includes both swap and axe-sale updates).
         owner.carried = std::mem::take(&mut axe_actors[idx].carried);
-        owner.wood = axe_actors[idx].wood;
+        if !silent.contains(&oid) {
+            owner.wood = axe_actors[idx].wood;
+        }
         owner.axe = axe_actors[idx].axe;
         owner.spare_axe = axe_actors[idx].spare_axe;
         owner.ideas = axe_actors[idx].ideas;
@@ -1231,7 +1231,6 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
         owner.axe_totals = axe_actors[idx].axe_totals;
     }
 
-    let near: Vec<usize> = participants.iter().map(|&(oid, _)| oid).collect();
     let mut given = Vec::new();
     ask_for_gear(state, id, &near, minute, &mut given);
     if state.record_events {
@@ -1244,13 +1243,15 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
 }
 
 /// Partners in one camp live at one hearth: whoever has the less finished hut moves in with the
-/// other, bringing the children who live with them.
-fn move_in_with_partner(state: &mut ValleyState, id: usize, minute: Minute) {
+/// other, bringing the children who live with them. Returns whether anybody moved.
+fn move_in_with_partner(state: &mut ValleyState, id: usize, minute: Minute) -> bool {
     let p = &state.foragers[id];
-    let Some(pid) = p.partner_id else { return };
+    let Some(pid) = p.partner_id else {
+        return false;
+    };
     let o = &state.foragers[pid];
     if p.hearth == o.hearth || p.group_id.is_none() || p.group_id != o.group_id {
-        return;
+        return false;
     }
     let logs = |f: &Forager| f.hut_id.map_or(0, |h| state.huts[h].logs);
     let (stays, moves) = if (logs(p), o.id) >= (logs(o), p.id) {
@@ -1267,6 +1268,7 @@ fn move_in_with_partner(state: &mut ValleyState, id: usize, minute: Minute) {
             address(state, mover, minute);
         }
     }
+    true
 }
 
 /// The work on a skin that somebody is doing for this reason.
@@ -1278,8 +1280,9 @@ const fn skin_work_of(reason: ActionReason) -> Option<SkinWork> {
     }
 }
 
-/// The hut, stored food and skins of someone who has died stay with the family at their hearth: their
-/// partner, else their eldest child there.
+/// The hut and skins of someone who has died stay with the family at their hearth: their partner, else
+/// their eldest child there. The stock stays with their household, or if they were the last of it,
+/// goes to the same heir.
 fn leave_home_to_family(
     state: &mut ValleyState,
     id: usize,
@@ -1294,17 +1297,20 @@ fn leave_home_to_family(
                 .into_iter()
                 .min_by_key(|&cid| (state.foragers[cid].birth_minute, cid))
         });
-    pass_on(state, id, heir, minute);
+    settle(state, minute);
+    pass_on(
+        state,
+        id,
+        heir.map(|heir| state.foragers[heir].household),
+        minute,
+    );
     pass_on_gear(state, id, heir);
     drop_leaves(state, id);
     let Some(heir) = heir else { return };
-    let store = std::mem::take(&mut state.foragers[id].store);
     let skins = std::mem::take(&mut state.foragers[id].skins);
     let hut = state.foragers[id].hut_id;
     let held = &mut state.foragers[heir];
     held.skins.add(skins);
-    held.store.extend(store);
-    held.store.sort_by_key(|lot| lot.harvest_tick);
     if held.hut_id.is_none() {
         held.hut_id = hut;
         state.foragers[id].hut_id = None;
@@ -1335,6 +1341,22 @@ pub(crate) fn person_wake_with_workspace(
     if !state.foragers[id].alive {
         return Vec::new();
     }
+    settle(state, minute);
+    take_up(state, id, minute);
+    drop_second_floor(state, id);
+    let events = wake_up(state, id, minute, fate, workspace);
+    settle(state, minute);
+    events
+}
+
+/// What `id` does on waking, with the stock of their household in hand.
+fn wake_up(
+    state: &mut ValleyState,
+    id: usize,
+    minute: Minute,
+    fate: Option<u32>,
+    workspace: &mut ValleyWorkspace,
+) -> Vec<ValleyEvent> {
     let record = state.record_events;
     state.queue.cancel_person(id as u32, None);
     let mut events = Vec::new();
@@ -1565,7 +1587,7 @@ pub(crate) fn person_wake_with_workspace(
         &state.config,
         state.foragers[id].wood,
         state.foragers[id].short_of_wood,
-        state.foragers[id].nature.wood_stock_target,
+        wood_target(state, id),
     );
     if at_hearth(&state.foragers[id]) {
         state.foragers[id].trip_wood = Kg::ZERO;
@@ -1681,6 +1703,7 @@ pub(crate) fn person_wake_with_workspace(
     } else {
         None
     };
+    let mut rehomed = meeting.is_some();
     if let Some(ev) = meeting {
         match &ev {
             GroupEvent::Found(f) => {
@@ -1709,10 +1732,19 @@ pub(crate) fn person_wake_with_workspace(
         }
     }
 
-    move_in_with_partner(state, id, minute);
+    rehomed |= move_in_with_partner(state, id, minute);
+    if rehomed {
+        settle(state, minute);
+        take_up(state, id, minute);
+    }
 
     weigh_home(state, id, minute, workspace);
-    for other_id in set_off(state, id, minute, workspace, &mut events) {
+    let went = set_off(state, id, minute, workspace, &mut events);
+    if !went.is_empty() {
+        settle(state, minute);
+        take_up(state, id, minute);
+    }
+    for other_id in went {
         if other_id != id {
             address(state, other_id, minute);
         }
@@ -1876,13 +1908,19 @@ pub(crate) fn person_wake_with_workspace(
         ids.sort_unstable();
         ids.dedup();
         let local_id = ids.binary_search(&id).expect("id present");
+        let silent = speakers(state, id, &ids, minute);
         let mut tie_people: Vec<crate::ties::TiePerson> = ids
             .iter()
             .map(|&pid| state.foragers[pid].tie_person())
             .collect();
         for tp in &mut tie_people {
+            tp.wood_stock_target = wood_target(state, tp.id);
             if tp.id != id {
-                tp.store_spare_kcal = state.spare_store_kcal(tp.id, minute);
+                if silent.contains(&tp.id) {
+                    // Another speaks for their woodpile.
+                    tp.wood = Kg::ZERO;
+                }
+                tp.store_spare_kcal = state.spare_store_kcal(tp.id);
                 tp.feeds_asker = state.provided_children(tp.id, minute).contains(&id);
                 tp.asker_first = tp.feeds_asker && state.family_need(tp.id, minute).1;
                 continue;
@@ -1913,7 +1951,10 @@ pub(crate) fn person_wake_with_workspace(
             |a, b| closeness(&state.foragers, &state.foragers[a], &state.foragers[b]),
         );
         state.apply_tie_day_totals(tie_day);
-        for (pid, tp) in ids.into_iter().zip(tie_people) {
+        for (pid, mut tp) in ids.into_iter().zip(tie_people) {
+            if silent.contains(&pid) {
+                tp.wood = state.foragers[pid].wood;
+            }
             state.foragers[pid].apply_tie_person(tp);
         }
         if record {
@@ -1959,6 +2000,7 @@ pub(crate) fn person_wake_with_workspace(
             }));
         }
         if let Some(gid) = state.foragers[id].group_id {
+            let target = wood_target(state, id);
             let p = &mut state.foragers[id];
             if let Some(fed) = feed_fire(
                 &state.config,
@@ -1966,7 +2008,7 @@ pub(crate) fn person_wake_with_workspace(
                 id,
                 &mut p.wood,
                 &mut p.fire_given,
-                p.nature.wood_stock_target,
+                target,
                 fire_care(&state.config, &p.nature.traits),
                 minute,
             ) {
@@ -1985,7 +2027,7 @@ pub(crate) fn person_wake_with_workspace(
         &state.config,
         state.foragers[id].wood,
         state.foragers[id].short_of_wood,
-        state.foragers[id].nature.wood_stock_target,
+        wood_target(state, id),
     );
 
     let started = match carrying(state, id, minute) {
@@ -2259,18 +2301,4 @@ pub(crate) fn address(state: &mut ValleyState, id: usize, minute: Minute) {
         id as u32,
         WakeKind::Address,
     ));
-}
-
-pub(crate) fn dependent_children_of(state: &ValleyState, id: usize) -> Vec<DependentChild> {
-    children_at_home(&state.foragers, &state.foragers[id])
-        .into_iter()
-        .map(|cid| {
-            let c = &state.foragers[cid];
-            DependentChild {
-                birth_minute: c.birth_minute,
-                weight_kg: c.nature.weight_kg,
-                work_per_mille: c.nature.work_per_mille,
-            }
-        })
-        .collect()
 }

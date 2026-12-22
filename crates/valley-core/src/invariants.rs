@@ -9,6 +9,7 @@ use crate::engine::{DeathCause, ValleyEvent, ValleyState};
 use crate::food::carried_kcal;
 use crate::geometry::distance;
 use crate::growth::death_hazard;
+use crate::household::holds_stock;
 use crate::kin::are_kin_foragers;
 use crate::lifecycle::{age_of, body_age, fate_draws};
 use crate::nature::{derive_nature, nature_violations};
@@ -465,6 +466,16 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             violations.push(InvariantViolation::new(
                 InvariantKind::StructuralBounds,
                 format!("person {} negative carried material", person.id),
+            ));
+        }
+        let home = &state.foragers[person.household];
+        if person.alive
+            && home.id != person.id
+            && (holds_stock(person) || home.household != home.id || home.hearth != person.hearth)
+        {
+            violations.push(InvariantViolation::new(
+                InvariantKind::StructuralBounds,
+                format!("person {} lives apart from their household", person.id),
             ));
         }
         if person.alive {

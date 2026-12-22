@@ -4,7 +4,7 @@
 use crate::config::ValleyConfig;
 use crate::cooking::{Structure, burns_for};
 use crate::cord::lose_ties;
-use crate::engine::{ValleyEvent, ValleyState};
+use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal, take_oldest};
 use crate::forager::at_hearth;
 use crate::stores::{put_into_store, store_kcal};
@@ -46,6 +46,11 @@ impl Larder {
     /// Fish that still fits on the racks.
     pub fn room_kcal(&self, config: &ValleyConfig) -> i64 {
         (i64::from(self.racks) * rack_kcal(config) - self.hanging_kcal()).max(0)
+    }
+
+    /// Whether there is nothing in it at all.
+    pub fn is_bare(&self) -> bool {
+        self.racks == 0 && !self.floor && self.hanging.is_empty()
     }
 
     /// Sticks in the racks and the floor.
@@ -262,18 +267,41 @@ pub(crate) fn pass_on(state: &mut ValleyState, id: usize, heir: Option<usize>, m
         state.today.spoiled_kcal += lost;
         return;
     };
-    if state.foragers[heir].larder.at != state.foragers[heir].hearth {
-        let fish = take_down(state, heir, minute);
-        let person = &mut state.foragers[heir];
-        person.carried = add_lots(&person.carried, &fish);
-    }
     let hearth = state.foragers[id].hearth;
     let old = std::mem::replace(&mut state.foragers[id].larder, Larder::none(hearth));
-    let held = &mut state.foragers[heir].larder;
-    held.racks += old.racks;
-    held.hanging.extend(old.hanging);
-    let two_floors = held.floor && old.floor;
-    held.floor |= old.floor;
+    add_larder(state, heir, old, minute);
+}
+
+/// Puts `more` with the racks and floor `id` has. Of two that stand apart, the one away from their
+/// hearth is taken down, and of two floors at one hearth the second falls in.
+pub(crate) fn add_larder(state: &mut ValleyState, id: usize, more: Larder, minute: Minute) {
+    if more.is_bare() {
+        return;
+    }
+    let person = &mut state.foragers[id];
+    if person.larder.is_bare() {
+        person.larder = more;
+        return;
+    }
+    let mut more = more;
+    if person.larder.at != more.at {
+        if person.larder.at == person.hearth {
+            std::mem::swap(&mut person.larder, &mut more);
+        }
+        let fish = take_down(state, id, minute);
+        let home = state.foragers[id].household;
+        let there = |p: &&Forager| p.alive && p.household == home && at_hearth(p);
+        let taker = state.foragers.iter().find(there).map_or(id, |p| p.id);
+        let taker = &mut state.foragers[taker];
+        taker.carried = add_lots(&taker.carried, &fish);
+        state.foragers[id].larder = more;
+        return;
+    }
+    let held = &mut person.larder;
+    held.racks += more.racks;
+    held.hanging.extend(more.hanging);
+    let two_floors = held.floor && more.floor;
+    held.floor |= more.floor;
     if two_floors {
         state.totals.left_wood += i64::from(state.config.floor_wood.0);
         lose_ties(state, Structure::Floor);
