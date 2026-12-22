@@ -8,7 +8,9 @@ use crate::deer::Species;
 use crate::geometry::{distance, distance_sq};
 use crate::hares::{away_from_line, line_is_walkable};
 use crate::layout::{ValleyLayout, on_main_land};
-use crate::mesh::{GROUND_AREA, GroundMesh, circle_walkable, plane_height, triangle_at};
+use crate::mesh::{
+    GROUND_AREA, GroundMesh, circle_walkable, plane_height, triangle_at, walkable_at,
+};
 use crate::places::PATCH_CM;
 use crate::rng::{RngStream, StreamKind};
 use crate::routes::NavMap;
@@ -28,6 +30,8 @@ const WAY_HALF_CM: i32 = 500;
 const TO_WATER_CM: i32 = 45_000;
 /// Deer at a drinking place spread out along this much of the bank to either side.
 const BANK_REACH_CM: i32 = 1_600;
+/// From the middle of a deer to its mouth when it drinks.
+const HEAD_CM: i64 = 100;
 /// How far a deer keeps from the middle of a tree, a hazel, a berry bush and a stone.
 const TREE_CM: i32 = 80;
 const HAZEL_CM: i32 = 120;
@@ -150,10 +154,14 @@ impl DeerLand {
                 let mut edge: Vec<PointCm> = near(BANK_REACH_CM, middle).collect();
                 edge.sort_by_key(|b| (distance_sq(*b, bank), b.x, b.y));
                 for b in edge {
+                    // Its head reaches the water from here.
+                    let whole = i64::from(distance(b, middle).0);
+                    let b = crate::hares::between(b, middle, HEAD_CM, whole);
                     let apart = |o: &PointCm| distance(*o, b).0 >= 220;
                     if stands.iter().all(apart)
+                        && walkable_at(mesh, b)
                         && line_is_walkable(mesh, middle, b)
-                        && layout.places.is_clear(b, 60)
+                        && layout.places.is_clear(b, HAZEL_CM + 5)
                     {
                         stands.push(b);
                     }

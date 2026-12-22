@@ -143,6 +143,8 @@ pub enum Antlers {
 pub struct Pose {
     pub point: PointCm,
     pub doing: Doing,
+    /// Which way its body points.
+    pub facing: (i32, i32),
     /// What it looks at, where that is not simply ahead.
     pub look: Option<PointCm>,
 }
@@ -293,6 +295,15 @@ struct Path {
     gait: Gait,
 }
 
+/// The way from `a` to `b`, or `or` where they are the same place.
+fn towards(a: PointCm, b: PointCm, or: (i32, i32)) -> (i32, i32) {
+    if a == b {
+        or
+    } else {
+        (b.x.0 - a.x.0, b.y.0 - a.y.0)
+    }
+}
+
 /// How far a frightened deer gets in `t` seconds, and the other way about.
 fn fled_cm(t: i64) -> i64 {
     let gallop = GALLOP_CM / GALLOP;
@@ -335,12 +346,21 @@ impl Path {
         pairs.map(|p| i64::from(distance(p[0], p[1]).0)).sum()
     }
 
+    /// Which way a deer faces at the end of it.
+    fn last_way(&self) -> (i32, i32) {
+        let pairs = self.points[..self.corners].windows(2).rev();
+        let ways = pairs.map(|p| towards(p[0], p[1], (0, 0)));
+        ways.filter(|w| *w != (0, 0)).next().unwrap_or((1, 0))
+    }
+
     fn at(&self, land: &DeerLand, second: i64) -> Pose {
         let t = second - self.leaves;
+        let mut facing = towards(self.points[0], self.points[1], self.last_way());
         if t <= 0 {
             return Pose {
                 point: self.points[0],
                 doing: Doing::Standing,
+                facing,
                 look: None,
             };
         }
@@ -356,14 +376,19 @@ impl Path {
         let mut point = self.points[self.corners - 1];
         for p in self.points[..self.corners].windows(2) {
             let whole = i64::from(distance(p[0], p[1]).0);
+            facing = towards(p[0], p[1], facing);
             if gone < whole {
                 point = land.round_plants(p[0], p[1], gone, whole);
                 break;
             }
             gone -= whole;
         }
-        let look = None;
-        Pose { point, doing, look }
+        Pose {
+            point,
+            doing,
+            facing,
+            look: None,
+        }
     }
 }
 
@@ -490,10 +515,8 @@ impl Herd {
     /// What a deer does at a second of a stay after it got there.
     fn activity(&self, land: &DeerLand, i: usize, deer: &Deer, second: i64) -> Pose {
         let stay = &self.plan[i];
-        let there = self
-            .path(land, i, deer, false)
-            .map_or(stay.from, |p| p.arrives);
-        let look = None;
+        let path = self.path(land, i, deer, false);
+        let there = path.as_ref().map_or(stay.from, |p| p.arrives);
         if !land.is_ground(stay.node) {
             return self.at_the_water(land, i, deer, second);
         }
@@ -503,9 +526,14 @@ impl Herd {
         let (turn, into) = (fed / TURN_SECONDS, fed % TURN_SECONDS);
         let to = self.place(land, stay, deer, turn);
         let mut point = to;
+        let own = hash(deer.id, stay.from, 27);
+        let own = ((own % 200) as i32 - 100, (own / 200 % 200) as i32 - 99);
+        let own = if own == (0, 0) { (1, 0) } else { own };
+        let mut facing = path.map_or(own, |p| p.last_way());
         if turn > 0 {
             let from = self.place(land, stay, deer, turn - 1);
             let whole = i64::from(distance(from, to).0);
+            facing = towards(from, to, facing);
             point = land.round_plants(from, to, (into * STEP).min(whole), whole);
         }
         let mood = hash(deer.id, turn, 13) % 10;
@@ -516,7 +544,12 @@ impl Herd {
             What::Lie => Doing::Chewing,
             What::Drink | What::Stand => Doing::Standing,
         };
-        Pose { point, doing, look }
+        Pose {
+            point,
+            doing,
+            facing,
+            look: None,
+        }
     }
 
     /// They drink in turns, as many at once as there is room for at the bank.
@@ -530,19 +563,53 @@ impl Herd {
         let begins = self.gathered(land, i) + turn * DRINK_SECONDS;
         let there = seconds_for(waits, bank, WALK);
         let t = second - begins;
-        let pose = |point, doing, look| Pose { point, doing, look };
+        let to_bank = towards(waits, bank, (1, 0));
+        let pose = |point, doing, facing| Pose {
+            point,
+            doing,
+            facing,
+            look: None,
+        };
         if t <= 0 || t >= DRINK_SECONDS {
-            pose(waits, Doing::Standing, None)
+            pose(waits, Doing::Standing, to_bank)
         } else if t < there {
-            pose(between(waits, bank, t, there), Doing::Walking, None)
+            pose(between(waits, bank, t, there), Doing::Walking, to_bank)
         } else if t < DRINK_SECONDS - there {
             let middle = land.node(stay.node);
-            let water = PointCm::new(Cm(2 * bank.x.0 - middle.x.0), Cm(2 * bank.y.0 - middle.y.0));
-            pose(bank, Doing::Drinking, Some(water))
+            pose(bank, Doing::Drinking, towards(middle, bank, to_bank))
         } else {
             let t = DRINK_SECONDS - t;
-            pose(between(waits, bank, t, there), Doing::Walking, None)
+            let back = (-to_bank.0, -to_bank.1);
+            pose(between(waits, bank, t, there), Doing::Walking, back)
         }
+    }
+
+    /// Where a calf keeps from its mother at `at`: at her side, and behind her when she has gone up
+    /// to the water.
+    fn behind(
+        &self,
+        land: &DeerLand,
+        mother: &Deer,
+        second: i64,
+        at: PointCm,
+        beside: (i32, i32),
+    ) -> (i32, i32) {
+        let i = self.stay(second);
+        let stay = &self.plan[i];
+        if land.is_ground(stay.node) || second < self.gathered(land, i) {
+            return beside;
+        }
+        let banks = land.banks(stay.node);
+        let bank = banks[usize::from(mother.slot) % banks.len()];
+        let waits = self.place(land, stay, mother, 0);
+        let whole = distance(waits, bank).0.max(1);
+        let gone = distance(waits, at).0.min(whole);
+        let back = |v: i32| v * 170 / whole;
+        let part = |side: i32, back: i32| side + (back - side) * gone / whole;
+        (
+            part(beside.0, back(waits.x.0 - bank.x.0)),
+            part(beside.1, back(waits.y.0 - bank.y.0)),
+        )
     }
 
     /// When the last of the group gets to a stay. Walking, that does not depend on who asks.
@@ -707,6 +774,7 @@ impl Deers {
         let lying = |point| Pose {
             point,
             doing: Doing::Lying,
+            facing: (1, 0),
             look: None,
         };
         if let Some((point, _)) = deer.hides {
@@ -725,7 +793,8 @@ impl Deers {
         };
         let place = |second: i64| {
             let pose = herd.deer_pose(&self.land, mother, second);
-            let (dx, dy) = BESIDE[hash(deer.id, 0, 19) as usize % BESIDE.len()];
+            let beside = BESIDE[hash(deer.id, 0, 19) as usize % BESIDE.len()];
+            let (dx, dy) = herd.behind(&self.land, mother, second, pose.point, beside);
             let p = PointCm::new(Cm(pose.point.x.0 + dx), Cm(pose.point.y.0 + dy));
             Pose {
                 point: self.land.clear(p),
@@ -733,6 +802,9 @@ impl Deers {
             }
         };
         let mut pose = place(second);
+        if pose.doing == Doing::Drinking {
+            pose.doing = Doing::Standing;
+        }
         if pose.doing == Doing::Feeding && hash(deer.id, second.div_euclid(400), 23) % 5 < 2 {
             // The young feed less, and look about more.
             pose.doing = Doing::Standing;
@@ -753,6 +825,7 @@ impl Deers {
                         i64::from(distance(at, to.point).0),
                     ),
                     doing: Doing::Walking,
+                    facing: towards(at, to.point, to.facing),
                     look: None,
                 };
             }

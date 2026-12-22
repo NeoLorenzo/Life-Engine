@@ -124,6 +124,30 @@ fn deer_move_without_jumps_through_day_and_midnight() {
 }
 
 #[test]
+fn deer_face_the_way_they_go() {
+    let s = emptied(valley(3));
+    let mut moving = 0;
+    for second in (0..86_400).step_by(613) {
+        for deer in &s.deer.list {
+            let pose = s.deer.pose(deer, second);
+            assert_ne!(pose.facing, (0, 0), "deer {} faces nowhere", deer.id);
+            let next = s.deer.pose(deer, second + 1).point;
+            let step = (next.x.0 - pose.point.x.0, next.y.0 - pose.point.y.0);
+            // Going round a tree they may step sideways.
+            if step.0.abs() + step.1.abs() < 90 || s.deer.pose(deer, second + 1).doing != pose.doing
+            {
+                continue;
+            }
+            moving += 1;
+            let ahead = i64::from(step.0) * i64::from(pose.facing.0)
+                + i64::from(step.1) * i64::from(pose.facing.1);
+            assert!(ahead > 0, "deer {} walks backwards at {second}", deer.id);
+        }
+    }
+    assert!(moving > 100, "{moving} steps looked at");
+}
+
+#[test]
 fn deer_feed_chew_drink_and_move_on_in_a_day() {
     let mut s = emptied(meadow());
     let mut workspace = ValleyWorkspace::new();
@@ -179,7 +203,8 @@ fn groups_hold_together_and_calves_stay_beside_their_mothers() {
     for _ in 0..12 {
         go_on(&mut s, &mut workspace, 8);
         for hour in 0..24 {
-            let second = (s.minute.0 + hour * 60) * 60;
+            // Five past: a young one that got up at midnight has reached its mother by then.
+            let second = (s.minute.0 + hour * 60 + 5) * 60;
             for herd in &s.deer.herds {
                 let centre = s.deer.centre(herd, second);
                 for deer in members(&s, herd) {
@@ -227,7 +252,12 @@ fn no_deer_stands_in_deep_water_in_a_plant_or_in_a_hut() {
                     (Doing::Walking | Doing::Trotting | Doing::Running, Species::Roe) => 40,
                     _ => 0,
                 };
-                assert!(depth <= most, "deer {} in {depth} cm of water", deer.id);
+                assert!(
+                    depth <= most,
+                    "deer {} {:?} in {depth} cm of water",
+                    deer.id,
+                    pose.doing
+                );
                 assert!(
                     s.layout.places.is_clear(here, 40),
                     "deer {} in a plant at {here:?}",
