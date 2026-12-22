@@ -336,7 +336,7 @@ impl ValleyApp {
                                     .iter()
                                     .filter(|h| {
                                         !h.abandoned
-                                            && h.logs > 0
+                                            && h.wood_kg > 0
                                             && Vec3::from_array(h.world_pos).distance_squared(gp)
                                                 < 40.0 * 40.0
                                     })
@@ -368,7 +368,7 @@ impl ValleyApp {
                             let hut_positions: Vec<Vec3> = snapshot
                                 .huts
                                 .iter()
-                                .filter(|h| !h.abandoned && h.logs > 0)
+                                .filter(|h| !h.abandoned && h.wood_kg > 0)
                                 .map(|h| Vec3::from_array(h.world_pos))
                                 .collect();
                             let target_person = snapshot
@@ -760,7 +760,7 @@ impl ValleyApp {
                         ui.separator();
                         ui.label(
                             RichText::new(format!(
-                                "Alive {} ({} u15) · B {} · D {} · Grps {} · Huts {}/{}",
+                                "Alive {} ({} u15) · B {} · D {} · Grps {} · Shelters {}/{}",
                                 snap.living,
                                 snap.under_15,
                                 snap.births_total,

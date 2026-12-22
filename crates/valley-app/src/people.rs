@@ -867,9 +867,10 @@ fn sleeping(c: f32) -> Pose {
         // On the left side, with the upper leg and arm let down on the lower ones.
         hip_out: [0.0, -0.26],
         knee: [1.15, 0.95],
-        shoulder: [0.9, 0.8],
-        arm_out: [0.0, -0.75],
-        elbow: [1.5, 1.2],
+        // Hands under the chin.
+        shoulder: [0.55, 0.50],
+        arm_out: [0.0, -0.45],
+        elbow: [2.05, 1.85],
         ..STANDING
     }
 }
@@ -1665,6 +1666,15 @@ pub fn work_spot(plant: Vec3, reach: f32, id: usize, spell: usize) -> (Vec3, Vec
 /// Lays a figure built upright down on its side, head along `-forward`.
 pub fn lie_down(ground: Quat) -> Quat {
     ground * Quat::from_rotation_x(-PI * 0.5) * Quat::from_rotation_y(PI * 0.5)
+}
+
+/// How far in front of its spine the middle of someone asleep is, with their knees drawn up.
+const ASLEEP_MID_M: f32 = 0.10;
+
+/// Where the feet of a figure that lies asleep at `at` go, on something `soft` thick. `up` is out of
+/// the ground, and `wide` and `tall` how large they are.
+pub fn asleep_at(at: Vec3, up: Vec3, lying: Quat, [wide, tall]: [f32; 2], soft: f32) -> Vec3 {
+    at + up * (0.21 * wide + soft) - lying * (Vec3::new(0.0, 0.95, ASLEEP_MID_M) * tall)
 }
 
 const FRESH: [f32; 3] = [0.60, 0.66, 0.66];

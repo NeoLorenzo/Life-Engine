@@ -297,12 +297,12 @@ fn summarize_state(
     let huts_active = state
         .huts
         .iter()
-        .filter(|h| h.abandoned_minute.is_none())
+        .filter(|h| h.stands() && h.abandoned_minute.is_none())
         .count();
     let huts_whole = state
         .huts
         .iter()
-        .filter(|h| h.abandoned_minute.is_none() && h.logs >= state.config.hut_logs && h.tied)
+        .filter(|h| h.abandoned_minute.is_none() && h.sleeps > 0)
         .count();
     let digest = valley_digest(state);
 

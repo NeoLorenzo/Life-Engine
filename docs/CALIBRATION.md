@@ -101,6 +101,8 @@ In the Scandinavian experiments, ground axes lasted much longer than flaked ones
 
 ## Huts
 
+These are the log huts of before 22 December 2026. What is built now: [starter shelters](#step-198-starter-shelters-2026-12-22).
+
 | Parameter | Now | Real world | Trust | Proposal |
 | --- | --- | --- | --- | --- |
 | `hutLogs` | 23 | Set by the hut plan in update 046 | Derived | **Keep 23** |
@@ -422,7 +424,6 @@ Approved in [the specification](DELTA_SPEC_COOKING_DRYING_BEDS_AND_ORDER.md). Fe
 | `leaf_load`, `leaf_kg_per_hour`, `leaf_lay_kg_per_hour` | 5 kg in the arms; gathers 120 and lays 300 kg an hour (were 10, 20 and 60) | See the audit of task times | Estimate |
 | `bed_leaves`, `bed_kg_days` | 10 kg, crushed in 30 days | About 5 cm of pressed leaves under a sleeper | Estimate |
 | `bare_ground_kcal_per_hour` | 10 | Heat flow into soil from a lying body, with and without 5 cm of pressed leaves | Derived |
-| `hut_leaves`, `hut_leaf_days` | 40 kg; 1 kg rots in 5 days | A cover over the logs that lasts a little over half a year | Estimate |
 | `stack_kg_per_hour` | 900 (was 60) | See the audit of task times | Estimate |
 | `damp_loss_per_mille` | 50‰ a day of wood left lying in camp | Damp, trodden and scattered sticks | Estimate |
 | `mess_kg`, `mess_rule` | Most people clear 25 kg of loose sticks, about one load; very careful people nearly any, careless people about 50 kg | Conscientiousness includes orderliness | Estimate |
@@ -505,11 +506,11 @@ The audit left two faults standing: people carried up to 30 kg of berries, nuts 
 | `nettles_per_bush` | 40 | Nettles like the rich, open ground berries grow on | Estimate |
 | `cord_cm_per_hour` | 300 | About ten feet an hour by hand [77], more with skill | One source |
 | `strip_days`, `strap_days`, `tray_days` | 20, 90, 60 | Strips dry out; cord and bark wear through | Estimate |
-| `floor_ties_cm`, `rack_ties_cm`, `hut_ties_cm` | 4, 12 and 20 m of strip | About a metre for each joint | Estimate |
+| `floor_ties_cm`, `rack_ties_cm` | 4 and 12 m of strip | About a metre for each joint | Estimate |
 | `axe_cord_cm`, `tray_cord_cm`, `strap_cord_cm` | 2, 1 and 4 m of cord | Binding a head, four corners, twice round a bundle and over the shoulders | Estimate |
 | `tray_bark_cm` | 4 m of strip | One sheet of bark | Estimate |
 | `hands_food_kg`, `tray_kg` | 2 kg; 8 kg | Two cupped hands and the crook of an arm; a tray 42 by 28 by 10 cm heaped | Estimate |
-| `tray_build_minutes`, `strap_build_minutes`, `hut_tie_minutes` | 30 each | | Estimate |
+| `tray_build_minutes`, `strap_build_minutes` | 30 each | | Estimate |
 
 What this makes of a job, with bark in season:
 
@@ -517,11 +518,11 @@ What this makes of a job, with bark in season:
 |---|---|---|
 | Store floor | 1 minute for a flake, 2 minutes of peeling | 20 minutes |
 | Drying rack | 6 minutes of peeling | 1 hour |
-| Hut | 10 minutes of peeling | The logs, then 30 minutes of tying |
+| One-person shelter | 3 minutes of peeling | 48 minutes, besides picking up its poles and leaves |
 | Axe | 1 minute of peeling, 40 minutes of twisting | See the axe section |
 | Strap | 2 minutes of peeling, 80 minutes of twisting | 30 minutes |
 
-Without bark, from autumn until spring, the ties come from nettles: 25 stems and 100 minutes for a floor, and with the twisting about 9 hours for a rack and 15 for a hut. Walks to the tree or the nettles come on top.
+Without bark, from autumn until spring, the ties come from nettles: 25 stems and 100 minutes for a floor, and with the twisting about 9 hours for a rack. Walks to the tree or the nettles come on top.
 
 People make a tray or a strap only when it saves them more walking over its life than it takes to make. Someone short of ties, a flake or cord makes them, or gets them from a campmate as they do an axe.
 
@@ -559,3 +560,45 @@ In the joined valley 0.23 to 0.41 hares are caught per 100 trap nights, hares fa
 75. Cordage and basketry at La Draga, about 5300 BC: lime bast and nettle were both twisted into cord. https://ddd.uab.cat/pub/artpub/2023/7df72699be6e/1-s2.0-S2352409X23002675-main.pdf
 76. Review of Pointer and Harward on harvesting lime bast, EXARC Journal (2026). https://www.exarc.net/sites/default/files/2026-08/Book%20Review_%20Lime%20Bast%20Harvest%2C%20Preparation%20%26%20Use%20by%20Sally%20Pointer%20and%20Chiz%20Harward%20_%20The%20EXARC%20Journal.pdf
 77. Making cordage by hand. https://primitiveways.com/cordage.html
+
+## Step 19.8: starter shelters (2026-12-22)
+
+A lean-to of fallen poles, ties and leaves for one to four sleepers takes the place of the log hut. No axe: each pole is wood that people pick up.
+
+| Sleepers | Floor | Poles | Ties | Work on the frame | Full cover of leaves |
+|---|---|---|---|---|---|
+| 1 | 2.4 m² | 14 kg | 4.8 m | 48 min | 24 kg |
+| 2 | 3.6 m² | 21 kg | 7.2 m | 72 min | 36 kg |
+| 3 | 4.8 m² | 28 kg | 9.6 m | 96 min | 48 kg |
+| 4 | 6.0 m² | 36 kg | 12 m | 120 min | 60 kg |
+
+| Setting | Default | Basis | Quality |
+|---|---|---|---|
+| `hut_base_dm2`, `hut_place_dm2` | 1.2 m², and 1.2 m² a sleeper | Aka huts are 4.8 m², 1.5 m² a person; Efe 5.1 m², 1.6 m²; Mbuti 2.0 m² in all [78]. Hadza grass shelters are 5 to 7 m² [79]. This gives 2.4 m² a person alone and 1.5 m² for four | Measured, then fitted |
+| `hut_wood_per_10_m2` | 60 kg | About ten poles of 1.4 kg for one sleeper: a ridge, two props and rafters | Estimate |
+| `hut_ties_per_m2` | 2 m | A strip of half a metre for each joint | Estimate |
+| `hut_minutes_per_m2` | 20 minutes | With poles and leaves to fetch, a one-person shelter comes to between one and two hours. A lean-to takes under an hour [80], a one-person leaf hut a couple of hours [81], and Mbuti huts a matter of hours [82] | Derived |
+| `hut_leaves_per_m2` | 10 kg | 8 to 10 cm of loose leaves over roof and ends, enough to stop the wind. Survival schools pile up 60 to 90 cm against real frost [81, 83], which this shelter does not claim to do | Estimate |
+| `hut_cover_days` | 200 days | The rate the leaves on the log hut rotted at | Estimate |
+| `hut_days` | 180 days | **No source gives the life of a tied frame.** Debris shelters are said to last days to several weeks and camps of Mbuti move about every three weeks [82], so nobody waits to see one fall. Half a year is a guess for thin poles on damp ground | Estimate |
+
+What the wind takes from a sleeper is as before: see `cold_sleep_kcal_per_hour` and the settings beside it.
+
+A one-person frame is up about 55 minutes after its first pole and has all its leaves after about 83 (the middle of some 200 in the first 35 days of three valleys; those who break off to eat, fish or sleep take days).
+
+Grown people without a roof at four in the morning, before and after:
+
+| Valley | Day 5 | Day 15 | Day 35 | Day 90 |
+|---|---|---|---|---|
+| Default (20260813) | 39 → 0 | 38 → 1 | 32 → 0 | 8 → 0 |
+| Seed 1 | 40 → 1 | 40 → 2 | 34 → 0 | 12 → 0 |
+| Seed 3 | 40 → 0 | 36 → 1 | 22 → 1 | 5 → 0 |
+
+People alive after 900 days, one run each, for seeds 20260813 and 1 to 9: before 17, 31, 25, 52, 8, 42, 19, 4, 29 and 13 (240 in all); after 5, 31, 36, 53, 2, 45, 28, 2, 35 and 20 (257). On average 44.6 and 45.1 people were alive over the ten years. A single valley says little: how many are left depends on which year a famine falls in.
+
+78. Hewlett et al. (2019), hut and bed sizes of the Aka, Efe, Mbuti and others. https://anthro.vancouver.wsu.edu/documents/604/Hewlett_et_al_sharing_2019_final.pdf
+79. Hadza grass shelters, 5 to 7 m², quick to build. https://www.cambridge.org/core/product/F7FDE6DB62059212A353FE78916868CE
+80. Lean-tos and leaf huts. https://www.popsci.com/story/diy/how-build-emergency-winter-shelters/
+81. A one-person debris shelter. https://wildernessawareness.org/articles/how-to-build-a-survival-shelter/
+82. Mbuti people. https://en.wikipedia.org/wiki/Mbuti_people
+83. Debris hut. https://www.wildernesscollege.com/debris-hut.html

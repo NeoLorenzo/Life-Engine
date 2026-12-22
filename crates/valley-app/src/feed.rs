@@ -1,13 +1,12 @@
 //! News from all over the valley: what the engine's events say happened, in words.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use glam::Vec3;
 use valley_core::calendar::{season_of, year_of};
 use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
 use valley_core::hides::SkinWork;
-use valley_core::huts::Hut;
 use valley_core::mesh::mesh_height;
 use valley_core::nature::Sex;
 use valley_core::tasks::ActionReason;
@@ -62,7 +61,6 @@ pub struct News {
 /// Turns the events of each simulation step into [`News`].
 #[derive(Debug, Default)]
 pub struct Reporter {
-    whole_huts: BTreeSet<usize>,
     /// What each person was last reported doing.
     doing: BTreeMap<usize, ActionReason>,
     /// Each person's group as of the event being read.
@@ -383,7 +381,7 @@ fn age(milli: i32) -> String {
     }
 }
 
-fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
+fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
     let told = |icon, people: &[usize], text| Told {
         icon,
         text,
@@ -453,12 +451,55 @@ fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
                     Structure::Spit => " built a cooking spit",
                     Structure::Rack => " built a drying rack",
                     Structure::Floor => " laid a floor for their store",
-                    Structure::Hut => " tied their hut together",
+                    Structure::Hut => match sleepers_at(state, e.position) {
+                        1 => " finished the frame of a shelter for one",
+                        2 => " finished the frame of a shelter for two",
+                        3 => " finished the frame of a shelter for three",
+                        _ => " finished the frame of a shelter for four",
+                    },
                     Structure::Tray => " folded a bark tray to carry food in",
                     Structure::Strap => " knotted a strap to carry sticks with",
                 }),
             ],
         ),
+        ValleyEvent::Help(e) => told(
+            Icon::Hut,
+            &[e.helper_id, e.builder_id],
+            vec![
+                who(e.helper_id),
+                say(" is helping "),
+                who(e.builder_id),
+                say(if e.kcal_per_hour > 0 {
+                    " build a shelter in return for food"
+                } else {
+                    " build a shelter and wants nothing for it"
+                }),
+            ],
+        ),
+        ValleyEvent::HelpPaid(e) => told(
+            Icon::Swap,
+            &[e.helper_id, e.builder_id],
+            vec![
+                who(e.builder_id),
+                say(" gave "),
+                who(e.helper_id),
+                say(" "),
+                Part::Name(format!("{} kcal", e.kcal)),
+                say(" of food for help with a shelter"),
+            ],
+        ),
+        ValleyEvent::Fall(e) if !e.abandoned => Told {
+            at: state.huts.get(e.hut_id).map(|h| h.position),
+            ..told(
+                Icon::Hut,
+                &[e.builder_id],
+                vec![
+                    say("The old shelter of "),
+                    who(e.builder_id),
+                    say(" fell down"),
+                ],
+            )
+        },
         ValleyEvent::Made(e) => told(
             Icon::Axe,
             &[e.forager_id],
@@ -533,7 +574,6 @@ fn follow_homes(homes: &mut Vec<Option<usize>>, event: &ValleyEvent) {
 impl Reporter {
     pub fn new(state: &ValleyState) -> Self {
         Self {
-            whole_huts: whole_huts(state).collect(),
             doing: BTreeMap::new(),
             homes: state.foragers.iter().map(|f| f.group_id).collect(),
             news: Vec::new(),
@@ -574,7 +614,7 @@ impl Reporter {
             };
             // People take up the same task again whenever something stirs them: tell only changes.
             let again = doing.is_some_and(|(id, reason)| now.insert(id, reason) == Some(reason));
-            if !again && let Some(told) = small_news(&self.homes, event) {
+            if !again && let Some(told) = small_news(state, &self.homes, event) {
                 small.push_back((doing, news(minute, true, told)));
                 if small.len() > MINOR_PER_STEP {
                     small.pop_front();
@@ -592,18 +632,6 @@ impl Reporter {
                 self.news.push(item);
             }
         }
-        for hut in state.huts.iter().filter(|h| is_whole(state, h)) {
-            if self.whole_huts.insert(hut.id) {
-                let told = Told {
-                    icon: Icon::Hut,
-                    text: vec![who(hut.builder_id), say(" finished a hut")],
-                    camps: camps_of(&self.homes, &[hut.builder_id]),
-                    forager_id: Some(hut.builder_id),
-                    at: Some(hut.position),
-                };
-                self.news.push(news(state.minute.0, false, told));
-            }
-        }
         self.news[start..].sort_by_key(|n| n.minute);
     }
 
@@ -612,16 +640,10 @@ impl Reporter {
     }
 }
 
-fn is_whole(state: &ValleyState, hut: &Hut) -> bool {
-    hut.logs >= state.config.hut_logs && hut.tied
-}
-
-fn whole_huts(state: &ValleyState) -> impl Iterator<Item = usize> {
-    state
-        .huts
-        .iter()
-        .filter(|h| is_whole(state, h))
-        .map(|h| h.id)
+/// Sleepers the shelter at a place covers.
+fn sleepers_at(state: &ValleyState, at: PointCm) -> i32 {
+    let here = state.huts.iter().filter(|h| h.position == at);
+    here.map(|h| h.sleeps).max().unwrap_or(0)
 }
 
 fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
@@ -641,6 +663,9 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Refusal(e) => e.minute,
         ValleyEvent::Stored(e) => e.minute,
         ValleyEvent::Built(e) => e.minute,
+        ValleyEvent::Help(e) => e.minute,
+        ValleyEvent::HelpPaid(e) => e.minute,
+        ValleyEvent::Fall(e) => e.minute,
         ValleyEvent::Made(e) => e.minute,
         ValleyEvent::Sale(e) => e.minute,
         ValleyEvent::Learnt(e) => e.minute,
@@ -711,10 +736,13 @@ impl News {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::settings::RunSettings;
     use valley_core::engine::{ValleyWorkspace, advance_valley_with_cache, create_valley};
     use valley_core::homes::MovedEvent;
+    use valley_core::huts::{HelpEvent, HelpPaidEvent};
     use valley_core::ties::GiftEvent;
     use valley_core::units::Cm;
 
@@ -780,8 +808,8 @@ mod tests {
         let minutes: Vec<i64> = feed.latest(true).iter().map(|n| n.minute).collect();
         assert!(minutes.is_sorted_by(|a, b| a >= b));
     }
-    #[test]
-    fn a_move_shows_the_groups_it_was_between() {
+
+    fn four_people() -> ValleyState {
         let settings = RunSettings {
             seed: 42,
             days_per_year: 8,
@@ -789,7 +817,12 @@ mod tests {
             founders: 4,
             scattered: true,
         };
-        let state = create_valley(settings.to_valley_config().unwrap()).unwrap();
+        create_valley(settings.to_valley_config().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_move_shows_the_groups_it_was_between() {
+        let state = four_people();
         let told = |from_group, to_group, whole_camp, joins| {
             let event = ValleyEvent::Moved(MovedEvent {
                 minute: Minute(0),
@@ -819,6 +852,7 @@ mod tests {
 
     #[test]
     fn everyday_news_shows_the_groups_of_the_people_in_it() {
+        let state = four_people();
         let homes = [Some(4), Some(4), Some(7), None];
         let gift = |giver_id, receiver_id, good| {
             let event = ValleyEvent::Gift(GiftEvent {
@@ -832,7 +866,7 @@ mod tests {
                 kin_per_mille: 0,
                 offered: false,
             });
-            let told = small_news(&homes, &event).unwrap();
+            let told = small_news(&state, &homes, &event).unwrap();
             (told.icon, told.camps)
         };
         assert_eq!(gift(0, 1, GiftGood::Food), (Icon::Food, vec![Some(4)]));
@@ -841,6 +875,38 @@ mod tests {
             (Icon::Wood, vec![Some(7), Some(4)])
         );
         assert_eq!(gift(3, 0, GiftGood::Food).1, vec![None, Some(4)]);
+    }
+
+    #[test]
+    fn news_of_help_with_a_shelter_says_what_it_costs() {
+        let state = four_people();
+        let words = |event: ValleyEvent| {
+            let told = small_news(&state, &[None; 4], &event).unwrap();
+            let part = |p: &Part| match p {
+                Part::Say(s) | Part::Name(s) => s.clone(),
+                Part::Camp(id) => id.to_string(),
+            };
+            told.text.iter().map(part).collect::<String>()
+        };
+        let help = |kcal_per_hour| {
+            words(ValleyEvent::Help(HelpEvent {
+                minute: Minute(0),
+                helper_id: 1,
+                builder_id: 2,
+                hut_id: 0,
+                kcal_per_hour,
+            }))
+        };
+        assert!(help(0).ends_with("build a shelter and wants nothing for it"));
+        assert!(help(300).ends_with("build a shelter in return for food"));
+        let paid = words(ValleyEvent::HelpPaid(HelpPaidEvent {
+            minute: Minute(0),
+            helper_id: 1,
+            builder_id: 2,
+            kcal: 250,
+            minutes: 50,
+        }));
+        assert!(paid.ends_with("250 kcal of food for help with a shelter"));
     }
 
     #[test]

@@ -1,10 +1,13 @@
 //! People drink and fish at the water beside them, not at a bank down the shore or across the river.
 
+use std::collections::BTreeMap;
+
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
     Forager, ValleyEvent, ValleyWorkspace, advance_valley_with_cache, create_valley,
 };
 use valley_core::geometry::distance;
+use valley_core::routes::cached_height;
 use valley_core::tasks::ActionReason;
 use valley_core::units::{Cm, Minute, PointCm};
 
@@ -17,7 +20,7 @@ fn fish_left(person: &Forager, body: i32) -> i64 {
 
 /// Every walk for one of `reasons` on the first day up to `until`: how far they went, and how far the
 /// nearest place they knew that was as good was, in metres. For drinking all are, for fishing those
-/// with as big a share of their fish left.
+/// with as big a share of their fish left. A metre up counts as the walk of the same minute.
 fn walks(reasons: &[ActionReason], until: i64) -> Vec<(i32, i32)> {
     let mut state = create_valley(ValleyConfig::default()).expect("valley");
     state.record_events = true;
@@ -57,10 +60,18 @@ fn walks(reasons: &[ActionReason], until: i64) -> Vec<(i32, i32)> {
             };
             let fishing = task.reason != ActionReason::SeekingWater;
             let least = fish_left(person, chosen);
+            let mut heights = BTreeMap::new();
+            let mut height = |at| cached_height(&state.nav.mesh, at, &mut heights);
+            let start = height(from);
+            let per_metre_up = person.nature.walk_cm_per_second.0
+                * 60
+                * state.config.climb_minutes_per_metre.0 as i32
+                / 100;
             let mut nearest = i32::MAX;
             person.memory.known_banks.for_each_in(&state.nav, |bank| {
                 if !fishing || fish_left(person, bank.body_id) >= least {
-                    nearest = nearest.min(distance(from, bank.point).0);
+                    let climb = (height(bank.point) - start).max(0);
+                    nearest = nearest.min(distance(from, bank.point).0 + climb * per_metre_up);
                 }
             });
             let walked: i32 = route.segments.iter().map(|s| s.length_cm.0).sum();

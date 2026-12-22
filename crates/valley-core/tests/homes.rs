@@ -9,7 +9,10 @@ use valley_core::invariants::check_valley_invariants;
 use valley_core::nature::Sex;
 use valley_core::social::{choose_camp_flag, new_group};
 use valley_core::ties::{NO_TIE, Tie};
-use valley_core::units::{Cm, Kg, Minute, PointCm};
+use valley_core::units::{Cm, Kcal, Kg, Minute, PointCm};
+
+mod common;
+use common::give_shelter;
 
 const EVENING: i64 = 1_440 + 1_200;
 const NEXT_NIGHT: i64 = 2 * 1_440 + 1_300;
@@ -17,7 +20,10 @@ const NEXT_NIGHT: i64 = 2 * 1_440 + 1_300;
 /// One camp of eight in a valley `size` across, on an evening when all are home by the fire and
 /// know all the land and every shore.
 fn evening_camp(size: i32) -> ValleyState {
-    let mut cfg = ValleyConfig::default().sized(Cm(size));
+    evening_camp_in(ValleyConfig::default().sized(Cm(size)))
+}
+
+fn evening_camp_in(mut cfg: ValleyConfig) -> ValleyState {
     cfg.founders = 8;
     cfg.scattered = false;
     let mut s = create_valley(cfg).expect("create valley");
@@ -233,6 +239,26 @@ fn a_camp_moves_as_one_when_its_water_is_fished_out() {
         assert_eq!(p.group_id, Some(0), "person {}", p.id);
         assert!(distance(p.hearth, next.groups[0].flag).0 < 4_000);
     }
+    books_balance(&next);
+}
+
+/// A shelter is up again in a few hours, so losing one costs that work and not every cold night to come.
+#[test]
+fn shelters_do_not_hold_a_camp_to_empty_water() {
+    // A harsher wind than the valley's, which would hold them if they had to bear it every night.
+    let mut cfg = ValleyConfig::default().sized(Cm(700_000));
+    cfg.fire_sleep_kcal_per_hour = Kcal(120);
+    cfg.hut_sleep_kcal_per_hour = Kcal(120);
+    cfg.cold_sleep_kcal_per_hour = Kcal(140);
+    let mut s = evening_camp_in(cfg);
+    friends(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]);
+    fish_out(&mut s, 280_000);
+    for id in 0..8 {
+        give_shelter(&mut s, id, 1);
+    }
+    let old = s.groups[0].flag;
+    let next = step_valley(&s, Minute(NEXT_NIGHT));
+    assert!(distance(next.groups[0].flag, old).0 > 200_000);
     books_balance(&next);
 }
 

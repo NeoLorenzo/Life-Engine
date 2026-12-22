@@ -5,7 +5,7 @@ use crate::calendar::{day_of_year, window_days};
 use crate::config::ValleyConfig;
 use crate::engine::ValleyState;
 use crate::forager::at_hearth;
-use crate::huts::own_hut_whole;
+use crate::huts::{Hut, hut_leaves, hut_over, wind_kcal_per_hour};
 use crate::kin::{can_walk, children_at_home, parents_at_hearth};
 use crate::nature::{PersonNature, trait_factor};
 use crate::places::{PlaceStocks, PlaceTable, Taken};
@@ -100,22 +100,6 @@ pub fn leaf_load(config: &ValleyConfig, nature: &PersonNature) -> Kg {
     Kg(config.leaf_load.0.min(nature.load_capacity_kg.0))
 }
 
-/// The whole hut `id` sleeps in at their hearth: their own, else a parent's or partner's.
-pub(crate) fn hut_over(state: &ValleyState, id: usize) -> Option<usize> {
-    let person = &state.foragers[id];
-    let mut huts = vec![person.hut_id];
-    huts.extend(
-        state
-            .parent_huts(id)
-            .into_iter()
-            .filter(|&(_, hearth)| hearth == person.hearth)
-            .map(|(hut, _)| hut),
-    );
-    huts.into_iter()
-        .find(|&hut| own_hut_whole(&state.config, &state.huts, hut, person.hearth))
-        .flatten()
-}
-
 /// Leaves in the bed `id` lies on at home, or skins that do the work of them. Those too small to walk share a parent's.
 fn bed_of(state: &ValleyState, id: usize) -> Kg {
     let person = &state.foragers[id];
@@ -140,7 +124,7 @@ fn bed_of(state: &ValleyState, id: usize) -> Kg {
 }
 
 /// `extra` of a grown body of `reference_body_kg`, for a body of this weight.
-fn for_body(config: &ValleyConfig, nature: &PersonNature, extra: Kcal) -> i64 {
+pub(crate) fn for_body(config: &ValleyConfig, nature: &PersonNature, extra: Kcal) -> i64 {
     i64::from(extra.0) * i64::from(nature.weight_kg.0) / i64::from(config.reference_body_kg.0)
 }
 
@@ -162,8 +146,8 @@ pub(crate) fn night_rate(
     let mut rate = open;
     if home && let Some(hut) = hut_over(state, id) {
         let inside = night_cost_of(personal, kind, warmth_at(daylight, fire, true)).0;
-        rate -= (open - inside) * state.huts[hut].leaves.0.min(config.hut_leaves.0)
-            / config.hut_leaves.0;
+        let full = state.huts[hut].full_cover(config).0;
+        rate -= (open - inside) * state.huts[hut].leaves.0.min(full) / full;
     }
     if kind == TaskKind::Sleep {
         let bed = if home { bed_of(state, id).0 } else { 0 };
@@ -216,22 +200,19 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
         }
     }
     if let Some(hut) = hut_over(state, id) {
-        let missing = (config.hut_leaves.0 - state.huts[hut].leaves.0).max(0);
-        let wind = if person.group_id.is_some() {
-            config.fire_sleep_kcal_per_hour.0 - config.sleep_kcal_per_hour.0
-        } else {
-            config.cold_sleep_kcal_per_hour.0 - config.hut_sleep_kcal_per_hour.0
-        };
+        let full = state.huts[hut].full_cover(config).0;
+        let missing = (full - state.huts[hut].leaves.0).max(0);
+        let wind = wind_kcal_per_hour(config, person);
         let sleepers = state
             .foragers
             .iter()
             .filter(|p| p.alive && p.hearth == person.hearth && hut_over(state, p.id) == Some(hut))
-            .map(|p| for_body(config, &p.nature, Kcal(wind)))
+            .map(|p| for_body(config, &p.nature, wind))
             .sum::<i64>();
         found.missing.0 += missing;
         found.cost_kcal +=
-            sleepers * i64::from(NIGHT_HOURS) * nights_missed(missing, config.hut_leaf_days)
-                / i64::from(config.hut_leaves.0);
+            sleepers * i64::from(NIGHT_HOURS) * nights_missed(missing, cover_kg_days(config, full))
+                / i64::from(full);
         if missing > 0 && found.next.is_none() {
             found.next = Some(LeafPlace::Hut(hut));
         }
@@ -272,7 +253,9 @@ pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
     {
         let room = match place {
             LeafPlace::Bed(who) => state.config.bed_leaves.0 - bed_of(state, who).0,
-            LeafPlace::Hut(hut) => state.config.hut_leaves.0 - state.huts[hut].leaves.0,
+            LeafPlace::Hut(hut) => {
+                state.huts[hut].full_cover(&state.config).0 - state.huts[hut].leaves.0
+            }
         };
         let pile = match place {
             LeafPlace::Bed(who) => {
@@ -319,7 +302,7 @@ pub fn task_lays(state: &ValleyState, id: usize) -> Vec<(LeafPlace, Kg)> {
         .collect();
     places.sort_by_key(|&(_, missing)| std::cmp::Reverse(missing));
     if let Some(hut) = hut_over(state, id) {
-        let missing = config.hut_leaves.0 - state.huts[hut].leaves.0;
+        let missing = state.huts[hut].full_cover(config).0 - state.huts[hut].leaves.0;
         places.push((LeafPlace::Hut(hut), missing));
     }
     places.retain_mut(|(_, missing)| {
@@ -342,17 +325,25 @@ pub(crate) fn crush_beds_and_covers(state: &mut ValleyState, minute: Minute) {
         }
     }
     for hut in &mut state.huts {
-        if hut.leaves.0 > 0 && due(hut.builder_id, state.config.hut_leaf_days) {
+        let full = hut_leaves(&state.config, hut.sleeps.max(1)).0;
+        if hut.leaves.0 > 0 && due(hut.builder_id, cover_kg_days(&state.config, full)) {
             hut.leaves.0 -= 1;
             state.totals.rotted_leaves += 1;
         }
     }
 }
 
-/// How much of a hut's cover is there.
+/// Days in which a kg of a cover that takes `full` kg rots.
+const fn cover_kg_days(config: &ValleyConfig, full: i32) -> i32 {
+    let days = config.hut_cover_days / full;
+    if days < 1 { 1 } else { days }
+}
+
+/// How much of the cover over the places a shelter has is there.
 #[inline]
-pub fn cover_of(config: &ValleyConfig, leaves: Kg) -> PerMille {
-    PerMille(leaves.0.min(config.hut_leaves.0) * 1_000 / config.hut_leaves.0)
+pub fn cover_of(config: &ValleyConfig, hut: &Hut) -> PerMille {
+    let full = hut.full_cover(config).0.max(1);
+    PerMille(hut.leaves.0.min(full) * 1_000 / full)
 }
 
 /// Leaves someone was carrying are dropped where they are.

@@ -201,7 +201,10 @@ pub struct TaskRecord {
     pub reason: ActionReason,
     pub production_per_hour: i32,
     pub group_id: Option<usize>,
+    /// Whether they are under a roof.
     pub whole_hut: Option<bool>,
+    /// The shelter they are building.
+    pub hut: Option<usize>,
     pub warmth: Warmth,
     pub rate_changes: Vec<RateChange>,
     pub technique: Option<usize>,
@@ -445,6 +448,7 @@ pub fn start_task(
         production_per_hour: 0,
         group_id: None,
         whole_hut: None,
+        hut: None,
         warmth: params.warmth,
         rate_changes: Vec::new(),
         technique: None,

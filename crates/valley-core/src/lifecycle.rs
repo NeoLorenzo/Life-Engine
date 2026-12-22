@@ -186,6 +186,7 @@ pub fn new_person(
         },
         stone: 0,
         hut_id: None,
+        helps: None,
         axe: None,
         spare_axe: None,
         making: None,

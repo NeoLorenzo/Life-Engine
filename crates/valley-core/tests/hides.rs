@@ -1,6 +1,9 @@
 //! People scrape and dry the skins of the hares they trap, soften them by the fire, and sleep on
 //! them.
 
+mod common;
+
+use common::give_shelter;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyState, advance_valley, create_valley};
@@ -79,7 +82,10 @@ fn a_raw_skin_becomes_soft_bedding() {
     assert_eq!(skins.drying.len(), 3);
     days_on(&mut s, 6);
     let skins = &s.foragers[0].skins;
-    assert_eq!((skins.drying.len(), skins.stiff, skins.soft), (0, 0, 3));
+    assert_eq!((skins.drying.len(), skins.stiff), (0, 0));
+    // And those of any hare they have caught since.
+    assert!(skins.soft >= 3);
+    assert_eq!(i64::from(skins.soft), s.traps.skinned);
     assert_eq!(s.traps.skins_rotted, 0);
 }
 
@@ -107,7 +113,9 @@ fn a_bed_of_skins_is_enough() {
 
 #[test]
 fn soft_skins_keep_a_sleeper_warm() {
-    let evening = camp(1, 0);
+    let mut evening = camp(1, 0);
+    // With a roof already, they do the same whatever their bed.
+    give_shelter(&mut evening, 0, 1);
     let left = |soft: i32, leaves: i32| {
         let mut s = evening.clone();
         // Nothing to eat, so that all of the night shows.

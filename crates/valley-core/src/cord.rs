@@ -10,6 +10,7 @@ use crate::cooking::Structure;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::food::{FoodKind, add_lots, kcal_per_kg_of, ready_kcal, take_oldest};
 use crate::forager::ceil_div;
+use crate::huts::hut_ties;
 use crate::kin::closeness;
 use crate::nature::wood_armful;
 use crate::places::{PlaceStocks, PlaceTable, Taken, TreeKind};
@@ -77,6 +78,11 @@ impl Needs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Job {
     Build(Structure),
+    /// A shelter for one or more sleepers, or places more in one that stands.
+    Shelter {
+        from: i32,
+        to: i32,
+    },
     Axe,
     SplitFish,
     SkinHares,
@@ -91,7 +97,7 @@ impl Job {
             sheet: Cm(0),
         };
         match self {
-            Self::Build(Structure::Spit) => Needs {
+            Self::Build(Structure::Spit | Structure::Hut) => Needs {
                 edge: false,
                 ..none
             },
@@ -103,8 +109,8 @@ impl Job {
                 ties: config.rack_ties_cm,
                 ..none
             },
-            Self::Build(Structure::Hut) => Needs {
-                ties: config.hut_ties_cm,
+            Self::Shelter { from, to } => Needs {
+                ties: Cm(hut_ties(config, to).0 - hut_ties(config, from).0),
                 ..none
             },
             Self::Build(Structure::Tray) => Needs {
@@ -806,8 +812,8 @@ pub fn tied_cm(state: &ValleyState) -> i64 {
                 + p.building.map_or(0, |b| tied(b.what))
         })
         .sum();
-    let huts = state.huts.iter().filter(|h| h.tied).count() as i64;
-    people + huts * tied(Structure::Hut)
+    let huts: i64 = state.huts.iter().map(|h| i64::from(h.ties.0)).sum();
+    people + huts
 }
 
 /// What does not add up in all that was ever cut, twisted and tied, as text for the invariants.

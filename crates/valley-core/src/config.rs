@@ -395,7 +395,18 @@ pub struct ValleyConfig {
     pub wood_armful: Kg,
     pub logs_per_tree: i32,
     pub log_kg: Kg,
-    pub hut_logs: i32,
+    /// Ground under a shelter besides what its sleepers lie on, in dm².
+    pub hut_base_dm2: i32,
+    /// Ground under a shelter for each sleeper, in dm².
+    pub hut_place_dm2: i32,
+    /// Poles in the frame of a shelter for every 10 m² of ground.
+    pub hut_wood_per_10_m2: Kg,
+    /// Ties that hold the frame together, for every m².
+    pub hut_ties_per_m2: Cm,
+    /// Work of setting up and tying the frame, for every m².
+    pub hut_minutes_per_m2: Minute,
+    /// Leaves that cover it whole, for every m².
+    pub hut_leaves_per_m2: Kg,
     pub axe_wood: Kg,
     pub axe_trade: bool,
     pub berry_kcal_per_kg: Kcal,
@@ -419,8 +430,6 @@ pub struct ValleyConfig {
     pub floor_wood: Kg,
     /// Leaves in a full bed.
     pub bed_leaves: Kg,
-    /// Leaves over a whole hut.
-    pub hut_leaves: Kg,
     /// Leafy twigs someone can hold in their arms.
     pub leaf_load: Kg,
 
@@ -530,8 +539,6 @@ pub struct ValleyConfig {
     pub tray_build_minutes: Minute,
     /// Time to knot cord into a strap for carrying.
     pub strap_build_minutes: Minute,
-    /// Time to tie the logs of a hut together once they are all there.
-    pub hut_tie_minutes: Minute,
     /// Days until strips of bark are too dry to tie.
     pub strip_days: i32,
     /// Days a bark tray lasts.
@@ -554,8 +561,6 @@ pub struct ValleyConfig {
     pub floor_ties_cm: Cm,
     /// Strip that ties a drying rack together.
     pub rack_ties_cm: Cm,
-    /// Strip that ties the ridge and rafters of a hut.
-    pub hut_ties_cm: Cm,
     /// Cord that binds the head of an axe.
     pub axe_cord_cm: Cm,
     /// Cord that ties the corners of a bark tray.
@@ -580,9 +585,10 @@ pub struct ValleyConfig {
     pub damp_loss_per_mille: PerMille,
     pub floor_loss_per_mille: PerMille,
     pub terms_memory_hours: i32,
-    pub hut_log_days: i32,
-    /// Days in which a hut's cover loses one kg of leaves to rot.
-    pub hut_leaf_days: i32,
+    /// Days until the frame of a shelter falls in.
+    pub hut_days: i32,
+    /// Days in which the whole cover of a shelter rots away.
+    pub hut_cover_days: i32,
     /// Days in which a sleeper crushes one kg of their bed.
     pub bed_kg_days: i32,
     pub leisure_walk_days: i32,
@@ -798,7 +804,12 @@ impl Default for ValleyConfig {
             wood_armful: Kg(12),
             logs_per_tree: 3,
             log_kg: Kg(35),
-            hut_logs: 23,
+            hut_base_dm2: 120,
+            hut_place_dm2: 120,
+            hut_wood_per_10_m2: Kg(60),
+            hut_ties_per_m2: Cm(200),
+            hut_minutes_per_m2: Minute(20),
+            hut_leaves_per_m2: Kg(10),
             axe_wood: Kg(1),
             axe_trade: true,
             berry_kcal_per_kg: Kcal(600),
@@ -813,7 +824,6 @@ impl Default for ValleyConfig {
             dried_weight_per_mille: PerMille(250),
             floor_wood: Kg(15),
             bed_leaves: Kg(10),
-            hut_leaves: Kg(40),
             leaf_load: Kg(5),
 
             woman_height_cm: Cm(154),
@@ -1034,7 +1044,6 @@ impl Default for ValleyConfig {
             nettle_minutes: Minute(4),
             tray_build_minutes: Minute(30),
             strap_build_minutes: Minute(30),
-            hut_tie_minutes: Minute(30),
             strip_days: 20,
             tray_days: 60,
             strap_days: 90,
@@ -1046,7 +1055,6 @@ impl Default for ValleyConfig {
             nettle_cord_cm: Cm(16),
             floor_ties_cm: Cm(400),
             rack_ties_cm: Cm(1_200),
-            hut_ties_cm: Cm(2_000),
             axe_cord_cm: Cm(200),
             tray_cord_cm: Cm(100),
             tray_bark_cm: Cm(400),
@@ -1061,8 +1069,8 @@ impl Default for ValleyConfig {
             damp_loss_per_mille: PerMille(50),
             floor_loss_per_mille: PerMille(1),
             terms_memory_hours: 24,
-            hut_log_days: 60,
-            hut_leaf_days: 5,
+            hut_days: 180,
+            hut_cover_days: 200,
             bed_kg_days: 3,
             leisure_walk_days: 7,
             visit_days: 10,
@@ -1417,13 +1425,13 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.craft_half_hours),
     },
     TimingSpec {
-        name: "hut_log_days",
+        name: "hut_days",
         anchor: Anchor::Day,
         scale: TimingScale::FixedDays,
         min: 1,
         max: 3_650,
-        default: 60,
-        get: |c| i64::from(c.hut_log_days),
+        default: 180,
+        get: |c| i64::from(c.hut_days),
     },
     TimingSpec {
         name: "leisure_walk_days",
@@ -1849,13 +1857,13 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| c.strap_build_minutes.0,
     },
     TimingSpec {
-        name: "hut_tie_minutes",
+        name: "hut_minutes_per_m2",
         anchor: Anchor::Day,
         scale: TimingScale::FixedMinutes,
         min: 1,
         max: 1_440,
-        default: 30,
-        get: |c| c.hut_tie_minutes.0,
+        default: 20,
+        get: |c| c.hut_minutes_per_m2.0,
     },
     TimingSpec {
         name: "strip_days",
@@ -1921,13 +1929,13 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.bed_kg_days),
     },
     TimingSpec {
-        name: "hut_leaf_days",
+        name: "hut_cover_days",
         anchor: Anchor::Day,
         scale: TimingScale::FixedDays,
         min: 1,
         max: 1000,
-        default: 5,
-        get: |c| i64::from(c.hut_leaf_days),
+        default: 200,
+        get: |c| i64::from(c.hut_cover_days),
     },
     TimingSpec {
         name: "bare_ground_kcal_per_hour",
@@ -2537,7 +2545,11 @@ impl ValleyConfig {
             || self.tree_wood_kg <= Kg(0)
             || self.logs_per_tree <= 0
             || self.log_kg <= Kg(0)
-            || self.hut_logs <= 0
+            || self.hut_base_dm2 < 0
+            || self.hut_place_dm2 <= 0
+            || self.hut_wood_per_10_m2 <= Kg(0)
+            || self.hut_ties_per_m2 <= Cm(0)
+            || self.hut_leaves_per_m2 <= Kg(0)
             || self.berry_kcal_per_kg <= Kcal(0)
             || self.nut_kcal_per_kg <= Kcal(0)
             || self.fish_kcal_per_kg <= Kcal(0)
@@ -2548,7 +2560,6 @@ impl ValleyConfig {
             || self.rack_kg <= Kg(0)
             || self.floor_wood <= Kg(0)
             || self.bed_leaves <= Kg(0)
-            || self.hut_leaves <= Kg(0)
             || self.leaf_load <= Kg(0)
             || self.wood_armful <= Kg(0)
             || self.flakes_per_stone <= 0
@@ -2556,7 +2567,6 @@ impl ValleyConfig {
             || self.nettle_cord_cm <= Cm(0)
             || self.floor_ties_cm <= Cm(0)
             || self.rack_ties_cm <= Cm(0)
-            || self.hut_ties_cm <= Cm(0)
             || self.axe_cord_cm <= Cm(0)
             || self.tray_cord_cm <= Cm(0)
             || self.tray_bark_cm <= Cm(0)

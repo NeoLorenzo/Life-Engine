@@ -22,6 +22,7 @@ mod plants;
 mod renderer;
 mod season;
 mod settings;
+mod shelter;
 mod sim_thread;
 mod snapshot;
 mod traps;

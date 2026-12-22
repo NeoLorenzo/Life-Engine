@@ -5,7 +5,7 @@
 //! full behavioural replay engine.
 
 use crate::cooking::built_wood;
-use crate::engine::{DeathCause, ValleyEvent, ValleyState};
+use crate::engine::{DeathCause, Forager, ValleyEvent, ValleyState};
 use crate::food::carried_kcal;
 use crate::geometry::distance;
 use crate::growth::death_hazard;
@@ -372,9 +372,8 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
 
     let place_logs: i64 = state.stocks.log_stock.iter().map(|&v| i64::from(v)).sum();
     let person_logs: i64 = state.foragers.iter().map(|p| i64::from(p.log)).sum();
-    let hut_logs: i64 = state.huts.iter().map(|h| i64::from(h.logs)).sum();
     let log_diff = (state.totals.initial_logs + state.totals.regrown_logs)
-        - (place_logs + person_logs + hut_logs + state.totals.rotted_logs);
+        - (place_logs + person_logs + state.totals.rotted_logs);
     if log_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::LogStockConservation,
@@ -575,6 +574,28 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             violations.push(InvariantViolation::new(
                 InvariantKind::StructuralBounds,
                 format!("place {id} negative stock"),
+            ));
+        }
+    }
+
+    for hut in &state.huts {
+        let under = |p: &&Forager| p.alive && p.hut_id == Some(hut.id);
+        let sleepers = state.foragers.iter().filter(under).count() as i32;
+        if sleepers > hut.sleeps {
+            violations.push(InvariantViolation::new(
+                InvariantKind::StructuralBounds,
+                format!("shelter {} for {} has {sleepers}", hut.id, hut.sleeps),
+            ));
+        }
+        if state
+            .foragers
+            .iter()
+            .filter(under)
+            .any(|p| p.hearth != hut.hearth)
+        {
+            violations.push(InvariantViolation::new(
+                InvariantKind::StructuralBounds,
+                format!("shelter {} has someone from another hearth", hut.id),
             ));
         }
     }

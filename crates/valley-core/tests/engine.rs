@@ -1,6 +1,9 @@
 //! Stage F wake/world/engine loop and Stage E integration tests ported from
 //! `archive/ts-browser-life19:src/valley/{engine,food,stores,huts,fire,ties,social}.test.ts`.
 
+mod common;
+
+use common::give_shelter;
 use valley_core::calendar::{last_window_start_minute, minute_of_day};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
@@ -366,6 +369,8 @@ fn stores_gather_eat_and_spoil_in_full_engine_loop() {
     };
     p.memory
         .learn_patch(&places, places.patch[hazel_id] as usize);
+    // So would a roof.
+    give_shelter(&mut s, 0, 1);
 
     let gathered = step_valley(&s, Minute(s.minute.0 + 1));
     assert_eq!(

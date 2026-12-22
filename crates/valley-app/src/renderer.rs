@@ -13,7 +13,6 @@ use eframe::egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use eframe::wgpu;
 use eframe::wgpu::util::DeviceExt;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
-use valley_core::cooking::Structure;
 use valley_core::mesh::{GROUND_AREA, GroundMesh, mesh_height, plane_height, triangle_at};
 use valley_core::tasks::TaskKind;
 use valley_core::terrain::{Terrain, height_at};
@@ -27,16 +26,17 @@ use crate::geometry::{
     TERRAIN_FLOATS_PER_VERT, append_draped_ring, mesh_flame, mesh_hearth, push_instance,
     push_line_segment, terrain_basis,
 };
-use crate::goods::{THINGS, Thing, bed_lift, draw_camps, draw_hut, draw_roast, thing_meshes};
+use crate::goods::{THINGS, Thing, bed_lift, draw_camps, draw_roast, thing_meshes};
 use crate::ground::Ground;
 use crate::hares::{HareView, coat, draw_hares};
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
-    Animator, Goal, PARTS, Tick, chop_reach_m, ease, lie_down, part_mesh, place_parts, roast_turn,
-    spell, work_spot,
+    Animator, Goal, PARTS, Tick, asleep_at, chop_reach_m, ease, lie_down, part_mesh, place_parts,
+    roast_turn, spell, work_spot,
 };
 use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, plant_meshes};
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01, year_fraction};
+use crate::shelter::draw_hut;
 use crate::snapshot::{HutSnap, LiveSnapshot, PersonSnap, StaticWorld};
 use crate::traps::{self, draw_traps};
 use crate::work::{Doing, Works};
@@ -351,7 +351,8 @@ impl FrameScratch {
                 let own = self.camps.home(person.id) == Some(home);
                 let bed = if own { self.camps.bed(person) } else { None };
                 goal.pos = flat(bed.unwrap_or_else(|| home.bed(k)).mid);
-                goal.hut = home.hut.then_some((flat(home.at), way));
+                let roof = if own { self.camps.roof(person) } else { None };
+                goal.hut = roof.map(|(mid, open)| (flat(mid), flat(open) - Vec3::Y * base.y));
             } else if let Some((at, face)) = self.camps.work_place(person, home) {
                 goal.pos = flat(at);
                 goal.facing = flat(face) - Vec3::Y * base.y;
@@ -1852,7 +1853,7 @@ pub fn build_frame_data(
             let own = person.goods.in_bed_of.unwrap_or(person.id);
             let bed = snap.persons.iter().find(|p| p.id == own);
             let soft = bed.map_or(0.0, |p| bed_lift(p.goods.bed_share));
-            let down = draw_pos + n * (0.21 * w_scale + soft) - lying * (Vec3::Y * 0.95 * h_scale);
+            let down = asleep_at(draw_pos, n, lying, [w_scale, h_scale], soft);
             root = Mat4::from_rotation_translation(yaw.slerp(lying, k), draw_pos.lerp(down, k))
                 * scale;
         }
@@ -2059,26 +2060,12 @@ impl FrameScratch {
         let mut put = |thing: Thing, m: Mat4, c: [f32; 3]| push_thing(goods, thing, m, c);
         draw_camps(&self.camps, snap, &self.works.goods, ground, eye, &mut put);
         for (i, hut) in snap.huts.iter().enumerate() {
-            if hut.logs <= 0 || hut.abandoned {
+            if hut.wood_kg <= 0 {
                 continue;
             }
             let covered = self.works.covers.get(&i).copied().unwrap_or(hut.covered);
-            let at = plan(Vec3::from_array(hut.world_pos));
-            let tying = snap.persons.iter().find_map(|p| match p.goods.building {
-                Some((Structure::Hut, share)) => {
-                    let near = plan(Vec3::from_array(p.hearth_pos)).distance(at) < 1.0;
-                    near.then_some(share)
-                }
-                _ => None,
-            });
             let hut = HutSnap { covered, ..*hut };
-            draw_hut(
-                ground,
-                &hut,
-                world.hut_logs_max,
-                tying.unwrap_or(0.0),
-                &mut put,
-            );
+            draw_hut(ground, &hut, &mut put);
         }
         draw_fibre(world, &snap.fibre, &self.works.fibre, ground, eye, &mut put);
     }
@@ -2507,6 +2494,13 @@ mod tests {
         )
     }
 
+    /// A shelter from its open side.
+    fn at_hut(h: &HutSnap) -> Option<View> {
+        let way = plan(Vec3::from_array(h.door_dir));
+        let mid = plan(Vec3::from_array(h.world_pos));
+        view(mid, 0.6, way + right_of(way) * 0.7, 5.5, 0.30)
+    }
+
     fn a_store(camps: &Camps, id: usize) -> Option<View> {
         let plot = camps.place(Item::Store(id))?;
         view(
@@ -2526,7 +2520,7 @@ mod tests {
     #[ignore = "pictures to look at; needs a graphics card"]
     fn camp_pictures() {
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 47] = [
+        let wishes: [(&str, i64, Wish); 53] = [
             ("hare-home", 3, |_, s| {
                 walking(s, |p| p.carrying.hares > 0 && p.carrying.skins)
             }),
@@ -2569,9 +2563,7 @@ mod tests {
             }),
             ("bed-skins", 20, |c, s| {
                 let mut people = s.persons.iter();
-                let p = people.find(|p| {
-                    by_day(s) && p.goods.skins.soft > 4 && c.home(p.id).is_some_and(|h| !h.hut)
-                })?;
+                let p = people.find(|p| by_day(s) && p.goods.skins.soft > 4 && p.roof.is_none())?;
                 let bed = c.bed(p)?;
                 view(bed.mid, 0.1, bed.way + right_of(bed.way) * 0.5, 3.4, 0.7)
             }),
@@ -2692,7 +2684,7 @@ mod tests {
                 })
             }),
             ("bed", 15, |c, s| {
-                let home = |p: &PersonSnap| c.home(p.id).is_some_and(|h| !h.hut);
+                let home = |p: &PersonSnap| p.roof.is_none();
                 let p = s.persons.iter().find(|p| {
                     (6 * 60..9 * 60).contains(&(s.minute % 1440))
                         && p.task == Some(TaskKind::Sleep)
@@ -2707,14 +2699,42 @@ mod tests {
                     (6 * 60..9 * 60).contains(&(s.minute % 1440))
                         && p.task == Some(TaskKind::Sleep)
                         && p.goods.bed_share > 0.7
-                        && c.home(p.id).is_some_and(|h| h.hut)
+                        && p.roof.is_some()
                 })?;
                 let bed = c.bed(p)?;
                 view(bed.mid, 0.3, bed.way, 5.5, 0.30)
             }),
-            ("hut-bare", 15, |_, s| a_hut(s, 0.0..0.01)),
-            ("hut-part", 25, |_, s| a_hut(s, 0.35..0.75)),
-            ("hut-full", 60, |_, s| a_hut(s, 0.99..1.1)),
+            ("hut-poles", 0, |_, s| {
+                a_hut(s, |h| h.sleeps == 0 && h.up < 0.1 && h.wood_kg > 8)
+            }),
+            ("hut-half", 0, |_, s| {
+                a_hut(s, |h| h.sleeps == 0 && (0.4..0.8).contains(&h.up))
+            }),
+            ("hut-wider", 0, |_, s| {
+                a_hut(s, |h| h.sleeps > 0 && (0.3..0.9).contains(&h.up))
+            }),
+            ("hut-part", 0, |_, s| {
+                a_hut(s, |h| (0.35..0.75).contains(&h.covered))
+            }),
+            ("hut-1", 0, |_, s| {
+                a_hut(s, |h| h.sleeps == 1 && h.covered > 0.9)
+            }),
+            ("hut-2", 0, |_, s| {
+                a_hut(s, |h| h.sleeps == 2 && h.covered > 0.9)
+            }),
+            ("hut-3", 0, |_, s| {
+                a_hut(s, |h| h.sleeps == 3 && h.covered > 0.9)
+            }),
+            ("hut-4", 0, |_, s| {
+                a_hut(s, |h| h.sleeps == 4 && h.covered > 0.9)
+            }),
+            ("hut-old", 5, |_, s| {
+                let h = s
+                    .huts
+                    .iter()
+                    .find(|h| h.abandoned && h.wood_kg > 0 && by_day(s))?;
+                at_hut(h)
+            }),
             ("camp", 45, |c, s| {
                 by_day(s).then(|| a_camp(c, s, 17.0, 0.55))?
             }),
@@ -2785,19 +2805,9 @@ mod tests {
             let from = right_of(way) - way * 0.6;
             view(at, 0.9, from, 3.8, 0.2).map(|v| View { who, ..v })
         }
-        fn a_hut(s: &LiveSnapshot, covered: std::ops::Range<f32>) -> Option<View> {
-            let fits = |h: &&crate::snapshot::HutSnap| {
-                by_day(s) && !h.abandoned && h.logs > 18 && covered.contains(&h.covered)
-            };
-            let h = s.huts.iter().find(fits)?;
-            let way = plan(Vec3::from_array(h.door_dir));
-            view(
-                plan(Vec3::from_array(h.world_pos)),
-                0.8,
-                way * 0.8 + right_of(way),
-                7.5,
-                0.30,
-            )
+        fn a_hut(s: &LiveSnapshot, is: fn(&HutSnap) -> bool) -> Option<View> {
+            let fits = |h: &&HutSnap| by_day(s) && !h.abandoned && is(h);
+            at_hut(s.huts.iter().find(fits)?)
         }
         fn a_camp(c: &Camps, s: &LiveSnapshot, distance: f32, pitch: f32) -> Option<View> {
             let homes = |g: &&crate::snapshot::GroupSnap| {
@@ -3216,6 +3226,113 @@ mod tests {
         }
     }
 
+    /// Pictures of a shelter of each size with its people asleep in it, and half built, saved as
+    /// `target/pictures/shelter-*.png`. They are put there for the picture only.
+    /// `cargo test --release -p valley-app shelter_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn shelter_pictures() {
+        use valley_core::huts::{hut_leaves, hut_ties, hut_wood};
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let config = state.config.clone();
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        advance_valley_with_cache(&mut state, Minute(5 * 60), &mut workspace);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+        snap.minute = 11 * 60;
+        snap.huts.clear();
+        // Beside the grown people who are furthest from trees.
+        let bare = |p: &PersonSnap| {
+            let at = plan(Vec3::from_array(p.hearth_pos));
+            let trees = world.plants.near(at, 9.0);
+            trees.filter(|p| p.kind == PlantKind::Tree).count()
+        };
+        let mut grown: Vec<usize> = (0..snap.persons.len())
+            .filter(|&i| snap.persons[i].age_years > 16.0)
+            .collect();
+        grown.sort_by_key(|&i| bare(&snap.persons[i]));
+        // Places that have a roof, places it will have, how much of the frame and the cover is there.
+        let shown = [
+            ("1", 1, 1, 0.0, 1.0),
+            ("2", 2, 2, 0.0, 1.0),
+            ("3", 3, 3, 0.0, 1.0),
+            ("4", 4, 4, 0.0, 1.0),
+            ("bare", 2, 2, 0.0, 0.0),
+            ("part", 2, 2, 0.0, 0.5),
+            ("half", 0, 2, 0.5, 0.0),
+            ("wider", 1, 2, 0.6, 1.0),
+        ];
+        let hearth = snap.persons[grown[0]].hearth_pos;
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        for (name, sleeps, planned, up, covered) in shown {
+            let cover_kg = hut_leaves(&config, sleeps.max(1)).0;
+            snap.huts = vec![HutSnap {
+                builder_id: 7,
+                world_pos: hearth,
+                normal: [0.0, 1.0, 0.0],
+                door_dir: [0.0, 0.0, 1.0],
+                sleeps: sleeps as usize,
+                planned: planned as usize,
+                wood_kg: hut_wood(&config, planned).0,
+                frame_kg: [sleeps, planned].map(|n| hut_wood(&config, n).0),
+                ties_m: hut_ties(&config, planned).0 as f32 * 0.01,
+                up,
+                covered,
+                cover_kg,
+                abandoned: false,
+            }];
+            let builds = up > 0.0;
+            for (k, &i) in grown.iter().take(4).enumerate() {
+                let p = &mut snap.persons[i];
+                p.hearth_pos = hearth;
+                p.world_pos = hearth;
+                p.group_id = None;
+                (p.route, p.plant, p.work) = (None, None, None);
+                (p.carried_by, p.walking) = (None, false);
+                p.roof = (k < sleeps as usize).then_some(0);
+                p.frame = (builds && k < 2).then_some(0);
+                p.goods = Goods {
+                    bed_kg: 10,
+                    bed_share: 1.0,
+                    ..Goods::default()
+                };
+                p.task = if p.frame.is_some() {
+                    Some(TaskKind::Build)
+                } else if k < planned as usize {
+                    Some(TaskKind::Sleep)
+                } else {
+                    p.hearth_pos[0] += 40.0;
+                    p.world_pos = p.hearth_pos;
+                    Some(TaskKind::Rest)
+                };
+            }
+            for (side, from, pitch) in [
+                ("front", Vec2::new(0.5, 1.0), 0.32),
+                ("back", Vec2::new(0.7, -1.0), 0.40),
+            ] {
+                studio.scratch = FrameScratch::default();
+                studio.scratch.camps.update(&world, &snap);
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                camera.target = Vec3::from_array(hearth) + Vec3::Y * 0.6;
+                (camera.distance, camera.pitch) = (5.2, pitch);
+                let from = right_of(Vec2::Y) * from.x + Vec2::Y * from.y;
+                camera.yaw = from.x.atan2(from.y);
+                studio.frame(&mut world, &snap, &camera, 0.0);
+                let all = studio.picture();
+                let path = dir.join(format!("shelter-{name}-{side}.png"));
+                image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8)
+                    .expect("saved");
+            }
+        }
+    }
+
     /// Pictures of sticks, logs, stones, a camp and people on steep ground, saved as
     /// `target/slope-*.png`. The camp is moved there and the trees felled for the picture only.
     /// `cargo test --release -p valley-app slope_pictures -- --ignored --nocapture`
@@ -3291,13 +3408,18 @@ mod tests {
             let s = slope(p);
             Vec3::new(-s.x, 1.0, -s.y).normalize().to_array()
         };
-        snap.huts.push(crate::snapshot::HutSnap {
+        snap.huts.push(HutSnap {
             builder_id: 9_999,
+            sleeps: 2,
+            planned: 2,
+            wood_kg: 21,
+            frame_kg: [21, 21],
+            ties_m: 7.2,
+            up: 0.0,
+            cover_kg: 36,
             world_pos: hut_at.to_array(),
             normal: normal(hut_at),
             door_dir: (-side).to_array(),
-            logs: world.hut_logs_max,
-            tied: true,
             abandoned: false,
             covered: 0.6,
         });

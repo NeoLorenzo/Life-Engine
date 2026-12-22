@@ -16,11 +16,12 @@ use crate::food::kcal_per_kg_of;
 use crate::forager::{FoodSource, at_hearth, food_sources, route_for_scratch};
 use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, day_need};
+use crate::huts::{hut_over, shelter_minutes, wind_kcal_per_hour};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
-use crate::leaves::{cover_of, drop_leaves, hut_over};
+use crate::leaves::{cover_of, drop_leaves, leaves_of_a_tree};
 use crate::nature::trait_factor;
 use crate::routes::learn_triangle;
-use crate::social::{choose_camp_flag, choose_hut_site, dissolve_if_alone, new_group};
+use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
 use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::TaskKind;
 use crate::trade::NIGHT_HOURS;
@@ -340,22 +341,28 @@ impl Evening<'_> {
             })
             .sum();
         let left = (stored - load * i64::from(config.nut_kcal_per_kg.0)).max(0);
-        // Until they have built again they sleep colder, and eat more for it.
-        let in_camp = head.group_id.is_some();
-        let colder = if in_camp {
-            config.fire_sleep_kcal_per_hour.0 - config.sleep_kcal_per_hour.0
-        } else {
-            config.cold_sleep_kcal_per_hour.0 - config.hut_sleep_kcal_per_hour.0
-        };
+        // Without a roof they sleep colder, and eat more for it: for one night if they can build
+        // again, or every night when there are no leaves for it or building takes longer.
+        let colder = wind_kcal_per_hour(config, head).0;
         let cover = hut_over(state, head.id)
             .filter(|_| !has_hut_there)
-            .map_or(0, |hut| cover_of(config, state.huts[hut].leaves).0);
+            .map_or(0, |hut| cover_of(config, &state.huts[hut]).0);
         let chill = i64::from(colder)
             * i64::from(NIGHT_HOURS)
             * home.people().count() as i64
             * i64::from(cover)
             / 1_000;
-        let cold = chill * 60 / i64::from(head.skills.fish_rate.max(1));
+        let days = i64::from(config.home_outlook_days);
+        let bare = chill * 60 / i64::from(head.skills.fish_rate.max(1));
+        let cold = if leaves_of_a_tree(config, state.minute) > Kg::ZERO {
+            let places = home
+                .people()
+                .filter(|&id| can_walk(config, &state.foragers[id]))
+                .count();
+            bare.min((bare + shelter_minutes(config, places as i32)) / days)
+        } else {
+            bare
+        };
         let speed = i64::from(head.nature.walk_cm_per_second.0.max(1)) * 60;
         let walk = i64::from(distance(head.hearth, place).0) / speed;
         let refill = left * 60 / i64::from(head.skills.nut_rate.max(1));
@@ -373,7 +380,7 @@ impl Evening<'_> {
                     })
             })
             .sum();
-        cold + (refill + lost + rebuild) / i64::from(config.home_outlook_days)
+        cold + (refill + lost + rebuild) / days
     }
 }
 
@@ -655,7 +662,10 @@ fn camp_site(state: &ValleyState, id: usize, near: PointCm) -> Option<PointCm> {
         .map(|g| g.flag)
         .collect();
     let known = &state.foragers[id].memory.knowledge;
-    let walkable = |p: PointCm| crate::routes::route_triangle(&state.nav, known, p, None).is_some();
+    let walkable = |p: PointCm| {
+        clear_of_huts(&state.huts, p)
+            && crate::routes::route_triangle(&state.nav, known, p, None).is_some()
+    };
     choose_camp_flag(
         &state.config,
         &state.nav.mesh,
@@ -741,11 +751,15 @@ pub(crate) fn set_off(
         None
     };
     for (home, &hearth) in homes.iter().zip(&hearths) {
-        pack(state, home, from);
+        // Those whose shelter is near the new fire stay in it, with all they have.
+        let stay = state.foragers[home.heads[0]].hearth == hearth;
+        if !stay {
+            pack(state, home, from);
+        }
         for p in home.people() {
             let person = &mut state.foragers[p];
             person.hearth = hearth;
-            person.on_the_move = true;
+            person.on_the_move = !stay;
             person.settled = to.is_none();
             person.visiting = None;
             person.trip = None;
@@ -805,10 +819,11 @@ fn new_hearths(
 ) -> Option<Vec<PointCm>> {
     let lead = plan.proposer;
     workspace.ensure_people(state.foragers.len());
+    let moving: Vec<usize> = homes.iter().flat_map(Household::people).collect();
     let mut taken: Vec<PointCm> = state
         .foragers
         .iter()
-        .filter(|p| p.alive && p.group_id.is_some())
+        .filter(|p| p.alive && !moving.contains(&p.id))
         .map(|p| p.hearth)
         .collect();
     let group_seed = plan.group_id.unwrap_or(state.groups.len());
@@ -841,14 +856,25 @@ fn new_hearths(
             )
             .is_some()
         };
-        let hearth = choose_hut_site(
+        // Nobody takes a shelter whose people come along but have yet to choose.
+        let mut lived_in = taken.clone();
+        lived_in.extend(homes[i..].iter().map(old).filter(|&h| h != old(home)));
+        let need = homes[i..].iter().filter(|h| old(h) == old(home));
+        let need = need
+            .flat_map(Household::people)
+            .filter(|&p| can_walk(&state.config, &state.foragers[p]))
+            .count();
+        let hearth = choose_home(
             &state.config,
             &state.nav.mesh,
             &state.layout.places,
+            &state.huts,
             plan.flag,
             group_seed,
             first + i,
-            &taken,
+            old(home),
+            need as i32,
+            &lived_in,
             &can_route,
         )?;
         taken.push(hearth);

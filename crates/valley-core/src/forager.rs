@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::axes::{HutPlan, farthest_on_the_way, nearest_known, sale_price, worth_to};
+use crate::axes::{farthest_on_the_way, nearest_known};
 use crate::bank_search::{
     body_box, body_distance_bound, is_puddle, knows_bank_within, nearest_banks_scratch,
 };
@@ -28,8 +28,9 @@ use crate::fire::campfire_burn;
 use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kcal, shelf_life_of};
 use crate::geometry::{distance, distance_sq};
 use crate::hides::SkinWork;
+use crate::huts::{Roof, wood_for_tonight};
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
-use crate::nature::{PersonNature, trait_factor};
+use crate::nature::{PersonNature, trait_factor, wood_armful};
 use crate::perception::{Checked, CropSeen};
 use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
 use crate::routes::{
@@ -41,7 +42,7 @@ use crate::sleep::sleepy;
 use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, loaded_speed};
 use crate::tidy::{Mess, mess_bearable};
-use crate::trade::{buying_pays, known_terms, night_wood, selling_pays, spare_wood, wanted_wood};
+use crate::trade::{buying_pays, known_terms, selling_pays, spare_wood, wanted_wood};
 use crate::traps::{OwnTrap, TRAP_WOOD_CM, TrapNeed, build_minutes};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
@@ -161,9 +162,6 @@ pub struct ForagerView<'a> {
     family_day_kcal: i64,
     can_walk: bool,
     milk_only: bool,
-    hut_plan: Option<HutPlan>,
-    hut_plan_with_spare: Option<HutPlan>,
-    parent_huts: Vec<(Option<usize>, PointCm)>,
     seen_company: Vec<(usize, PointCm)>,
     known_flags: Vec<(usize, PointCm)>,
     company_comes: bool,
@@ -176,7 +174,7 @@ pub struct ForagerView<'a> {
     mess: Mess,
     traps: Vec<OwnTrap>,
     skin_work: Option<SkinWork>,
-    hut_to_tie: bool,
+    roof: Roof,
 }
 
 impl<'a> ForagerView<'a> {
@@ -192,9 +190,6 @@ impl<'a> ForagerView<'a> {
         family_day_kcal: i64,
         can_walk: bool,
         milk_only: bool,
-        hut_plan: Option<HutPlan>,
-        hut_plan_with_spare: Option<HutPlan>,
-        parent_huts: Vec<(Option<usize>, PointCm)>,
         seen_company: Vec<(usize, PointCm)>,
         known_flags: Vec<(usize, PointCm)>,
     ) -> Self {
@@ -210,9 +205,6 @@ impl<'a> ForagerView<'a> {
             family_day_kcal,
             can_walk,
             milk_only,
-            hut_plan,
-            hut_plan_with_spare,
-            parent_huts,
             seen_company,
             known_flags,
             company_comes: false,
@@ -224,7 +216,7 @@ impl<'a> ForagerView<'a> {
             mess: Mess::default(),
             traps: Vec::new(),
             skin_work: None,
-            hut_to_tie: false,
+            roof: Roof::default(),
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -279,10 +271,10 @@ impl<'a> ForagerView<'a> {
         self
     }
 
-    /// Whether their hut has all its logs and nobody has tied it together yet or is at it.
+    /// What they know of the roof over their household, and of work they promised on another's.
     #[inline]
-    pub fn with_hut_to_tie(mut self, untied: bool) -> Self {
-        self.hut_to_tie = untied;
+    pub fn with_roof(mut self, roof: Roof) -> Self {
+        self.roof = roof;
         self
     }
 
@@ -1828,11 +1820,7 @@ fn build_at_home(
         }
     }
     // The fire comes first tonight.
-    let tonight = if person.group_id.is_some() {
-        night_wood(config).0 * campfire_burn(config).0 / config.fire_wood_per_hour.0.max(1)
-    } else {
-        night_wood(config).0
-    };
+    let tonight = wood_for_tonight(config, person).0;
     let wood = what.wood(config).0;
     if begun || wood == 0 || view.fire.wood.0 >= wood + tonight {
         return Some(if at_hearth(person) {
@@ -2782,6 +2770,121 @@ fn wood_by(view: &ForagerView<'_>, at: PointCm) -> i32 {
     wood
 }
 
+/// Fallen wood they expect at a stand of trees.
+fn expected_wood(view: &ForagerView<'_>, id: usize) -> i32 {
+    match view.person.memory.checked_at(view.places, id) {
+        Some(seen) => seen.stock,
+        None => (i64::from(view.places.capacity(view.config, id))
+            * i64::from(view.person.expected_share(view.config).0))
+        .div_euclid(1_000) as i32,
+    }
+}
+
+/// Work on a shelter: one they promised to help with, or one for those of their own hearth who sleep
+/// without a roof. They begin one once the food it saves over the nights it will stand is worth more
+/// than what they would find in the time it takes: ties, poles, frame and a cover of leaves.
+fn shelter_work(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let (config, person, roof) = (view.config, view.person, view.roof);
+    let hut = Structure::Hut;
+    let build_at = |at: PointCm| {
+        if person.position == at {
+            TaskChoice {
+                kind: TaskKind::Build,
+                ..TaskChoice::rest(ActionReason::Building(hut))
+            }
+        } else {
+            TaskChoice::walk_to(at, ActionReason::GoingHomeToBuild(hut))
+        }
+    };
+    if let Some(at) = roof.help_at
+        && (person.position == at || can_visit(view, at, speed, &mut shared.height_cache))
+    {
+        return Some(build_at(at));
+    }
+    let moving = person.move_to.is_some();
+    // A frame is no roof until there are leaves to put on it.
+    if roof.to <= roof.from
+        || roof.others_at_it
+        || moving
+        || leaves_of_a_tree(config, view.minute) <= Kg::ZERO
+    {
+        return None;
+    }
+    let skills = &person.skills;
+    if skills.wood_rate <= 0 {
+        return None;
+    }
+    let job = Job::Shelter {
+        from: roof.from,
+        to: roof.to,
+    };
+    let picking = config.leaf_kg_per_hour.0 * skills.wood_rate / config.wood_per_hour.0.max(1);
+    let work = roof.minutes
+        + i64::from(roof.poles.0) * 60 / i64::from(skills.wood_rate)
+        + i64::from(roof.leaves.0) * 60 / i64::from(picking.max(1))
+        + i64::from(roof.leaves.0) * 60 / i64::from(config.leaf_lay_kg_per_hour.0)
+        + if roof.begun {
+            0
+        } else {
+            gear_minutes(config, &person.gear, job, view.minute)
+        };
+    let care = trait_factor(
+        config.conscientiousness_rule,
+        person.nature.traits.conscientiousness,
+    );
+    let worth = roof.night_kcal * roof.nights * i64::from(care);
+    let food_rate = i64::from(food_per_hour(config, skills, view.minute));
+    let pays = |minutes: i64| worth * 60 > minutes * food_rate * 1_000;
+    if !pays(work) {
+        return None;
+    }
+    let (_, trip) = nearest_stand(
+        view,
+        PlaceKind::WoodStand,
+        speed,
+        |id| expected_wood(view, id),
+        kcache,
+        shared,
+        first_tri,
+    )?;
+    let load = stick_load(config, person).0;
+    let loads = |kg: Kg, load: i32| ceil_div(i128::from(kg.0), i128::from(load.max(1)));
+    let trips = loads(roof.poles, load) + loads(roof.leaves, leaf_load(config, &person.nature).0);
+    if !pays(work + trips * trip) {
+        return None;
+    }
+    if !roof.begun {
+        match gear_step(view, job, speed, kcache, shared, first_tri) {
+            GearStep::Ready => {}
+            GearStep::Do(step) => return Some(*step),
+            GearStep::Cannot => return None,
+        }
+    }
+    let spare = view.fire.wood.0 - wood_for_tonight(config, person).0;
+    // They go home with all they need or can carry, and put in at home what makes an armful.
+    let enough = if at_hearth(person) {
+        wood_armful(config, &person.nature).0
+    } else {
+        load
+    };
+    if roof.ready > 0 || (roof.poles.0 > 0 && spare >= roof.poles.0.min(enough)) {
+        return Some(build_at(person.hearth));
+    }
+    if roof.poles.0 <= 0 {
+        return None;
+    }
+    wood_goal(view, speed, kcache, shared, first_tri).map(|goal| TaskChoice {
+        reason: ActionReason::FetchingWoodToBuild(hut),
+        ..goal
+    })
+}
+
 fn wood_goal(
     view: &ForagerView<'_>,
     speed: i32,
@@ -2790,12 +2893,7 @@ fn wood_goal(
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
     let person = view.person;
-    let expected = |id: usize| match person.memory.checked_at(view.places, id) {
-        Some(seen) => seen.stock,
-        None => (i64::from(view.places.capacity(view.config, id))
-            * i64::from(person.expected_share(view.config).0))
-        .div_euclid(1_000) as i32,
-    };
+    let expected = |id: usize| expected_wood(view, id);
     let trees = PlaceKind::WoodStand;
     nearest_stand(view, trees, speed, expected, kcache, shared, first_tri).map(|(id, _)| {
         work_at(
@@ -2870,17 +2968,8 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
         && person.nature.work_per_mille.0 >= 1_000
         && person.group_id.is_some()
     {
-        let axe = view.hut_plan == Some(HutPlan::Make);
-        if axe
-            && (person.making.is_some() || person.gear.lacks(Job::Axe.needs(view.config)).nothing())
-        {
-            return TaskChoice {
-                kind: TaskKind::Make,
-                ..TaskChoice::rest(ActionReason::MakingAnAxe)
-            };
-        }
         // Whatever cord they are short of, as far as what they brought home goes.
-        if let Some(job) = person.job.or(axe.then_some(Job::Axe)) {
+        if let Some(job) = person.job {
             let lacks = person.gear.lacks(job.needs(view.config));
             let length = lacks.cord.min(lacks.twistable);
             if length.0 > 0 {
@@ -3153,6 +3242,14 @@ pub fn decide_task_with_workspace(
         && !person.short_of_wood
         && family == 0
         && !raw
+        && let Some(roof) = shelter_work(view, speed, kcache, shared, &mut first_tri)
+    {
+        return roof;
+    }
+    if !person.hungry
+        && !person.short_of_wood
+        && family == 0
+        && !raw
         && let Some(trap) = trap_site(
             view,
             food_per_hour(view.config, &person.skills, view.minute),
@@ -3224,102 +3321,9 @@ pub fn decide_task_with_workspace(
                 };
             }
         } else {
-            let plan = if person.nature.work_per_mille.0 < 1_000 {
-                None
-            } else if person.axe.is_none() && person.spare_axe.is_some() {
-                promote_spare_axe = true;
-                view.hut_plan_with_spare
-            } else {
-                view.hut_plan
-            };
-            // An axe takes a flake and cord to bind it, before they begin.
-            let binding = if plan == Some(HutPlan::Make) && person.making.is_none() {
-                gear_step(view, Job::Axe, speed, kcache, shared, &mut first_tri)
-            } else {
-                GearStep::Ready
-            };
-            let plan = plan.filter(|_| !matches!(binding, GearStep::Cannot));
-            if let Some(hut_plan) = plan {
-                let mut choice = match hut_plan {
-                    HutPlan::Make => {
-                        if let GearStep::Do(step) = binding {
-                            *step
-                        } else if at_hearth(person) {
-                            TaskChoice {
-                                kind: TaskKind::Make,
-                                reason: ActionReason::MakingAnAxe,
-                                ..TaskChoice::rest(ActionReason::MakingAnAxe)
-                            }
-                        } else {
-                            TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToMakeAnAxe)
-                        }
-                    }
-                    HutPlan::Cut { tree_id } => work_at(
-                        view,
-                        tree_id,
-                        TaskKind::Cut,
-                        ActionReason::CuttingALog,
-                        0,
-                        0,
-                    ),
-                    HutPlan::Stone { stone_id } => work_at(
-                        view,
-                        stone_id,
-                        TaskKind::Gather,
-                        ActionReason::PickingUpAStone,
-                        60,
-                        1,
-                    ),
-                    HutPlan::BuyFood => {
-                        let mut c = if full {
-                            None
-                        } else {
-                            food_goal_inner(
-                                view,
-                                false,
-                                true,
-                                speed,
-                                kcache,
-                                shared,
-                                &mut first_tri,
-                            )
-                        }
-                        .unwrap_or_else(|| TaskChoice::rest(ActionReason::WaitingToBuyAnAxe));
-                        if !matches!(c.kind, TaskKind::Rest | TaskKind::Gather)
-                            && let Some(ask) = person.heard_ask
-                        {
-                            let actor = person.axe_actor(view.parent_huts.clone());
-                            c.desired_carried_kcal = Some(sale_price(
-                                ask.price,
-                                worth_to(view.config, &actor, ask.logs),
-                            ));
-                            c.reason = ActionReason::PickingFoodToBuyAnAxe;
-                        }
-                        c
-                    }
-                    HutPlan::AwaitAxe | HutPlan::AwaitSale => {
-                        if at_hearth(person) {
-                            TaskChoice::rest(ActionReason::WaitingForAnAxeBeingMade)
-                        } else {
-                            TaskChoice::walk_to(
-                                person.hearth,
-                                ActionReason::GoingHomeToWaitForAnAxe,
-                            )
-                        }
-                    }
-                };
-                choice.promote_spare_axe = promote_spare_axe;
-                return choice;
-            }
-            let free = person.building.is_none_or(|b| b.what == Structure::Hut);
-            if view.hut_to_tie
-                && free
-                && let Some(mut tie) =
-                    build_at_home(view, Structure::Hut, speed, kcache, shared, &mut first_tri)
-            {
-                tie.promote_spare_axe = promote_spare_axe;
-                return tie;
-            }
+            promote_spare_axe = person.nature.work_per_mille.0 >= 1_000
+                && person.axe.is_none()
+                && person.spare_axe.is_some();
         }
 
         if let Some(mut visit) = visit_choice(view, speed, &mut shared.height_cache) {

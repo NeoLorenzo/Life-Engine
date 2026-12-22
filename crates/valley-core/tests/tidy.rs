@@ -1,5 +1,8 @@
 //! Firewood lies where it was dropped, and those it bothers stack it.
 
+mod common;
+
+use common::give_shelter;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyState, create_valley, step_valley};
@@ -65,7 +68,10 @@ fn books_balance(s: &ValleyState) {
 #[test]
 fn a_tidy_person_stacks_their_wood_and_a_careless_one_leaves_it() {
     let loose = |z: i32| {
-        let end = step_valley(&hearth_of(&[z]), Minute(NOON + 90));
+        let mut home = hearth_of(&[z]);
+        // Someone without a roof would build with it.
+        give_shelter(&mut home, 0, 1);
+        let end = step_valley(&home, Minute(NOON + 90));
         books_balance(&end);
         loose_wood(&end.foragers[0]).0
     };

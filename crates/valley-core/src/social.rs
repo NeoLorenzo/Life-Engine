@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::config::ValleyConfig;
 use crate::geometry::{distance_sq, isqrt_u64, ring_offset};
+use crate::huts::Hut;
 use crate::mesh::{GroundMesh, footprint_slope_and_spread};
 use crate::places::PlaceTable;
 use crate::routes::{Knowledge, NavMap, circle_walkable, route_triangle};
@@ -24,6 +25,8 @@ pub const CAMP_MIN_SEPARATION_CM: i32 = 2_400;
 pub const HUT_FIRE_CLEARANCE_CM: i32 = 450;
 /// Preferred minimum spacing (cm) between distinct huts.
 pub const HUT_MIN_SPACING_CM: i32 = 420;
+/// How far (cm) from the campfire people still live round it, unless it is very crowded.
+pub const CAMP_REACH_CM: i32 = 2_100;
 /// Fallback minimum spacing (cm) used only when a very crowded camp fills the preferred annulus.
 pub const HUT_MIN_SPACING_FALLBACK_CM: i32 = 320;
 
@@ -273,6 +276,54 @@ pub fn choose_hut_site(
     None
 }
 
+/// Whether a fire at `flag` would burn clear of every shelter that stands.
+pub fn clear_of_huts(huts: &[Hut], flag: PointCm) -> bool {
+    let near = i64::from(HUT_FIRE_CLEARANCE_CM);
+    huts.iter()
+        .all(|hut| !hut.stands() || distance_sq(hut.position, flag) >= (near * near) as u64)
+}
+
+/// Where those who live at `own` settle by the fire at `flag`: in their own shelter if it stands near
+/// enough, or else an empty one, which saves them building; or on clear ground away from every
+/// shelter. `need` is how many of them need a place, and `lived_in` the hearths of everyone else.
+#[allow(clippy::too_many_arguments)]
+pub fn choose_home(
+    config: &ValleyConfig,
+    mesh: &GroundMesh,
+    places: &PlaceTable,
+    huts: &[Hut],
+    flag: PointCm,
+    group_id: usize,
+    slot_seed: usize,
+    own: PointCm,
+    need: i32,
+    lived_in: &[PointCm],
+    can_route: &dyn Fn(PointCm) -> bool,
+) -> Option<PointCm> {
+    let sq = |cm: i32| (i64::from(cm) * i64::from(cm)) as u64;
+    let mut empty: Vec<(bool, i32, u64, usize)> = huts
+        .iter()
+        .filter(|hut| hut.stands() && hut.sleeps > 0 && hut.position == hut.hearth)
+        .filter(|hut| !lived_in.contains(&hut.hearth))
+        .map(|hut| {
+            let short = (need - hut.sleeps).max(0);
+            let from_fire = distance_sq(hut.hearth, flag);
+            (hut.hearth != own, short, from_fire, hut.id)
+        })
+        .filter(|&(_, _, d, _)| d >= sq(HUT_FIRE_CLEARANCE_CM) && d <= sq(CAMP_REACH_CM))
+        .collect();
+    empty.sort_unstable();
+    let home = empty.iter().map(|&(.., hut)| huts[hut].hearth);
+    if let Some(home) = home.into_iter().find(|&p| can_route(p)) {
+        return Some(home);
+    }
+    let mut taken = lived_in.to_vec();
+    taken.extend(huts.iter().filter(|h| h.stands()).map(|h| h.position));
+    choose_hut_site(
+        config, mesh, places, flag, group_id, slot_seed, &taken, can_route,
+    )
+}
+
 /// A group: its flag, founding/dissolution minutes, members in join order, hearth slots, and shared fire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
@@ -478,6 +529,7 @@ pub struct MeetHooks<'a> {
     pub children_at_home: &'a dyn Fn(usize) -> Vec<usize>,
     pub can_route: &'a dyn Fn(usize, PointCm) -> bool,
     pub places: &'a PlaceTable,
+    pub huts: &'a [Hut],
 }
 
 /// An ungrouped person meets the nearest living person within talking distance recorded at `minute`,
@@ -518,27 +570,35 @@ pub fn meet(
     let other_id = nearest_other(forager_id, forager_pos, &seen, config.talk_radius_cm)?;
     let other_idx = members.iter().position(|m| m.id == other_id)?;
 
-    let mut existing_hearths: Vec<PointCm> = members
-        .iter()
-        .filter(|m| m.alive && m.group_id.is_some())
-        .map(|m| m.hearth)
-        .collect();
+    let home_of = |idx: usize, kids: &[usize], members: &[SocialMember]| {
+        let own = members[idx].hearth;
+        let lived_in: Vec<PointCm> = members
+            .iter()
+            .filter(|m| m.alive && m.id != members[idx].id && !kids.contains(&m.id))
+            .map(|m| m.hearth)
+            .collect();
+        (own, 1 + kids.len() as i32, lived_in)
+    };
 
     if let Some(group_id) = members[other_idx].group_id {
         let slot = next_slot_id(&groups[group_id]);
         let flag = groups[group_id].flag;
         let can_forager_route = |p: PointCm| (hooks.can_route)(forager_id, p);
-        let hearth = choose_hut_site(
+        let kids = (hooks.children_at_home)(forager_id);
+        let (own, need, lived_in) = home_of(forager_idx, &kids, members);
+        let hearth = choose_home(
             config,
             &nav.mesh,
             hooks.places,
+            hooks.huts,
             flag,
             group_id,
             slot,
-            &existing_hearths,
+            own,
+            need,
+            &lived_in,
             &can_forager_route,
         )?;
-        let kids = (hooks.children_at_home)(forager_id);
         let children = join_family_at(
             &mut groups[group_id],
             members,
@@ -575,7 +635,9 @@ pub fn meet(
     let k_a = &members[forager_idx].knowledge;
     let k_b = &members[other_idx].knowledge;
     let both_know = |p: PointCm| {
-        route_triangle(nav, k_a, p, None).is_some() && route_triangle(nav, k_b, p, None).is_some()
+        clear_of_huts(hooks.huts, p)
+            && route_triangle(nav, k_a, p, None).is_some()
+            && route_triangle(nav, k_b, p, None).is_some()
     };
     let flag = choose_camp_flag(
         config,
@@ -589,31 +651,39 @@ pub fn meet(
     let group_id = groups.len();
     let mut group = new_group(group_id, flag, minute);
     let can_forager_route = |p: PointCm| (hooks.can_route)(forager_id, p);
-    let first_hearth = choose_hut_site(
+    let kids_a = (hooks.children_at_home)(forager_id);
+    let kids_b = (hooks.children_at_home)(other_id);
+    let (own, need, lived_in) = home_of(forager_idx, &kids_a, members);
+    let first_hearth = choose_home(
         config,
         &nav.mesh,
         hooks.places,
+        hooks.huts,
         flag,
         group_id,
         0,
-        &existing_hearths,
+        own,
+        need,
+        &lived_in,
         &can_forager_route,
     )?;
-    existing_hearths.push(first_hearth);
+    let (own, need, mut lived_in) = home_of(other_idx, &kids_b, members);
+    lived_in.push(first_hearth);
     let can_other_route = |p: PointCm| (hooks.can_route)(other_id, p);
-    let other_hearth = choose_hut_site(
+    let other_hearth = choose_home(
         config,
         &nav.mesh,
         hooks.places,
+        hooks.huts,
         flag,
         group_id,
         1,
-        &existing_hearths,
+        own,
+        need,
+        &lived_in,
         &can_other_route,
     )?;
 
-    let kids_a = (hooks.children_at_home)(forager_id);
-    let kids_b = (hooks.children_at_home)(other_id);
     let mut children = join_family_at(
         &mut group,
         members,
@@ -725,6 +795,82 @@ mod tests {
     }
 
     #[test]
+    fn people_keep_their_shelter_or_move_into_an_empty_one_by_a_new_fire() {
+        let mut c = ValleyConfig::flat_land();
+        c.founders = 3;
+        c.valley_size_cm = Cm(80_000);
+        let layout = generate_layout(&c).expect("layout");
+        let nav = nav_from_layout(&c, &layout);
+        let tris = nav.mesh.triangles;
+        let hut = |at: PointCm| Hut {
+            id: 0,
+            builder_id: 2,
+            hearth: at,
+            position: at,
+            sleeps: 1,
+            planned: 1,
+            wood: Kg(14),
+            ties: Cm(480),
+            worked_minutes: 0,
+            leaves: Kg(24),
+            begun_minute: Minute::ZERO,
+            abandoned_minute: None,
+        };
+        // Where the first two live once they have met, with `who` living at `home`.
+        let settle = |huts: &[Hut], who: usize, home: Option<PointCm>| {
+            let mut members: Vec<SocialMember> = [40_000, 41_000, 60_000]
+                .into_iter()
+                .enumerate()
+                .map(|(id, x)| make_member(id, x, tris, 3))
+                .collect();
+            members[who].hearth = home.unwrap_or(members[who].hearth);
+            members[0].met_minute[1] = 600;
+            members[0].met_position[1] = Some(members[1].position);
+            let hooks = MeetHooks {
+                lives_with_parent: &|_| false,
+                children_at_home: &|_| Vec::new(),
+                can_route: &|_, _| true,
+                places: &layout.places,
+                huts,
+            };
+            match meet(
+                &c,
+                &nav,
+                &mut Vec::new(),
+                &mut members,
+                0,
+                Minute(600),
+                &hooks,
+            ) {
+                Some(GroupEvent::Found(f)) => (f.flag, f.hearths),
+                other => panic!("expected Found, got {other:?}"),
+            }
+        };
+        let (flag, open) = settle(&[], 0, None);
+        let at = PointCm::new(Cm(flag.x.0 + 700), flag.y);
+        let one = [hut(at)];
+        assert_eq!(
+            settle(&one, 0, None),
+            (flag, [at, settle(&one, 0, None).1[1]])
+        );
+        assert_eq!(settle(&one, 1, Some(at)).1[1], at, "it is theirs");
+        assert_ne!(settle(&one, 1, Some(at)).1[0], at, "and nobody else's");
+        assert!(
+            !settle(&one, 2, Some(at)).1.contains(&at),
+            "somebody lives there"
+        );
+        // One that stands just where a hearth would go is kept clear of when it is lived in.
+        let in_way = [hut(PointCm::new(Cm(open[0].x.0 + 60), open[0].y))];
+        for h in settle(&in_way, 2, Some(in_way[0].hearth)).1 {
+            assert!(distance(h, in_way[0].position).0 >= HUT_MIN_SPACING_FALLBACK_CM);
+        }
+        // Nor does a new fire burn against one.
+        let burnt = [hut(PointCm::new(Cm(flag.x.0 + 60), flag.y))];
+        let (moved, _) = settle(&burnt, 2, None);
+        assert!(distance(moved, burnt[0].position).0 >= HUT_FIRE_CLEARANCE_CM - 1);
+    }
+
+    #[test]
     fn puts_eight_hearths_on_ring_one_and_sixteen_on_ring_two() {
         let c = ValleyConfig::flat_land();
         let flag = PointCm::new(Cm(40_000), Cm(40_000));
@@ -759,6 +905,7 @@ mod tests {
             children_at_home: &no_kids,
             can_route: &always_route,
             places: &layout.places,
+            huts: &[],
         };
 
         // Nobody seen yet -> no group founded.

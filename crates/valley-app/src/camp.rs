@@ -16,9 +16,10 @@ use valley_core::mesh::{GROUND_AREA, triangle_at};
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::tidy::loose_wood;
 
-use crate::goods::{RAW_AT, hut_tie_at};
+use crate::goods::RAW_AT;
 use crate::plants::{PlantKind, PlantState, log_points};
 use crate::season::visual_hash01;
+use crate::shelter;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
 /// Fish or hare someone is cooking.
@@ -282,7 +283,7 @@ pub const CAMP_WOOD_HALF: Vec2 = Vec2::new(0.75, 0.45);
 pub const SKINS_HALF: Vec2 = Vec2::new(0.95, 0.44);
 /// How far outside that somebody kneels to scrape one.
 pub const SCRAPING_FROM: f32 = 0.24;
-/// Beds, and the hut over them.
+/// Beds, and the shelter over them.
 const HOUSE_HALF: Vec2 = Vec2::new(1.38, 1.50);
 /// Where people sit in front of their beds.
 const YARD_HALF: Vec2 = Vec2::new(1.25, 0.55);
@@ -319,8 +320,10 @@ pub struct Home {
     /// Towards their fire.
     pub way: Vec2,
     pub fire: Vec2,
-    /// A hut stands there.
-    pub hut: bool,
+    /// Places in the shelter that stands or goes up there, those of them that have a roof by now,
+    /// and beds beside it.
+    pub shelter: Option<(usize, usize)>,
+    beside: usize,
 }
 
 impl Home {
@@ -330,7 +333,8 @@ impl Home {
             at,
             way,
             fire,
-            hut: false,
+            shelter: None,
+            beside: 0,
         }
     }
 
@@ -347,23 +351,79 @@ impl Home {
     }
 
     fn house(&self) -> Plot {
-        self.plot(0.0, 0.0, HOUSE_HALF)
+        let Some((places, _)) = self.shelter else {
+            return self.plot(0.0, 0.0, HOUSE_HALF);
+        };
+        // The shelter, and the beds beside it.
+        let [mut lo, mut hi] = shelter::span(places);
+        for bed in (0..self.beside).map(|k| self.beside_x(k)) {
+            (lo, hi) = (lo.min(bed - 0.43), hi.max(bed + 0.43));
+        }
+        let (lo, hi) = (lo.min(-HOUSE_HALF.x), hi.max(HOUSE_HALF.x));
+        let half = Vec2::new((hi - lo) * 0.5, HOUSE_HALF.y);
+        self.plot((lo + hi) * 0.5, 0.0, half)
     }
 
     fn yard(&self) -> Plot {
         self.plot(0.0, YARD_M, YARD_HALF)
     }
 
-    /// Middle of a bed. Beds lie side by side, feet to the fire, and closer together under a roof.
+    /// Where bed `k` beside the shelter is, along its ridge.
+    fn beside_x(&self, k: usize) -> f32 {
+        let [lo, hi] = shelter::span(self.shelter.map_or(1, |s| s.0));
+        let out = 0.52 + 0.86 * (k / 2) as f32;
+        if k.is_multiple_of(2) {
+            hi + out
+        } else {
+            lo - out
+        }
+    }
+
+    /// The bed of someone without a roof. Beds lie side by side, feet to the fire. A frame goes up
+    /// over the beds that are there; once it is a roof over others, they lie beside it.
     pub fn bed(&self, seat: usize) -> Plot {
-        let apart = if self.hut { 0.50 } else { 0.86 };
-        let x = [0.0, 1.0, -1.0][seat % 3] * apart;
-        let z = match (seat / 3, self.hut) {
-            (0, _) => -0.35,
-            (1, true) => 0.55,
-            (row, _) => -0.35 - 1.85 * row as f32,
-        };
-        self.plot(x, z, Vec2::new(apart * 0.48, 0.85))
+        let half = Vec2::new(0.41, 0.85);
+        match self.shelter {
+            None => {
+                let x = [0.0, 1.0, -1.0][seat % 3] * 0.86;
+                self.plot(x, -0.35 - 1.85 * (seat / 3) as f32, half)
+            }
+            Some((places, 0)) if seat < places => bed_under(self.at, self.way, seat),
+            Some((places, 0)) => self.plot(self.beside_x(seat - places), -0.10, half),
+            Some(_) => self.plot(self.beside_x(seat), -0.10, half),
+        }
+    }
+}
+
+/// The bed in place `seat` of a shelter.
+pub fn bed_under(mid: Vec2, way: Vec2, seat: usize) -> Plot {
+    let whole = Plot {
+        mid,
+        way,
+        half: Vec2::new(shelter::PLACE_M * 0.48, 0.85),
+    };
+    Plot {
+        // Heads as far from the low end of the roof as feet can go towards the fire.
+        mid: whole.at(shelter::place_x(seat), 0.17),
+        ..whole
+    }
+}
+
+/// A shelter, and how far those who build it are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shelter {
+    mid: Vec2,
+    way: Vec2,
+    sleeps: usize,
+    places: usize,
+    up: f32,
+}
+
+impl Shelter {
+    /// A point and a direction of its own on the plan.
+    fn out(&self, at: Vec2, face: Vec2) -> (Vec2, Vec2) {
+        let turn = |v: Vec2| right_of(self.way) * v.x + self.way * v.y;
+        (self.mid + turn(at), turn(face))
     }
 }
 
@@ -426,8 +486,14 @@ pub struct Camps {
     pub homes: Vec<Home>,
     pub fires: Vec<Fire>,
     home_of: BTreeMap<usize, usize>,
-    /// Which bed of the household each person has.
-    beds: BTreeMap<usize, (Cell, usize)>,
+    /// Which bed of the household each person has, and in which shelter.
+    beds: BTreeMap<usize, ((Cell, Option<usize>), usize)>,
+    /// Everything that stands, by its place among the shelters of the snapshot.
+    shelters: BTreeMap<usize, Shelter>,
+    /// The ground of those at no hearth of anybody's.
+    others: Vec<Plot>,
+    /// Which of those at work on a shelter each is.
+    hands: BTreeMap<usize, usize>,
     places: BTreeMap<Item, (Cell, Plot)>,
     /// Which place at the fire each cook has.
     cooks: BTreeMap<usize, (Cell, bool, usize)>,
@@ -445,12 +511,16 @@ impl Camps {
             *self = Self::default();
         }
         self.key = (world.run_id, snap.minute);
-        let before: Vec<Home> = std::mem::take(&mut self.homes);
+        let before = (
+            std::mem::take(&mut self.homes),
+            std::mem::take(&mut self.others),
+        );
         self.find_homes(snap);
         self.give_beds(snap);
         self.light_fires(snap);
         self.seat_cooks(snap);
-        self.place_things(world, snap, before != self.homes);
+        let moved = before.0 != self.homes || before.1 != self.others;
+        self.place_things(world, snap, moved);
         true
     }
 
@@ -471,19 +541,43 @@ impl Camps {
             });
             self.home_of.insert(p.id, home);
         }
-        for h in snap.huts.iter().filter(|h| !h.abandoned && h.logs > 0) {
-            if let Some(&home) = index.get(&cell(plan(Vec3::from_array(h.world_pos)))) {
-                self.homes[home].hut = true;
+        self.shelters.clear();
+        for (i, h) in snap.huts.iter().enumerate().filter(|(_, h)| h.wood_kg > 0) {
+            let mid = plan(Vec3::from_array(h.world_pos));
+            let way = plan(Vec3::from_array(h.door_dir)).normalize_or(Vec2::Y);
+            let places = h.places();
+            if let Some(&home) = index.get(&cell(mid)) {
+                self.homes[home].shelter = Some((places, h.sleeps));
+            } else {
+                self.others.push(shelter::floor(mid, way, places));
+            }
+            let (sleeps, up) = (h.sleeps, h.up);
+            let shelter = Shelter {
+                mid,
+                way,
+                sleeps,
+                places,
+                up,
+            };
+            self.shelters.insert(i, shelter);
+        }
+        self.hands.clear();
+        let mut at_it: BTreeMap<usize, usize> = BTreeMap::new();
+        for p in &snap.persons {
+            if let Some(hut) = p.frame {
+                let hands = at_it.entry(hut).or_default();
+                self.hands.insert(p.id, *hands);
+                *hands += 1;
             }
         }
     }
 
     fn give_beds(&mut self, snap: &LiveSnapshot) {
         let homes = &self.homes;
-        let here: BTreeMap<usize, Cell> = self
-            .home_of
+        let here: BTreeMap<usize, (Cell, Option<usize>)> = snap
+            .persons
             .iter()
-            .map(|(&id, &h)| (id, cell(homes[h].at)))
+            .map(|p| (p.id, (cell(homes[self.home_of[&p.id]].at), p.roof)))
             .collect();
         self.beds.retain(|id, (at, _)| here.get(id) == Some(at));
         for p in &snap.persons {
@@ -494,6 +588,16 @@ impl Camps {
                 let seat = lowest_free(self.beds.values().filter(|b| b.0 == at).map(|b| b.1));
                 self.beds.insert(p.id, (at, seat));
             }
+        }
+        for home in &mut self.homes {
+            let without = (cell(home.at), None);
+            let beds = self.beds.values().filter(|b| b.0 == without).map(|b| b.1);
+            let most = beds.max().map_or(0, |seat| seat + 1);
+            home.beside = match home.shelter {
+                Some((places, 0)) => most.saturating_sub(places),
+                Some(_) => most,
+                None => 0,
+            };
         }
     }
 
@@ -593,6 +697,7 @@ impl Camps {
             let fires: Vec<Vec2> = homes.iter().map(|h| h.fire).collect();
             self.places.retain(|_, (_, plot)| {
                 !homes.iter().any(|h| in_the_way_of(h, plot))
+                    && !self.others.iter().any(|o| o.overlaps(plot, 0.05))
                     && !fires.iter().any(|f| plot.distance(*f) < FIRE_CLEAR_M)
             });
         }
@@ -638,6 +743,9 @@ impl Camps {
         let plants: Vec<(Vec2, f32)> = plants.into_iter().chain(logs.map(|p| (p, 0.35))).collect();
         let bad = |plot: &Plot| {
             let taken = homes.iter().filter(|h| in_the_way_of(h, plot)).count()
+                + (self.others.iter())
+                    .filter(|o| o.overlaps(plot, 0.05))
+                    .count()
                 + self
                     .places
                     .values()
@@ -687,13 +795,38 @@ impl Camps {
 
     /// The bed someone sleeps in at home: their own, or the parent's they share.
     pub fn bed(&self, p: &PersonSnap) -> Option<Plot> {
-        let seat = self.beds.get(&p.goods.in_bed_of.unwrap_or(p.id))?.1;
+        let &((_, roof), seat) = self.beds.get(&p.goods.in_bed_of.unwrap_or(p.id))?;
         let home = self.home(p.id)?;
-        let mut bed = home.bed(seat);
+        let mut bed = match roof.and_then(|hut| self.shelters.get(&hut)) {
+            Some(shelter) => bed_under(shelter.mid, shelter.way, seat),
+            None => home.bed(seat),
+        };
         if p.goods.in_bed_of.is_some() {
             bed.mid = bed.at(bed.half.x * 0.62, -0.25);
         }
         Some(bed)
+    }
+
+    /// Middle and open side of the shelter someone sleeps in.
+    pub fn roof(&self, p: &PersonSnap) -> Option<(Vec2, Vec2)> {
+        let shelter = self.shelters.get(&p.roof?)?;
+        Some((shelter.mid, shelter.way))
+    }
+
+    /// Where someone building a shelter stands, the way they face, and whether they reach up.
+    pub fn frame_spot(&self, p: &PersonSnap) -> Option<(Vec2, Vec2, bool)> {
+        let s = self.shelters.get(&p.frame?)?;
+        let hand = self.hands.get(&p.id).copied().unwrap_or(0);
+        let (at, face, high) = shelter::work_spot(s.sleeps, s.places, s.up, hand);
+        let (at, face) = s.out(at, face);
+        Some((at, face, high))
+    }
+
+    /// Where someone laying leaves on a shelter stands, and the way they face.
+    pub fn cover_spot(&self, hut: usize, id: usize) -> Option<(Vec2, Vec2)> {
+        let s = self.shelters.get(&hut)?;
+        let (at, face) = shelter::cover_spot(s.sleeps, id % 2 == 1);
+        Some(s.out(at, face))
     }
 
     /// The hearth someone is at, if any.
@@ -749,14 +882,8 @@ impl Camps {
                 let fire = self.fires.iter().find(|f| f.at == home.fire);
                 Some(spit_seat(home.fire, fire.map_or(0, |f| f.spits)))
             }
-            (TaskKind::Build, Some((Structure::Hut, share))) => {
-                let (at, side, _) = hut_tie_at(share);
-                Some((home.house().at(at.x, at.y), -right_of(home.way) * side))
-            }
-            (TaskKind::Lay, _) if p.goods.bed_share >= 0.99 && home.hut => {
-                let side = if p.id.is_multiple_of(2) { 1.0 } else { -1.0 };
-                let house = home.house();
-                Some((house.at(side * 1.45, 0.3), -right_of(home.way) * side))
+            (TaskKind::Build, _) if p.frame.is_some() => {
+                self.frame_spot(p).map(|(at, face, _)| (at, face))
             }
             (TaskKind::Lay, _) => {
                 let bed = self.bed(p)?;
@@ -880,6 +1007,7 @@ mod tests {
         snap.huts.clear();
         snap.persons.truncate(9);
         for (i, p) in snap.persons.iter_mut().enumerate() {
+            (p.roof, p.frame) = (None, None);
             let out = Vec2::from_angle((i % 6) as f32 * TAU / 6.0) * 9.0;
             p.hearth_pos = (flag + Vec3::new(out.x, 0.0, out.y)).to_array();
             p.group_id = Some(group);
@@ -957,15 +1085,25 @@ mod tests {
 
     #[test]
     fn beds_of_a_household_lie_clear_of_each_other() {
-        for hut in [false, true] {
+        let way = Some(Vec2::new(12.0, 4.0));
+        for shelter in [None, Some((1, 0)), Some((1, 1)), Some((2, 1)), Some((4, 4))] {
             let home = Home {
-                hut,
-                ..Home::new(Vec2::new(3.0, 4.0), Some(Vec2::new(12.0, 4.0)))
+                shelter,
+                beside: 3,
+                ..Home::new(Vec2::new(3.0, 4.0), way)
             };
-            let beds: Vec<Plot> = (0..3).map(|seat| home.bed(seat)).collect();
+            let covered = shelter.map_or(0, |s| s.1);
+            let under = (0..covered).map(|seat| bed_under(home.at, home.way, seat));
+            let beds: Vec<Plot> = under.chain((0..3).map(|seat| home.bed(seat))).collect();
             for (i, bed) in beds.iter().enumerate() {
-                assert!(beds[..i].iter().all(|b| !b.overlaps(bed, 0.0)), "{hut} {i}");
+                let clear = beds[..i].iter().all(|b| !b.overlaps(bed, 0.0));
+                assert!(clear, "{shelter:?} {i}");
                 assert!(!home.yard().overlaps(bed, 0.0));
+            }
+            // Nobody without a place lies under a roof that is up.
+            if let Some((places, 1..)) = shelter {
+                let floor = shelter::floor(home.at, home.way, places);
+                assert!(beds[covered..].iter().all(|b| !b.overlaps(&floor, 0.0)));
             }
         }
     }

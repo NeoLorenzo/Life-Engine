@@ -13,21 +13,21 @@ use crate::body::{BodyRoute, energy_at_map, water_at_map};
 use crate::calendar::{day_of, minute_of_day, year_of};
 use crate::clock::{WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
-use crate::cooking::{Building, BuiltEvent, CookedEvent, Structure, home_fire};
+use crate::cooking::{Building, BuiltEvent, CookedEvent, home_fire};
 use crate::cord::Job;
 use crate::drying::{HungEvent, Larder};
 use crate::fire::{FeedEvent, FireEvent};
 use crate::fish::{FishStock, fish_capacity};
 use crate::food::{EatenTotals, FoodLot, carried_by_food, carried_kcal};
-use crate::forager::{ForagerView, build_place_heights, walk_speed};
+use crate::forager::{ForagerView, at_hearth, build_place_heights};
 use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, age_years, day_need};
 use crate::hares::{HareLand, Hares};
 use crate::hides::{SkinEvent, Skins, skin_work};
-use crate::huts::{AbandonEvent, Hut, WeatherEvent, hut_whole, sheltered_at};
-use crate::kin::{
-    Family, can_walk, carrier_of, children_at_home, parents_at_hearth, relatedness_of,
+use crate::huts::{
+    AbandonEvent, FallEvent, Help, HelpEvent, HelpPaidEvent, Hut, hut_over, roof_of,
 };
+use crate::kin::{Family, can_walk, carrier_of, children_at_home, relatedness_of};
 use crate::layout::{
     LayoutError, Talents, ValleyLayout, draw_birth_minutes, draw_natures, draw_talents,
     generate_layout,
@@ -171,14 +171,6 @@ pub struct RateChangeEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DeliveryEvent {
-    pub minute: Minute,
-    pub forager_id: usize,
-    pub logs: i32,
-    pub hut_id: Option<usize>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AxeRequestEvent {
     pub minute: Minute,
     pub forager_id: usize,
@@ -286,9 +278,10 @@ pub enum ValleyEvent {
     Promise(PromiseEvent),
     AxeRequest(AxeRequestEvent),
     Sale(SaleEvent),
-    Delivery(DeliveryEvent),
+    Help(HelpEvent),
+    HelpPaid(HelpPaidEvent),
     Abandon(AbandonEvent),
-    Weather(WeatherEvent),
+    Fall(FallEvent),
     Stored(StoredEvent),
     FromStore {
         minute: Minute,
@@ -340,8 +333,10 @@ impl ValleyEvent {
             Self::Idea(e) => Some(e.forager_id),
             Self::Skills(e) => Some(e.forager_id),
             Self::AxeRequest(e) => Some(e.forager_id),
-            Self::Delivery(e) => Some(e.forager_id),
+            Self::Help(e) => Some(e.helper_id),
+            Self::HelpPaid(e) => Some(e.helper_id),
             Self::Abandon(e) => Some(e.forager_id),
+            Self::Fall(e) => Some(e.builder_id),
             Self::Stored(e) => Some(e.forager_id),
             Self::FromStore { forager_id, .. } => Some(*forager_id),
             Self::StoreSpoiled(e) => Some(e.forager_id),
@@ -513,6 +508,7 @@ pub struct DaySummary {
     pub member_minutes: i64,
     pub hut_whole_minutes: i64,
     pub hut_sleep_minutes: i64,
+    /// Shelters that stand finished.
     pub huts_whole: i64,
     pub cut_seconds_by_id: Vec<i64>,
     pub make_seconds_by_id: Vec<i64>,
@@ -527,7 +523,6 @@ pub struct DaySummary {
     pub attempts_by_technique: Vec<i64>,
     pub breaks_by_technique: Vec<i64>,
     pub axes_made_by_technique: Vec<i64>,
-    pub hut_logs_by_id: Vec<i32>,
 }
 
 impl DaySummary {
@@ -575,7 +570,6 @@ impl DaySummary {
         self.ideas_by_id.push(0);
         self.known_by_id.push(0);
         self.practiced_by_id.push(0);
-        self.hut_logs_by_id.push(0);
     }
 }
 
@@ -663,7 +657,10 @@ pub struct Forager {
     pub skills: DerivedSkills,
     pub log: i32,
     pub stone: i32,
+    /// The shelter they have a place in.
     pub hut_id: Option<usize>,
+    /// Whose shelter they said they would work on.
+    pub helps: Option<Help>,
     pub axe: Option<Axe>,
     pub spare_axe: Option<Axe>,
     pub making: Option<AxeMaking>,
@@ -807,15 +804,14 @@ impl Forager {
         self.skills = ss.skills;
     }
 
-    pub fn axe_actor(&self, parent_huts: Vec<(Option<usize>, PointCm)>) -> AxeActor {
+    pub fn axe_actor(&self) -> AxeActor {
         AxeActor {
             id: self.id,
             alive: self.alive,
             position: self.position,
             hearth: self.hearth,
             group_id: self.group_id,
-            hut_id: self.hut_id,
-            parent_huts,
+            needs_axe: false,
             nature: self.nature,
             experience: self.experience.clone(),
             ideas: self.ideas,
@@ -1013,20 +1009,6 @@ impl ValleyState {
             .collect()
     }
 
-    /// Huts and hearths of the living parents and partner who share `id`'s hearth.
-    pub(crate) fn parent_huts(&self, id: usize) -> Vec<(Option<usize>, PointCm)> {
-        let p = &self.foragers[id];
-        let partner = p.partner_id.filter(|&pid| {
-            let o = &self.foragers[pid];
-            o.alive && o.hearth == p.hearth
-        });
-        parents_at_hearth(&self.foragers, p)
-            .into_iter()
-            .chain(partner)
-            .map(|pid| (self.foragers[pid].hut_id, self.foragers[pid].hearth))
-            .collect()
-    }
-
     /// The others whose store `id` eats from: their partner and, while they are too young to
     /// provide for themselves, their parents or whoever took them in, all in the same camp.
     pub(crate) fn store_sharers(&self, id: usize) -> Vec<usize> {
@@ -1171,49 +1153,9 @@ impl ValleyState {
         (store_kcal(&p.store) - day * i64::from(self.config.store_keep_days)).max(0)
     }
 
+    /// Whether `id` is at home under a roof.
     pub(crate) fn sheltered_at(&self, id: usize) -> bool {
-        let p = &self.foragers[id];
-        let parents = self.parent_huts(id);
-        sheltered_at(
-            &self.config,
-            &self.huts,
-            p.position,
-            p.hearth,
-            p.hut_id,
-            &parents,
-        )
-    }
-
-    /// The hut of `id` or their household that has all its logs and is not tied yet.
-    pub(crate) fn untied_hut(&self, id: usize) -> Option<usize> {
-        let p = &self.foragers[id];
-        let parents = self.parent_huts(id);
-        crate::huts::raised_hut(&self.config, &self.huts, p.hut_id, p.hearth, &parents)
-            .filter(|hut| !hut.tied)
-            .map(|hut| hut.id)
-    }
-
-    /// Whether `id` can see that their hut still has to be tied together, and nobody they live with is
-    /// getting what that takes or is at it.
-    fn hut_to_tie(&self, id: usize) -> bool {
-        let p = &self.foragers[id];
-        p.group_id.is_some()
-            && p.nature.work_per_mille.0 >= 1_000
-            && self.untied_hut(id).is_some()
-            && !self.hut_whole(id)
-            && !self.foragers.iter().any(|o| {
-                o.id != id
-                    && o.alive
-                    && o.hearth == p.hearth
-                    && (o.job == Some(Job::Build(Structure::Hut))
-                        || o.building.is_some_and(|b| b.what == Structure::Hut))
-            })
-    }
-
-    pub(crate) fn hut_whole(&self, id: usize) -> bool {
-        let p = &self.foragers[id];
-        let parents = self.parent_huts(id);
-        hut_whole(&self.config, &self.huts, p.hut_id, p.hearth, &parents)
+        at_hearth(&self.foragers[id]) && hut_over(self, id).is_some()
     }
 
     pub(crate) fn dependent_children(&self, id: usize) -> Vec<crate::stores::DependentChild> {
@@ -1356,70 +1298,6 @@ impl ValleyState {
         );
         let (family_kcal, children_first) = self.family_need(id, minute);
         let firelight = crate::kin::fire_warms(&self.foragers, &self.groups, person);
-        let speed = walk_speed(&self.config, person);
-        let parent_huts = self.parent_huts(id);
-        let (hut_plan, hut_plan_with_spare) =
-            if person.group_id.is_some() && person.nature.work_per_mille.0 >= 1_000 {
-                let is_whole = self.hut_whole(id);
-                let has_spare_only = person.axe.is_none() && person.spare_axe.is_some();
-                if is_whole && !person.promised && !has_spare_only {
-                    (None, None)
-                } else {
-                    let hut_ref = crate::axes::AxeActorRef {
-                        position: person.position,
-                        hearth: person.hearth,
-                        group_id: person.group_id,
-                        hut_id: person.hut_id,
-                        parent_huts: &parent_huts,
-                        nature: &person.nature,
-                        known: person.known,
-                        proficiency: &person.skills.proficiency,
-                        stone: person.stone,
-                        wood: person.wood,
-                        axe: person.axe,
-                        making: person.making,
-                        promised: person.promised,
-                        heard_ask: person.heard_ask,
-                        carried: &person.carried,
-                        memory: &person.memory,
-                    };
-                    let hut_plan = if !is_whole || person.promised {
-                        crate::axes::plan_hut_ref(
-                            &self.config,
-                            &self.layout.places,
-                            &self.huts,
-                            &hut_ref,
-                            minute,
-                            speed,
-                        )
-                    } else {
-                        None
-                    };
-                    let hut_plan_with_spare = if has_spare_only {
-                        let spare_ref = crate::axes::AxeActorRef {
-                            axe: person.spare_axe,
-                            ..hut_ref
-                        };
-                        if !is_whole || spare_ref.promised {
-                            crate::axes::plan_hut_ref(
-                                &self.config,
-                                &self.layout.places,
-                                &self.huts,
-                                &spare_ref,
-                                minute,
-                                speed,
-                            )
-                        } else {
-                            None
-                        }
-                    } else {
-                        hut_plan
-                    };
-                    (hut_plan, hut_plan_with_spare)
-                }
-            } else {
-                (None, None)
-            };
         let known_flags: Vec<(usize, PointCm)> = person
             .memory
             .known_flags
@@ -1472,9 +1350,6 @@ impl ValleyState {
             family_kcal,
             can_walk(&self.config, person),
             milk_only(&self.config, person, minute),
-            hut_plan,
-            hut_plan_with_spare,
-            parent_huts,
             seen_company,
             known_flags,
         )
@@ -1489,7 +1364,7 @@ impl ValleyState {
         .with_company_coming(company_comes)
         .with_traps(own_traps(self, id, minute))
         .with_skin_work(skin_work(self, id, firelight))
-        .with_hut_to_tie(self.hut_to_tie(id))
+        .with_roof(roof_of(self, id, minute))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -1560,27 +1435,8 @@ fn group_counts(foragers: &[Forager], groups: &[Group]) -> (i64, i64) {
     (standing, loners)
 }
 
-fn huts_whole_now(config: &ValleyConfig, foragers: &[Forager], huts: &[Hut]) -> i64 {
-    foragers
-        .iter()
-        .filter(|f| {
-            if !f.alive || f.group_id.is_none() {
-                return false;
-            }
-            let parents: Vec<(Option<usize>, PointCm)> = parents_at_hearth(foragers, f)
-                .into_iter()
-                .map(|pid| (foragers[pid].hut_id, foragers[pid].hearth))
-                .collect();
-            hut_whole(config, huts, f.hut_id, f.hearth, &parents)
-        })
-        .count() as i64
-}
-
-fn hut_logs_by_id(foragers: &[Forager], huts: &[Hut]) -> Vec<i32> {
-    foragers
-        .iter()
-        .map(|f| f.hut_id.map_or(0, |hid| huts[hid].logs))
-        .collect()
+fn huts_whole_now(huts: &[Hut]) -> i64 {
+    huts.iter().filter(|hut| hut.sleeps > 0).count() as i64
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1705,7 +1561,7 @@ fn empty_day(
         member_minutes: 0,
         hut_whole_minutes: 0,
         hut_sleep_minutes: 0,
-        huts_whole: huts_whole_now(config, foragers, huts),
+        huts_whole: huts_whole_now(huts),
         cut_seconds_by_id: vec![0; n],
         make_seconds_by_id: vec![0; n],
         logs_cut_by_id: vec![0; n],
@@ -1719,7 +1575,6 @@ fn empty_day(
         attempts_by_technique: vec![0; config.axe_techniques.len()],
         breaks_by_technique: vec![0; config.axe_techniques.len()],
         axes_made_by_technique: vec![0; config.axe_techniques.len()],
-        hut_logs_by_id: hut_logs_by_id(foragers, huts),
     }
 }
 
@@ -2272,8 +2127,7 @@ fn finish_day(state: &mut ValleyState, minute: Minute) {
     day.loners = loners;
     day.fish_kcal = state.fish_kcal;
     day.wood_stock = sum_slice(&state.stocks.wood_stock, 0, state.stocks.wood_stock.len());
-    day.huts_whole = huts_whole_now(&state.config, &state.foragers, &state.huts);
-    day.hut_logs_by_id = hut_logs_by_id(&state.foragers, &state.huts);
+    day.huts_whole = huts_whole_now(&state.huts);
     day.forage_rates = state
         .foragers
         .iter()
@@ -2763,7 +2617,6 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_slice_i64(&d.attempts_by_technique);
     h.write_slice_i64(&d.breaks_by_technique);
     h.write_slice_i64(&d.axes_made_by_technique);
-    h.write_slice_i32(&d.hut_logs_by_id);
 }
 
 fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
@@ -2852,7 +2705,11 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     }
     for hut in &state.huts {
         combined_h.write_i32(hut.leaves.0);
-        combined_h.write_bool(hut.tied);
+        combined_h.write_i32(hut.sleeps);
+        combined_h.write_i32(hut.planned);
+        combined_h.write_i32(hut.wood.0);
+        combined_h.write_i32(hut.ties.0);
+        combined_h.write_i64(hut.worked_minutes);
     }
     state.hares.digest(&mut |v| combined_h.write_i64(v));
     state.traps.digest(&mut |v| combined_h.write_i64(v));
