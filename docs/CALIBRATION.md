@@ -451,7 +451,7 @@ Sources added for step 19.4:
 | `skin_keeps_warm_hours`, `skin_keeps_cold_hours` | 2 days and 8 days | A fresh skin that nobody scraped | Estimate |
 | `bed_skins` | 10 soft skins do the work of a leaf bed | | Estimate |
 
-Pattern check, reported and never tuned to: 0.25 to 0.39 hares caught per 100 trap nights over ten years, and about 1.1 in the first 180 days, while hares are still many. British fox snares caught 0.85 hares per 100 snare nights by chance [72].
+Pattern check, reported and never tuned to: 0.25 to 0.39 hares caught per 100 trap nights over ten years, and about 1.9 in the first 120 days of seed 3, while hares are still many. British fox snares caught 0.85 hares per 100 snare nights by chance [72].
 
 Sources added for step 19.5:
 
