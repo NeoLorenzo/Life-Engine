@@ -281,7 +281,7 @@ fn camp_sizes(ui: &mut Ui, size: Vec2, snap: &LiveSnapshot) {
                         let [r, g, b] = group_rgb_u8(Some(id));
                         Bar::new(i as f64, n as f64)
                             .width(0.8)
-                            .name(format!("Camp {id}: {n}"))
+                            .name(format!("Group {}: {n}", id + 1))
                             .fill(Color32::from_rgb(r, g, b))
                     })
                     .collect();
@@ -642,7 +642,11 @@ fn skill_strips(
                 }
                 resp.on_hover_text_at_pointer(format!(
                     "Forager {}, {:.0} years\nForaging {:.0}, wood {:.0}, craft {:.0}\nClick to follow",
-                    s.id, s.age_years, s.forage, s.wood, s.craft
+                    s.id + 1,
+                    s.age_years,
+                    s.forage,
+                    s.wood,
+                    s.craft
                 ));
             }
         },
@@ -754,7 +758,7 @@ fn relationship_graph(
                 if resp.clicked() {
                     picked = Some(id);
                 }
-                resp.on_hover_text_at_pointer(format!("Forager {id}\nClick to follow"));
+                resp.on_hover_text_at_pointer(format!("Forager {}\nClick to follow", id + 1));
             }
         },
     );

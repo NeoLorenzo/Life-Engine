@@ -6,6 +6,7 @@ mod charts;
 mod feed;
 mod flora;
 mod geometry;
+mod icons;
 mod landscape;
 mod metrics;
 mod people;
@@ -80,6 +81,9 @@ struct Cli {
     /// Let the run play for this many frames before taking `--screenshot`.
     #[arg(long, default_value_t = 0)]
     play_frames: u32,
+    /// Show everyday events in the events list too.
+    #[arg(long, default_value_t = false)]
+    everyday: bool,
     /// Second on the animation clock for `--screenshot`.
     #[arg(long, default_value_t = 5.0)]
     anim_time: f32,
@@ -128,6 +132,7 @@ fn main() -> eframe::Result<()> {
         pitch: cli.pitch,
         anim_s: cli.anim_time,
         play_frames: cli.play_frames,
+        everyday: cli.everyday,
     });
 
     let mut wgpu_cfg = WgpuConfiguration::default();

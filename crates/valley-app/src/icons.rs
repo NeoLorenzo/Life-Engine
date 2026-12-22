@@ -1,0 +1,382 @@
+//! Small line drawings for the events list, made with egui's painter on a 16 by 16 grid.
+
+use std::f32::consts::{PI, TAU};
+
+use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
+
+pub const ICON_SIZE: f32 = 16.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Icon {
+    // Camps.
+    Tent,
+    TentMoved,
+    TentGone,
+    Split,
+    Join,
+    Leave,
+    Hut,
+    // Families.
+    Heart,
+    Pregnant,
+    Baby,
+    // Deaths, by cause.
+    Starved,
+    Thirst,
+    StarvedAndThirst,
+    Ill,
+    // The land.
+    Leaf,
+    // Things made, traded and learnt.
+    Axe,
+    Swap,
+    Idea,
+    Food,
+    Wood,
+    Refused,
+    Store,
+    // What people set out to do.
+    Water,
+    Moon,
+    Fire,
+    Berries,
+    Nut,
+    Fish,
+    Stone,
+    People,
+    Walk,
+    Wait,
+}
+
+/// Draws on a 16 by 16 grid laid over a square of the screen.
+struct Pen<'a> {
+    painter: &'a Painter,
+    at: Pos2,
+    scale: f32,
+    stroke: Stroke,
+}
+
+impl Pen<'_> {
+    fn pos(&self, (x, y): (f32, f32)) -> Pos2 {
+        Pos2::new(self.at.x + x * self.scale, self.at.y + y * self.scale)
+    }
+
+    fn points(&self, points: &[(f32, f32)]) -> Vec<Pos2> {
+        points.iter().map(|&p| self.pos(p)).collect()
+    }
+
+    fn line(&self, points: &[(f32, f32)]) {
+        self.painter
+            .add(Shape::line(self.points(points), self.stroke));
+    }
+
+    fn outline(&self, points: &[(f32, f32)]) {
+        self.painter
+            .add(Shape::closed_line(self.points(points), self.stroke));
+    }
+
+    /// A filled shape without hollows.
+    fn solid(&self, points: &[(f32, f32)]) {
+        self.painter.add(Shape::convex_polygon(
+            self.points(points),
+            self.stroke.color,
+            Stroke::NONE,
+        ));
+    }
+
+    fn ring(&self, x: f32, y: f32, r: f32) {
+        self.painter
+            .circle_stroke(self.pos((x, y)), r * self.scale, self.stroke);
+    }
+
+    fn dot(&self, x: f32, y: f32, r: f32) {
+        self.painter
+            .circle_filled(self.pos((x, y)), r * self.scale, self.stroke.color);
+    }
+
+    /// An arrow from one point to another; the head's arms are `head` long.
+    fn arrow(&self, from: (f32, f32), to: (f32, f32), head: f32) {
+        self.line(&[from, to]);
+        let back = (from.1 - to.1).atan2(from.0 - to.0);
+        let arm = |turn: f32| {
+            let a = back + turn;
+            (to.0 + head * a.cos(), to.1 + head * a.sin())
+        };
+        self.line(&[arm(0.7), to, arm(-0.7)]);
+    }
+
+    /// A tent standing on `y`, `w` wide.
+    fn tent(&self, x: f32, y: f32, w: f32) {
+        let h = w * 0.82;
+        self.outline(&[(x, y), (x + w * 0.5, y - h), (x + w, y)]);
+        self.line(&[
+            (x + w * 0.34, y),
+            (x + w * 0.5, y - h * 0.42),
+            (x + w * 0.66, y),
+        ]);
+    }
+
+    /// An open bowl with its rim at `y`.
+    fn bowl(&self, y: f32) {
+        let mut side = arc(8.0, y, 6.0, 0.0, PI);
+        for p in &mut side {
+            p.1 = y + (p.1 - y) * 0.95;
+        }
+        self.outline(&side);
+    }
+
+    /// A drop of water with its tip at `(x, y)` and a round part of radius `r`.
+    fn drop(&self, x: f32, y: f32, r: f32) {
+        let mut points = arc(x, y + r * 1.95, r, -0.55, PI + 0.55);
+        points.push((x, y));
+        self.outline(&points);
+    }
+}
+
+/// Points along part of a circle, from one angle to another, clockwise from the right.
+fn arc(x: f32, y: f32, r: f32, from: f32, to: f32) -> Vec<(f32, f32)> {
+    const STEPS: usize = 14;
+    (0..=STEPS)
+        .map(|i| {
+            let a = from + (to - from) * i as f32 / STEPS as f32;
+            (x + r * a.cos(), y + r * a.sin())
+        })
+        .collect()
+}
+
+pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
+    let scale = rect.width() / 16.0;
+    let pen = Pen {
+        painter,
+        at: rect.min,
+        scale,
+        stroke: Stroke::new(1.4 * scale, colour),
+    };
+    match icon {
+        Icon::Tent => pen.tent(1.0, 13.5, 14.0),
+        Icon::TentMoved => {
+            pen.tent(0.5, 13.5, 9.5);
+            pen.arrow((9.5, 5.5), (15.2, 5.5), 3.2);
+        }
+        Icon::TentGone => {
+            pen.tent(1.0, 13.5, 14.0);
+            pen.line(&[(2.0, 3.0), (14.0, 15.0)]);
+        }
+        Icon::Split => {
+            pen.line(&[(1.5, 8.0), (6.0, 8.0)]);
+            pen.arrow((6.0, 8.0), (14.0, 3.2), 3.4);
+            pen.arrow((6.0, 8.0), (14.0, 12.8), 3.4);
+        }
+        Icon::Join => {
+            pen.line(&[(1.5, 3.2), (7.5, 8.0), (1.5, 12.8)]);
+            pen.arrow((7.5, 8.0), (14.5, 8.0), 3.4);
+        }
+        Icon::Leave => {
+            pen.line(&[(7.5, 2.5), (2.0, 2.5), (2.0, 13.5), (7.5, 13.5)]);
+            pen.arrow((6.0, 8.0), (14.5, 8.0), 3.4);
+        }
+        Icon::Hut => {
+            pen.line(&[(3.2, 7.5), (3.2, 13.8), (12.8, 13.8), (12.8, 7.5)]);
+            pen.line(&[(1.0, 8.8), (8.0, 2.2), (15.0, 8.8)]);
+            pen.solid(&[(6.6, 9.4), (9.4, 9.4), (9.4, 13.8), (6.6, 13.8)]);
+        }
+        Icon::Heart => {
+            let heart: Vec<(f32, f32)> = (0..28)
+                .map(|i| {
+                    // Half a step off, so that no point lands on the sharp tips.
+                    let t = TAU * (i as f32 + 0.5) / 28.0;
+                    let y = 13.0 * t.cos()
+                        - 5.0 * (2.0 * t).cos()
+                        - 2.0 * (3.0 * t).cos()
+                        - (4.0 * t).cos();
+                    (8.0 + 6.4 * t.sin().powi(3), 7.6 - 0.4 * y)
+                })
+                .collect();
+            pen.outline(&heart);
+        }
+        Icon::Pregnant => {
+            pen.ring(6.8, 3.2, 2.0);
+            pen.line(&[(5.0, 7.0), (4.6, 10.5), (5.2, 15.0)]);
+            let mut front = vec![(7.8, 7.0)];
+            front.extend(arc(8.2, 10.2, 3.0, -1.1, 1.4));
+            front.push((8.4, 15.0));
+            pen.line(&front);
+        }
+        Icon::Baby => {
+            pen.ring(8.0, 4.4, 2.8);
+            pen.outline(&[
+                (4.4, 8.4),
+                (11.6, 8.4),
+                (11.0, 12.0),
+                (8.0, 15.0),
+                (5.0, 12.0),
+            ]);
+            pen.line(&[(4.8, 8.8), (10.4, 12.4)]);
+        }
+        Icon::Starved => pen.bowl(7.0),
+        Icon::Thirst => {
+            pen.drop(8.0, 1.6, 4.4);
+            pen.line(&[(2.2, 3.0), (13.8, 14.6)]);
+        }
+        Icon::StarvedAndThirst => {
+            pen.bowl(8.6);
+            pen.drop(8.0, 0.4, 2.0);
+        }
+        Icon::Ill => {
+            pen.dot(4.6, 11.4, 2.9);
+            pen.line(&[
+                (4.0, 8.4),
+                (10.4, 2.0),
+                (13.2, 2.4),
+                (13.8, 5.4),
+                (7.4, 11.9),
+            ]);
+            pen.line(&[(4.6, 11.4), (10.4, 5.6)]);
+        }
+        Icon::Leaf => {
+            let mut leaf = arc(12.6, 11.4, 9.6, PI, 1.5 * PI);
+            leaf.extend(arc(3.0, 1.8, 9.6, 0.0, 0.5 * PI));
+            pen.outline(&leaf);
+            pen.line(&[(1.2, 13.2), (9.0, 5.4)]);
+        }
+        Icon::Axe => {
+            pen.line(&[(2.6, 15.0), (10.4, 1.4)]);
+            pen.solid(&[(8.1, 2.9), (10.7, 4.4), (9.5, 6.3), (6.9, 4.8)]);
+            pen.solid(&[
+                (10.7, 4.4),
+                (15.2, 3.8),
+                (14.4, 7.8),
+                (11.4, 10.5),
+                (9.5, 6.3),
+            ]);
+        }
+        Icon::Swap => {
+            pen.arrow((1.5, 5.0), (14.0, 5.0), 3.4);
+            pen.arrow((14.5, 11.0), (2.0, 11.0), 3.4);
+        }
+        Icon::Idea => {
+            pen.line(&arc(8.0, 6.2, 4.6, 0.75 * PI - 0.2, 2.25 * PI + 0.2));
+            pen.line(&[(5.6, 10.2), (6.0, 11.8), (10.0, 11.8), (10.4, 10.2)]);
+            pen.line(&[(6.6, 14.2), (9.4, 14.2)]);
+        }
+        Icon::Food => {
+            pen.bowl(8.0);
+            pen.solid(&arc(8.0, 6.8, 4.4, PI, TAU));
+        }
+        Icon::Wood => {
+            pen.ring(4.2, 8.0, 3.0);
+            pen.dot(4.2, 8.0, 0.9);
+            let mut side = vec![(4.2, 5.0)];
+            side.extend(arc(12.0, 8.0, 3.0, -0.5 * PI, 0.5 * PI));
+            side.push((4.2, 11.0));
+            pen.line(&side);
+        }
+        Icon::Refused => {
+            pen.ring(8.0, 8.0, 6.2);
+            pen.line(&[(3.8, 3.8), (12.2, 12.2)]);
+        }
+        Icon::Store => {
+            pen.outline(&[
+                (5.2, 4.8),
+                (2.6, 8.0),
+                (3.0, 11.8),
+                (5.2, 14.4),
+                (10.8, 14.4),
+                (13.0, 11.8),
+                (13.4, 8.0),
+                (10.8, 4.8),
+            ]);
+            pen.line(&[(4.4, 2.2), (11.6, 2.2)]);
+        }
+        Icon::Water => pen.drop(8.0, 1.6, 4.4),
+        Icon::Moon => {
+            let mut moon = arc(8.0, 8.0, 6.2, 0.05 * PI, 1.45 * PI);
+            moon.extend(arc(10.4, 5.6, 4.6, 1.25 * PI, 0.25 * PI));
+            pen.outline(&moon);
+        }
+        Icon::Fire => {
+            pen.outline(&[
+                (8.4, 1.2),
+                (11.2, 4.8),
+                (13.0, 8.6),
+                (12.6, 11.8),
+                (10.6, 14.2),
+                (8.0, 15.0),
+                (5.4, 14.2),
+                (3.4, 11.8),
+                (3.0, 8.8),
+                (4.4, 5.8),
+                (6.2, 7.4),
+                (7.4, 4.8),
+            ]);
+            pen.solid(&[
+                (8.0, 8.6),
+                (10.0, 11.2),
+                (9.4, 13.0),
+                (6.6, 13.0),
+                (6.0, 11.2),
+            ]);
+        }
+        Icon::Berries => {
+            pen.dot(4.6, 11.0, 2.8);
+            pen.dot(11.4, 11.0, 2.8);
+            pen.line(&[(4.6, 9.0), (8.6, 2.0), (11.4, 9.0)]);
+        }
+        Icon::Nut => {
+            let mut shell = arc(8.0, 7.4, 5.2, 0.0, PI);
+            for p in &mut shell {
+                p.1 = 7.4 + (p.1 - 7.4) * 1.35;
+            }
+            pen.line(&shell);
+            let cap = arc(8.0, 7.4, 6.2, PI, TAU).into_iter();
+            pen.solid(
+                &cap.map(|(x, y)| (x, 7.4 + (y - 7.4) * 0.65))
+                    .collect::<Vec<_>>(),
+            );
+            pen.line(&[(8.0, 3.6), (8.6, 1.2)]);
+        }
+        Icon::Fish => {
+            let mut body = arc(6.4, 12.4, 6.9, 1.22 * PI, 1.78 * PI);
+            body.extend(arc(6.4, 3.6, 6.9, 0.22 * PI, 0.78 * PI));
+            pen.outline(&body);
+            pen.line(&[(11.4, 8.0), (15.0, 4.8), (15.0, 11.2), (11.4, 8.0)]);
+            pen.dot(4.4, 7.4, 0.9);
+        }
+        Icon::Stone => {
+            pen.outline(&[
+                (1.8, 12.6),
+                (3.2, 6.8),
+                (7.4, 3.6),
+                (12.0, 5.2),
+                (14.4, 10.0),
+                (13.2, 12.6),
+            ]);
+            pen.line(&[(7.4, 3.6), (8.8, 8.0), (14.4, 10.0)]);
+        }
+        Icon::People => {
+            for x in [4.6, 11.4] {
+                pen.ring(x, 4.8, 2.2);
+                pen.line(&arc(x, 13.0, 3.2, PI, TAU));
+            }
+        }
+        Icon::Walk => {
+            pen.dot(3.2, 13.0, 1.6);
+            let path = [
+                (5.4, 13.0),
+                (10.6, 13.0),
+                (12.4, 10.8),
+                (10.6, 8.4),
+                (5.4, 8.0),
+                (3.8, 5.6),
+                (5.6, 3.2),
+                (9.6, 3.2),
+            ];
+            pen.line(&path);
+            pen.ring(12.0, 3.2, 1.8);
+        }
+        Icon::Wait => {
+            pen.ring(8.0, 8.0, 6.2);
+            pen.line(&[(8.0, 4.4), (8.0, 8.2), (10.8, 9.6)]);
+        }
+    }
+}

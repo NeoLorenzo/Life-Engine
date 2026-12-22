@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
     self, Align2, CentralPanel, Color32, ColorImage, CornerRadius, FontId, Frame as UiFrame, Id,
     Key, Margin, Panel, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextureHandle,
@@ -18,7 +19,8 @@ use crate::camera::Camera;
 use crate::charts::{
     draw_demographics_tab, draw_food_tab, draw_macro_tab, draw_skills_relations_tab, draw_work_tab,
 };
-use crate::feed::{Feed, News, NewsKind};
+use crate::feed::{Feed, News, Part};
+use crate::icons::{ICON_SIZE, Icon, draw_icon};
 use crate::renderer::{
     FrameScratch, Scenery, SizedValleyCallback, ValleyGpuState, build_frame_data,
     interpolated_person_pos,
@@ -38,6 +40,8 @@ pub const CARD_INNER: Color32 = Color32::from_rgb(33, 39, 49);
 pub const BORDER_COL: Color32 = Color32::from_rgb(56, 66, 82);
 pub const INK_MAIN: Color32 = Color32::from_rgb(226, 232, 240);
 pub const INK_MUTED: Color32 = Color32::from_rgb(148, 160, 178);
+/// The words around the names in the events list.
+const FEED_SAY: Color32 = Color32::from_rgb(186, 196, 210);
 const ACCENT_TEAL: Color32 = Color32::from_rgb(66, 188, 200);
 const ACCENT_TERRA: Color32 = Color32::from_rgb(232, 134, 88);
 const ACCENT_OCHRE: Color32 = Color32::from_rgb(236, 190, 76);
@@ -89,6 +93,7 @@ pub struct ScreenshotConfig {
     /// Moment on the animation clock.
     pub anim_s: f32,
     pub play_frames: u32,
+    pub everyday: bool,
 }
 
 struct ScreenshotState {
@@ -170,6 +175,7 @@ impl ValleyApp {
             _ => (false, false, AnalyticsTab::Macroeconomy),
         };
 
+        let show_everyday = screenshot.as_ref().is_some_and(|s| s.everyday);
         let anim_s = screenshot.as_ref().map_or(0.0, |s| s.anim_s);
         let panel_height = screenshot
             .as_ref()
@@ -192,7 +198,7 @@ impl ValleyApp {
             scene_s: anim_s,
             feed: Feed::default(),
             show_feed: true,
-            show_everyday: false,
+            show_everyday,
             minimap_tex: None,
             snap: None,
             status_text: "Initializing valley simulation...".to_string(),
@@ -1200,7 +1206,7 @@ impl ValleyApp {
         if !self.show_feed {
             return;
         }
-        let width = 290.0_f32.min(rect.width() * 0.4);
+        let width = 310.0_f32.min(rect.width() * 0.4);
         let height = (rect.height() * 0.45).min(330.0);
         let mut go_to = None;
         egui::Area::new(Id::unique("event-feed"))
@@ -1208,7 +1214,7 @@ impl ValleyApp {
             .order(egui::Order::Middle)
             .show(ui.ctx(), |ui| {
                 UiFrame::new()
-                    .fill(Color32::from_rgba_unmultiplied(16, 20, 26, 215))
+                    .fill(Color32::from_rgba_unmultiplied(16, 20, 26, 232))
                     .corner_radius(CornerRadius::same(5))
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
@@ -1229,7 +1235,13 @@ impl ValleyApp {
                             .min_scrolled_height(height - 40.0)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                let mut season = None;
                                 for n in news {
+                                    if season != Some(n.season) {
+                                        season = Some(n.season);
+                                        season_heading(ui, n.season);
+                                    }
                                     if feed_row(ui, n).clicked() {
                                         go_to = Some((n.forager_id, n.place()));
                                     }
@@ -1453,30 +1465,101 @@ fn movement_pace(minutes_per_sec: f64) -> f32 {
     (minutes_per_sec / REAL_TIME).powf(0.25).clamp(1.0, 8.0) as f32
 }
 
+fn group_colour(group_id: Option<usize>) -> Color32 {
+    let [r, g, b] = group_rgb_u8(group_id);
+    Color32::from_rgb(r, g, b)
+}
+
+fn season_heading(ui: &mut Ui, (year, season): (i64, u8)) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
+    let text = ui.painter().text(
+        rect.left_center(),
+        Align2::LEFT_CENTER,
+        format!("{}, year {}", season_name(season), year + 1),
+        FontId::proportional(11.5),
+        INK_MUTED,
+    );
+    let line = (text.right() + 8.0)..=rect.right();
+    ui.painter()
+        .hline(line, rect.center().y, Stroke::new(1.0, BORDER_COL));
+}
+
+/// One event: a bar in the colours of the groups it happened to, an icon for what it was, the
+/// text, and below it the group and the time.
 fn feed_row(ui: &mut Ui, news: &News) -> egui::Response {
-    let colour = match news.kind {
-        NewsKind::Camp => ACCENT_OCHRE,
-        NewsKind::Family => ACCENT_PLUM,
-        NewsKind::Birth => ACCENT_MOSS,
-        NewsKind::Death => ACCENT_RUST,
-        NewsKind::Land => ACCENT_TEAL,
-        NewsKind::Everyday => INK_MUTED,
+    const TEXT_LEFT: f32 = 36.0;
+    const PAD: f32 = 3.0;
+    let (name_col, say_col) = if news.everyday {
+        (FEED_SAY, INK_MUTED)
+    } else {
+        (Color32::WHITE, FEED_SAY)
     };
-    let row = ui
-        .horizontal_top(|ui| {
-            let (dot, _) = ui.allocate_exact_size(Vec2::new(8.0, 14.0), Sense::hover());
-            ui.painter().circle_filled(dot.center(), 3.5, colour);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                // Selectable text would take the click.
-                ui.style_mut().interaction.selectable_labels = false;
-                ui.add(egui::Label::new(RichText::new(&news.text).color(INK_MAIN)).wrap());
-                ui.label(RichText::new(news.time_label()).size(11.0).color(INK_MUTED));
-            });
-        })
-        .response;
-    row.interact(Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    let icon_col = match news.icon {
+        Icon::Baby if !news.everyday => ACCENT_MOSS,
+        Icon::Starved | Icon::Thirst | Icon::StarvedAndThirst | Icon::Ill => ACCENT_RUST,
+        _ => say_col,
+    };
+    let width = ui.available_width();
+    let mut text = LayoutJob::default();
+    text.wrap.max_width = width - TEXT_LEFT;
+    let font = FontId::proportional(12.5);
+    for part in &news.text {
+        let (words, colour) = match part {
+            Part::Say(words) => (words.clone(), say_col),
+            Part::Name(name) => (name.clone(), name_col),
+            Part::Camp(id) => (camp_name(Some(*id)), group_colour(Some(*id))),
+        };
+        text.append(&words, 0.0, TextFormat::simple(font.clone(), colour));
+    }
+    let mut below = LayoutJob::default();
+    for (i, &camp) in news.camps_untold().iter().enumerate() {
+        let mut add = |words: &str, colour| {
+            below.append(
+                words,
+                0.0,
+                TextFormat::simple(FontId::proportional(11.0), colour),
+            );
+        };
+        if i > 0 {
+            add(" and ", INK_MUTED);
+        }
+        add(
+            &camp_name(camp),
+            camp.map_or(INK_MUTED, |id| group_colour(Some(id))),
+        );
+    }
+    let painter = ui.painter().clone();
+    let text = painter.layout_job(text);
+    let below = painter.layout_job(below);
+    let time = painter.layout_no_wrap(news.time_label(), FontId::proportional(11.0), INK_MUTED);
+    let height = text.size().y + time.size().y + 2.0 * PAD;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    if response.hovered() {
+        painter.rect_filled(rect, CornerRadius::same(3), CARD_INNER);
+    }
+    let part_h = (height - 2.0 * PAD) / news.camps.len().max(1) as f32;
+    for (i, &camp) in news.camps.iter().enumerate() {
+        let top = rect.top() + PAD + part_h * i as f32;
+        let part = Rect::from_min_size(Pos2::new(rect.left(), top), Vec2::new(4.0, part_h));
+        painter.rect_filled(part, CornerRadius::ZERO, group_colour(camp));
+    }
+    let icon_at = Pos2::new(rect.left() + 12.0, rect.top() + PAD);
+    let icon_rect = Rect::from_min_size(icon_at, Vec2::splat(ICON_SIZE));
+    draw_icon(&painter, icon_rect, news.icon, icon_col);
+    let text_at = Pos2::new(rect.left() + TEXT_LEFT, rect.top() + PAD);
+    let below_y = text_at.y + text.size().y;
+    let time_x = rect.right() - time.size().x - 8.0;
+    painter.galley(text_at, text, say_col);
+    painter.galley(Pos2::new(text_at.x, below_y), below, INK_MUTED);
+    painter.galley(Pos2::new(time_x, below_y), time, INK_MUTED);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn camp_name(group_id: Option<usize>) -> String {
+    group_id.map_or("No group".to_string(), |id| format!("Group {}", id + 1))
 }
 
 fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
@@ -1621,8 +1704,11 @@ mod tests {
         let ctx = egui::Context::default();
         let news = News {
             minute: 0,
-            kind: NewsKind::Birth,
-            text: "A girl was born".into(),
+            season: (0, 0),
+            icon: Icon::Baby,
+            everyday: false,
+            text: vec![Part::Say("A girl was born".into())],
+            camps: vec![Some(0)],
             forager_id: Some(1),
             pos: None,
         };
