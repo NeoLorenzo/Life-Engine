@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::config::ValleyConfig;
-use crate::geometry::{distance, distance_sq};
+use crate::geometry::{distance, distance_sq, isqrt_u64};
 use crate::mesh::GroundMesh;
 use crate::routes::{
     BankMemory, Knowledge, KnowledgeCache, NavMap, SharedNavScratch, cached_height,
@@ -691,6 +691,48 @@ pub(crate) fn knows_bank_within(
         .is_some_and(|tree| within(tree, &known, from, reach_sq))
 }
 
+/// How far the nearest of `known_banks` is from `from`, as the crow flies.
+pub(crate) fn nearest_bank_cm(
+    nav: &NavMap,
+    known_banks: &BankMemorySet,
+    from: PointCm,
+) -> Option<i32> {
+    fn look(
+        tree: &BankTree,
+        known: &dyn Fn(&BankMemory) -> bool,
+        at: PointCm,
+        best: &mut Option<u64>,
+    ) {
+        let to_box = |tree: &BankTree| {
+            let nearest = PointCm::new(
+                Cm(at.x.0.clamp(tree.x0, tree.x1)),
+                Cm(at.y.0.clamp(tree.y0, tree.y1)),
+            );
+            distance_sq(at, nearest)
+        };
+        if best.is_some_and(|sq| to_box(tree) >= sq) {
+            return;
+        }
+        for bank in tree.points.iter().flatten() {
+            let sq = distance_sq(at, bank.point);
+            if best.is_none_or(|least| sq < least) && known(bank) {
+                *best = Some(sq);
+            }
+        }
+        let mut parts = [tree.left.as_deref(), tree.right.as_deref()];
+        parts.sort_by_key(|part| part.map(to_box));
+        for part in parts.into_iter().flatten() {
+            look(part, known, at, best);
+        }
+    }
+    let known = |bank: &BankMemory| known_banks.contains_in(nav, bank.id);
+    let mut best = None;
+    if let Some(tree) = &nav.bank_index.all {
+        look(tree, &known, from, &mut best);
+    }
+    best.map(|sq| isqrt_u64(sq) as i32)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn visit_tree(
     tree: &BankTree,
@@ -1014,6 +1056,28 @@ mod tests {
             known_banks.learn(bank);
         }
         (config, nav, knowledge, known_banks)
+    }
+
+    #[test]
+    fn the_nearest_bank_is_the_one_a_look_at_all_of_them_finds() {
+        let (_, nav, _, all) = test_lake_nav();
+        assert_eq!(
+            nearest_bank_cm(&nav, &BankMemorySet::new(), nav.access_banks[0].point),
+            None
+        );
+        for every in [1, 7, 40] {
+            let mut some = BankMemorySet::new();
+            for bank in nav.access_banks.iter().step_by(every) {
+                some.learn(*bank);
+            }
+            assert!(every == 1 || some.len() < all.len());
+            for (x, y) in [(0, 0), (1_500, 90), (4_000, 9_000), (25_000, 300)] {
+                let from = PointCm::new(Cm(x), Cm(y));
+                let mut least = i32::MAX;
+                some.for_each_in(&nav, |bank| least = least.min(distance(from, bank.point).0));
+                assert_eq!(nearest_bank_cm(&nav, &some, from), Some(least));
+            }
+        }
     }
 
     #[test]

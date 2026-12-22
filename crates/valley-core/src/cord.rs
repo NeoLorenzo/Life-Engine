@@ -3,13 +3,13 @@
 //! [`Gear::tie_with`], so any other craft can draw on them.
 
 use crate::axes::nearest_known;
+use crate::bank_search::nearest_bank_cm;
 use crate::calendar::{day_of_year, last_window_start_minute, window_days};
 use crate::config::ValleyConfig;
 use crate::cooking::Structure;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::food::{FoodKind, add_lots, kcal_per_kg_of, ready_kcal, take_oldest};
 use crate::forager::ceil_div;
-use crate::geometry::distance;
 use crate::kin::closeness;
 use crate::nature::wood_armful;
 use crate::places::{PlaceStocks, PlaceTable, Taken, TreeKind};
@@ -473,11 +473,7 @@ fn food_walk(config: &ValleyConfig, places: &PlaceTable, nav: &NavMap, person: &
         })
         .map(|(_, cm)| cm)
         .min();
-    let mut water: Option<i32> = None;
-    person.memory.known_banks.for_each_in(nav, |bank| {
-        let cm = distance(bank.point, person.hearth).0;
-        water = Some(water.map_or(cm, |least| least.min(cm)));
-    });
+    let water = nearest_bank_cm(nav, &person.memory.known_banks, person.hearth);
     let cm = near.into_iter().chain(water).min().unwrap_or(0);
     2 * i64::from(cm) / (60 * i64::from(config.walk_cm_per_second.0))
 }
