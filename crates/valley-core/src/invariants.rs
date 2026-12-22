@@ -704,6 +704,8 @@ pub fn check_interval_invariants(
             ValleyEvent::Conceived(conceived) => {
                 let blocked_by_nursing = after.foragers.iter().any(|child| {
                     child.mother_id == Some(conceived.forager_id)
+                        // A child who has died, even at this midnight, no longer holds it off.
+                        && child.death_minute.is_none_or(|died| died > conceived.minute)
                         && child.birth_minute < conceived.minute
                         && age_of(config, child, conceived.minute) < config.amenorrhea_milli_years
                         && (child.birth_minute.0 > conceived.minute.0 - MINUTES_PER_DAY

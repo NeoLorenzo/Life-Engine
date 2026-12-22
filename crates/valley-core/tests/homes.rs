@@ -235,6 +235,23 @@ fn a_camp_moves_as_one_when_its_water_is_fished_out() {
     books_balance(&next);
 }
 
+/// What people have built to dry fish stays behind, and they weigh the work of building it again.
+#[test]
+fn a_camp_with_many_racks_stays_by_poorer_water() {
+    let mut s = evening_camp(700_000);
+    friends(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]);
+    fish_out(&mut s, 280_000);
+    for p in &mut s.foragers {
+        p.larder.at = p.hearth;
+        p.larder.racks = 100;
+        s.totals.initial_wood += p.larder.wood(&s.config);
+    }
+    let old = s.groups[0].flag;
+    let next = step_valley(&s, Minute(NEXT_NIGHT));
+    assert_eq!(next.groups[0].flag, old);
+    books_balance(&next);
+}
+
 #[test]
 fn a_camp_splits_when_only_some_want_to_go() {
     let mut s = evening_camp(200_000);

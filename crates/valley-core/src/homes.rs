@@ -333,7 +333,10 @@ impl Evening<'_> {
             .sum();
         let stored: i64 = home
             .people()
-            .map(|id| store_kcal(&state.foragers[id].store))
+            .map(|id| {
+                let p = &state.foragers[id];
+                store_kcal(&p.store) + p.larder.hanging_kcal()
+            })
             .sum();
         let left = (stored - load * i64::from(config.nut_kcal_per_kg.0)).max(0);
         // Until they have built again they sleep colder, and eat more for it.
@@ -357,7 +360,14 @@ impl Evening<'_> {
         let refill = left * 60 / i64::from(head.skills.nut_rate.max(1));
         // The walk, and the morning spent packing and waiting for the others.
         let lost = (walk + PACKING_MINUTES) * home.heads.len() as i64;
-        cold + (refill + lost) / i64::from(config.home_outlook_days)
+        // Racks and floors stay behind, so whoever built one has it to build again.
+        let rebuild: i64 = home
+            .heads
+            .iter()
+            .map(|&id| &state.foragers[id])
+            .map(|p| p.larder.rebuild_minutes(config, p.skills.wood_rate))
+            .sum();
+        cold + (refill + lost + rebuild) / i64::from(config.home_outlook_days)
     }
 }
 

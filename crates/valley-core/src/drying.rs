@@ -54,6 +54,13 @@ impl Larder {
                 0
             }
     }
+
+    /// Minutes of work and wood gathering to build the racks and the floor again.
+    pub fn rebuild_minutes(&self, config: &ValleyConfig, wood_per_hour: i32) -> i64 {
+        let racks = cost_milli_hours(config, Structure::Rack, wood_per_hour);
+        let floor = cost_milli_hours(config, Structure::Floor, wood_per_hour);
+        (i64::from(self.racks) * racks + i64::from(self.floor) * floor) * 60 / 1_000
+    }
 }
 
 /// Someone hung fish up to dry.
@@ -246,6 +253,7 @@ pub(crate) fn pass_on(state: &mut ValleyState, id: usize, heir: Option<usize>, m
 mod tests {
     use super::*;
     use crate::calendar::run_day_of;
+    use crate::units::Cm;
 
     #[test]
     fn fish_dries_faster_in_the_warm_and_fastest_over_a_fire() {
@@ -272,5 +280,17 @@ mod tests {
         let c = ValleyConfig::flat_land();
         assert!(!floor_pays(&c, 2_000, 40, 500, 10));
         assert!(floor_pays(&c, 40_000, 40, 500, 10));
+    }
+
+    #[test]
+    fn racks_and_a_floor_take_work_to_build_again() {
+        let c = ValleyConfig::flat_land();
+        let mut larder = Larder::none(PointCm::new(Cm(0), Cm(0)));
+        assert_eq!(larder.rebuild_minutes(&c, 10), 0);
+        larder.racks = 2;
+        // 15 kg of sticks at 10 kg an hour, and two hours of building, for each.
+        assert_eq!(larder.rebuild_minutes(&c, 10), 2 * (90 + 120));
+        larder.floor = true;
+        assert!(larder.rebuild_minutes(&c, 10) > 2 * (90 + 120));
     }
 }
