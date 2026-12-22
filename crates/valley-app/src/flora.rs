@@ -673,7 +673,9 @@ fn edge_of(m: &ModelMeshData, out: Vec3, y: f32) -> Option<f32> {
     let corner = |v: &[f32]| Vec3::new(v[0], v[1], v[2]);
     let hits = m
         .floats
-        .chunks_exact(3 * MODEL_FLOATS_PER_VERT)
+        .as_chunks::<{ 3 * MODEL_FLOATS_PER_VERT }>()
+        .0
+        .iter()
         .filter_map(|t| {
             let [a, b, c] = [0, 1, 2].map(|i| corner(&t[i * MODEL_FLOATS_PER_VERT..]));
             let (ab, ac) = (b - a, c - a);
