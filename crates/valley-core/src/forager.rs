@@ -1629,12 +1629,19 @@ fn food_goal_body(
     let full_fish = cooked(person.skills.fish_rate);
     // Doubt ranks untried water last, it does not rule it out.
     let untried = cooked(untried_fish_rate(view.config, person)).max(full_fish.min(pick_cost + 1));
+    // The same for every water they never fished and that is large enough for fish.
+    let unknown_rate = if untried_fish_rate(view.config, person) > 0 {
+        untried
+    } else {
+        0
+    };
     let fish_rate_at = |body_id: i32| -> i32 {
-        let catch = catch_rate(view, body_id);
-        if catch > 0 && !person.fish_memory.contains_key(&body_id) {
-            untried
+        if person.fish_memory.contains_key(&body_id) {
+            cooked(catch_rate(view, body_id))
+        } else if is_puddle(view.nav, view.config, body_id) {
+            0
         } else {
-            cooked(catch)
+            unknown_rate
         }
     };
 
@@ -1847,14 +1854,16 @@ fn food_goal_body(
             }
         }
         let mut ready = CellHeap::with_capacity(8);
+        // Whether water that far off cannot beat the best so far.
+        let hopeless = |rate: i32, minutes: i64, best_score: Score| {
+            !Score::whole(i64::from(rate)).gt(best_score)
+                || Score::of_rate(rate, minutes).lt(best_score)
+        };
         let offer_box = |body_id: i32,
-                         x0: i32,
-                         y0: i32,
-                         x1: i32,
-                         y1: i32,
-                         min_h_cm: i32,
+                         rate: i32,
+                         (x0, y0, x1, y1, min_h_cm): (i32, i32, i32, i32, i32),
+                         best_score: Score,
                          ready: &mut CellHeap| {
-            let rate = fish_rate_at(body_id);
             if Score::whole(i64::from(rate)).lt(least) || rate <= pick_cost {
                 return;
             }
@@ -1864,7 +1873,7 @@ fn food_goal_body(
             );
             let dist_p = distance(person.position, cp);
             let min_p = ceil_div(i128::from(dist_p.0), speed_i128);
-            if Score::of_rate(rate, min_p).lt(least) {
+            if Score::of_rate(rate, min_p).lt(least) || hopeless(rate, min_p, best_score) {
                 return;
             }
             let ch = PointCm::new(
@@ -1885,11 +1894,10 @@ fn food_goal_body(
             );
             ready.push(body_id as u32, bound.0);
         };
-        let offer = |body_id: i32, ready: &mut CellHeap| {
-            let Some((x0, y0, x1, y1, min_h_cm)) = body_box(view.nav, body_id) else {
-                return;
-            };
-            offer_box(body_id, x0, y0, x1, y1, min_h_cm, ready);
+        let offer = |body_id: i32, best_score: Score, ready: &mut CellHeap| {
+            if let Some(bounds) = body_box(view.nav, body_id) {
+                offer_box(body_id, fish_rate_at(body_id), bounds, best_score, ready);
+            }
         };
 
         if Score::whole(i64::from(unfished)).lt(least) {
@@ -1910,7 +1918,7 @@ fn food_goal_body(
             loop {
                 let nearest_bound = ready.min_priority().unwrap_or(i64::MAX);
                 while next < pending.len() && pending[next].1 <= nearest_bound {
-                    offer(pending[next].0, &mut ready);
+                    offer(pending[next].0, best_score, &mut ready);
                     next += 1;
                 }
                 let Some((body_idx, bound)) = ready.pop() else {
@@ -1985,27 +1993,39 @@ fn food_goal_body(
                     speed_i128,
                 )
             };
-            let take_cell =
-                |c: i32, r: i32, ready: &mut CellHeap, shared: &mut SharedNavScratch| {
-                    if c < 0 || r < 0 || c >= cols || r >= cols {
-                        return;
-                    }
-                    let idx = (r as usize) * waters.columns + (c as usize);
-                    if let Some(cell) = waters.fishing_cells.get(idx) {
-                        let boxes = &view.nav.bank_index.body_boxes;
-                        let known_banks = &person.memory.known_banks;
-                        for &slot_u32 in cell {
-                            let slot = slot_u32 as usize;
-                            if shared.body_stamp[slot] != bstamp {
-                                shared.body_stamp[slot] = bstamp;
-                                if known_banks.contains_body_slot(slot) {
-                                    let b = boxes[slot];
-                                    offer_box(b.id, b.x0, b.y0, b.x1, b.y1, b.height, ready);
-                                }
-                            }
-                        }
-                    }
-                };
+            let boxes = &view.nav.bank_index.body_boxes;
+            let take_slot = |slot: usize,
+                             best_score: Score,
+                             ready: &mut CellHeap,
+                             shared: &mut SharedNavScratch| {
+                if shared.body_stamp[slot] == bstamp {
+                    return;
+                }
+                shared.body_stamp[slot] = bstamp;
+                if person.memory.known_banks.contains_body_slot(slot) {
+                    let b = boxes[slot];
+                    let rate = if person.fish_memory.contains_key(&b.id) {
+                        fish_rate_at(b.id)
+                    } else {
+                        unknown_rate
+                    };
+                    let bounds = (b.x0, b.y0, b.x1, b.y1, b.height);
+                    offer_box(b.id, rate, bounds, best_score, ready);
+                }
+            };
+            let take_cell = |c: i32,
+                             r: i32,
+                             best_score: Score,
+                             ready: &mut CellHeap,
+                             shared: &mut SharedNavScratch| {
+                if c < 0 || r < 0 || c >= cols || r >= cols {
+                    return;
+                }
+                let idx = (r as usize) * waters.columns + (c as usize);
+                for &slot in waters.fishing_cells.get(idx).into_iter().flatten() {
+                    take_slot(slot as usize, best_score, ready, shared);
+                }
+            };
             loop {
                 let nearest_bound = ready.min_priority().unwrap_or(i64::MAX);
                 while ring <= last_ring && ring_minutes(ring) <= nearest_bound {
@@ -2017,16 +2037,26 @@ fn food_goal_body(
                         ring = last_ring + 1;
                         break;
                     }
+                    // From here on only waters they remember as better than the rest can win.
+                    if hopeless(unknown_rate, rm, best_score) {
+                        for body_id in person.fish_memory.keys() {
+                            if let Ok(slot) = boxes.binary_search_by_key(body_id, |b| b.id) {
+                                take_slot(slot, best_score, &mut ready, shared);
+                            }
+                        }
+                        ring = last_ring + 1;
+                        break;
+                    }
                     if ring == 0 {
-                        take_cell(col, row, &mut ready, shared);
+                        take_cell(col, row, best_score, &mut ready, shared);
                     } else {
                         for c in (col - ring)..=(col + ring) {
-                            take_cell(c, row - ring, &mut ready, shared);
-                            take_cell(c, row + ring, &mut ready, shared);
+                            take_cell(c, row - ring, best_score, &mut ready, shared);
+                            take_cell(c, row + ring, best_score, &mut ready, shared);
                         }
                         for r in (row - ring + 1)..=(row + ring - 1) {
-                            take_cell(col - ring, r, &mut ready, shared);
-                            take_cell(col + ring, r, &mut ready, shared);
+                            take_cell(col - ring, r, best_score, &mut ready, shared);
+                            take_cell(col + ring, r, best_score, &mut ready, shared);
                         }
                     }
                     ring += 1;

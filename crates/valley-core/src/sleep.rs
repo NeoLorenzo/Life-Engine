@@ -85,15 +85,42 @@ fn arch(at: i64, width: i64) -> i64 {
 /// The body clock at `minute` for someone aged `age` thousandths of a year: above 0 it holds sleep
 /// off, below 0 melatonin is out, -1,000 at its height.
 pub fn body_clock(config: &ValleyConfig, age: i64, minute: Minute) -> i64 {
-    let night = MINUTES_PER_DAY - (dusk_minute(config, minute) - dawn_minute(config, minute));
-    let half = MINUTES_PER_DAY / 2;
-    let width = half + ((night - half) * NIGHT_FOLLOWS).div_euclid(1_000);
-    let start = NIGHT_MIDDLE + by_age(&CLOCK_SHIFT, age) - width / 2;
-    let into = (minute_of_day(minute) - start).rem_euclid(MINUTES_PER_DAY);
-    if into < width {
-        -arch(into, width)
-    } else {
-        arch(into - width, MINUTES_PER_DAY - width)
+    ClockDay::of(config, age, minute).at(minute)
+}
+
+/// The biological night on one day, for someone of one age.
+struct ClockDay {
+    start: i64,
+    width: i64,
+}
+
+impl ClockDay {
+    fn of(config: &ValleyConfig, age: i64, minute: Minute) -> Self {
+        let night = MINUTES_PER_DAY - (dusk_minute(config, minute) - dawn_minute(config, minute));
+        let half = MINUTES_PER_DAY / 2;
+        let width = half + ((night - half) * NIGHT_FOLLOWS).div_euclid(1_000);
+        let start = NIGHT_MIDDLE + by_age(&CLOCK_SHIFT, age) - width / 2;
+        Self { start, width }
+    }
+
+    /// The body clock at `minute` of that day.
+    fn at(&self, minute: Minute) -> i64 {
+        let into = (minute_of_day(minute) - self.start).rem_euclid(MINUTES_PER_DAY);
+        if into < self.width {
+            -arch(into, self.width)
+        } else {
+            arch(into - self.width, MINUTES_PER_DAY - self.width)
+        }
+    }
+
+    /// Whether someone with this pressure is asleep at `minute`, given whether they were until now.
+    fn sleeps(&self, pressure: i64, was_asleep: bool, minute: Minute) -> bool {
+        let held = CLOCK_REACH * self.at(minute) / 1_000;
+        if was_asleep {
+            pressure > AWAKE_BELOW + held
+        } else {
+            pressure >= ASLEEP_ABOVE + held
+        }
     }
 }
 
@@ -129,22 +156,12 @@ pub fn pressure_now(config: &ValleyConfig, person: &Forager, minute: Minute) -> 
     }
 }
 
-/// Whether someone with this pressure is asleep, given whether they were until now.
-fn sleeps(config: &ValleyConfig, age: i64, pressure: i64, was_asleep: bool, at: Minute) -> bool {
-    let held = CLOCK_REACH * body_clock(config, age, at) / 1_000;
-    if was_asleep {
-        pressure > AWAKE_BELOW + held
-    } else {
-        pressure >= ASLEEP_ABOVE + held
-    }
-}
-
 /// Whether the person's body wants sleep now: they are sleepy enough to drop off, or were woken
 /// before they had slept enough.
 pub fn sleepy(config: &ValleyConfig, person: &Forager, minute: Minute) -> bool {
     let age = age_of(config, person, minute);
     let unrested = person.short_of_sleep;
-    sleeps(config, age, person.sleep_pressure, unrested, minute)
+    ClockDay::of(config, age, minute).sleeps(person.sleep_pressure, unrested, minute)
 }
 
 /// When the person next drops off (`asleep` false) or wakes by themselves (`asleep` true).
@@ -156,10 +173,14 @@ pub fn next_change(
 ) -> Minute {
     let age = age_of(config, person, minute);
     let mut at = minute;
+    let mut clock = ClockDay::of(config, age, at);
     while at.0 < minute.0 + MINUTES_PER_DAY {
         at = Minute(at.0 + GRAIN);
+        if minute_of_day(at) < GRAIN {
+            clock = ClockDay::of(config, age, at);
+        }
         let pressure = pressure_after(age, person.sleep_pressure, at.0 - minute.0, asleep);
-        if sleeps(config, age, pressure, asleep, at) != asleep {
+        if clock.sleeps(pressure, asleep, at) != asleep {
             break;
         }
     }
@@ -187,7 +208,7 @@ mod tests {
             let at = Minute(day * MINUTES_PER_DAY + of_day);
             pressure = pressure_after(age, pressure, GRAIN, asleep);
             let last_day = step * GRAIN >= 29 * MINUTES_PER_DAY;
-            if sleeps(config, age, pressure, asleep, at) != asleep {
+            if ClockDay::of(config, age, at).sleeps(pressure, asleep, at) != asleep {
                 asleep = !asleep;
                 if last_day {
                     changes.push((asleep, of_day));
