@@ -465,13 +465,24 @@ impl Stride {
         amount: 0.0,
     };
 
+    /// Strides a second of a deer `size` metres high. It is the same at every speed of a gait, and
+    /// a faster deer takes longer strides.
+    fn pace(doing: Doing, size: f32) -> f32 {
+        match doing {
+            Doing::Running => 11.0 / (4.4 * size),
+            Doing::Trotting => 4.0 / (2.2 * size),
+            _ => 1.25 / (0.35 * size + 0.75).min(1.1 * size),
+        }
+    }
+
     /// Metres to a stride of a deer `size` metres high that goes `speed` metres a second.
     pub fn length(doing: Doing, speed: f32, size: f32) -> f32 {
-        size * match doing {
-            Doing::Running => 4.4,
-            Doing::Trotting => 2.2,
-            _ => (0.35 + 0.6 * speed / size).min(1.1),
-        }
+        speed / Self::pace(doing, size)
+    }
+
+    /// The stride of a deer that has gone for `time` seconds.
+    fn after(doing: Doing, speed: f32, time: f32, size: f32) -> Self {
+        Self::at(doing, speed, time * Self::pace(doing, size), size)
     }
 
     /// `phase` counts strides.
@@ -813,10 +824,9 @@ pub fn draw_deer(
             } else {
                 1.0
             };
-            let strides = time * speed / Stride::length(now.doing, speed, look.size);
             Stride {
                 amount: start.min(stop),
-                ..Stride::at(now.doing, speed, strides, look.size)
+                ..Stride::after(now.doing, speed, time, look.size)
             }
         };
         place_deer(at, yaw, &stance, &stride, &look, &mut floor, &mut put);
@@ -969,6 +979,22 @@ mod tests {
             // The body goes forward as far as the hoof goes back under it.
             let slid = MOVED_M - (a.z - b.z);
             assert!(slid.abs() < 0.002, "{doing:?} slides {slid} m");
+        }
+    }
+
+    #[test]
+    fn legs_go_on_evenly_however_long_somebody_watches() {
+        // Whole centimetres make its speed waver from one second to the next.
+        for (doing, metres) in [
+            (Doing::Walking, 1.25),
+            (Doing::Trotting, 4.0),
+            (Doing::Running, 11.0),
+        ] {
+            for time in [1_003.3, 3_541.7, 7_211.9] {
+                let foot = |speed| Stride::after(doing, speed, time, 1.1).foot(0);
+                let off = foot(metres).distance(foot(metres + 0.01));
+                assert!(off < 0.02, "{doing:?} skips {off} m after {time} s");
+            }
         }
     }
 
