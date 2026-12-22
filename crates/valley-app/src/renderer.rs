@@ -21,7 +21,7 @@ use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
 use crate::flora;
 use crate::geometry::{
-    INSTANCE_FLOATS, LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, ModelMeshData,
+    INSTANCE_FLOATS, LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, ModelMeshData, SharedMesh,
     TERRAIN_FLOATS_PER_VERT, append_draped_ring, mesh_flame, mesh_hearth, push_instance,
     push_line_segment, terrain_basis,
 };
@@ -58,7 +58,30 @@ enum MeshSlot {
 
 struct GpuMesh {
     vb: wgpu::Buffer,
-    vert_count: u32,
+    corners: wgpu::Buffer,
+    corner_count: u32,
+}
+
+impl GpuMesh {
+    fn new(device: &wgpu::Device, label: &str, mesh: &SharedMesh) -> Self {
+        let upload = |contents: &[u8], usage: wgpu::BufferUsages| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        Self {
+            vb: upload(cast_slice(&mesh.floats), wgpu::BufferUsages::VERTEX),
+            corners: upload(cast_slice(&mesh.corners), wgpu::BufferUsages::INDEX),
+            corner_count: mesh.corners.len() as u32,
+        }
+    }
+
+    fn bind(&self, rpass: &mut wgpu::RenderPass<'_>) {
+        rpass.set_vertex_buffer(0, self.vb.slice(..));
+        rpass.set_index_buffer(self.corners.slice(..), wgpu::IndexFormat::Uint32);
+    }
 }
 
 struct OffscreenTargets {
@@ -94,8 +117,7 @@ pub struct ValleyGpuState {
     blit_layout: wgpu::BindGroupLayout,
     blit_sampler: wgpu::Sampler,
     meshes: Vec<GpuMesh>,
-    terrain_vb: Option<wgpu::Buffer>,
-    terrain_vert_count: u32,
+    terrain: Option<GpuMesh>,
     loaded_run_id: u64,
     instance_vb: wgpu::Buffer,
     instance_cap_bytes: u64,
@@ -452,7 +474,7 @@ impl Default for FrameScratch {
 
 /// Static buffers sent to the GPU once per run.
 pub struct Scenery {
-    pub terrain: Arc<Vec<f32>>,
+    pub terrain: Arc<SharedMesh>,
     pub plants: Vec<f32>,
 }
 
@@ -978,15 +1000,7 @@ impl ValleyGpuState {
         });
 
         let upload = |label: &str, data: ModelMeshData| -> GpuMesh {
-            let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: cast_slice(&data.floats),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            GpuMesh {
-                vb,
-                vert_count: data.vertex_count(),
-            }
+            GpuMesh::new(device, label, &SharedMesh::new(&data.floats))
         };
 
         let mut models = vec![
@@ -1048,8 +1062,7 @@ impl ValleyGpuState {
             blit_layout,
             blit_sampler,
             meshes,
-            terrain_vb: None,
-            terrain_vert_count: 0,
+            terrain: None,
             loaded_run_id: 0,
             instance_vb,
             instance_cap_bytes: init_inst_bytes,
@@ -1161,8 +1174,8 @@ impl SizedValleyCallback {
         rpass.set_vertex_buffer(1, gpu.instance_vb.slice(..));
         for (mesh, &(first, count)) in gpu.meshes.iter().zip(&self.data.mesh_ranges) {
             if count > 0 {
-                rpass.set_vertex_buffer(0, mesh.vb.slice(..));
-                rpass.draw(0..mesh.vert_count, first..first + count);
+                mesh.bind(rpass);
+                rpass.draw_indexed(0..mesh.corner_count, 0, first..first + count);
             }
         }
     }
@@ -1178,10 +1191,10 @@ fn draw_plants(gpu: &ValleyGpuState, rpass: &mut wgpu::RenderPass<'_>, draws: &[
     for d in draws {
         let mesh = &gpu.plant_meshes[d.mesh];
         if bound != d.mesh {
-            rpass.set_vertex_buffer(0, mesh.vb.slice(..));
+            mesh.bind(rpass);
             bound = d.mesh;
         }
-        rpass.draw(0..mesh.vert_count, d.first..d.first + d.count);
+        rpass.draw_indexed(0..mesh.corner_count, 0, d.first..d.first + d.count);
     }
 }
 
@@ -1210,8 +1223,7 @@ impl CallbackTrait for SizedValleyCallback {
                     usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 })
             };
-            gpu.terrain_vb = Some(upload("valley-terrain-vb", &scenery.terrain));
-            gpu.terrain_vert_count = (scenery.terrain.len() / TERRAIN_FLOATS_PER_VERT) as u32;
+            gpu.terrain = Some(GpuMesh::new(device, "valley-terrain", &scenery.terrain));
             let plants = scenery.plants.as_chunks::<PLANT_FLOATS>().0;
             gpu.plant_vb = (!plants.is_empty()).then(|| {
                 let mut places = Vec::with_capacity(plants.len() * (PLANT_FLOATS - SHAPE.len()));
@@ -1349,12 +1361,12 @@ impl CallbackTrait for SizedValleyCallback {
             rpass.set_bind_group(0, &gpu.uniform_bind_group, &[]);
             rpass.set_bind_group(1, &gpu.shadow_bind_group, &[]);
 
-            if let Some(tvb) = &gpu.terrain_vb
-                && gpu.terrain_vert_count > 0
+            if let Some(terrain) = &gpu.terrain
+                && terrain.corner_count > 0
             {
                 rpass.set_pipeline(&gpu.terrain_pipeline);
-                rpass.set_vertex_buffer(0, tvb.slice(..));
-                rpass.draw(0..gpu.terrain_vert_count, 0..1);
+                terrain.bind(&mut rpass);
+                rpass.draw_indexed(0..terrain.corner_count, 0, 0..1);
             }
 
             rpass.set_pipeline(&gpu.instanced_pipeline);

@@ -2,6 +2,7 @@
 //!
 //! Pure deterministic flat-shaded geometry; zero simulation RNG used.
 
+use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use glam::{Mat3, Mat4, Vec3};
@@ -26,12 +27,43 @@ pub const INSTANCE_FLOATS: usize = 20;
 /// Stride: 7 floats (`pos[3], color[4]`) = 28 bytes per line vertex.
 pub const LINE_FLOATS_PER_VERT: usize = 7;
 
+/// Triangles that share their corners, so that the graphics card works out each corner once.
+pub struct SharedMesh {
+    pub floats: Vec<f32>,
+    /// Three corners of each triangle.
+    pub corners: Vec<u32>,
+}
+
+impl SharedMesh {
+    /// The same triangles in the same order as `floats`, which lists every corner of each.
+    pub fn new(floats: &[f32]) -> Self {
+        let mut shared = Vec::new();
+        let mut seen: HashMap<[u32; MODEL_FLOATS_PER_VERT], u32> = HashMap::new();
+        let vertices = floats.as_chunks::<MODEL_FLOATS_PER_VERT>().0;
+        let corners = vertices
+            .iter()
+            .map(|v| {
+                let next = seen.len() as u32;
+                *seen.entry(v.map(f32::to_bits)).or_insert_with(|| {
+                    shared.extend_from_slice(v);
+                    next
+                })
+            })
+            .collect();
+        Self {
+            floats: shared,
+            corners,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ModelMeshData {
     pub floats: Vec<f32>,
 }
 
 impl ModelMeshData {
+    #[cfg(test)]
     pub fn vertex_count(&self) -> u32 {
         (self.floats.len() / MODEL_FLOATS_PER_VERT) as u32
     }

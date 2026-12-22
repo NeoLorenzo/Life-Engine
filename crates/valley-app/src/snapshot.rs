@@ -26,6 +26,7 @@ use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
+use crate::geometry::SharedMesh;
 use crate::ground::Ground;
 use crate::landscape::build_terrain;
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
@@ -49,7 +50,7 @@ pub struct StaticWorld {
     /// The ground under the lakes and rivers, for wading. See [`take_bed`].
     pub bed: Terrain,
     /// Ground and water vertices, uploaded once.
-    pub terrain: Arc<Vec<f32>>,
+    pub terrain: Arc<SharedMesh>,
     /// Every plant and stone there is.
     pub plants: PlantScene,
     /// Instances of `plants`, moved to the GPU when the run starts.
@@ -354,7 +355,11 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState, bed: Terrain) -> S
     let mean_height_m = (h_sum / h_count.max(1) as f64) as f32;
 
     let minimap_rgba = bake_minimap(state, size_cm);
-    let terrain = Arc::new(build_terrain(&state.nav, half_cm, mean_height_m));
+    let terrain = Arc::new(SharedMesh::new(&build_terrain(
+        &state.nav,
+        half_cm,
+        mean_height_m,
+    )));
     let ground = Ground::new(mesh, half_cm);
     let (plants, plant_instances) =
         PlantScene::new(drawn_plants(state, half_cm).collect(), Some(&ground));
