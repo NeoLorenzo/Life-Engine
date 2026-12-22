@@ -1,13 +1,12 @@
 //! Nursing feeds and milk/water transfer between mother and infant
 //! ported from `archive/ts-browser-life19:src/valley/nursing.ts`.
 
-use crate::body::water_thresholds_ref;
+use crate::body::water_thresholds;
 use crate::config::ValleyConfig;
 use crate::engine::{Forager, ValleyState};
 use crate::forager::next_hungry;
 use crate::geometry::distance_sq;
 use crate::lifecycle::age_of;
-use crate::nature::person_config;
 use crate::tasks::position_at_map;
 use crate::units::{Kcal, Minute, Ml};
 
@@ -67,9 +66,9 @@ pub fn wants_feed(state: &ValleyState, child: &Forager, minute: Minute) -> bool 
     if child.last_fed_minute == minute.0 || !nursling(&state.config, child, minute) {
         return false;
     }
-    let pcfg = person_config(&state.config, &child.nature);
-    let thirsty = child.water_deficit_ml >= water_thresholds_ref(&pcfg).thirsty;
-    let hungry = next_hungry(&pcfg, child.energy_kcal, child.hungry);
+    let thirsty =
+        child.water_deficit_ml >= water_thresholds(&state.config, child.nature.weight_kg).thirsty;
+    let hungry = next_hungry(&child.nature, child.energy_kcal, child.hungry);
     if !hungry && !thirsty {
         return false;
     }

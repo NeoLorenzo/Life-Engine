@@ -887,6 +887,20 @@ impl Forager {
         }
     }
 
+    /// Like [`Self::tie_person`], but hands over carried food, store and ties instead of copying
+    /// them. They are gone from `self` until [`Self::apply_tie_person`] puts them back.
+    pub(crate) fn take_tie_person(&mut self) -> TiePerson {
+        let carried = std::mem::take(&mut self.carried);
+        let store = std::mem::take(&mut self.store);
+        let ties = std::mem::take(&mut self.ties);
+        TiePerson {
+            carried,
+            store,
+            ties,
+            ..self.tie_person()
+        }
+    }
+
     pub fn apply_tie_person(&mut self, tp: TiePerson) {
         self.partner_id = tp.partner_id;
         self.energy_kcal = tp.energy_kcal;
@@ -1236,6 +1250,22 @@ impl ValleyState {
             gift_wood_received_by_id: self.today.gift_wood_received_by_id.clone(),
             pairings: self.today.pairings,
             eaten: self.today.eaten,
+        }
+    }
+
+    /// Like [`Self::tie_day_totals`], but hands the counts over until
+    /// [`Self::apply_tie_day_totals`] puts them back.
+    pub(crate) fn take_tie_day_totals(&mut self) -> TieDayTotals {
+        let today = &mut self.today;
+        TieDayTotals {
+            refusals_made_by_id: std::mem::take(&mut today.refusals_made_by_id),
+            refusals_met_by_id: std::mem::take(&mut today.refusals_met_by_id),
+            gift_kcal_given_by_id: std::mem::take(&mut today.gift_kcal_given_by_id),
+            gift_kcal_received_by_id: std::mem::take(&mut today.gift_kcal_received_by_id),
+            gift_wood_given_by_id: std::mem::take(&mut today.gift_wood_given_by_id),
+            gift_wood_received_by_id: std::mem::take(&mut today.gift_wood_received_by_id),
+            pairings: today.pairings,
+            eaten: today.eaten,
         }
     }
 

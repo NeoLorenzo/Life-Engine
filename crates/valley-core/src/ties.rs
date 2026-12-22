@@ -369,14 +369,26 @@ pub fn needs(
 ) -> bool {
     match good {
         GiftGood::Food => {
-            asker.hungry
-                && carried_kcal(&asker.carried) == 0
-                && age_milli(config, asker.birth_minute, minute) >= config.solid_food_milli_years
+            asker.hungry && needs_food(config, &asker.carried, asker.birth_minute, minute)
         }
-        GiftGood::Wood => {
-            wood_matters(config) && asker.wood.0 < night_wood(config).0 && !lives_with_parent
-        }
+        GiftGood::Wood => needs_wood(config, asker.wood, lives_with_parent),
     }
+}
+
+/// Whether someone hungry has nothing on them to eat and is old enough for solid food.
+pub(crate) fn needs_food(
+    config: &ValleyConfig,
+    carried: &[FoodLot],
+    birth_minute: Minute,
+    minute: Minute,
+) -> bool {
+    carried_kcal(carried) == 0
+        && age_milli(config, birth_minute, minute) >= config.solid_food_milli_years
+}
+
+/// Whether someone who keeps their own fire has less than a night's wood.
+pub(crate) const fn needs_wood(config: &ValleyConfig, wood: Kg, lives_with_parent: bool) -> bool {
+    wood_matters(config) && wood.0 < night_wood(config).0 && !lives_with_parent
 }
 
 /// Shared read/write context passed into [`give`] and [`ask`].

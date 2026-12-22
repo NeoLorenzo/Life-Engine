@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::axes::{HutPlan, farthest_on_the_way, nearest_known, sale_price, worth_to};
 use crate::bank_search::{body_box, body_distance_bound, is_puddle, nearest_banks_scratch};
-use crate::body::water_thresholds_ref;
+use crate::body::water_thresholds;
 use crate::calendar::{day_of_year, days_to_window, dusk_minute, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
@@ -22,7 +22,7 @@ use crate::fire::campfire_burn;
 use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kcal, shelf_life_of};
 use crate::geometry::{distance, distance_sq};
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
-use crate::nature::{person_config, trait_factor};
+use crate::nature::{PersonNature, person_config, trait_factor};
 use crate::perception::{Checked, CropSeen};
 use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
 use crate::routes::{
@@ -324,12 +324,12 @@ pub fn walk_speed(config: &ValleyConfig, forager: &Forager) -> i32 {
     speed_for_load(&pcfg, forager_load_kg(config, forager)).0
 }
 
-/// Hunger flag update with hysteresis.
+/// Hunger flag update with hysteresis, for someone with this `nature`.
 #[inline]
-pub const fn next_hungry(config: &ValleyConfig, energy_kcal: Kcal, hungry: bool) -> bool {
-    if energy_kcal.0 < config.hungry_below_kcal.0 {
+pub const fn next_hungry(nature: &PersonNature, energy_kcal: Kcal, hungry: bool) -> bool {
+    if energy_kcal.0 < nature.hungry_below_kcal.0 {
         true
-    } else if energy_kcal.0 >= config.satiated_at_kcal.0 {
+    } else if energy_kcal.0 >= nature.satiation_kcal.0 {
         false
     } else {
         hungry
@@ -2378,8 +2378,8 @@ pub fn decide_task_with_workspace(
     shared: &mut SharedNavScratch,
 ) -> TaskChoice {
     let person = view.person;
-    let pcfg = person_config(view.config, &person.nature);
-    let severe = person.water_deficit_ml >= water_thresholds_ref(&pcfg).urgent;
+    let severe =
+        person.water_deficit_ml >= water_thresholds(view.config, person.nature.weight_kg).urgent;
     if !view.can_walk {
         return non_walker_task(view, severe);
     }
