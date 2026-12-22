@@ -192,6 +192,13 @@ fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, radius: f32, paint: &Paint
     }
 }
 
+/// Fills a box that may be smaller than two pixels. `Pixmap::fill_rect` asserts in debug builds when
+/// such a box covers no whole pixel across.
+fn fill_box(pixmap: &mut Pixmap, rect: Rect, paint: &Paint<'_>) {
+    let path = PathBuilder::from_rect(rect);
+    pixmap.fill_path(&path, paint, FillRule::Winding, Transform::identity(), None);
+}
+
 fn stroke_circle(
     pixmap: &mut Pixmap,
     cx: f32,
@@ -543,7 +550,7 @@ impl ValleyRenderer {
                         Rect::from_ltrb(x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1))
                     {
                         let paint = solid_paint(58, 92, 54, alpha);
-                        pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+                        fill_box(pixmap, rect, &paint);
                     }
                 }
                 PlaceKind::StoneOutcrop => {
@@ -552,7 +559,7 @@ impl ValleyRenderer {
                     if let Some(rect) =
                         Rect::from_xywh(px - half, py - half, half * 2.0, half * 2.0)
                     {
-                        pixmap.fill_rect(rect, &stone_paint, Transform::identity(), None);
+                        fill_box(pixmap, rect, &stone_paint);
                     }
                 }
             }

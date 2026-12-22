@@ -1845,7 +1845,7 @@ mod tests {
             events,
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |ui| {
+        let mut drawn = ctx.run_ui(input, |ui| {
             let shown =
                 analytics_panel(ui.available_height(), DEFAULT_PANEL_HEIGHT).show(ui, |ui| {
                     fill_panel(ui);
@@ -1854,6 +1854,8 @@ mod tests {
                 });
             height = shown.response.rect.height();
         });
+        // Nothing is painted here, and egui objects to textures nobody took.
+        drawn.textures_delta.clear();
         height
     }
 
@@ -1894,9 +1896,10 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            let mut drawn = ctx.run_ui(input, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| out = Some(feed_row(ui, &news)));
             });
+            drawn.textures_delta.clear();
             out.unwrap()
         };
         let pos = run(vec![]).rect.center();
