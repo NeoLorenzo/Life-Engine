@@ -26,6 +26,14 @@ const STEP: i64 = 45;
 const GALLOP: i64 = 1_100;
 const GALLOP_CM: i64 = 25_000;
 const TROT: i64 = 400;
+/// It gathers speed at 8 m/s each second, so it is at a gallop after this many hundredths of a
+/// second and this many cm.
+const SPEEDS_UP: i64 = 137;
+const SPEEDS_UP_CM: i64 = SPEEDS_UP * SPEEDS_UP / 25;
+/// Deer that find somebody close set off within this many hundredths of a second of each other, and
+/// those startled by a shot within this many.
+const ONE_BY_ONE: i64 = 200;
+const AT_ONCE: i64 = 25;
 /// Deer that set off together pass the edge of their ground after this long, one behind another.
 const GATHER_SECONDS: i64 = 50;
 const FILE_SECONDS: i64 = 3;
@@ -184,6 +192,15 @@ impl Deer {
         self.age_per_mille(config, minute) < 900
     }
 
+    /// Height at the shoulder.
+    pub fn shoulder_mm(&self, config: &ValleyConfig, minute: Minute) -> i32 {
+        shoulder_mm(
+            self.species,
+            self.female,
+            self.age_per_mille(config, minute),
+        )
+    }
+
     pub fn antlers(&self, config: &ValleyConfig, minute: Minute) -> Antlers {
         if self.female || self.age_per_mille(config, minute) < 800 {
             return Antlers::None;
@@ -205,6 +222,34 @@ impl Deer {
             Antlers::Hard
         }
     }
+}
+
+/// Height at the shoulder of a deer that is so many thousandths of a year old.
+pub fn shoulder_mm(species: Species, female: bool, age: i32) -> i32 {
+    // Thousandths of its full height at ages in thousandths of a year.
+    let (full, steps): (i32, &[(i32, i32)]) = match species {
+        Species::Red => (
+            if female { 1_130 } else { 1_240 },
+            &[
+                (0, 520),
+                (500, 780),
+                (1_000, 860),
+                (2_000, 940),
+                (3_500, 990),
+                (5_000, 1_000),
+            ],
+        ),
+        Species::Roe => (
+            if female { 650 } else { 670 },
+            &[(0, 460), (500, 840), (1_000, 940), (2_000, 1_000)],
+        ),
+    };
+    let after = steps.partition_point(|s| s.0 <= age).max(1);
+    let a = steps[after - 1];
+    let share = steps.get(after).map_or(a.1, |b| {
+        a.1 + (b.1 - a.1) * (age - a.0).max(0) / (b.0 - a.0)
+    });
+    full * share / 1_000
 }
 
 /// Thousandths of the year gone since the spring equinox.
@@ -234,6 +279,8 @@ pub(crate) struct Stay {
     pub node: u16,
     /// Where it comes from, or nothing if it was there already.
     pub came: Option<(u16, Gait)>,
+    /// The hundredth of a second at which a flight begins, and within how many more all are off.
+    pub flight: (i64, i64),
     /// Where the middle of the group was at `from`.
     pub start: PointCm,
     /// What it does there, each from its second on.
@@ -326,7 +373,7 @@ pub struct Deers {
 struct Path {
     points: [PointCm; 4],
     corners: usize,
-    /// When it sets off and when it gets there.
+    /// The hundredth of a second at which it sets off, and the second at which it gets there.
     leaves: i64,
     arrives: i64,
     gait: Gait,
@@ -341,22 +388,26 @@ fn towards(a: PointCm, b: PointCm, or: (i32, i32)) -> (i32, i32) {
     }
 }
 
-/// How far a frightened deer gets in `t` seconds, and the other way about.
-fn fled_cm(t: i64) -> i64 {
-    let gallop = GALLOP_CM / GALLOP;
-    if t <= gallop {
-        t * GALLOP
+/// How far a frightened deer gets in `t` hundredths of a second.
+const fn fled_cm(t: i64) -> i64 {
+    let gallop = SPEEDS_UP + (GALLOP_CM - SPEEDS_UP_CM) * 100 / GALLOP;
+    if t <= SPEEDS_UP {
+        t * t / 25
+    } else if t <= gallop {
+        SPEEDS_UP_CM + (t - SPEEDS_UP) * GALLOP / 100
     } else {
-        gallop * GALLOP + (t - gallop) * TROT
+        GALLOP_CM + (t - gallop) * TROT / 100
     }
 }
 
-fn seconds_to_flee(cm: i64) -> i64 {
-    let gallop = GALLOP_CM / GALLOP;
-    if cm <= gallop * GALLOP {
-        (cm + GALLOP - 1) / GALLOP
+/// How many hundredths of a second it takes to get so far.
+fn time_to_flee(cm: i64) -> i64 {
+    if cm <= SPEEDS_UP_CM {
+        (cm * 25).isqrt() + 1
+    } else if cm <= GALLOP_CM {
+        SPEEDS_UP + (cm - SPEEDS_UP_CM) * 100 / GALLOP + 1
     } else {
-        gallop + (cm - gallop * GALLOP + TROT - 1) / TROT
+        SPEEDS_UP + (GALLOP_CM - SPEEDS_UP_CM) * 100 / GALLOP + (cm - GALLOP_CM) * 100 / TROT + 1
     }
 }
 
@@ -368,12 +419,12 @@ impl Path {
             points: all,
             corners: points.len(),
             leaves,
-            arrives: leaves,
+            arrives: 0,
             gait,
         };
-        path.arrives += match gait {
-            Gait::Walk => (path.length() + WALK - 1) / WALK,
-            Gait::Flee => seconds_to_flee(path.length()),
+        path.arrives = match gait {
+            Gait::Walk => leaves / 100 + (path.length() + WALK - 1) / WALK,
+            Gait::Flee => (leaves + time_to_flee(path.length()) + 99).div_euclid(100),
         };
         path
     }
@@ -390,8 +441,8 @@ impl Path {
         ways.find(|w| *w != (0, 0)).unwrap_or((1, 0))
     }
 
-    fn at(&self, land: &DeerLand, second: i64) -> Pose {
-        let t = second - self.leaves;
+    fn at(&self, land: &DeerLand, cs: i64) -> Pose {
+        let t = cs - self.leaves;
         let mut facing = towards(self.points[0], self.points[1], self.last_way());
         if t <= 0 {
             return Pose {
@@ -402,7 +453,7 @@ impl Path {
             };
         }
         let mut gone = match self.gait {
-            Gait::Walk => t * WALK,
+            Gait::Walk => t * WALK / 100,
             Gait::Flee => fled_cm(t),
         };
         let doing = match self.gait {
@@ -515,7 +566,7 @@ impl Herd {
         let goal = self.place(land, stay, deer, 0);
         let moved = deer.moved.filter(|m| m.0 == stay.from).map(|m| m.1);
         let Some((from, gait)) = stay.came else {
-            return moved.map(|p| Path::line(&[p, goal], stay.from, Gait::Walk));
+            return moved.map(|p| Path::line(&[p, goal], stay.from * 100, Gait::Walk));
         };
         let slot = i32::from(deer.slot);
         match gait {
@@ -536,7 +587,7 @@ impl Herd {
                     self.activity(land, i - 1, deer, stay.from).point
                 };
                 let leaves = passes - seconds_for(start, out, WALK);
-                let mut path = Path::line(&[start, out, into, goal], leaves, gait);
+                let mut path = Path::line(&[start, out, into, goal], leaves * 100, gait);
                 // The same whether or not anybody asks where it started.
                 path.arrives = arrives.max(path.arrives);
                 Some(path)
@@ -554,7 +605,8 @@ impl Herd {
                 }
                 points.push(goal);
                 // The first to see somebody goes first.
-                let leaves = stay.from + i64::from(hash(deer.id, stay.from, 5) % 3);
+                let (begins, within) = stay.flight;
+                let leaves = begins + i64::from(hash(deer.id, stay.from, 5)) % within.max(1);
                 Some(Path::line(&points, leaves, gait))
             }
         }
@@ -674,15 +726,23 @@ impl Herd {
         stay.from
             + match gait {
                 Gait::Walk => GATHER_SECONDS + last + whole / WALK + 15,
-                Gait::Flee => 10 + seconds_to_flee(whole + i64::from(GROUND_RADIUS_CM)),
+                Gait::Flee => 11 + time_to_flee(whole + i64::from(GROUND_RADIUS_CM)) / 100,
             }
     }
 
-    fn deer_pose(&self, land: &DeerLand, deer: &Deer, second: i64) -> Pose {
+    fn deer_pose(&self, land: &DeerLand, deer: &Deer, cs: i64) -> Pose {
+        let (second, part) = (cs.div_euclid(100), cs.rem_euclid(100));
         let i = self.stay(second);
         let mut pose = match self.path(land, i, deer, true) {
-            Some(path) if second < path.arrives => path.at(land, second),
-            _ => self.activity(land, i, deer, second),
+            Some(path) if second < path.arrives => path.at(land, cs),
+            _ => {
+                let mut pose = self.activity(land, i, deer, second);
+                if part > 0 && self.stay(second + 1) == i {
+                    let next = self.activity(land, i, deer, second + 1).point;
+                    pose.point = between(pose.point, next, part, 100);
+                }
+                pose
+            }
         };
         pose.point = land.clear(pose.point);
         let still = !matches!(
@@ -756,7 +816,7 @@ impl Herd {
             }
             Some((_, Gait::Flee)) => {
                 let whole = i64::from(distance(stay.start, goal).0);
-                between(stay.start, goal, fled_cm(t).min(whole), whole)
+                between(stay.start, goal, fled_cm(t * 100).min(whole), whole)
             }
         }
     }
@@ -848,6 +908,12 @@ impl Deers {
 
     /// Where a deer is at a second of the run, and what it is doing.
     pub fn pose(&self, deer: &Deer, second: i64) -> Pose {
+        self.pose_cs(deer, second * 100)
+    }
+
+    /// The same at a hundredth of a second.
+    pub fn pose_cs(&self, deer: &Deer, cs: i64) -> Pose {
+        let second = cs.div_euclid(100);
         let lying = |point| Pose {
             point,
             doing: Doing::Lying,
@@ -866,10 +932,11 @@ impl Deers {
             .filter(|_| deer.slot == BESIDE_MOTHER)
             .and_then(beside)
         else {
-            return herd.deer_pose(&self.land, deer, second);
+            return herd.deer_pose(&self.land, deer, cs);
         };
-        let place = |second: i64| {
-            let pose = herd.deer_pose(&self.land, mother, second);
+        let place = |cs: i64| {
+            let second = cs.div_euclid(100);
+            let pose = herd.deer_pose(&self.land, mother, cs);
             let beside = BESIDE[hash(deer.id, 0, 19) as usize % BESIDE.len()];
             let (dx, dy) = herd.behind(&self.land, mother, second, pose.point, beside);
             let p = PointCm::new(Cm(pose.point.x.0 + dx), Cm(pose.point.y.0 + dy));
@@ -878,7 +945,7 @@ impl Deers {
                 ..pose
             }
         };
-        let mut pose = place(second);
+        let mut pose = place(cs);
         if pose.doing == Doing::Drinking {
             pose.doing = Doing::Standing;
         }
@@ -891,7 +958,7 @@ impl Deers {
             && herd.plan[herd.stay(second)].from == from
             && herd.plan[herd.stay(second)].came.is_none()
         {
-            let to = place(second.max(from));
+            let to = place(cs.max(from * 100));
             let takes = seconds_for(at, to.point, WALK);
             if second - from < takes {
                 pose = Pose {
@@ -963,6 +1030,7 @@ impl Deers {
                 from: second,
                 node,
                 came: None,
+                flight: (0, 0),
                 start,
                 doing: vec![(second, what)],
             },
@@ -972,6 +1040,27 @@ impl Deers {
 
     /// The group runs from somebody at `person`.
     fn flee(&mut self, config: &ValleyConfig, h: usize, second: i64, person: PointCm) {
+        self.flee_at(config, h, (second * 100, ONE_BY_ONE), person);
+    }
+
+    /// The group of a deer runs from the noise of a shot, if it is not running already.
+    pub(crate) fn startle(&mut self, config: &ValleyConfig, deer: u32, cs: i64, person: PointCm) {
+        let Some(deer) = self.get(deer).filter(|d| d.hides.is_none()) else {
+            return;
+        };
+        let id = deer.herd;
+        let h = self.herds.binary_search_by_key(&id, |h| h.id);
+        let h = h.expect("its group");
+        let (herd, second) = (&self.herds[h], cs.div_euclid(100));
+        let stay = &herd.plan[herd.stay(second)];
+        if matches!(stay.came, Some((_, Gait::Flee))) && !herd.is_settled(&self.land, second) {
+            return;
+        }
+        self.flee_at(config, h, (cs, AT_ONCE), person);
+    }
+
+    fn flee_at(&mut self, config: &ValleyConfig, h: usize, flight: (i64, i64), person: PointCm) {
+        let second = flight.0.div_euclid(100);
         let herd = &self.herds[h];
         let land = Arc::clone(&self.land);
         let i = herd.stay(second);
@@ -1005,6 +1094,7 @@ impl Deers {
                 from: second,
                 node: to,
                 came: Some((from, Gait::Flee)),
+                flight,
                 start: here,
                 doing: vec![(second, What::Stand)],
             },
@@ -1051,6 +1141,7 @@ impl Deers {
                     from,
                     node: to,
                     came,
+                    flight: (0, 0),
                     start,
                     doing: vec![(from, what)],
                 };

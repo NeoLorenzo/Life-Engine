@@ -274,6 +274,7 @@ impl Deers {
             from: second,
             node,
             came: None,
+            flight: (0, 0),
             start: self.land.node(node),
             doing: vec![(second, What::Feed)],
         };

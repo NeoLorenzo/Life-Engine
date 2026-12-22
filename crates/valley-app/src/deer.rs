@@ -4,7 +4,7 @@ use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Vec2, Vec3};
 use valley_core::config::ValleyConfig;
-use valley_core::deer::{Antlers, Deer, Deers, Doing, Pose, Species};
+use valley_core::deer::{Antlers, Deer, Deers, Doing, Pose, Species, shoulder_mm};
 use valley_core::units::{Minute, PointCm};
 
 use crate::geometry::ModelMeshData;
@@ -657,24 +657,7 @@ fn grown(age: i32, steps: &[(i32, f32)]) -> f32 {
 
 /// Height at the shoulder.
 pub fn shoulder_m(species: Species, female: bool, age: i32) -> f32 {
-    match species {
-        Species::Red => {
-            let full = if female { 1.13 } else { 1.24 };
-            let share = [
-                (0, 0.52),
-                (500, 0.78),
-                (1_000, 0.86),
-                (2_000, 0.94),
-                (3_500, 0.99),
-                (5_000, 1.0),
-            ];
-            full * grown(age, &share)
-        }
-        Species::Roe => {
-            let full = if female { 0.65 } else { 0.67 };
-            full * grown(age, &[(0, 0.46), (500, 0.84), (1_000, 0.94), (2_000, 1.0)])
-        }
-    }
+    shoulder_mm(species, female, age) as f32 / 1_000.0
 }
 
 /// From 0 to 1 while `x` goes from one value to another.
