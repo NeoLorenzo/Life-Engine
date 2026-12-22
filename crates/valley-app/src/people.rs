@@ -1,7 +1,14 @@
 //! Jointed figures and their movements.
 //!
 //! A pose is a list of joint angles. Each task has a looping pose, `place_parts` turns a pose into one
-//! matrix per body part, and `Animator` blends between loops when a person changes task.
+//! matrix per body part, and `Animator` walks people to where the simulation has them and runs one
+//! movement into the next.
+//!
+//! Everything is timed in simulated seconds, so at real time people move as in life and at a minute a
+//! second sixty times as fast. A screen cannot show limbs going that fast, so `repeats_per_s` holds
+//! them to a few repeats a second, more at each faster speed. Where people are is never held back.
+//! Past `STILLS_ABOVE` a whole task is over between two frames, and the picture becomes a time-lapse:
+//! a new still of everyone several times a second.
 
 use std::f32::consts::{PI, TAU};
 
@@ -11,7 +18,7 @@ use valley_core::tasks::TaskKind;
 use crate::geometry::ModelMeshData;
 use crate::season::{
     BERRY_RED, HAIR_DARK, HUT_LOG, LEATHER_DARK, NUT_BROWN, ROCK_GREY, SHELTER_MAT, SKIN_TONE,
-    TRUNK_BROWN,
+    TRUNK_BROWN, visual_hash01,
 };
 
 const THIGH: f32 = 0.43;
@@ -141,7 +148,7 @@ pub struct Carrying {
     pub axe: bool,
 }
 
-fn ease(t: f32) -> f32 {
+pub fn ease(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -152,15 +159,50 @@ fn pulse(t: f32, from: f32, to: f32) -> f32 {
     ease((t - from) / ramp) * ease((to - t) / ramp)
 }
 
-fn walking(t: f32, carrying: Carrying) -> Pose {
-    let a = t * TAU * 0.95;
-    let (s, c) = a.sin_cos();
+/// How far through its movements a figure is.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Motion {
+    /// Walking, or stepping from one plant to the next.
+    pub moving: bool,
+    /// Repeats of the task's movement so far, and how many a second are being shown.
+    pub cycle: f32,
+    pub rate: f32,
+    /// Strides so far and the length of one (two steps), in metres for a 1.70 m person.
+    pub strides: f32,
+    pub stride: f32,
+}
+
+/// Hip and knee angles that put the foot `z` in front of the hip with the knee bent by `knee`.
+fn leg_to(z: f32, knee: f32) -> [f32; 2] {
+    let (down, back) = (THIGH + SHIN * knee.cos(), SHIN * knee.sin());
+    [(z / down.hypot(back)).asin() + back.atan2(down), knee]
+}
+
+/// The foot on the ground goes back exactly as fast as the body goes forward, so it does not slide.
+fn walking(m: Motion, carrying: Carrying) -> Pose {
+    let reach = m.stride * 0.25;
+    let leg = |phase: f32| {
+        let p = (m.strides + phase).rem_euclid(1.0) * 2.0;
+        if p < 1.0 {
+            (reach * (1.0 - 2.0 * p), 0.06)
+        } else {
+            let lift = (0.65 * m.stride).min(1.0) * ((p - 1.0) * PI).sin();
+            (reach * (2.0 * ease(p - 1.0) - 1.0), 0.06 + lift)
+        }
+    };
+    let (left, right) = (leg(0.0), leg(0.5));
+    let (hip, knee) = {
+        let (l, r) = (leg_to(left.0, left.1), leg_to(right.0, right.1));
+        ([l[0], r[0]], [l[1], r[1]])
+    };
+    // Arms swing against the legs.
+    let s = (left.0 - right.0) * 1.15;
     let mut p = Pose {
-        lean: 0.08,
-        twist: 0.10 * s,
-        hip: [0.06 + 0.50 * s, 0.06 - 0.50 * s],
-        knee: [0.12 + 0.95 * c.max(0.0), 0.12 + 0.95 * (-c).max(0.0)],
-        shoulder: [-0.42 * s, 0.42 * s],
+        lean: 0.07,
+        twist: 0.2 * s,
+        hip,
+        knee,
+        shoulder: [-0.45 * s, 0.45 * s],
         elbow: [0.35 - 0.15 * s, 0.35 + 0.15 * s],
         ..STANDING
     };
@@ -183,11 +225,12 @@ fn walking(t: f32, carrying: Carrying) -> Pose {
     p
 }
 
-fn standing(t: f32, who: f32) -> Pose {
-    let shift = (t * 0.55 + who).sin();
+fn standing(c: f32) -> Pose {
+    let a = c * TAU;
+    let shift = (a * 2.0).sin();
     Pose {
-        lean: 0.02 + 0.012 * (t * 1.7).sin(),
-        head_yaw: 0.55 * (t * 0.31 + who * 2.0).sin(),
+        lean: 0.02 + 0.012 * (a * 5.0).sin(),
+        head_yaw: 0.55 * a.sin(),
         hip: [0.03 + 0.05 * shift, 0.03 - 0.05 * shift],
         knee: [
             0.06 + 0.12 * shift.max(0.0),
@@ -198,10 +241,19 @@ fn standing(t: f32, who: f32) -> Pose {
     }
 }
 
-fn resting(t: f32, who: f32, id: usize) -> Pose {
-    let breath = 0.02 * (t * 1.5 + who).sin();
-    let look = 0.5 * (t * 0.27 + who * 3.0).sin();
-    match id % 3 {
+/// How someone at rest sits, which they change every few minutes.
+fn seat_style(c: f32, id: usize) -> u32 {
+    let spell = (c / 12.0) as u32;
+    (visual_hash01((id as u32 * 7_919) ^ (spell * 104_729)) * 3.0) as u32
+}
+
+fn resting(c: f32, id: usize) -> Pose {
+    let a = c * TAU;
+    let breath = 0.02 * (a * 5.0).sin();
+    let look = 0.5 * a.sin();
+    // Hands are rubbed for part of the time.
+    let rub = 0.12 * (a * 14.0).sin() * pulse(c.fract(), 0.1, 0.5);
+    match seat_style(c, id) {
         0 => Pose {
             lean: 0.12 + breath,
             head_yaw: look,
@@ -218,7 +270,7 @@ fn resting(t: f32, who: f32, id: usize) -> Pose {
             knee: [2.45, 2.45],
             shoulder: [1.0, 1.0],
             arm_out: [-0.18, -0.18],
-            elbow: [0.75 + 0.12 * (t * 5.0).sin(), 0.75 - 0.12 * (t * 5.0).sin()],
+            elbow: [0.75 + rub, 0.75 - rub],
             ..STANDING
         },
         // Sitting with arms round drawn-up knees.
@@ -238,9 +290,9 @@ fn resting(t: f32, who: f32, id: usize) -> Pose {
 }
 
 /// Crouched at a low bush: one hand into the leaves, then down to the basket, turn about.
-fn picking(t: f32, who: f32, id: usize) -> Pose {
-    let side = |phase: f32| pulse((t * 0.55 + phase).fract(), 0.05, 0.75);
-    let (l, r) = (side(who), side(who + 0.5));
+fn picking(c: f32, id: usize) -> Pose {
+    let side = |phase: f32| pulse((c + phase).fract(), 0.05, 0.75);
+    let (l, r) = (side(0.0), side(0.5));
     let base = if id.is_multiple_of(2) {
         Pose {
             lean: 0.45,
@@ -266,10 +318,10 @@ fn picking(t: f32, who: f32, id: usize) -> Pose {
 }
 
 /// Reaching up into hazel branches, then dropping nuts into a basket at the waist.
-fn nutting(t: f32, who: f32) -> Pose {
-    let c = (t * 0.42 + who).fract();
+fn nutting(c: f32) -> Pose {
+    let c = c.fract();
     let up = pulse(c, 0.0, 0.62);
-    let tug = up * 0.10 * (t * 11.0).sin();
+    let tug = up * 0.10 * (c * TAU * 4.0).sin();
     Pose {
         lean: 0.02 - 0.08 * up,
         head_pitch: 0.15 - 0.60 * up,
@@ -281,8 +333,8 @@ fn nutting(t: f32, who: f32) -> Pose {
 }
 
 /// Stooping for a stick and tucking it under the left arm.
-fn gathering_wood(t: f32, who: f32) -> Pose {
-    let c = (t * 0.30 + who).fract();
+fn gathering_wood(c: f32) -> Pose {
+    let c = c.fract();
     let down = pulse(c, 0.05, 0.62);
     let tuck = pulse(c, 0.58, 0.95);
     Pose {
@@ -298,9 +350,16 @@ fn gathering_wood(t: f32, who: f32) -> Pose {
     }
 }
 
-/// A two-handed sideways axe swing into a trunk.
-fn chopping(t: f32, who: f32) -> Pose {
-    let c = (t * 0.62 + who).fract();
+/// A two-handed sideways axe swing into a trunk, with a breather after every dozen strokes.
+fn chopping(c: f32) -> Pose {
+    if c.rem_euclid(15.0) >= 12.0 {
+        return Pose {
+            shoulder: [0.35, 0.45],
+            elbow: [0.9, 0.8],
+            ..standing(c / 6.0)
+        };
+    }
+    let c = c.fract();
     // Wind up slowly, strike fast, rest the blade a moment.
     let back = if c < 0.58 {
         ease(c / 0.58)
@@ -321,11 +380,11 @@ fn chopping(t: f32, who: f32) -> Pose {
     }
 }
 
-/// Cross-legged, striking a stone core held in the lap. Looks it over between bursts.
-fn knapping(t: f32, who: f32) -> Pose {
-    let c = (t * 0.16 + who).fract();
-    let strike = (t * 2.1 * TAU).sin().max(0.0) * f32::from(u8::from(c < 0.68));
-    let look = pulse(c, 0.68, 1.0);
+/// Cross-legged, striking a stone core held in the lap. Looks it over after every nine strikes.
+fn knapping(c: f32) -> Pose {
+    let turn = c.rem_euclid(14.0);
+    let strike = (c * TAU).sin().max(0.0) * f32::from(u8::from(turn < 9.0));
+    let look = pulse(turn, 9.0, 14.0);
     Pose {
         lean: 0.30 - 0.10 * look,
         head_pitch: 0.42 - 0.15 * look,
@@ -336,28 +395,42 @@ fn knapping(t: f32, who: f32) -> Pose {
     }
 }
 
-/// Standing over the water with a raised spear, striking now and then.
-fn spear_fishing(t: f32, who: f32) -> Pose {
-    let c = (t * 0.17 + who).fract();
-    let stab = pulse(c, 0.78, 0.92);
+/// Shortest time on screen a fisher's thrust may take, and how long one takes in life.
+const THRUST_S: f32 = 0.22;
+const THRUST_LIFE_S: f32 = 1.6;
+
+/// Standing still in the water with the spear ready, watching. One thrust ends each long wait.
+fn spear_fishing(c: f32, rate: f32) -> Pose {
+    let a = c * TAU;
+    let length = (THRUST_LIFE_S * rhythm(Some(TaskKind::Fish)).0)
+        .max(THRUST_S * rate)
+        .min(0.5);
+    let c = (c.fract() - (1.0 - length)) / length;
+    // Drawn back a little, driven down fast, held, then slowly up again.
+    let draw = pulse(c, 0.0, 0.34);
+    let stab = ease((c - 0.26) / 0.12) * ease((1.0 - c) / 0.45);
+    let sway = (a * 2.0).sin();
     Pose {
-        lean: 0.18 + 0.45 * stab,
-        twist: -0.35 + 0.65 * stab,
-        head_pitch: 0.35,
-        head_yaw: 0.35 - 0.5 * stab + 0.08 * (t * 0.8).sin(),
-        hip: [0.38 + 0.25 * stab, -0.05],
+        lean: 0.14 + 0.012 * (a * 18.0).sin() - 0.10 * draw + 0.48 * stab,
+        twist: -0.35 - 0.10 * draw + 0.65 * stab,
+        head_pitch: 0.38,
+        head_yaw: 0.35 - 0.5 * stab + 0.16 * (a * 3.0).sin(),
+        hip: [0.24 + 0.03 * sway + 0.32 * stab, -0.05 - 0.03 * sway],
         hip_out: [0.12, 0.12],
-        knee: [0.45 + 0.35 * stab, 0.22],
-        shoulder: [0.75, 1.35 + 0.15 * stab],
-        arm_out: [0.25, 0.30],
-        elbow: [0.55, 1.75 - 1.45 * stab],
+        knee: [
+            0.26 + 0.06 * sway.max(0.0) + 0.40 * stab,
+            0.14 + 0.06 * (-sway).max(0.0),
+        ],
+        shoulder: [0.60, 1.35 + 0.20 * draw + 0.10 * stab],
+        arm_out: [0.35, 0.30],
+        elbow: [0.70, 1.75 + 0.15 * draw - 1.45 * stab],
         ..STANDING
     }
 }
 
 /// Kneeling at the edge and lifting water in cupped hands.
-fn drinking(t: f32, who: f32) -> Pose {
-    let c = (t * 0.33 + who).fract();
+fn drinking(c: f32) -> Pose {
+    let c = c.fract();
     let sip = pulse(c, 0.45, 0.95);
     Pose {
         hips: Some(0.44),
@@ -371,8 +444,8 @@ fn drinking(t: f32, who: f32) -> Pose {
 }
 
 /// Kneeling over the store and laying nuts in with alternate hands.
-fn storing(t: f32, who: f32) -> Pose {
-    let c = (t * 0.6 + who) * TAU;
+fn storing(c: f32) -> Pose {
+    let c = c * TAU;
     let (l, r) = (0.5 + 0.5 * c.sin(), 0.5 - 0.5 * c.sin());
     Pose {
         lean: 0.60,
@@ -383,8 +456,8 @@ fn storing(t: f32, who: f32) -> Pose {
     }
 }
 
-fn eating(t: f32, who: f32) -> Pose {
-    let bite = pulse((t * 0.38 + who).fract(), 0.2, 0.75);
+fn eating(c: f32) -> Pose {
+    let bite = pulse(c.fract(), 0.2, 0.75);
     Pose {
         lean: 0.18,
         head_pitch: 0.25 - 0.15 * bite,
@@ -396,10 +469,10 @@ fn eating(t: f32, who: f32) -> Pose {
 }
 
 /// On one side with knees drawn up; the renderer lays the whole figure down.
-fn sleeping(t: f32, who: f32) -> Pose {
+fn sleeping(c: f32) -> Pose {
     Pose {
         hips: Some(THIGH + SHIN),
-        lean: 0.18 + 0.02 * (t * 0.9 + who).sin(),
+        lean: 0.18 + 0.02 * (c * TAU).sin(),
         head_pitch: 0.2,
         hip: [0.75, 0.55],
         knee: [1.15, 0.95],
@@ -410,11 +483,11 @@ fn sleeping(t: f32, who: f32) -> Pose {
 }
 
 /// Riding on a parent's back.
-fn carried(t: f32, who: f32) -> Pose {
+fn carried(c: f32) -> Pose {
     Pose {
         hips: Some(0.0),
         lean: 0.12,
-        head_yaw: 0.5 * (t * 0.4 + who).sin(),
+        head_yaw: 0.5 * (c * TAU).sin(),
         hip: [1.25, 1.25],
         hip_out: [0.50, 0.50],
         knee: [1.20, 1.20],
@@ -425,28 +498,55 @@ fn carried(t: f32, who: f32) -> Pose {
     }
 }
 
-/// The looping pose for `task` at `t` seconds. `moving` overrides work poses while a person steps
-/// from one bush or tree to the next.
-pub fn pose_for(task: Option<TaskKind>, moving: bool, t: f32, id: usize, with: Carrying) -> Pose {
-    // Spread people through their loops so a camp does not move in step.
-    let who = (id as f32 * 0.618_034).fract();
-    if moving && !matches!(task, Some(TaskKind::Carried | TaskKind::Sleep)) {
-        return walking(t + who, with);
-    }
+/// How often a task's movement repeats in life, a second, and how lively it may look when sped up,
+/// where 1 is hard work and someone sitting still stays the calmest.
+fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
     match task {
-        Some(TaskKind::Sleep) => sleeping(t, who * TAU),
-        Some(TaskKind::Rest) => resting(t, who * TAU, id),
-        Some(TaskKind::Pick) => picking(t, who, id),
-        Some(TaskKind::Nuts) => nutting(t, who),
-        Some(TaskKind::Fish) => spear_fishing(t, who),
-        Some(TaskKind::Drink) => drinking(t, who),
-        Some(TaskKind::Gather) => gathering_wood(t, who),
-        Some(TaskKind::Cut) => chopping(t, who),
-        Some(TaskKind::Make) => knapping(t, who),
-        Some(TaskKind::Store) => storing(t, who),
-        Some(TaskKind::EatStore) => eating(t, who),
-        Some(TaskKind::Carried) => carried(t, who),
-        Some(TaskKind::Walk) | None => standing(t, who * TAU),
+        Some(TaskKind::Pick) => (0.35, 1.0),
+        Some(TaskKind::Nuts) => (0.28, 1.0),
+        Some(TaskKind::Gather) => (0.22, 1.0),
+        Some(TaskKind::Cut) => (0.50, 1.0),
+        Some(TaskKind::Make) => (1.10, 1.0),
+        Some(TaskKind::Store) => (0.45, 1.0),
+        Some(TaskKind::EatStore | TaskKind::Drink) => (0.28, 0.7),
+        // A thrust every minute and a half: a few fish an hour is a good catch.
+        Some(TaskKind::Fish) => (0.011, 0.2),
+        Some(TaskKind::Sleep) => (0.22, 0.25),
+        Some(TaskKind::Rest | TaskKind::Carried | TaskKind::Walk) | None => (0.045, 0.2),
+    }
+}
+
+/// Repeats a second to show of a movement that takes `hz` a second in life, at `pace` simulated
+/// seconds a second. True to the speed until the eye would lose it; from there three a second at
+/// 1 min/s, five at 10 min/s and seven at 1 hr/s, times `calm`.
+pub fn repeats_per_s(pace: f32, (hz, calm): (f32, f32)) -> f32 {
+    let most = (2.2 * pace.max(1.0).log10() - 0.9).clamp(1.0, 8.0);
+    (hz * pace).min((most * calm).max(hz))
+}
+
+/// Largest part of a repeat between two frames. More than this and it would seem to run backwards.
+const MOST_A_FRAME: f32 = 0.2;
+
+/// The pose for `task` at a moment of its movement.
+pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) -> Pose {
+    if m.moving && task != Some(TaskKind::Carried) {
+        return walking(m, with);
+    }
+    let c = m.cycle;
+    match task {
+        Some(TaskKind::Sleep) => sleeping(c),
+        Some(TaskKind::Rest) => resting(c, id),
+        Some(TaskKind::Pick) => picking(c, id),
+        Some(TaskKind::Nuts) => nutting(c),
+        Some(TaskKind::Fish) => spear_fishing(c, m.rate),
+        Some(TaskKind::Drink) => drinking(c),
+        Some(TaskKind::Gather) => gathering_wood(c),
+        Some(TaskKind::Cut) => chopping(c),
+        Some(TaskKind::Make) => knapping(c),
+        Some(TaskKind::Store) => storing(c),
+        Some(TaskKind::EatStore) => eating(c),
+        Some(TaskKind::Carried) => carried(c),
+        Some(TaskKind::Walk) | None => standing(c),
     }
 }
 
@@ -549,65 +649,338 @@ pub fn place_parts(
     }
 }
 
-/// Seconds a change of task takes to blend in.
-const BLEND_S: f32 = 0.35;
-/// Seconds a person works at one bush or tree before stepping to the next.
-const SPELL_S: f32 = 18.0;
-const STROLL_MPS: f32 = 1.2;
+/// Seconds a change of movement takes in life, and the least it takes on screen.
+const BLEND_LIFE_S: f32 = 0.6;
+const BLEND_S: f32 = 0.10;
+/// Walking over to a spot, and hurrying after a route that has already set off, in metres a second.
+const STROLL_MPS: f32 = 1.3;
+const CATCH_UP_MPS: f32 = 1.8;
+const SPEED_UP_MPS2: f32 = 1.6;
+const TURN_RAD_S: f32 = 3.2;
+/// Turns and short hops ease out over about this long on screen, however fast time runs.
+const GLIDE_S: f32 = 0.045;
+/// Simulated seconds a second above which people are shown as stills, and the time each still stays.
+pub const STILLS_ABOVE: f32 = 2.0 * 3_600.0;
+pub const STILL_S: f32 = 0.2;
 
+/// Time since the last picture.
 #[derive(Debug, Clone, Copy)]
-struct Blend {
-    key: (Option<TaskKind>, bool),
-    since: f32,
-    /// Clock when last shown.
-    at: f32,
+pub struct Tick {
+    /// Seconds of watching. None while paused.
+    pub dt: f32,
+    /// Simulated seconds in each of them.
+    pub pace: f32,
+    /// Put everyone where they are at once: a minute was stepped by hand.
+    pub place: bool,
+}
+
+/// Where the simulation has someone, and what they are doing there.
+#[derive(Debug, Clone, Copy)]
+pub struct Goal {
+    pub pos: Vec3,
+    pub facing: Vec3,
+    /// On a route, so `pos` itself moves.
+    pub walking: bool,
+    pub task: Option<TaskKind>,
+    pub with: Carrying,
+    pub carried_by: Option<usize>,
+    /// Height against 1.70 m.
+    pub height: f32,
+    /// Walking speed against dry ground.
+    pub ease: f32,
+    /// Middle and doorway direction of the hut `pos` is in.
+    pub hut: Option<(Vec3, Vec3)>,
+}
+
+/// Someone as shown.
+#[derive(Debug, Clone, Copy)]
+pub struct Figure {
+    pub pos: Vec3,
+    pub task: Option<TaskKind>,
+    pub with: Carrying,
+    pub carried_by: Option<usize>,
+    pub motion: Motion,
+    pub pose: Pose,
+    /// 0 upright, 1 lying down.
+    pub lying: f32,
+    /// 0 on the ground at `left`, 1 on the carrier's back.
+    pub riding: f32,
+    pub left: Vec3,
+    yaw: f32,
+    speed: f32,
+    hut: Option<(Vec3, Vec3)>,
+    key: (Option<TaskKind>, bool, u32),
     from: Pose,
-    shown: Pose,
+    blend: f32,
 }
 
-/// Remembers what each person was doing so that movements run into each other.
-#[derive(Debug, Default)]
-pub struct Animator {
-    people: std::collections::BTreeMap<usize, Blend>,
+fn flat(v: Vec3) -> Vec3 {
+    Vec3::new(v.x, 0.0, v.z)
 }
 
-impl Animator {
-    pub fn pose(
-        &mut self,
-        id: usize,
-        task: Option<TaskKind>,
-        moving: bool,
-        t: f32,
-        with: Carrying,
-    ) -> Pose {
-        let target = pose_for(task, moving, t, id, with);
-        let key = (task, moving);
-        let b = self.people.entry(id).or_insert(Blend {
-            key,
-            since: t - BLEND_S,
-            at: t,
-            from: target,
-            shown: target,
-        });
-        if b.key != key {
-            // With the clock stopped there is no time to blend in: show the new task at once.
-            let since = if t > b.at { t } else { t - BLEND_S };
-            *b = Blend {
-                key,
-                since,
-                at: t,
-                from: b.shown,
-                shown: b.shown,
-            };
+fn heading(yaw: f32) -> Vec3 {
+    Vec3::new(yaw.sin(), 0.0, yaw.cos())
+}
+
+fn stride_at(mps: f32) -> f32 {
+    (1.35 * (mps / 1.25).max(0.0).sqrt()).clamp(0.35, 1.65)
+}
+
+impl Figure {
+    fn at(id: usize, to: &Goal) -> Self {
+        let mut f = Self {
+            pos: to.pos,
+            task: to.task,
+            with: to.with,
+            carried_by: to.carried_by,
+            motion: Motion {
+                cycle: (id as f32 * 0.618_034).fract(),
+                strides: (id as f32 * 0.381_966).fract(),
+                stride: stride_at(1.25),
+                ..Motion::default()
+            },
+            pose: STANDING,
+            lying: 0.0,
+            riding: 0.0,
+            left: to.pos,
+            yaw: 0.0,
+            speed: 0.0,
+            hut: None,
+            key: (None, false, 0),
+            from: STANDING,
+            blend: 1.0,
+        };
+        f.place(id, to);
+        f
+    }
+
+    pub fn facing(&self) -> Vec3 {
+        heading(self.yaw)
+    }
+
+    fn take(&mut self, to: &Goal) {
+        self.task = to.task;
+        self.with = to.with;
+        self.carried_by = to.carried_by;
+    }
+
+    fn key(&self, id: usize) -> (Option<TaskKind>, bool, u32) {
+        let style = match self.task {
+            Some(TaskKind::Rest) => seat_style(self.motion.cycle, id),
+            _ => 0,
+        };
+        (self.task, self.motion.moving, style)
+    }
+
+    /// Exactly where they are, in the middle of what they are doing.
+    fn place(&mut self, id: usize, to: &Goal) {
+        self.take(to);
+        self.pos = to.pos;
+        self.left = to.pos;
+        self.yaw = to.facing.x.atan2(to.facing.z);
+        self.speed = if to.walking { 1.25 } else { 0.0 };
+        self.hut = to.hut;
+        self.motion.moving = to.walking;
+        self.motion.stride = stride_at(1.25);
+        self.lying = f32::from(u8::from(to.task == Some(TaskKind::Sleep)));
+        self.riding = f32::from(u8::from(to.carried_by.is_some()));
+        self.key = self.key(id);
+        self.pose = pose_for(self.task, self.motion, id, self.with);
+        self.blend = 1.0;
+    }
+
+    /// Someone goes in and out of a hut by its door.
+    fn by_the_door(&mut self, to: &Goal) -> Vec3 {
+        let out = |(middle, door): (Vec3, Vec3)| flat(self.pos - middle).dot(door);
+        if let Some(hut) = self.hut
+            && to.hut.is_none()
+        {
+            if out(hut) < 1.7 {
+                return hut.0 + hut.1 * 2.0;
+            }
+            self.hut = None;
         }
-        b.at = t;
-        let k = (t - b.since) / BLEND_S;
-        b.shown = if k < 1.0 {
-            b.from.mix(&target, ease(k))
+        if let Some(hut) = to.hut
+            && self.hut.is_none()
+        {
+            let step = hut.0 + hut.1 * 2.0;
+            if flat(self.pos - step).length() > 0.4 {
+                return step;
+            }
+            self.hut = to.hut;
+        }
+        to.pos
+    }
+
+    fn walk(&mut self, to: &Goal, tick: Tick, fires: &[Vec3]) {
+        let s = tick.dt * tick.pace;
+        let close_up = s < 0.5;
+        let goal = if close_up {
+            self.by_the_door(to)
+        } else {
+            self.hut = to.hut;
+            to.pos
+        };
+        let way = flat(goal - self.pos);
+        let dist = way.length();
+        let mut dir = way.normalize_or(to.facing);
+        if close_up {
+            // Round a fire, not through it.
+            for fire in fires {
+                let rel = flat(*fire - self.pos);
+                let ahead = rel.dot(dir);
+                let aside = rel - dir * ahead;
+                if ahead > 0.0 && ahead < dist.min(3.0) && aside.length() < 1.2 {
+                    let away = -aside.normalize_or(Vec3::Y.cross(dir));
+                    let bend = (1.2 - aside.length()) / ahead.max(0.5);
+                    dir = (dir + away * bend).normalize_or(dir);
+                }
+            }
+        }
+        // A quarter of a metre is not worth getting up for.
+        let near = if self.motion.moving { 0.04 } else { 0.25 };
+        let moving = to.walking || dist > near;
+        let look = if moving && dist > 0.05 {
+            dir
+        } else {
+            to.facing
+        };
+        let turn = (look.x.atan2(look.z) - self.yaw + PI).rem_euclid(TAU) - PI;
+        let glide = 1.0 - (-tick.dt / GLIDE_S).exp();
+        let most = TURN_RAD_S * s;
+        self.yaw += (turn * glide).clamp(-most, most);
+
+        let before = self.pos;
+        if moving {
+            let mut top = if to.walking { CATCH_UP_MPS } else { STROLL_MPS } * to.ease;
+            if close_up {
+                top *= turn.cos().max(0.1);
+            }
+            self.speed = (self.speed + SPEED_UP_MPS2 * s)
+                .min(top)
+                .min((2.0 * SPEED_UP_MPS2 * dist).sqrt());
+            let mut step = (self.speed * s).min(dist);
+            if !to.walking {
+                step = step.min(dist * glide + 0.01);
+            }
+            self.pos += dir * step;
+        } else {
+            self.speed = 0.0;
+        }
+        self.motion.moving = moving;
+
+        let went = flat(self.pos - before).length() / to.height.max(0.2);
+        if went > 0.0 {
+            let mps = went / s;
+            let stride = stride_at(mps);
+            let calm = 1.0 - (-tick.dt / 0.15).exp();
+            self.motion.stride += (stride - self.motion.stride) * calm;
+            let most = repeats_per_s(tick.pace, (mps / stride, 1.3)) * tick.dt;
+            let most = if tick.pace > 1.5 { most } else { f32::INFINITY };
+            self.motion.strides += (went / self.motion.stride).min(most).min(MOST_A_FRAME);
+        }
+    }
+
+    fn step(&mut self, id: usize, to: &Goal, tick: Tick, fires: &[Vec3]) {
+        if self.task != to.task {
+            self.motion.cycle = (id as f32 * 0.618_034).fract() * 0.5;
+        }
+        self.take(to);
+        self.walk(to, tick, fires);
+        self.motion.rate = repeats_per_s(tick.pace, rhythm(self.task));
+        if !self.motion.moving {
+            self.motion.cycle += (self.motion.rate * tick.dt).min(MOST_A_FRAME);
+        }
+        let share = tick.dt / (BLEND_LIFE_S / tick.pace).max(BLEND_S);
+        let toward = |from: f32, on: bool| {
+            let step = share * 0.6;
+            (from + if on { step } else { -step }).clamp(0.0, 1.0)
+        };
+        let still = !self.motion.moving;
+        self.lying = toward(self.lying, still && self.task == Some(TaskKind::Sleep));
+        self.riding = toward(self.riding, self.carried_by.is_some());
+        let target = pose_for(self.task, self.motion, id, self.with);
+        let key = self.key(id);
+        if key != self.key {
+            self.key = key;
+            self.from = self.pose;
+            self.blend = 0.0;
+        }
+        self.blend = (self.blend + share).min(1.0);
+        self.pose = if self.blend < 1.0 {
+            self.from.mix(&target, ease(self.blend))
         } else {
             target
         };
-        b.shown
+    }
+}
+
+/// Everyone as last shown.
+#[derive(Debug, Default)]
+pub struct Animator {
+    people: std::collections::BTreeMap<usize, Figure>,
+    still_age: f32,
+}
+
+impl Animator {
+    pub fn get(&self, id: usize) -> Option<&Figure> {
+        self.people.get(&id)
+    }
+
+    /// Start a new picture. `None` when nobody moves in it: while paused, and until the next still
+    /// is due.
+    pub fn begin(&mut self, tick: Tick) -> Option<Tick> {
+        if tick.dt > 0.0 && tick.pace > STILLS_ABOVE {
+            self.still_age += tick.dt;
+            if self.still_age < STILL_S {
+                return None;
+            }
+            self.still_age = 0.0;
+            return Some(Tick {
+                place: true,
+                ..tick
+            });
+        }
+        self.still_age = STILL_S;
+        (tick.dt > 0.0 || tick.place).then_some(tick)
+    }
+
+    /// Move someone on. `tick` is what `begin` returned; someone new is put in place whatever it is.
+    pub fn step(&mut self, id: usize, to: &Goal, tick: Option<Tick>, fires: &[Vec3]) {
+        let Some(f) = self.people.get_mut(&id) else {
+            self.people.insert(id, Figure::at(id, to));
+            return;
+        };
+        match tick {
+            Some(tick) if tick.place => {
+                // Another moment of the same work.
+                let m = &mut f.motion;
+                m.cycle = m.cycle.floor()
+                    + 1.0
+                    + visual_hash01((id as u32 * 31) ^ (m.cycle.to_bits() >> 3));
+                m.strides += 0.381_966;
+                f.place(id, to);
+            }
+            Some(tick) => f.step(id, to, tick, fires),
+            None => {}
+        }
+    }
+
+    /// Keep someone carried with whoever carries them, for when they are put down.
+    pub fn ride(&mut self, id: usize, carrier: usize) {
+        let Some((pos, yaw)) = self.people.get(&carrier).map(|c| (c.pos, c.yaw)) else {
+            return;
+        };
+        if let Some(f) = self.people.get_mut(&id) {
+            if f.riding <= 0.0 {
+                f.left = f.pos;
+            }
+            (f.pos, f.yaw) = (pos, yaw);
+        }
+    }
+
+    pub fn keep(&mut self, alive: impl Fn(usize) -> bool) {
+        self.people.retain(|id, _| alive(*id));
     }
 
     pub fn clear(&mut self) {
@@ -615,37 +988,32 @@ impl Animator {
     }
 }
 
-/// Where someone working at a place stands right now: at the edge of one of its plants, facing it,
-/// walking over to another every few seconds. `plants` holds `(position, radius to stand at)`.
-/// Returns position, facing and whether they are between plants.
-pub fn work_spot(plants: &[(Vec3, f32)], id: usize, t: f32) -> Option<(Vec3, Vec3, bool)> {
-    if plants.is_empty() {
-        return None;
-    }
-    let clock = t / SPELL_S + (id as f32 * 0.618_034).fract();
-    let spell = clock.floor();
-    // Plants are listed so that neighbours are close: work along the list, turn by turn.
-    let spot = |n: usize| {
-        let h =
-            |k: u32| crate::season::visual_hash01((id as u32 * 7_919) ^ (n as u32 * 104_729) ^ k);
-        let (pos, r) = plants[(id * 5 + n) % plants.len()];
-        let a = h(2) * TAU;
-        (pos + Vec3::new(a.sin(), 0.0, a.cos()) * r, pos)
+/// How far from the middle of a tree of this size someone with an axe stands: the reach of the axe,
+/// and the trunk, which is 16 cm thick from its middle in a birch and 23 cm in a pine.
+pub fn chop_reach_m(size: f32) -> f32 {
+    0.80 + 0.19 * size
+}
+
+/// Which of the spots round their plant someone has got to. A few sticks are picked up at each, more
+/// berries and nuts, and a tree is chopped from one side for minutes.
+pub fn spell(task: Option<TaskKind>, cycle: f32) -> usize {
+    let repeats = match task {
+        Some(TaskKind::Gather) => 2.0,
+        Some(TaskKind::Pick | TaskKind::Nuts) => 14.0,
+        Some(TaskKind::Fish) => 3.0,
+        _ => 150.0,
     };
-    let (here, plant) = spot(spell as usize);
-    let (next, next_plant) = spot(spell as usize + 1);
-    let way = next - here;
-    let step_s = (way.length() / STROLL_MPS).clamp(0.5, SPELL_S * 0.35);
-    let going = ((clock - spell) * SPELL_S - (SPELL_S - step_s)) / step_s;
-    if going <= 0.0 || way.length() < 0.3 {
-        let face = if going <= 0.0 {
-            plant - here
-        } else {
-            next_plant - next
-        };
-        return Some((here, face.normalize_or(Vec3::Z), false));
-    }
-    Some((here + way * ease(going), way.normalize_or(Vec3::Z), true))
+    (cycle / repeats) as usize
+}
+
+/// Where someone stands to work at a plant, `reach` from its middle. Each spell is a bit further
+/// round, so nobody walks through it. Returns the spot and the way to face.
+pub fn work_spot(plant: Vec3, reach: f32, id: usize, spell: usize) -> (Vec3, Vec3) {
+    let h = |k: u32| visual_hash01((id as u32 * 7_919) ^ k);
+    let way = if h(1) < 0.5 { -1.0 } else { 1.0 };
+    let a = h(2) * TAU + way * (spell as f32 * 0.8 + 0.3 * h(3 + spell as u32 * 104_729));
+    let out = Vec3::new(a.sin(), 0.0, a.cos());
+    (plant + out * reach, -out)
 }
 
 /// Lays a figure built upright down on its side, head along `-forward`.
@@ -842,10 +1210,11 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 0.0,
             );
         }
+        // Points forward from a raised hand and down from one thrust out.
         Part::Spear => {
             m.push_pole(
-                v(0.0, 0.0, -0.75),
-                v(0.0, -0.02, 1.15),
+                v(0.0, 0.0, 0.75),
+                v(0.0, -0.02, -1.15),
                 0.014,
                 0.012,
                 5,
@@ -854,8 +1223,8 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
             );
             for x in [-0.03, 0.03] {
                 m.push_pole(
-                    v(0.0, -0.02, 1.10),
-                    v(x, -0.02, 1.36),
+                    v(0.0, -0.02, -1.10),
+                    v(x, -0.02, -1.36),
                     0.009,
                     0.002,
                     4,
@@ -923,10 +1292,59 @@ mod tests {
         Some(TaskKind::Carried),
     ];
 
+    const DT: f32 = 1.0 / 60.0;
+    const LIFE: f32 = 1.0;
+    /// Simulated seconds a second at 1 min/s, 10 min/s and 1 hr/s.
+    const SPED_UP: [f32; 3] = [60.0, 600.0, 3_600.0];
+
+    fn motion(task: Option<TaskKind>, moving: bool, t: f32) -> Motion {
+        let rate = rhythm(task).0;
+        Motion {
+            moving,
+            cycle: t * rate,
+            rate,
+            strides: t * 0.93,
+            stride: stride_at(1.25),
+        }
+    }
+
+    fn goal(task: TaskKind, x: f32) -> Goal {
+        Goal {
+            pos: Vec3::X * x,
+            facing: Vec3::Z,
+            walking: false,
+            task: Some(task),
+            with: Carrying::default(),
+            carried_by: None,
+            height: 1.0,
+            ease: 1.0,
+            hut: None,
+        }
+    }
+
+    fn tick(pace: f32) -> Tick {
+        Tick {
+            dt: DT,
+            pace,
+            place: false,
+        }
+    }
+
+    fn feet(pose: &Pose, moving: bool) -> [Vec3; 2] {
+        let mut out = Vec::new();
+        let with = Carrying::default();
+        place_parts(pose, Mat4::IDENTITY, None, moving, with, 1.0, |part, m| {
+            if part == Part::Shin {
+                out.push(m.transform_point3(Vec3::Y * -SHIN));
+            }
+        });
+        [out[0], out[1]]
+    }
+
     /// Feet, knees and hands of a pose, in metres above the ground.
     fn heights(task: Option<TaskKind>, moving: bool, t: f32, id: usize) -> Vec<(Part, f32)> {
         let with = Carrying::default();
-        let pose = pose_for(task, moving, t, id, with);
+        let pose = pose_for(task, motion(task, moving, t), id, with);
         let mut out = Vec::new();
         place_parts(&pose, Mat4::IDENTITY, task, moving, with, 1.0, |part, m| {
             let end = match part {
@@ -945,9 +1363,38 @@ mod tests {
         for task in TASKS {
             let with = Carrying::default();
             let moving = task == Some(TaskKind::Walk);
-            let first = pose_for(task, moving, 0.0, 3, with);
-            let differs = (1..40).any(|i| pose_for(task, moving, i as f32 * 0.1, 3, with) != first);
+            let pose = |t: f32| pose_for(task, motion(task, moving, t), 3, with);
+            let differs = (1..40).any(|i| pose(i as f32 * 0.1) != pose(0.0));
             assert!(differs, "{task:?} is frozen");
+        }
+    }
+
+    #[test]
+    fn an_axe_bites_the_bark_and_does_not_sink_into_the_tree() {
+        let task = Some(TaskKind::Cut);
+        let with = Carrying::default();
+        let head = |c: f32| {
+            let mut m = motion(task, false, 0.0);
+            m.cycle = c;
+            let pose = pose_for(task, m, 1, with);
+            let mut at = Vec3::ZERO;
+            place_parts(&pose, Mat4::IDENTITY, task, false, with, 1.0, |part, m| {
+                if part == Part::Axe {
+                    at = m.transform_point3(Vec3::new(0.0, -0.03, 0.52));
+                }
+            });
+            at
+        };
+        let strike = head(0.8);
+        for size in [0.7, 1.0, 1.4] {
+            for trunk in [0.16, 0.23] {
+                let gap = Vec3::new(strike.x, 0.0, chop_reach_m(size) - strike.z).length();
+                let deep = trunk * size - gap;
+                assert!(
+                    (-0.02..0.12).contains(&deep),
+                    "{deep} m into a tree of {size}"
+                );
+            }
         }
     }
 
@@ -958,7 +1405,7 @@ mod tests {
                 continue;
             }
             for id in 0..6 {
-                for step in 0..120 {
+                for step in 0..1_200 {
                     let moving = task == Some(TaskKind::Walk);
                     for (part, y) in heights(task, moving, step as f32 * 0.1, id) {
                         assert!(y > -0.12, "{task:?} person {id}: {part:?} at {y:.2} m");
@@ -969,51 +1416,157 @@ mod tests {
     }
 
     #[test]
-    fn a_foot_is_always_on_the_ground_when_walking() {
-        for step in 0..60 {
-            let low = heights(Some(TaskKind::Walk), true, step as f32 * 0.05, 1)
-                .into_iter()
-                .filter(|(p, _)| *p == Part::Shin)
-                .map(|(_, y)| y)
-                .fold(f32::INFINITY, f32::min);
-            assert!(low.abs() < 0.01, "lower foot at {low}");
+    fn feet_stay_put_on_the_ground_when_walking() {
+        let with = Carrying::default();
+        let mut m = motion(Some(TaskKind::Walk), true, 0.0);
+        for stride in [0.5, 1.0, 1.35, 1.65] {
+            m.stride = stride;
+            let foot = |strides: f32, i: usize| {
+                let pose = pose_for(None, Motion { strides, ..m }, 1, with);
+                feet(&pose, true)[i] + Vec3::Z * strides * stride
+            };
+            // The left foot is down for the first half of a stride, the right for the second.
+            for (i, from) in [(0, 0.0), (1, 0.5)] {
+                let first = foot(from + 0.01, i);
+                for n in 1..49 {
+                    let now = foot(from + 0.01 + n as f32 * 0.01, i);
+                    assert!((now.z - first.z).abs() < 0.01, "slid {}", now.z - first.z);
+                    assert!(now.y.abs() < 0.01, "foot at {}", now.y);
+                }
+            }
         }
+    }
+
+    #[test]
+    fn movements_keep_time_with_life_until_the_eye_would_lose_them() {
+        for task in TASKS {
+            let (hz, calm) = rhythm(task);
+            assert_eq!(repeats_per_s(LIFE, (hz, calm)), hz, "{task:?}");
+            let rates = SPED_UP.map(|pace| repeats_per_s(pace, (hz, calm)));
+            for (rate, pace) in rates.iter().zip(SPED_UP) {
+                assert!(*rate <= hz * pace && *rate <= 8.0, "{task:?} {rates:?}");
+            }
+            assert!(rates.is_sorted_by(|a, b| a < b), "{task:?} {rates:?}");
+        }
+        // Picking up sticks at 10 min/s is far from the calm stick every few seconds of life.
+        let wood = rhythm(Some(TaskKind::Gather));
+        assert!(repeats_per_s(600.0, wood) > 20.0 * wood.0);
+    }
+
+    #[test]
+    fn people_walk_over_at_a_human_pace_in_real_time() {
+        let mut a = Animator::default();
+        a.step(1, &goal(TaskKind::Rest, 0.0), None, &[]);
+        let there = goal(TaskKind::Gather, 8.0);
+        let (mut seconds, mut last) = (0.0, *a.get(1).unwrap());
+        while last.pos.x < 7.9 {
+            a.step(1, &there, Some(tick(LIFE)), &[]);
+            let now = *a.get(1).unwrap();
+            assert!(now.pos.distance(last.pos) <= STROLL_MPS * DT + 1e-4);
+            assert!((now.yaw - last.yaw).abs() <= TURN_RAD_S * DT + 1e-4);
+            seconds += DT;
+            last = now;
+            assert!(seconds < 12.0, "still at {}", now.pos);
+        }
+        assert!(seconds > 6.0, "8 m in {seconds} s");
+    }
+
+    #[test]
+    fn walkers_keep_up_with_their_route_at_every_speed() {
+        for pace in [LIFE, 60.0, 600.0, 3_600.0] {
+            let mut a = Animator::default();
+            let mut to = goal(TaskKind::Walk, 0.0);
+            a.step(1, &to, None, &[]);
+            to.walking = true;
+            for _ in 0..600 {
+                to.pos.x += 1.25 * pace * DT;
+                a.step(1, &to, Some(tick(pace)), &[]);
+            }
+            let behind = to.pos.x - a.get(1).unwrap().pos.x;
+            assert!(behind.abs() < 1.0, "{behind} m behind at {pace}");
+        }
+    }
+
+    #[test]
+    fn nobody_moves_while_paused_and_a_step_puts_them_in_place() {
+        let mut a = Animator::default();
+        a.step(1, &goal(TaskKind::Rest, 0.0), None, &[]);
+        let there = goal(TaskKind::Drink, 30.0);
+        a.step(1, &there, Some(tick(LIFE)), &[]);
+        let before = *a.get(1).unwrap();
+        let paused = Tick {
+            dt: 0.0,
+            pace: LIFE,
+            place: false,
+        };
+        let t = a.begin(paused);
+        a.step(1, &there, t, &[]);
+        assert_eq!(a.get(1).unwrap().pos, before.pos);
+        assert_eq!(a.get(1).unwrap().pose, before.pose);
+        let t = a.begin(Tick {
+            place: true,
+            ..paused
+        });
+        a.step(1, &there, t, &[]);
+        assert_eq!(a.get(1).unwrap().pos, there.pos);
+    }
+
+    #[test]
+    fn very_fast_speeds_show_stills_that_agree_with_the_simulation() {
+        let mut a = Animator::default();
+        a.step(1, &goal(TaskKind::Rest, 0.0), None, &[]);
+        let mut changes = 0;
+        for frame in 0..60 {
+            let to = goal(TaskKind::Pick, frame as f32);
+            let t = a.begin(tick(86_400.0));
+            let before = a.get(1).unwrap().pos;
+            a.step(1, &to, t, &[]);
+            let now = a.get(1).unwrap().pos;
+            if now != before {
+                changes += 1;
+                assert_eq!(now, to.pos);
+            }
+        }
+        assert!((4..=6).contains(&changes), "{changes} stills in a second");
     }
 
     #[test]
     fn changing_task_blends_instead_of_jumping() {
         let mut a = Animator::default();
-        let with = Carrying::default();
-        let before = a.pose(1, Some(TaskKind::Rest), false, 10.0, with);
-        let after = a.pose(1, Some(TaskKind::Walk), true, 10.01, with);
-        assert!((before.hip_height() - after.hip_height()).abs() < 0.05);
-        let stepped = a.pose(1, Some(TaskKind::Drink), false, 10.01, with);
-        assert_eq!(
-            stepped,
-            pose_for(Some(TaskKind::Drink), false, 10.01, 1, with)
-        );
-        a.pose(1, Some(TaskKind::Walk), true, 11.0, with);
-        let settled = a.pose(1, Some(TaskKind::Walk), true, 12.0, with);
-        assert_eq!(settled, pose_for(Some(TaskKind::Walk), true, 12.0, 1, with));
+        a.step(1, &goal(TaskKind::Rest, 0.0), None, &[]);
+        let mut last = a.get(1).unwrap().pose.hip_height();
+        for _ in 0..90 {
+            a.step(1, &goal(TaskKind::Make, 0.0), Some(tick(LIFE)), &[]);
+            let hips = a.get(1).unwrap().pose.hip_height();
+            assert!((hips - last).abs() < 0.06);
+            last = hips;
+        }
+        assert!((last - CROSS_LEGGED.hip_height()).abs() < 0.01);
     }
 
     #[test]
-    fn workers_stand_beside_a_plant_and_face_it() {
-        let plants = [
-            (Vec3::new(5.0, 0.0, 5.0), 1.0),
-            (Vec3::new(-5.0, 0.0, 2.0), 1.0),
-        ];
-        for step in 0..200 {
-            let (pos, face, moving) = work_spot(&plants, 4, step as f32 * 0.5).expect("spot");
-            if !moving {
-                let ahead = pos + face;
-                let near = plants
-                    .iter()
-                    .map(|p| p.0.distance(ahead))
-                    .fold(9.0, f32::min);
-                assert!(near < 0.01 || near > 1.0);
-            }
+    fn a_fisher_waits_far_longer_than_they_thrust() {
+        for pace in [LIFE, 60.0, 600.0, 3_600.0] {
+            let rate = repeats_per_s(pace, rhythm(Some(TaskKind::Fish)));
+            assert!(rate < 1.5, "{rate} thrusts a second at {pace}");
+            let ready = spear_fishing(0.0, rate).elbow[1];
+            let thrusting = (0..1_000)
+                .filter(|n| spear_fishing(*n as f32 / 1_000.0, rate).elbow[1] < ready - 0.2)
+                .count();
+            assert!((1..350).contains(&thrusting), "{thrusting} at {pace}");
         }
-        assert!(work_spot(&[], 4, 0.0).is_none());
+        assert!(1.0 / rhythm(Some(TaskKind::Fish)).0 > 60.0);
+    }
+
+    #[test]
+    fn workers_go_round_their_plant_and_face_it() {
+        let plant = Vec3::new(5.0, 0.0, 5.0);
+        for spell in 0..40 {
+            let (pos, face) = work_spot(plant, 1.0, 4, spell);
+            assert!((pos + face).distance(plant) < 1e-4);
+            let next = work_spot(plant, 1.0, 4, spell + 1).0;
+            assert!(pos.midpoint(next).distance(plant) > 0.7);
+            assert!(pos.distance(next) > 0.25);
+        }
     }
 }

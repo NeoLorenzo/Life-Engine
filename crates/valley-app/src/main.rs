@@ -70,7 +70,8 @@ struct Cli {
     /// Frame the active camp close-up when capturing `--screenshot`.
     #[arg(long, default_value_t = false)]
     camp_closeup: bool,
-    /// Follow someone doing this task in `--screenshot` (e.g. `walk`, `berries`, `sleep`).
+    /// Follow someone doing this task in `--screenshot` (e.g. `walking`, `berries`, `sleep`), waiting
+    /// up to a day for it.
     #[arg(long)]
     watch: Option<String>,
     /// Camera distance in metres for `--screenshot`.
@@ -82,12 +83,15 @@ struct Cli {
     /// Let the run play for this many frames before taking `--screenshot`.
     #[arg(long, default_value_t = 0)]
     play_frames: u32,
+    /// Take this many pictures of one run and save the middles of them as one sheet.
+    #[arg(long, default_value_t = 1)]
+    frames: u32,
+    /// Seconds of watching between the pictures of a sheet.
+    #[arg(long, default_value_t = 0.25)]
+    frame_step: f32,
     /// Show everyday events in the events list too.
     #[arg(long, default_value_t = false)]
     everyday: bool,
-    /// Second on the animation clock for `--screenshot`.
-    #[arg(long, default_value_t = 5.0)]
-    anim_time: f32,
 }
 
 fn main() -> eframe::Result<()> {
@@ -131,8 +135,9 @@ fn main() -> eframe::Result<()> {
         watch: cli.watch,
         distance: cli.distance,
         pitch: cli.pitch,
-        anim_s: cli.anim_time,
         play_frames: cli.play_frames,
+        frames: cli.frames,
+        frame_step: cli.frame_step,
         everyday: cli.everyday,
     });
 
@@ -149,6 +154,7 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([cli.width.max(640.0), cli.height.max(480.0)])
             .with_min_inner_size([800.0, 560.0])
+            .with_active(screenshot.is_none())
             .with_title("Econ-Engine · Life 19 (3D Live Valley)"),
         wgpu_options: wgpu_cfg,
         renderer: eframe::Renderer::Wgpu,

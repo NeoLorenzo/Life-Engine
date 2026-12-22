@@ -18,8 +18,9 @@ use valley_core::skills::knows;
 use valley_core::sleep;
 use valley_core::stores::{store_days, store_kcal};
 use valley_core::tasks::{ActionReason, RoutePath, TaskKind, load_kg, load_of, position_at_map};
-use valley_core::terrain::{DIRT, STONE};
+use valley_core::terrain::{DIRT, STONE, Terrain};
 use valley_core::units::PointCm;
+use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
 use crate::ground::Ground;
@@ -42,6 +43,8 @@ pub struct StaticWorld {
     pub sky: SkyParams,
     /// Immutable navigation mesh shared zero-copy from `ValleyState` for terrain draping.
     pub nav: Arc<NavMap>,
+    /// The ground under the lakes and rivers, for wading. See [`take_bed`].
+    pub bed: Terrain,
     /// Ground and water vertices, uploaded once.
     pub terrain: Arc<Vec<f32>>,
     /// Every plant and stone there is.
@@ -310,7 +313,26 @@ pub struct LiveSnapshot {
     pub total_stored_kcal: i64,
 }
 
-pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
+/// Takes the ground heights out of a new valley made with its shores, leaving it as the simulation
+/// otherwise runs it, and keeps only what `height_at` reads.
+pub fn take_bed(state: &mut ValleyState) -> Terrain {
+    let layout = Arc::make_mut(&mut state.layout);
+    let full = std::mem::replace(&mut layout.terrain, Terrain::empty());
+    Terrain {
+        cell_cm: full.cell_cm,
+        cells: full.cells,
+        height: full.height,
+        water: WaterGrid {
+            shore: full.water.shore,
+            body: full.water.body,
+            bed: full.water.bed,
+            ..WaterGrid::empty()
+        },
+        ..Terrain::empty()
+    }
+}
+
+pub fn extract_static_world(run_id: u64, state: &ValleyState, bed: Terrain) -> StaticWorld {
     let mesh = &state.nav.mesh;
     let size_cm = state.config.valley_size_cm.0.max(1);
     let half_cm = size_cm as f32 * 0.5;
@@ -340,6 +362,7 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
         hut_logs_max: state.config.hut_logs.max(1),
         sky: SkyParams::from_config(&state.config),
         nav: Arc::clone(&state.nav),
+        bed,
         terrain,
         plants,
         plant_instances,
