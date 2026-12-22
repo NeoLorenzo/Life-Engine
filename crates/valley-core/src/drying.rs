@@ -288,9 +288,9 @@ mod tests {
         let mut larder = Larder::none(PointCm::new(Cm(0), Cm(0)));
         assert_eq!(larder.rebuild_minutes(&c, 10), 0);
         larder.racks = 2;
-        // 15 kg of sticks at 10 kg an hour, and two hours of building, for each.
-        assert_eq!(larder.rebuild_minutes(&c, 10), 2 * (90 + 120));
+        // 15 kg of sticks at 10 kg an hour, and an hour of building, for each.
+        assert_eq!(larder.rebuild_minutes(&c, 10), 2 * (90 + 60));
         larder.floor = true;
-        assert!(larder.rebuild_minutes(&c, 10) > 2 * (90 + 120));
+        assert!(larder.rebuild_minutes(&c, 10) > 2 * (90 + 60));
     }
 }

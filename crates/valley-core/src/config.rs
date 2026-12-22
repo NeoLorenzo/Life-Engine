@@ -340,7 +340,10 @@ pub struct ValleyConfig {
     /// Fallen wood lying under each tree of untouched woodland.
     pub tree_wood_kg: Kg,
     pub fell_wood: Kg,
+    /// All that someone of average strength can carry far, however it is held.
     pub wood_load: Kg,
+    /// Loose sticks that fit in their arms.
+    pub wood_armful: Kg,
     pub logs_per_tree: i32,
     pub log_kg: Kg,
     pub hut_logs: i32,
@@ -369,7 +372,7 @@ pub struct ValleyConfig {
     pub bed_leaves: Kg,
     /// Leaves over a whole hut.
     pub hut_leaves: Kg,
-    /// Leaves someone can hold in one bundle.
+    /// Leafy twigs someone can hold in their arms.
     pub leaf_load: Kg,
 
     // Bodies & personality
@@ -666,6 +669,7 @@ impl Default for ValleyConfig {
             tree_wood_kg: Kg(16),
             fell_wood: Kg(10),
             wood_load: Kg(30),
+            wood_armful: Kg(12),
             logs_per_tree: 3,
             log_kg: Kg(35),
             hut_logs: 23,
@@ -679,12 +683,12 @@ impl Default for ValleyConfig {
             spit_wood: Kg(3),
             rack_wood: Kg(15),
             rack_kg: Kg(20),
-            hang_kg_per_hour: Kg(10),
+            hang_kg_per_hour: Kg(20),
             dried_weight_per_mille: PerMille(250),
             floor_wood: Kg(15),
             bed_leaves: Kg(10),
             hut_leaves: Kg(40),
-            leaf_load: Kg(10),
+            leaf_load: Kg(5),
 
             woman_height_cm: Cm(154),
             man_height_cm: Cm(165),
@@ -888,9 +892,9 @@ impl Default for ValleyConfig {
             fish_shelf_life_hours: 24,
             cooked_fish_shelf_life_hours: 48,
             cook_minutes: Minute(30),
-            spit_build_minutes: Minute(20),
-            rack_build_minutes: Minute(120),
-            floor_build_minutes: Minute(60),
+            spit_build_minutes: Minute(10),
+            rack_build_minutes: Minute(60),
+            floor_build_minutes: Minute(20),
             dry_days_warm: 3,
             dry_days_cold: 10,
             dry_days_fire: 1,
@@ -937,10 +941,10 @@ impl Default for ValleyConfig {
             store_kcal_per_hour: Kcal(6_000),
             store_kcal_per_day: Kcal(2_500),
             pregnancy_kcal_per_day: Kcal(300),
-            wood_per_hour: Kg(15),
-            leaf_kg_per_hour: Kg(20),
-            leaf_lay_kg_per_hour: Kg(60),
-            stack_kg_per_hour: Kg(60),
+            wood_per_hour: Kg(600),
+            leaf_kg_per_hour: Kg(120),
+            leaf_lay_kg_per_hour: Kg(300),
+            stack_kg_per_hour: Kg(900),
             fire_wood_per_hour: Kg(1),
             campfire_wood_per_hour: Kg(1),
             water_base_ml_per_day: Ml(2_000),
@@ -1116,7 +1120,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedMinutes,
         min: 1,
         max: 1_440,
-        default: 20,
+        default: 10,
         get: |c| c.spit_build_minutes.0,
     },
     TimingSpec {
@@ -1125,7 +1129,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedMinutes,
         min: 1,
         max: 1_440,
-        default: 120,
+        default: 60,
         get: |c| c.rack_build_minutes.0,
     },
     TimingSpec {
@@ -1134,7 +1138,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedMinutes,
         min: 1,
         max: 1_440,
-        default: 60,
+        default: 20,
         get: |c| c.floor_build_minutes.0,
     },
     TimingSpec {
@@ -1143,7 +1147,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedRate,
         min: 1,
         max: 100,
-        default: 10,
+        default: 20,
         get: |c| i64::from(c.hang_kg_per_hour.0),
     },
     TimingSpec {
@@ -1188,7 +1192,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedRate,
         min: 1,
         max: 1_000,
-        default: 60,
+        default: 900,
         get: |c| i64::from(c.stack_kg_per_hour.0),
     },
     TimingSpec {
@@ -1538,8 +1542,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         anchor: Anchor::Day,
         scale: TimingScale::FixedRate,
         min: 1,
-        max: 500,
-        default: 15,
+        max: 1_000,
+        default: 600,
         get: |c| i64::from(c.wood_per_hour.0),
     },
     TimingSpec {
@@ -1629,7 +1633,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedRate,
         min: 1,
         max: 1000,
-        default: 20,
+        default: 120,
         get: |c| i64::from(c.leaf_kg_per_hour.0),
     },
     TimingSpec {
@@ -1638,7 +1642,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedRate,
         min: 1,
         max: 1000,
-        default: 60,
+        default: 300,
         get: |c| i64::from(c.leaf_lay_kg_per_hour.0),
     },
     TimingSpec {
@@ -2127,6 +2131,7 @@ impl ValleyConfig {
             || self.bed_leaves <= Kg(0)
             || self.hut_leaves <= Kg(0)
             || self.leaf_load <= Kg(0)
+            || self.wood_armful <= Kg(0)
             || self.dried_weight_per_mille <= PerMille(0)
         {
             errors.push(

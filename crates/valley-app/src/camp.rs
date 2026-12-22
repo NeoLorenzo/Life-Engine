@@ -176,6 +176,20 @@ impl Plot {
             })
     }
 
+    /// Points along its edge `out` metres further out, with round corners.
+    pub fn rounded(&self, out: f32) -> Vec<Vec2> {
+        let r = 0.2_f32.min(self.half.min_element());
+        let flat = self.half - r;
+        (0..32)
+            .map(|i| {
+                let turn = (i as f32 + 0.5) / 32.0 * TAU;
+                let round = Vec2::from_angle(turn) * (r + out);
+                let p = round + flat * round.signum();
+                self.at(p.x, p.y)
+            })
+            .collect()
+    }
+
     /// Distance from a point to the edge, 0 inside.
     pub fn distance(&self, p: Vec2) -> f32 {
         let d = p - self.mid;
@@ -470,7 +484,11 @@ impl Camps {
         }
         for p in &snap.persons {
             let home = self.home_of[&p.id];
-            if p.goods.has_store() {
+            // Somebody of the household may be about to begin the stack.
+            let tidying =
+                |o: &PersonSnap| o.task == Some(TaskKind::Tidy) && self.home_of[&o.id] == home;
+            let begun = p.goods.loose_kg > 0 && snap.persons.iter().any(tidying);
+            if p.goods.has_store() || begun {
                 wanted.push((Item::Store(p.id), home));
             }
             if p.goods.loose_kg > 0 {

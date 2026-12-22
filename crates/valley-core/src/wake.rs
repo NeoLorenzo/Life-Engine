@@ -35,7 +35,7 @@ use crate::kin::{
 };
 use crate::leaves::{bedding_of, drop_leaves, lay_leaves, leaf_load, leaves_of_a_tree, night_rate};
 use crate::lifecycle::{age_of, birth_due, deliver};
-use crate::nature::person_config;
+use crate::nature::{person_config, wood_armful};
 use crate::nursing::{feed_children, milk_only, wants_feed};
 use crate::perception::{
     GroupFlag, ObservationContext, for_each_person_in_chunk, observe_at_scratch,
@@ -329,13 +329,13 @@ fn schedule_task(
         let room = match choice.kind {
             // Enough to cook a catch, not a whole load.
             TaskKind::Gather if choice.reason == ActionReason::FetchingWoodToCook => i128::from(
-                (person.nature.load_capacity_kg.0 - person.trip_wood.0)
+                (wood_armful(&state.config, &person.nature).0 - person.trip_wood.0)
                     .min(state.config.spit_wood.0 + 2 * campfire_burn(&state.config).0)
                     .max(1),
             ),
-            TaskKind::Gather => {
-                i128::from((person.nature.load_capacity_kg.0 - person.trip_wood.0).max(0))
-            }
+            TaskKind::Gather => i128::from(
+                (wood_armful(&state.config, &person.nature).0 - person.trip_wood.0).max(0),
+            ),
             TaskKind::Leaves => {
                 i128::from((leaf_load(&state.config, &person.nature).0 - person.leaves.0).max(0))
             }
@@ -897,8 +897,8 @@ fn credit_task(
         }
         let owed =
             state.foragers[id].gather_remainder + i64::from(task.production_per_hour) * elapsed;
-        let room =
-            (state.foragers[id].nature.load_capacity_kg.0 - state.foragers[id].trip_wood.0).max(0);
+        let armful = wood_armful(&state.config, &state.foragers[id].nature).0;
+        let room = (armful - state.foragers[id].trip_wood.0).max(0);
         let gathered = state.stocks.take_wood(
             &state.config,
             &state.layout.places,

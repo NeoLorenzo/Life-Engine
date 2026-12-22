@@ -22,7 +22,7 @@ use crate::fire::campfire_burn;
 use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kcal, shelf_life_of};
 use crate::geometry::{distance, distance_sq};
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
-use crate::nature::{person_config, trait_factor};
+use crate::nature::{person_config, trait_factor, wood_armful};
 use crate::perception::{Checked, CropSeen};
 use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
 use crate::routes::{
@@ -847,8 +847,13 @@ fn water_goal_inner(
     let daylight = dusk_minute(view.config, view.minute)
         - view.person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
-    let mut searches = 0usize;
+    let mut best: Option<TaskChoice> = None;
+    let mut best_minutes = i64::MAX;
     for candidate in banks {
+        // The way round may be long, so a bank further off may be the sooner reached.
+        if candidate.minutes.0 >= best_minutes {
+            break;
+        }
         let bank = candidate.bank;
         let here = distance_sq(view.person.position, bank.point) <= reach_sq;
         if here {
@@ -868,10 +873,6 @@ fn water_goal_inner(
         if !severe && candidate.minutes.0 + back + 1 > daylight {
             continue;
         }
-        if searches >= 3 {
-            break;
-        }
-        searches += 1;
         if let Some(walk) = route_for_scratch(
             view.config,
             view.nav,
@@ -881,7 +882,9 @@ fn water_goal_inner(
             true,
             kcache,
             shared,
-        ) {
+        ) && walk.route.minutes.0 < best_minutes
+        {
+            best_minutes = walk.route.minutes.0;
             let mut choice = work_at(
                 view,
                 bank.id,
@@ -891,8 +894,11 @@ fn water_goal_inner(
                 0,
             );
             choice.walk = Some(walk);
-            return choice;
+            best = Some(choice);
         }
+    }
+    if let Some(choice) = best {
+        return choice;
     }
     explore(
         view,
@@ -1123,6 +1129,7 @@ fn consider_food_candidate(
     best: &mut Option<TaskChoice>,
     best_score: &mut Score,
     best_id: &mut usize,
+    best_dist_sq: &mut u64,
     kcache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
     first_tri: &mut Option<Option<usize>>,
@@ -1166,11 +1173,15 @@ fn consider_food_candidate(
     } else {
         None
     };
-    if (score.gt(*best_score) || (score == *best_score && id < *best_id))
+    // Travel counts in whole minutes, so of two places worth the same they take the nearer.
+    let dist_sq = distance_sq(person.position, target);
+    if (score.gt(*best_score)
+        || (score == *best_score && (dist_sq, id) < (*best_dist_sq, *best_id)))
         && reachability_place(view, place_hint, target, first_tri, kcache, shared)
     {
         *best_score = score;
         *best_id = id;
+        *best_dist_sq = dist_sq;
         *best = Some(if kind == TaskKind::EatStore {
             if at_hearth(person) {
                 TaskChoice {
@@ -1302,7 +1313,90 @@ fn food_goal_inner(
     {
         choice.production_per_hour = catch_rate(view, bank.body_id);
     }
-    Some(choice)
+    Some(fish_the_near_side(view, choice, speed, kcache, shared))
+}
+
+/// The same choice of fishing, or water beside them where the way round to the chosen water is so
+/// long that they would catch more here.
+fn fish_the_near_side(
+    view: &ForagerView<'_>,
+    mut choice: TaskChoice,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+) -> TaskChoice {
+    let person = view.person;
+    let Some(target) = choice.target else {
+        return choice;
+    };
+    let route_to = |point: PointCm, kcache: &mut KnowledgeCache, shared: &mut SharedNavScratch| {
+        route_for_scratch(
+            view.config,
+            view.nav,
+            person,
+            view.minute,
+            point,
+            true,
+            kcache,
+            shared,
+        )
+    };
+    let Some(walk) = route_to(target, kcache, shared) else {
+        return choice;
+    };
+    let straight = estimate_minutes(view.config, person.position, target, speed, 0).0;
+    let minutes = walk.route.minutes.0;
+    choice.walk = Some(walk);
+    if minutes <= 2 * straight + 1 {
+        return choice;
+    }
+    let mut best = Score::of_rate(choice.production_per_hour, minutes);
+    for near in nearest_banks_scratch(
+        view.nav,
+        view.config,
+        person.position,
+        &person.memory.knowledge,
+        &person.memory.known_banks,
+        speed,
+        3,
+        None,
+        kcache,
+        shared,
+    ) {
+        let rate = catch_rate(view, near.bank.body_id);
+        if rate <= person.nature.rates.pick_kcal_per_hour.0
+            || !in_range(person, near.bank.point)
+            || !Score::of_rate(rate, near.minutes.0).gt(best)
+        {
+            continue;
+        }
+        let stock = person
+            .fish_memory
+            .get(&near.bank.body_id)
+            .map_or(rate.div_euclid(60), |m| m.stock);
+        let mut here = work_at(
+            view,
+            near.bank.id,
+            TaskKind::Fish,
+            choice.reason,
+            rate,
+            stock,
+        );
+        let mut there = 0;
+        if here.target.is_some() {
+            let Some(walk) = route_to(near.bank.point, kcache, shared) else {
+                continue;
+            };
+            there = walk.route.minutes.0;
+            here.walk = Some(walk);
+        }
+        let score = Score::of_rate(rate, there);
+        if score.gt(best) {
+            best = score;
+            choice = here;
+        }
+    }
+    choice
 }
 
 /// The hourly catch, raw, that a person expects from a water.
@@ -1582,6 +1676,7 @@ fn food_goal_body(
     let mut best: Option<TaskChoice> = None;
     let mut best_score = Score::NEG_ONE;
     let mut best_id = usize::MAX;
+    let mut best_dist_sq = u64::MAX;
     let person_height = cached_height(&view.nav.mesh, person.position, &mut shared.height_cache);
     let daylight = dusk_minute(view.config, view.minute)
         - person.dusk_margin(view.config).0
@@ -1774,6 +1869,7 @@ fn food_goal_body(
         };
         best_score = found.score;
         best_id = found.id;
+        best_dist_sq = found.dist_sq;
         best = Some(work_at(
             view,
             found.id,
@@ -1804,6 +1900,7 @@ fn food_goal_body(
             &mut best,
             &mut best_score,
             &mut best_id,
+            &mut best_dist_sq,
             kcache,
             shared,
             first_tri,
@@ -1937,6 +2034,7 @@ fn food_goal_body(
                         &mut best,
                         &mut best_score,
                         &mut best_id,
+                        &mut best_dist_sq,
                         kcache,
                         shared,
                         first_tri,
@@ -2055,6 +2153,7 @@ fn food_goal_body(
                         &mut best,
                         &mut best_score,
                         &mut best_id,
+                        &mut best_dist_sq,
                         kcache,
                         shared,
                         first_tri,
@@ -2448,10 +2547,7 @@ pub fn decide_task_with_workspace(
     if person.log > 0 && !at_hearth(person) {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingALogHome);
     }
-    if !person.hungry
-        && person.trip_wood.0 >= person.nature.load_capacity_kg.0
-        && !at_hearth(person)
-    {
+    if !person.hungry && carrying_full_load(view.config, person) && !at_hearth(person) {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingALoadHome);
     }
     let raw = raw_kcal(&person.carried) > 0;
@@ -2477,10 +2573,7 @@ pub fn decide_task_with_workspace(
         return fill_the_bundle(view, speed, kcache, shared, &mut first_tri)
             .unwrap_or_else(take_catch_home);
     }
-    if !person.hungry
-        && person.trip_wood.0 > 0
-        && person.trip_wood.0 < person.nature.load_capacity_kg.0
-    {
+    if !person.hungry && filling_load(view.config, person) {
         return wood_goal(view, speed, kcache, shared, &mut first_tri).unwrap_or_else(|| {
             explore(
                 view,
@@ -2702,7 +2795,7 @@ pub fn decide_task_with_workspace(
                 trip,
             } => {
                 let actual_good = if good == Good::Wood
-                    && person.trip_wood.0 >= person.nature.load_capacity_kg.0
+                    && person.trip_wood >= wood_armful(view.config, &person.nature)
                 {
                     Good::Food
                 } else {
@@ -2955,16 +3048,17 @@ fn leisure_walk(
     None
 }
 
-/// Whether `person` is currently filling an incomplete wood load.
+/// Whether `person` has some sticks in their arms, and room for more.
 #[inline]
-pub const fn filling_load(person: &Forager) -> bool {
-    person.trip_wood.0 > 0 && person.trip_wood.0 < person.nature.load_capacity_kg.0
+pub fn filling_load(config: &ValleyConfig, person: &Forager) -> bool {
+    person.trip_wood.0 > 0 && person.trip_wood < wood_armful(config, &person.nature)
 }
 
-/// Whether `person` carries a full wood load.
+/// Whether `person` has all the sticks their arms hold.
 #[inline]
-pub const fn carrying_full_load(person: &Forager) -> bool {
-    person.nature.load_capacity_kg.0 > 0 && person.trip_wood.0 >= person.nature.load_capacity_kg.0
+pub fn carrying_full_load(config: &ValleyConfig, person: &Forager) -> bool {
+    let armful = wood_armful(config, &person.nature);
+    armful.0 > 0 && person.trip_wood >= armful
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2991,7 +3085,7 @@ pub fn choose_work(
     home_store_kcal: i64,
     minute: Minute,
 ) -> Work {
-    if !person.hungry && filling_load(person) {
+    if !person.hungry && filling_load(config, person) {
         return Work::Do {
             good: Good::Wood,
             for_trade: false,

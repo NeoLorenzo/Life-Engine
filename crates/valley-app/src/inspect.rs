@@ -1,0 +1,545 @@
+//! The things of a camp under the pointer: which one it is, and what is in it.
+
+use glam::{Vec2, Vec3};
+use valley_core::cooking::Structure;
+use valley_core::food::FoodKind;
+
+use crate::camera::Camera;
+use crate::camp::{Camps, Goods, Item, Plot, plan};
+use crate::flora;
+use crate::goods::{FISH_ON_A_RACK, fish_hanging};
+use crate::ground::Ground;
+use crate::plants::{PlantKind, PlantState};
+use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
+use crate::work::Works;
+
+/// Fresh leaves in a kilogram, for telling roughly how many there are. An estimate: a leaf of a
+/// lime, hazel or oak weighs from half a gram to a gram and a half.
+const LEAVES_IN_A_KG: f32 = 1_000.0;
+/// Things further from the camera are too small to point at.
+const REACH_M: f32 = 160.0;
+
+/// Something that can be pointed at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    /// Dropped sticks of someone.
+    Loose(usize),
+    /// Their stacked firewood.
+    Stack(usize),
+    /// The floor they keep food and tools on.
+    Store(usize),
+    Rack(usize, usize),
+    Bed(usize),
+    Hut(usize),
+    /// The wood by a camp's fire.
+    CampWood(usize),
+    /// A fire, by its place in centimetres.
+    Fire(i32, i32),
+    /// Fallen sticks, by the index of their pile.
+    Pile(usize),
+}
+
+/// What there is to say of it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Facts {
+    pub title: String,
+    /// The count to show beside the pointer.
+    pub short: String,
+    pub lines: Vec<(String, String)>,
+}
+
+/// Everything that is known of the valley as it is drawn just now.
+pub struct Scene<'a> {
+    pub world: &'a StaticWorld,
+    pub snap: &'a LiveSnapshot,
+    pub camps: &'a Camps,
+    pub works: &'a Works,
+}
+
+fn fire_key(at: Vec2) -> (i32, i32) {
+    ((at.x * 100.0).round() as i32, (at.y * 100.0).round() as i32)
+}
+
+fn part(plot: &Plot, z: f32, half: Vec2) -> Plot {
+    Plot {
+        mid: plot.at(0.0, z),
+        way: plot.way,
+        half,
+    }
+}
+
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn kilos(kg: f32) -> String {
+    if kg >= 9.95 || (kg - kg.round()).abs() < 0.05 {
+        format!("{kg:.0} kg")
+    } else {
+        format!("{kg:.1} kg")
+    }
+}
+
+fn leaves(kg: f32) -> String {
+    let n = (kg * LEAVES_IN_A_KG / 100.0).round() as usize * 100;
+    let thousands = n / 1_000;
+    let n = if thousands > 0 {
+        format!("{thousands},{:03}", n % 1_000)
+    } else {
+        n.to_string()
+    };
+    format!("{} of leaves (about {n})", kilos(kg))
+}
+
+impl Scene<'_> {
+    fn person(&self, id: usize) -> Option<&PersonSnap> {
+        self.snap.persons.iter().find(|p| p.id == id)
+    }
+
+    fn goods(&self, id: usize) -> Option<&Goods> {
+        (self.works.goods.get(&id)).or_else(|| self.person(id).map(|p| &p.goods))
+    }
+
+    fn pile_kg(&self, i: usize) -> usize {
+        let state = (self.works.plants.get(&i).copied())
+            .or_else(|| self.world.plants.get(i).map(|p| p.state));
+        match state {
+            Some(PlantState::Stock(percent)) => {
+                (usize::from(percent) * flora::STICKS).div_ceil(100)
+            }
+            _ => 0,
+        }
+    }
+
+    /// Its outline on the plan and its height.
+    pub fn outline(&self, thing: Found) -> Option<(Plot, f32)> {
+        Some(match thing {
+            Found::Loose(id) => (*self.camps.place(Item::Loose(id))?, 0.2),
+            Found::Stack(id) => {
+                let store = self.camps.place(Item::Store(id))?;
+                let kg = self.goods(id)?.stacked_kg;
+                (kg > 0).then_some(())?;
+                (part(store, -0.70, Vec2::new(0.45, 0.42)), 0.5)
+            }
+            Found::Store(id) => {
+                let store = self.camps.place(Item::Store(id))?;
+                let g = self.goods(id)?;
+                let any = g.floor
+                    || g.food_kg.iter().any(|&kg| kg > 0.0)
+                    || g.axes + g.stones + g.logs > 0
+                    || matches!(g.building, Some((Structure::Floor, _)));
+                any.then_some(())?;
+                (part(store, 0.40, Vec2::new(0.45, 0.68)), 0.35)
+            }
+            Found::Rack(id, i) => (*self.camps.place(Item::Rack(id, i))?, 1.5),
+            Found::Bed(id) => {
+                (self.goods(id)?.bed_kg > 0).then_some(())?;
+                (self.camps.bed(self.person(id)?)?, 0.25)
+            }
+            Found::Hut(i) => {
+                let hut = self.snap.huts.get(i)?;
+                (hut.logs > 0 && !hut.abandoned).then_some(())?;
+                let way = plan(Vec3::from_array(hut.door_dir)).normalize_or(Vec2::Y);
+                let mid = plan(Vec3::from_array(hut.world_pos));
+                let half = Vec2::new(1.6, 1.7);
+                (Plot { mid, way, half }, 2.0)
+            }
+            Found::CampWood(id) => (*self.camps.place(Item::CampWood(id))?, 0.5),
+            Found::Fire(x, z) => {
+                let fire = self.camps.fires.iter().find(|f| fire_key(f.at) == (x, z))?;
+                let plot = Plot {
+                    mid: fire.at,
+                    way: Vec2::Y,
+                    half: Vec2::splat(0.6),
+                };
+                (plot, 0.4)
+            }
+            Found::Pile(i) => {
+                (self.pile_kg(i) > 0).then_some(())?;
+                let pile = self.world.plants.get(i)?;
+                let plot = Plot {
+                    mid: plan(pile.pos),
+                    way: Vec2::Y,
+                    half: Vec2::splat(2.4 * pile.size),
+                };
+                (plot, 0.1)
+            }
+        })
+    }
+
+    fn all(&self, near: Vec2) -> Vec<Found> {
+        let mut all: Vec<Found> = Vec::new();
+        for (item, _) in self.camps.places() {
+            match item {
+                Item::Store(id) => all.extend([Found::Stack(id), Found::Store(id)]),
+                Item::Loose(id) => all.push(Found::Loose(id)),
+                Item::Rack(id, i) => all.push(Found::Rack(id, i)),
+                Item::CampWood(id) => all.push(Found::CampWood(id)),
+            }
+        }
+        let sleepers = (self.snap.persons.iter()).filter(|p| p.goods.in_bed_of.is_none());
+        all.extend(sleepers.map(|p| Found::Bed(p.id)));
+        all.extend((0..self.snap.huts.len()).map(Found::Hut));
+        all.extend(self.camps.fires.iter().map(|f| {
+            let (x, z) = fire_key(f.at);
+            Found::Fire(x, z)
+        }));
+        all.extend(self.world.plants.near_index(near, 12.0).filter_map(|i| {
+            let kind = self.world.plants.get(i)?.kind;
+            (kind == PlantKind::WoodPile).then_some(Found::Pile(i))
+        }));
+        all
+    }
+
+    /// The thing the pointer is on, `px` from the top left of a view of `size`.
+    pub fn under(&self, camera: &Camera, px: Vec2, size: Vec2) -> Option<Found> {
+        let (eye, way) = camera.ray(px, size);
+        if way.y > -0.01 {
+            return None;
+        }
+        let mut ground = Ground::new(&self.world.nav.mesh, self.world.half_cm);
+        // Where the pointer meets the ground: down the line until it is under it.
+        let mut far = 0.0_f32;
+        let hit = loop {
+            let p = eye + way * far;
+            let above = p.y - ground.height(p.x, p.z);
+            if above < 0.02 {
+                break p;
+            }
+            far += (above * 0.7).max(0.02);
+            if far > REACH_M {
+                return None;
+            }
+        };
+        let mut best: Option<(f32, Found)> = None;
+        for thing in self.all(plan(hit)) {
+            let Some((plot, high)) = self.outline(thing) else {
+                continue;
+            };
+            let foot = ground.height(plot.mid.x, plot.mid.y);
+            if plot.mid.distance(plan(eye)) > REACH_M {
+                continue;
+            }
+            let Some(at) = enters(eye, way, &plot, [foot - 0.4, foot + high]) else {
+                continue;
+            };
+            // Beds are found inside their hut, and anything else among fallen sticks.
+            let at = match thing {
+                Found::Hut(_) => at + 3.0,
+                Found::Pile(_) => at + 1_000.0,
+                _ => at,
+            };
+            if best.is_none_or(|(b, _)| at < b) {
+                best = Some((at, thing));
+            }
+        }
+        best.map(|(_, thing)| thing)
+    }
+
+    /// What there is of it, or nothing when it is gone.
+    pub fn facts(&self, thing: Found) -> Option<Facts> {
+        self.outline(thing)?;
+        let of = |id: usize| format!("Forager {}", id + 1);
+        let mut lines: Vec<(String, String)> = Vec::new();
+        let mut line = |what: &str, much: String| lines.push((what.to_string(), much));
+        let sticks = |kg: usize| count(kg, "stick", "sticks");
+        let (title, short) = match thing {
+            Found::Loose(id) => {
+                let n = self.goods(id)?.loose_kg.max(0) as usize;
+                line("Sticks", n.to_string());
+                line("Weight", kilos(n as f32));
+                line("Dropped by", of(id));
+                (
+                    "Loose sticks",
+                    format!("{}, {}", sticks(n), kilos(n as f32)),
+                )
+            }
+            Found::Stack(id) => {
+                let n = self.goods(id)?.stacked_kg.max(0) as usize;
+                line("Sticks", n.to_string());
+                line("Weight", kilos(n as f32));
+                line("Belongs to", of(id));
+                (
+                    "Stacked firewood",
+                    format!("{}, {}", sticks(n), kilos(n as f32)),
+                )
+            }
+            Found::CampWood(id) => {
+                let group = self.snap.groups.iter().find(|g| g.id == id)?;
+                let n = group.fire_wood_kg.max(0) as usize;
+                line("Sticks", n.to_string());
+                line("Weight", kilos(n as f32));
+                line("Belongs to", format!("Group {}", id + 1));
+                (
+                    "Camp firewood",
+                    format!("{}, {}", sticks(n), kilos(n as f32)),
+                )
+            }
+            Found::Pile(i) => {
+                let n = self.pile_kg(i);
+                line("Sticks", n.to_string());
+                line("Weight", kilos(n as f32));
+                (
+                    "Fallen sticks",
+                    format!("{}, {}", sticks(n), kilos(n as f32)),
+                )
+            }
+            Found::Store(id) => {
+                let g = self.goods(id)?;
+                let mut short = Vec::new();
+                for food in FoodKind::ALL {
+                    let kg = g.food_kg[food.index()];
+                    if kg > 0.0 {
+                        line(food_name(food), kilos(kg));
+                        short.push(format!("{} {}", kilos(kg), food_name(food).to_lowercase()));
+                    }
+                }
+                for (n, one, many) in [
+                    (g.axes, "axe", "axes"),
+                    (g.stones, "stone", "stones"),
+                    (g.logs, "log", "logs"),
+                ] {
+                    if n > 0 {
+                        let much = count(n as usize, one, many);
+                        line("Beside it", much.clone());
+                        short.push(much);
+                    }
+                }
+                let floor = match g.building {
+                    Some((Structure::Floor, share)) => {
+                        format!("being laid, {:.0}% done", share * 100.0)
+                    }
+                    _ if g.floor => "raised, of sticks".to_string(),
+                    _ => "bare ground".to_string(),
+                };
+                line("Floor", floor);
+                line("Belongs to", of(id));
+                if short.is_empty() {
+                    short.push("empty".to_string());
+                }
+                ("Store", short.join(", "))
+            }
+            Found::Rack(id, i) => {
+                let g = self.goods(id)?;
+                line("Belongs to", of(id));
+                match g.building {
+                    Some((Structure::Rack, share)) if i >= g.racks.max(0) as usize => {
+                        line("Built", format!("{:.0}%", share * 100.0));
+                        let short = format!("being built, {:.0}% done", share * 100.0);
+                        ("Drying rack", short)
+                    }
+                    _ => {
+                        let racks = g.racks.max(1) as usize;
+                        let here: Vec<f32> = (fish_hanging(g).into_iter().enumerate())
+                            .filter(|(k, _)| (k / FISH_ON_A_RACK) % racks == i)
+                            .map(|(_, dry)| dry)
+                            .collect();
+                        let fish = count(here.len(), "fish", "fish");
+                        line("Fish", here.len().to_string());
+                        if !here.is_empty() {
+                            let dry = here.iter().sum::<f32>() / here.len() as f32;
+                            line("Weight when fresh", kilos(here.len() as f32));
+                            line("Dried so far", format!("{:.0}%", dry * 100.0));
+                        }
+                        ("Drying rack", fish)
+                    }
+                }
+            }
+            Found::Bed(id) => {
+                let g = self.goods(id)?;
+                let full = self.world.bed_leaves_max as f32;
+                let kg = g.bed_share * full;
+                line("Leaves", leaves(kg));
+                line("A full bed", kilos(full));
+                line("Belongs to", of(id));
+                ("Leaf bed", leaves(kg))
+            }
+            Found::Hut(i) => {
+                let hut = self.snap.huts.get(i)?;
+                let share = self.works.covers.get(&i).copied().unwrap_or(hut.covered);
+                let kg = share * self.world.hut_leaves_max as f32;
+                let logs = format!("{} of {} logs", hut.logs, self.world.hut_logs_max);
+                line("Frame", logs.clone());
+                line("Cover", leaves(kg));
+                line("Covered", format!("{:.0}%", share * 100.0));
+                line("Built by", of(hut.builder_id));
+                let at = plan(Vec3::from_array(hut.world_pos));
+                let live =
+                    |p: &&PersonSnap| plan(Vec3::from_array(p.hearth_pos)).distance(at) < 1.0;
+                line("Home of", {
+                    let n = self.snap.persons.iter().filter(live).count();
+                    count(n, "person", "people")
+                });
+                ("Hut", format!("{logs}, {} of leaves", kilos(kg)))
+            }
+            Found::Fire(x, z) => {
+                let fire = self.camps.fires.iter().find(|f| fire_key(f.at) == (x, z))?;
+                let state = if fire.lit { "burning" } else { "out" };
+                line("Fire", state.to_string());
+                line("Spits", fire.spits.to_string());
+                if let Some(camp) = fire.camp {
+                    line("Wood beside it", kilos(fire.wood_kg as f32));
+                    line("Belongs to", format!("Group {}", camp + 1));
+                }
+                let wood = match fire.camp {
+                    Some(_) => format!(", {} of wood beside it", kilos(fire.wood_kg as f32)),
+                    None => String::new(),
+                };
+                ("Hearth", format!("{state}{wood}"))
+            }
+        };
+        Some(Facts {
+            title: title.to_string(),
+            short,
+            lines,
+        })
+    }
+}
+
+fn food_name(food: FoodKind) -> &'static str {
+    match food {
+        FoodKind::Berries => "Berries",
+        FoodKind::Nuts => "Nuts",
+        FoodKind::Fish => "Fresh fish",
+        FoodKind::DriedFish => "Dried fish",
+        FoodKind::CookedFish => "Cooked fish",
+    }
+}
+
+/// How far along the line it goes into the box over `plot`, if it does.
+fn enters(eye: Vec3, way: Vec3, plot: &Plot, [low, high]: [f32; 2]) -> Option<f32> {
+    let right = crate::camp::right_of(plot.way);
+    let from = plan(eye) - plot.mid;
+    let flat = plan(way);
+    let axes = [
+        (from.dot(right), flat.dot(right), -plot.half.x, plot.half.x),
+        (
+            from.dot(plot.way),
+            flat.dot(plot.way),
+            -plot.half.y,
+            plot.half.y,
+        ),
+        (eye.y, way.y, low, high),
+    ];
+    let (mut first, mut last) = (0.0_f32, f32::INFINITY);
+    for (at, goes, a, b) in axes {
+        if goes.abs() < 1e-6 {
+            if at < a || at > b {
+                return None;
+            }
+            continue;
+        }
+        let (s, t) = ((a - at) / goes, (b - at) / goes);
+        first = first.max(s.min(t));
+        last = last.min(s.max(t));
+    }
+    (first <= last).then_some(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_of_sight_finds_the_box_it_goes_through() {
+        let plot = Plot {
+            mid: Vec2::new(4.0, 0.0),
+            way: Vec2::new(0.6, 0.8),
+            half: Vec2::new(1.0, 0.5),
+        };
+        let eye = Vec3::new(4.0, 10.0, 0.0);
+        assert_eq!(enters(eye, Vec3::NEG_Y, &plot, [0.0, 0.5]), Some(9.5));
+        let beside = Vec3::new(5.5, 10.0, 0.0);
+        assert_eq!(enters(beside, Vec3::NEG_Y, &plot, [0.0, 0.5]), None);
+        let slanted = (Vec3::new(4.0, 0.2, 0.0) - Vec3::new(-6.0, 5.0, 3.0)).normalize();
+        let from = Vec3::new(-6.0, 5.0, 3.0);
+        assert!(enters(from, slanted, &plot, [0.0, 0.5]).is_some());
+    }
+
+    #[test]
+    fn amounts_are_told_in_plain_words() {
+        assert_eq!(kilos(8.0), "8 kg");
+        assert_eq!(kilos(2.34), "2.3 kg");
+        assert_eq!(leaves(8.0), "8 kg of leaves (about 8,000)");
+        assert_eq!(leaves(0.4), "0.4 kg of leaves (about 400)");
+        assert_eq!(count(1, "stick", "sticks"), "1 stick");
+    }
+
+    #[test]
+    fn everything_in_a_camp_can_be_pointed_at_and_tells_what_the_engine_holds() {
+        use crate::plants::plant_states;
+        use crate::settings::RunSettings;
+        use crate::snapshot::{
+            HistoryCache, extract_live_snapshot, extract_static_world, take_bed,
+        };
+        use valley_core::engine::{
+            ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
+        };
+        use valley_core::units::Minute;
+
+        let settings = RunSettings {
+            world_km: 2,
+            founders: 12,
+            ..RunSettings::default()
+        };
+        let cfg = settings.to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        advance_valley_with_cache(&mut state, Minute(3 * 1_440 + 720), &mut workspace);
+        let world = extract_static_world(1, &state, bed);
+        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let history = &mut HistoryCache::default();
+        let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+        let mut camps = Camps::default();
+        camps.update(&world, &snap);
+        let works = Works::default();
+        let scene = Scene {
+            world: &world,
+            snap: &snap,
+            camps: &camps,
+            works: &works,
+        };
+        let size = Vec2::new(1_200.0, 800.0);
+        let mut ground = Ground::new(&world.nav.mesh, half_cm);
+        let (mut found, mut all) = (0, 0);
+        for thing in scene.all(Vec2::splat(1e6)) {
+            let Some((plot, high)) = scene.outline(thing) else {
+                continue;
+            };
+            let foot = ground.height(plot.mid.x, plot.mid.y);
+            let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+            camera.target = Vec3::new(plot.mid.x, foot + high * 0.5, plot.mid.y);
+            (camera.distance, camera.pitch) = (8.0, 1.3);
+            let (px, _) = camera
+                .project_to_screen(camera.target, size)
+                .expect("in view");
+            all += 1;
+            found += usize::from(scene.under(&camera, px, size) == Some(thing));
+            let facts = scene.facts(thing).expect("facts");
+            assert!(
+                !facts.short.is_empty() && !facts.lines.is_empty(),
+                "{thing:?}"
+            );
+            let sticks = |kg: i32| {
+                facts
+                    .lines
+                    .contains(&("Sticks".to_string(), kg.to_string()))
+            };
+            match thing {
+                Found::Stack(id) => assert!(sticks(state.foragers[id].stacked.0), "{facts:?}"),
+                Found::Bed(id) => {
+                    let kg = state.foragers[id].bed.leaves.0;
+                    assert!(
+                        facts.short.starts_with(&format!("{kg} kg of leaves")),
+                        "{facts:?}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        println!("{found} of {all}");
+        assert!(all > 20 && found * 10 >= all * 9, "{found} of {all}");
+    }
+}

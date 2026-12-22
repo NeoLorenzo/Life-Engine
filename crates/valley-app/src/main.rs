@@ -10,6 +10,7 @@ mod geometry;
 mod goods;
 mod ground;
 mod icons;
+mod inspect;
 mod landscape;
 mod metrics;
 mod people;
@@ -20,6 +21,7 @@ mod settings;
 mod sim_thread;
 mod snapshot;
 mod ui;
+mod work;
 
 use std::path::PathBuf;
 

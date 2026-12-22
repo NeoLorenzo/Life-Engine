@@ -34,7 +34,8 @@ use crate::people::{
 };
 use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, STATE_FLOAT, plant_meshes};
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01};
-use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
+use crate::snapshot::{HutSnap, LiveSnapshot, PersonSnap, StaticWorld};
+use crate::work::{Doing, Works};
 
 const MSAA_SAMPLES: u32 = 4;
 /// Layout in `SceneUniforms`: 248 floats up to the end of the camps, then the leaves of hazel and bilberry.
@@ -124,7 +125,9 @@ pub struct FrameScratch {
     waterside: BTreeMap<usize, (BankKey, Vec3, Vec3)>,
     cover_key: (u64, i32, i32, i32, usize),
     cover: Vec<(MeshSlot, Vec<f32>)>,
-    camps: Camps,
+    pub camps: Camps,
+    /// Tasks on their way, and what they have changed so far.
+    pub works: Works,
     /// The things of the camps near `goods_at`, one list per [`Thing::slot`].
     goods: Vec<Vec<f32>>,
     goods_at: Option<(i32, i32)>,
@@ -152,7 +155,14 @@ impl FrameScratch {
             self.seats.clear();
             self.waterside.clear();
         }
-        if self.camps.update(world, snap) {
+        let new = self.camps.update(world, snap);
+        let pace = if allow_smooth {
+            tick.pace
+        } else {
+            f32::INFINITY
+        };
+        let camps = &self.camps;
+        if self.works.update(world, snap, camps, display_minute, pace) || new {
             self.goods_at = None;
         }
         let max_id = snap.persons.iter().map(|p| p.id).max().unwrap_or(0);
@@ -240,17 +250,24 @@ impl FrameScratch {
         let wet = shown.map_or(0.0, |f| {
             Shallows::of(world).depth_m(f.pos.x, f.pos.z).unwrap_or(0.0)
         });
+        let doing = self.works.of(person.id).copied().unwrap_or(Doing {
+            with: person.carrying,
+            plant: person.plant,
+            ..Doing::default()
+        });
         let mut goal = Goal {
             pos: base,
             facing,
             walking: false,
             task: person.task,
-            with: person.carrying,
+            with: doing.with,
             carried_by: person.carried_by,
             height: height / 1.7,
             // Wading is slow going.
             ease: 1.0 - (wet / height * 1.6).min(0.6),
             hut: None,
+            beat: doing.beat,
+            trunk: doing.trunk.map(|t| Vec3::new(t.x, 0.0, t.y)),
         };
         if person.carried_by.is_some() {
             return goal;
@@ -262,13 +279,18 @@ impl FrameScratch {
             goal.walking = person.walking;
             return goal;
         }
-        if let Some(plant) = person.plant.and_then(|p| world.plants.get(p)) {
+        if let Some((at, face)) = doing.stand {
+            goal.pos = Vec3::new(at.x, base.y, at.y);
+            goal.facing = Vec3::new(face.x, 0.0, face.y);
+            return goal;
+        }
+        if let Some(plant) = doing.plant.and_then(|p| world.plants.get(p)) {
             let size = plant.size.max(0.9);
             let reach = match plant.kind {
                 PlantKind::Berry => 0.80 * size,
                 PlantKind::Hazel => 1.15 * size,
                 PlantKind::Tree if person.task == Some(TaskKind::Gather) => 1.5 * size,
-                PlantKind::Tree if person.task == Some(TaskKind::Leaves) => 1.1 * size,
+                PlantKind::Tree if person.task == Some(TaskKind::Leaves) => 1.35 * size,
                 PlantKind::Tree => chop_reach_m(plant.size),
                 PlantKind::WoodPile | PlantKind::Stone => 0.6 * size,
             };
@@ -435,6 +457,7 @@ impl Default for FrameScratch {
             cached_ring_key: Vec::new(),
             cached_ring_verts: Vec::new(),
             camps: Camps::default(),
+            works: Works::default(),
             goods: vec![Vec::new(); THINGS],
             goods_at: None,
             person_pos: Vec::new(),
@@ -730,6 +753,11 @@ impl ValleyGpuState {
                     format: wgpu::VertexFormat::Uint32x4,
                     offset: 48,
                     shader_location: 7,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Uint32,
+                    offset: 64,
+                    shader_location: 8,
                 },
             ],
         };
@@ -1702,7 +1730,7 @@ pub fn build_frame_data(
             &figure.pose,
             root,
             figure.task,
-            (moving, figure.motion.cycle),
+            figure.motion,
             with,
             head,
             |part, m| {
@@ -1880,9 +1908,13 @@ impl FrameScratch {
         let goods = &mut self.goods;
         goods.iter_mut().for_each(Vec::clear);
         let mut put = |thing: Thing, m: Mat4, c: [f32; 3]| push_thing(goods, thing, m, c);
-        draw_camps(&self.camps, snap, ground, eye, &mut put);
-        for hut in snap.huts.iter().filter(|h| h.logs > 0 && !h.abandoned) {
-            draw_hut(ground, hut, logs_max, &mut put);
+        draw_camps(&self.camps, snap, &self.works.goods, ground, eye, &mut put);
+        for (i, hut) in snap.huts.iter().enumerate() {
+            if hut.logs <= 0 || hut.abandoned {
+                continue;
+            }
+            let covered = self.works.covers.get(&i).copied().unwrap_or(hut.covered);
+            draw_hut(ground, &HutSnap { covered, ..*hut }, logs_max, &mut put);
         }
     }
 
@@ -2153,6 +2185,8 @@ mod tests {
         resources: CallbackResources,
         scenery: Option<Scenery>,
         scratch: FrameScratch,
+        /// Seconds since everyone was put in place.
+        passed: f64,
     }
 
     impl Studio {
@@ -2173,6 +2207,7 @@ mod tests {
                     plants: std::mem::take(&mut world.plant_instances),
                 }),
                 scratch: FrameScratch::default(),
+                passed: 0.0,
             }
         }
 
@@ -2184,14 +2219,20 @@ mod tests {
             camera: &Camera,
             dt: f32,
         ) {
-            let writes = world.plants.take_writes();
             let tick = Tick {
                 dt,
                 pace: 1.0,
                 place: dt == 0.0,
             };
-            let minute = snap.minute as f64;
+            self.passed = if dt == 0.0 {
+                0.0
+            } else {
+                self.passed + f64::from(dt)
+            };
+            let minute = snap.minute as f64 + self.passed / 60.0;
             self.scratch.move_people(world, snap, minute, true, tick);
+            world.plants.show_midway(&self.scratch.works.plants);
+            let writes = world.plants.take_writes();
             let data = build_frame_data(
                 world,
                 self.scenery.take(),
@@ -2298,7 +2339,16 @@ mod tests {
     #[ignore = "pictures to look at; needs a graphics card"]
     fn camp_pictures() {
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 26] = [
+        let wishes: [(&str, i64, Wish); 27] = [
+            ("gather", 0, |c, s| {
+                let v = at_plant(c, s, TaskKind::Gather)?;
+                Some(View {
+                    distance: 6.0,
+                    pitch: 0.35,
+                    up: 0.5,
+                    ..v
+                })
+            }),
             ("heap", 2, |c, s| {
                 let p = s.persons.iter().find(|p| {
                     by_day(s) && !p.goods.floor && p.goods.food_kg.iter().any(|&kg| kg > 1.0)
@@ -2427,8 +2477,10 @@ mod tests {
             ("night", 47, |c, s| {
                 (s.minute % 1440 > 21 * 60).then(|| a_camp(c, s, 11.0, 0.35))?
             }),
-            ("leaves", 5, |_, s| walking(s, |p| p.carrying.leaves)),
-            ("fish", 5, |_, s| walking(s, |p| p.carrying.fish)),
+            ("leaves", 5, |_, s| {
+                walking(s, |p| p.carrying.leaves_kg > 0.0)
+            }),
+            ("fish", 5, |_, s| walking(s, |p| p.carrying.fish > 0)),
         ];
         fn a_hut(s: &LiveSnapshot, covered: std::ops::Range<f32>) -> Option<View> {
             let fits = |h: &&crate::snapshot::HutSnap| {
@@ -2471,19 +2523,21 @@ mod tests {
                 0.2,
             )
         }
-        const STRIPS: [&str; 12] = [
-            "spit",
-            "cook-by-hand",
-            "hang",
-            "tidy",
-            "nuts-to-store",
-            "pick-leaves",
-            "lay",
-            "build-rack",
-            "build-floor",
-            "build-spit",
-            "leaves",
-            "fish",
+        /// Pictures in the strip, and frames of a fortieth of a second between them.
+        const STRIPS: [(&str, usize, usize); 13] = [
+            ("gather", 8, 60),
+            ("spit", 4, 30),
+            ("cook-by-hand", 4, 30),
+            ("hang", 6, 200),
+            ("tidy", 8, 90),
+            ("nuts-to-store", 4, 30),
+            ("pick-leaves", 5, 380),
+            ("lay", 5, 380),
+            ("build-rack", 4, 30),
+            ("build-floor", 4, 30),
+            ("build-spit", 4, 30),
+            ("leaves", 4, 30),
+            ("fish", 4, 30),
         ];
 
         let only = std::env::var("SHOTS").unwrap_or_default();
@@ -2552,25 +2606,31 @@ mod tests {
                 camera.yaw = yaw + turn.unwrap_or(0.0);
                 studio.frame(&mut world, &snap, &camera, 0.0);
                 let path = dir.join(format!("camp-{name}.png"));
-                println!("{name}: day {day}, minute {}", snap.minute % 1440);
-                if STRIPS.contains(&name) {
+                let who = v
+                    .who
+                    .and_then(|id| snap.persons.iter().find(|p| p.id == id));
+                println!(
+                    "{name}: day {day}, minute {}, {:?}",
+                    snap.minute % 1440,
+                    who.map(|p| &p.work)
+                );
+                if let Some(&(_, n, frames)) = STRIPS.iter().find(|s| s.0 == name) {
                     const W: usize = 460;
                     const H: usize = 640;
-                    const N: usize = 4;
-                    let mut sheet = vec![0u8; W * N * H * 4];
-                    for k in 0..N {
-                        for _ in 0..30 {
+                    let mut sheet = vec![0u8; W * n * H * 4];
+                    for k in 0..n {
+                        for _ in 0..frames {
                             studio.frame(&mut world, &snap, &camera, 1.0 / 40.0);
                         }
                         let all = studio.picture();
                         for row in 0..H {
                             let from =
                                 ((row + 130) * WIDTH as usize + (WIDTH as usize - W) / 2) * 4;
-                            let to = (row * W * N + k * W) * 4;
+                            let to = (row * W * n + k * W) * 4;
                             sheet[to..to + W * 4].copy_from_slice(&all[from..from + W * 4]);
                         }
                     }
-                    let size = ((W * N) as u32, H as u32);
+                    let size = ((W * n) as u32, H as u32);
                     image::save_buffer(&path, &sheet, size.0, size.1, image::ColorType::Rgba8)
                         .expect("saved");
                 } else {

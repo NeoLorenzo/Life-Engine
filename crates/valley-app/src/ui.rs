@@ -20,7 +20,9 @@ use crate::charts::{
     draw_demographics_tab, draw_food_tab, draw_macro_tab, draw_skills_relations_tab, draw_work_tab,
 };
 use crate::feed::{Feed, News, Part};
+use crate::ground::Ground;
 use crate::icons::{ICON_SIZE, Icon, draw_icon};
+use crate::inspect::{Found, Scene};
 use crate::people::Tick;
 use crate::renderer::{
     FrameScratch, Scenery, SizedValleyCallback, ValleyGpuState, build_frame_data,
@@ -42,6 +44,8 @@ pub const BORDER_COL: Color32 = Color32::from_rgb(56, 66, 82);
 pub const INK_MAIN: Color32 = Color32::from_rgb(226, 232, 240);
 pub const INK_MUTED: Color32 = Color32::from_rgb(148, 160, 178);
 /// The words around the names in the events list.
+/// Behind what is written over the valley.
+const PLATE: Color32 = Color32::from_rgba_premultiplied(15, 18, 24, 236);
 const FEED_SAY: Color32 = Color32::from_rgb(186, 196, 210);
 const ACCENT_TEAL: Color32 = Color32::from_rgb(66, 188, 200);
 const ACCENT_TERRA: Color32 = Color32::from_rgb(232, 134, 88);
@@ -158,6 +162,9 @@ pub struct ValleyApp {
     active_settings: RunSettings,
     panel_height: f32,
     frame_scratch: FrameScratch,
+    /// The thing under the pointer, and the one that was clicked.
+    pointed: Option<Found>,
+    chosen: Option<Found>,
     screenshot: Option<ScreenshotState>,
 }
 
@@ -246,6 +253,8 @@ impl ValleyApp {
             active_settings: initial_settings,
             panel_height,
             frame_scratch: FrameScratch::default(),
+            pointed: None,
+            chosen: None,
             screenshot: ss_state,
         }
     }
@@ -280,6 +289,8 @@ impl ValleyApp {
                     self.followed_id = None;
                     self.feed.clear();
                     self.world = Some(*world);
+                    self.pointed = None;
+                    self.chosen = None;
                     self.snap = Some(*snapshot);
                 }
                 SimMessage::News(news) => self.feed.add(news),
@@ -1240,9 +1251,21 @@ impl ValleyApp {
                     .pick_nearest_screen(local_click, vp_size, 22.0, candidates);
                 if let Some(pid) = pick {
                     self.set_followed(Some(pid));
+                    self.chosen = None;
+                } else {
+                    let scene = self.scene();
+                    let found = scene.and_then(|s| s.under(&self.camera, local_click, vp_size));
+                    self.chosen = found;
                 }
             }
         }
+
+        let pointer = response.hover_pos().filter(|_| !over_minimap);
+        self.pointed = pointer.and_then(|p| {
+            let px = GVec2::new(p.x - rect.left(), p.y - rect.top());
+            let size = GVec2::new(rect.width(), rect.height());
+            self.scene()?.under(&self.camera, px, size)
+        });
 
         // Emit custom wgpu 3D callback covering the exact viewport rect.
         if let (Some(world), Some(snap)) = (&mut self.world, &self.snap) {
@@ -1251,6 +1274,7 @@ impl ValleyApp {
             let height_px = (rect.height() * ppp).round().max(1.0) as u32;
             let aspect = rect.width() / rect.height().max(1.0);
             let scenery = self.scenery.take();
+            world.plants.show_midway(&self.frame_scratch.works.plants);
             let plant_writes = world.plants.take_writes();
             let frame_data = build_frame_data(
                 world,
@@ -1295,6 +1319,11 @@ impl ValleyApp {
                 }
             }
 
+            self.draw_found(ui, rect);
+            let (Some(_), Some(snap)) = (&self.world, &self.snap) else {
+                return;
+            };
+
             // Draw interactive minimap overlay in bottom-left corner.
             draw_minimap(
                 ui,
@@ -1310,7 +1339,7 @@ impl ValleyApp {
             // Subtle viewport control hint (top-left pill).
             let hint_rect = Rect::from_min_size(
                 Pos2::new(rect.left() + 12.0, rect.top() + 10.0),
-                Vec2::new(330.0, 22.0),
+                Vec2::new(372.0, 22.0),
             );
             ui.painter().rect_filled(
                 hint_rect,
@@ -1320,7 +1349,7 @@ impl ValleyApp {
             ui.painter().text(
                 hint_rect.center(),
                 Align2::CENTER_CENTER,
-                "LMB drag: Pan · RMB/QE: Orbit · Wheel: Zoom · Click: Follow",
+                "LMB drag: Pan · RMB/QE: Orbit · Wheel: Zoom · Click: Follow or look inside",
                 FontId::proportional(11.5),
                 INK_MAIN,
             );
@@ -1335,6 +1364,81 @@ impl ValleyApp {
                 FontId::proportional(16.0),
                 INK_MAIN,
             );
+        }
+    }
+
+    fn scene(&self) -> Option<Scene<'_>> {
+        Some(Scene {
+            world: self.world.as_ref()?,
+            snap: self.snap.as_ref()?,
+            camps: &self.frame_scratch.camps,
+            works: &self.frame_scratch.works,
+        })
+    }
+
+    /// Outlines the thing under the pointer and the chosen one, and tells what is in them.
+    fn draw_found(&self, ui: &Ui, rect: Rect) {
+        let Some(scene) = self.scene() else {
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(rect);
+        let size = GVec2::new(rect.width(), rect.height());
+        let mut ground = Ground::new(&scene.world.nav.mesh, scene.world.half_cm);
+        for (thing, strong) in [(self.chosen, true), (self.pointed, false)] {
+            let Some((plot, _)) = thing.and_then(|t| scene.outline(t)) else {
+                continue;
+            };
+            let rim: Option<Vec<Pos2>> = (plot.rounded(0.10).into_iter())
+                .map(|p| {
+                    let at = Vec3::new(p.x, ground.height(p.x, p.y) + 0.03, p.y);
+                    let (px, _) = self.camera.project_to_screen(at, size)?;
+                    Some(rect.min + Vec2::new(px.x, px.y))
+                })
+                .collect();
+            if let Some(rim) = rim {
+                let colour = Color32::from_rgb(255, 214, 92);
+                let width = if strong { 2.5 } else { 1.8 };
+                painter.add(egui::Shape::convex_polygon(
+                    rim,
+                    colour.gamma_multiply(0.16),
+                    Stroke::new(width, colour),
+                ));
+            }
+        }
+        if let Some(facts) = self.pointed.and_then(|t| scene.facts(t))
+            && let Some(at) = ui.input(|i| i.pointer.hover_pos())
+        {
+            let text = format!("{}: {}", facts.title, facts.short);
+            let ink = painter.layout_no_wrap(text, FontId::proportional(13.0), INK_MAIN);
+            let left = (at.x + 16.0).min(rect.right() - ink.size().x - 16.0);
+            let from = Pos2::new(left, at.y + 14.0);
+            let back = Rect::from_min_size(from, ink.size()).expand2(Vec2::new(8.0, 5.0));
+            painter.rect_filled(back, CornerRadius::same(4), PLATE);
+            painter.galley(from, ink, INK_MAIN);
+        }
+        if let Some(facts) = self.chosen.and_then(|t| scene.facts(t)) {
+            egui::Area::new(Id::unique("chosen-thing"))
+                .fixed_pos(Pos2::new(rect.left() + 12.0, rect.top() + 40.0))
+                .order(egui::Order::Middle)
+                .show(ui.ctx(), |ui| {
+                    UiFrame::new()
+                        .fill(PLATE)
+                        .corner_radius(CornerRadius::same(5))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(&facts.title).strong().color(INK_MAIN));
+                            egui::Grid::new("chosen-lines")
+                                .num_columns(2)
+                                .spacing([14.0, 4.0])
+                                .show(ui, |ui| {
+                                    for (what, much) in &facts.lines {
+                                        ui.label(RichText::new(what).color(INK_MUTED));
+                                        ui.label(RichText::new(much).color(INK_MAIN));
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                });
         }
     }
 

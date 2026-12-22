@@ -3,6 +3,7 @@
 //! Everything made of sticks is a list of poles, so that a thing half built, or a hut with half its
 //! logs, shows exactly the sticks that are in it. Food is drawn by weight.
 
+use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
@@ -623,10 +624,28 @@ const HUNG: [(f32, f32, usize); 3] = [
     (RAIL_Z, RAIL_Y, 6),
     (-RAIL_Z, RAIL_Y, 6),
 ];
-const FISH_ON_A_RACK: usize = 20;
+pub const FISH_ON_A_RACK: usize = 20;
+
+/// The rack where fish `i` hangs, and how far along it.
+pub fn hung_at(i: usize, racks: i32) -> (usize, f32) {
+    let rack = (i / FISH_ON_A_RACK) % racks.max(1) as usize;
+    let mut k = i % FISH_ON_A_RACK;
+    for (_, _, n) in HUNG {
+        if k < n {
+            return (rack, hung_x(k, n));
+        }
+        k -= n;
+    }
+    (rack, 0.0)
+}
+
+/// Fish `i` of the `n` side by side on one pole.
+fn hung_x(i: usize, n: usize) -> f32 {
+    1.24 * (i as f32 / (n - 1) as f32 - 0.5)
+}
 
 /// Fish shown for each lot on the racks, one for each kilogram, and how dry each is.
-fn fish_hanging(goods: &Goods) -> Vec<f32> {
+pub fn fish_hanging(goods: &Goods) -> Vec<f32> {
     let mut out = Vec::new();
     let mut kg = 0.0;
     for &(lot, dry) in &goods.hanging {
@@ -692,10 +711,12 @@ fn fish_stack(n: usize) -> Vec<Mat4> {
         .collect()
 }
 
-/// Calls `put` with everything at the hearths near `eye`.
+/// Calls `put` with everything at the hearths near `eye`. `midway` has the things of those someone
+/// is just at work on.
 pub fn draw_camps(
     camps: &Camps,
     snap: &LiveSnapshot,
+    midway: &BTreeMap<usize, Goods>,
     ground: &mut Ground<'_>,
     eye: Vec3,
     mut put: impl FnMut(Thing, Mat4, [f32; 3]),
@@ -720,7 +741,7 @@ pub fn draw_camps(
         if away > DRAW_M {
             continue;
         }
-        let goods = &p.goods;
+        let goods = midway.get(&p.id).unwrap_or(&p.goods);
         if goods.bed_kg > 0
             && let Some(bed) = camps.bed(p)
         {
@@ -777,6 +798,15 @@ fn draw_stack(
     }
 }
 
+/// Where loose stick `i` of someone lies: thrown down more or less in one spot, and rolled. The
+/// more there are, the further out the last ones.
+pub fn loose_at(plot: &Plot, i: usize, whose: usize) -> Vec2 {
+    let h = |k: usize| hash(whose * 1_031 + i, k);
+    let spread = (0.35 + 0.65 * (i as f32 / 30.0).sqrt()).min(1.0);
+    let out = Vec2::from_angle(h(56) * TAU) * h(57).sqrt() * spread;
+    plot.at(out.x * (plot.half.x - 0.35), out.y * (plot.half.y - 0.2))
+}
+
 /// Dropped sticks, at any angle, over and under one another.
 fn draw_loose(
     ground: &mut Ground<'_>,
@@ -785,13 +815,9 @@ fn draw_loose(
     seed: usize,
     put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
-    // They were thrown down more or less in one spot, and rolled.
-    let n = kg.max(0) as usize;
-    let spread = (0.35 + 0.65 * (n as f32 / 30.0).sqrt()).min(1.0);
-    for i in 0..n {
+    for i in 0..kg.max(0) as usize {
         let h = |k: usize| hash(seed * 1_031 + i, k);
-        let out = Vec2::from_angle(h(56) * TAU) * h(57).sqrt() * spread;
-        let mid = plot.at(out.x * (plot.half.x - 0.35), out.y * (plot.half.y - 0.2));
+        let mid = loose_at(plot, i, seed);
         let along =
             Vec2::from_angle((h(58) - 0.5) * 2.6).rotate(right_of(plot.way)) * FIREWOOD_M * 0.5;
         let up = FIREWOOD_R * (0.9 + 1.5 * (i / 7) as f32);
@@ -956,12 +982,9 @@ fn draw_racks(
 
         let foot = ground.height(plot.mid.x, plot.mid.y);
         let turn = Mat4::from_rotation_y(plot.way.x.atan2(plot.way.y));
-        let spots = HUNG.iter().flat_map(|&(z, y, n)| {
-            (0..n).map(move |i| {
-                let x = 1.24 * (i as f32 / (n - 1) as f32 - 0.5);
-                Vec3::new(x, y - 0.012, z)
-            })
-        });
+        let spots = HUNG
+            .iter()
+            .flat_map(|&(z, y, n)| (0..n).map(move |i| Vec3::new(hung_x(i, n), y - 0.012, z)));
         // Racks fill up one after another; more than they were built for hangs between.
         for (i, &dry) in fish.iter().enumerate() {
             let whose = (i / FISH_ON_A_RACK) % racks.max(1);
@@ -1170,7 +1193,7 @@ mod tests {
         let meshes = thing_meshes();
         assert_eq!(meshes.len(), THINGS);
         assert!(meshes.iter().all(|m| m.vertex_count() > 0));
-        for part in [Part::Skewer, Part::FishString, Part::OneFish, Part::Leaves] {
+        for part in [Part::Skewer, Part::Twig, Part::OneFish, Part::Leaves] {
             assert!(part_mesh(part).vertex_count() > 0);
         }
     }

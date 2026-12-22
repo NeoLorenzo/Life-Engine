@@ -32,6 +32,7 @@ use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_med
 use crate::people::Carrying;
 use crate::plants::{PlantScene, PlantState, changed_states, drawn_plants, plant_states};
 use crate::season::SkyParams;
+use crate::work::{Work, carrying_of};
 
 /// Minimap texture resolution (baked once per run).
 pub const MINIMAP_SIZE: usize = 256;
@@ -43,6 +44,8 @@ pub struct StaticWorld {
     pub half_cm: f32,
     pub mean_height_m: f32,
     pub hut_logs_max: i32,
+    pub hut_leaves_max: i32,
+    pub bed_leaves_max: i32,
     pub sky: SkyParams,
     /// Immutable navigation mesh shared zero-copy from `ValleyState` for terrain draping.
     pub nav: Arc<NavMap>,
@@ -115,10 +118,11 @@ pub struct PersonSnap {
     pub weight_kg: i32,
     pub carried_by: Option<usize>,
     pub walking: bool,
-    /// The place being worked, if any.
     /// The plant or stone being worked at.
     pub plant: Option<usize>,
     pub carrying: Carrying,
+    /// The task they are in the middle of.
+    pub work: Option<Work>,
     pub route: Option<RouteMotion>,
     pub store_kcal: i64,
     pub goods: Goods,
@@ -365,6 +369,8 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState, bed: Terrain) -> S
         half_cm,
         mean_height_m,
         hut_logs_max: state.config.hut_logs.max(1),
+        hut_leaves_max: state.config.hut_leaves.0,
+        bed_leaves_max: state.config.bed_leaves.0,
         sky: SkyParams::from_config(&state.config),
         nav: Arc::clone(&state.nav),
         bed,
@@ -819,7 +825,6 @@ pub fn extract_live_snapshot(
             None => (None, None, false, None, [0.0, 1.0]),
         };
 
-        let load = load_of(&p.task_actor());
         let goods = Goods::of(state, p);
         persons.push(PersonSnap {
             id: p.id,
@@ -833,16 +838,8 @@ pub fn extract_live_snapshot(
             carried_by,
             walking,
             plant: plant_at_work(state, p.id, state.minute).or_else(|| tree_picked(state, p)),
-            carrying: Carrying {
-                wood: load.wood.0 > 0,
-                log: load.log > 0,
-                food: load.berries_kcal.0 + load.nuts_kcal.0 > 0,
-                fish: load.fish_kcal.0 > 0,
-                leaves: load.leaves.0 > 0,
-                axe: p.axe.is_some(),
-                spit: goods.cooking.is_some_and(|c| c.on_spit),
-                low: matches!(goods.building, Some((Structure::Floor, _))),
-            },
+            carrying: carrying_of(state, p, &goods),
+            work: Work::of(state, p),
             route,
             store_kcal: sk,
             goods,

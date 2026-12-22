@@ -37,7 +37,6 @@ pub const EMBER_GLOW: [f32; 3] = rgb_u32(0xe0_58_1c);
 pub const FLAME_ORANGE: [f32; 3] = rgb_u32(0xff_96_36);
 pub const SKIN_TONE: [f32; 3] = rgb_u32(0xc7_9a_74);
 pub const HAIR_DARK: [f32; 3] = rgb_u32(0x3a_2c_22);
-pub const LEATHER_DARK: [f32; 3] = rgb_u32(0x46_35_28);
 
 /// One colour for each group: clothes, camp rings, map dots, charts and names in the events list.
 ///

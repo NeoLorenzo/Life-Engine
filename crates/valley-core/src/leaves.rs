@@ -295,6 +295,40 @@ pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
     }
 }
 
+/// Where the leaves someone is laying will be by the end of the task, in the order they go down. As
+/// `lay_leaves`, which settles it then: the thinnest bed is filled first, and the hut last.
+pub fn task_lays(state: &ValleyState, id: usize) -> Vec<(LeafPlace, Kg)> {
+    let config = &state.config;
+    let person = &state.foragers[id];
+    let Some(task) = person.task.as_ref().filter(|t| t.kind == TaskKind::Lay) else {
+        return Vec::new();
+    };
+    let minutes = task.end_minute.0 - task.start_minute.0;
+    let made = (i64::from(task.production_per_hour) * minutes).div_euclid(60) as i32;
+    let mut left = made.min(person.leaves.0);
+    let mut places: Vec<(LeafPlace, i32)> = std::iter::once(id)
+        .chain(children_at_home(&state.foragers, person))
+        .filter(|&who| can_walk(config, &state.foragers[who]))
+        .map(|who| {
+            (
+                LeafPlace::Bed(who),
+                config.bed_leaves.0 - bed_of(state, who).0,
+            )
+        })
+        .collect();
+    places.sort_by_key(|&(_, missing)| std::cmp::Reverse(missing));
+    if let Some(hut) = hut_over(state, id) {
+        let missing = config.hut_leaves.0 - state.huts[hut].leaves.0;
+        places.push((LeafPlace::Hut(hut), missing));
+    }
+    places.retain_mut(|(_, missing)| {
+        *missing = left.min(*missing).max(0);
+        left -= *missing;
+        *missing > 0
+    });
+    places.into_iter().map(|(at, kg)| (at, Kg(kg))).collect()
+}
+
 /// Midnight pass: beds are crushed and hut covers rot, a kg at a time and on different days for
 /// different people.
 pub(crate) fn crush_beds_and_covers(state: &mut ValleyState, minute: Minute) {

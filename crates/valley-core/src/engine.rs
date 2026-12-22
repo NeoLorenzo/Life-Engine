@@ -29,9 +29,9 @@ use crate::layout::{
     LayoutError, Talents, ValleyLayout, draw_birth_minutes, draw_natures, draw_talents,
     generate_layout,
 };
-use crate::leaves::{Bed, bedding_of};
+use crate::leaves::{Bed, bedding_of, leaf_load, leaves_of_a_tree};
 use crate::lifecycle::{BornEvent, ConceivedEvent, NewPersonParams, new_person, person_skills};
-use crate::nature::{PersonNature, SexMetrics, founder_metrics, trait_factor};
+use crate::nature::{PersonNature, SexMetrics, founder_metrics, trait_factor, wood_armful};
 use crate::nursing::{FedEvent, milk_only};
 use crate::perception::{ObservationEvent, PeopleIndex, PersonMemory, PersonPresence};
 use crate::places::{Harvest, PlaceStocks, PlaceTable, harvest_of, regrow_places};
@@ -1972,6 +1972,72 @@ pub fn plant_at_work(state: &ValleyState, id: usize, minute: Minute) -> Option<u
         }
     }
     last.or_else(|| places.plants(place).next())
+}
+
+/// What a task takes from one plant, or the one stone it picks up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlantShare {
+    pub plant: usize,
+    /// What it had when the task began: kilograms of sticks or leaves, food in kcal, or 1 stone.
+    pub holds: i32,
+    pub takes: i32,
+}
+
+/// Everything the task under way will have taken by its end, plant after plant in the order it is
+/// taken. The engine settles a task when it ends; this lets a viewer show each stick on its way.
+pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
+    let person = &state.foragers[id];
+    let Some(task) = &person.task else {
+        return Vec::new();
+    };
+    let Some(place) = task.place_id else {
+        return Vec::new();
+    };
+    let (config, places, stocks) = (&state.config, &state.layout.places, &state.stocks);
+    let made = |left_over: i64| {
+        let minutes = task.end_minute.0 - task.start_minute.0;
+        (left_over + i64::from(task.production_per_hour) * minutes).div_euclid(60)
+    };
+    let kind = places.kind.get(place);
+    let stone = kind == Some(&PlaceKind::StoneOutcrop);
+    let per_tree = leaves_of_a_tree(config, task.end_minute);
+    let wanted = match task.kind {
+        TaskKind::Gather if stone => 1,
+        TaskKind::Gather => made(person.gather_remainder).min(i64::from(
+            wood_armful(config, &person.nature).0 - person.trip_wood.0,
+        )),
+        TaskKind::Leaves => made(0).min(i64::from(
+            leaf_load(config, &person.nature).0 - person.leaves.0,
+        )),
+        TaskKind::Pick | TaskKind::Nuts => made(person.pick_remainder),
+        TaskKind::Store => {
+            made(person.pick_remainder).min(task.room_kcal.map_or(0, |k| i64::from(k.0)))
+        }
+        _ => return Vec::new(),
+    };
+    let mut left = wanted.max(0);
+    let mut out = Vec::new();
+    for plant in places.plants_from(place, person.position) {
+        if left == 0 {
+            break;
+        }
+        let holds = match task.kind {
+            TaskKind::Gather if stone => i32::from(!stocks.taken_stones.contains(&(plant as u32))),
+            TaskKind::Gather => stocks.tree(config, plant).wood,
+            TaskKind::Leaves => stocks.tree(config, plant).leaves_left(per_tree),
+            _ => stocks.food[plant],
+        };
+        let takes = left.min(i64::from(holds)) as i32;
+        if takes > 0 {
+            left -= i64::from(takes);
+            out.push(PlantShare {
+                plant,
+                holds,
+                takes,
+            });
+        }
+    }
+    out
 }
 
 /// Deep-clones mutable state while sharing immutable layout, nav, and finished event days.

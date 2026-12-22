@@ -71,7 +71,7 @@ How much cold costs depends on the climate. The owner chose a cool northern clim
 | `treeRegrowthDays` | 60 | Coppiced hazel gives thin poles in 7 to 10 years, and oak and ash poles in 20 to 25 [16] | Measured | **About 20 years** (7,300 days) for a 14 cm pole, from the stump or from seed |
 | `treeRegrowthWoodPerDay` | 6 kg a day, about 2,200 kg a year | A tree of about 85 kg grows a few kilograms of wood a year | Estimate | **About 5 kg a year**, and a living tree drops only part of that as dead branches |
 | `bushRegrowthWoodPerDay` | 1 kg a day, 365 kg a year | A berry bush grows well under 1 kg of wood a year | Estimate | **About 0.2 kg a year** |
-| `woodPerHour` | 24 kg | Women in Ciskei gathered a 24 kg headload in a little over two hours [17], so about 10 to 12 kg an hour including walking | Derived | **About 15 kg an hour** of actual gathering |
+| `woodPerHour` | 24 kg | Women in Ciskei gathered a 24 kg headload in a little over two hours [17], so about 10 to 12 kg an hour including walking | Derived | ~~About 15 kg an hour~~ **600 kg an hour** of picking up alone: see the [audit of task times](#audit-of-task-times-2026-12-22) |
 | `woodLoad` | 30 kg | Headloads of 24 kg [17] and 33 kg [18] | Measured | **Keep 30** |
 | `campfireWoodPerHour`, `fireWoodPerHour` | 1 kg, 12 kg a night | A three-stone fire burns roughly 0.4 to 0.75 kg an hour (the abstract's units are unclear) [19]; a fireplace at least 3.3 kg an hour [20]; households use about 9 kg a day [18] | Measured | **Keep 1** |
 
@@ -409,21 +409,21 @@ Approved in [the specification](DELTA_SPEC_COOKING_DRYING_BEDS_AND_ORDER.md). Fe
 | Setting | Value | Reason | Quality |
 |---|---|---|---|
 | `cook_minutes`, `cook_hand_kg`, `cook_spit_kg` | 30 minutes; 1 kg by hand, 5 kg on a spit | A whole fish of a few hundred grams over embers | Estimate |
-| `spit_wood`, `spit_build_minutes` | 3 kg, 20 minutes | Two forked sticks and a crossbar | Estimate |
-| `rack_wood`, `rack_build_minutes`, `rack_kg` | 15 kg, 2 hours, holds 20 kg fresh | A row of sticks on two trestles | Estimate |
-| `hang_kg_per_hour` | 10 kg | Gutting, splitting and hanging | Estimate |
+| `spit_wood`, `spit_build_minutes` | 3 kg, 10 minutes (was 20) | Two forked sticks pushed in and a crossbar | Estimate |
+| `rack_wood`, `rack_build_minutes`, `rack_kg` | 15 kg, 1 hour (was 2), holds 20 kg fresh | A row of sticks on two trestles | Estimate |
+| `hang_kg_per_hour` | 20 kg (was 10) | Gutting, splitting and hanging, 3 minutes for a fish of a kilogram | Estimate |
 | `dry_days_warm`, `dry_days_cold`, `dry_days_fire` | 3, 10 and 1 days | Small fish dry in 2 to 3 days and large in 4 to 5 in hot dry weather, over 7 in wet [68]. The cold half and the smoke of a fire are estimates | Measured in Africa, then estimate |
 | `dried_weight_per_mille` | 250‰ | About 80% of the water goes in stockfish [69] | Tertiary source |
 | `dried_fish_shelf_life_per_mille` | Half a year | Nearly six months [68] | Measured |
 | `cooked_fish_shelf_life_hours` | 48 | Between fresh and dried | Estimate |
-| `floor_wood`, `floor_build_minutes` | 15 kg, 1 hour | A platform of sticks about a metre across | Estimate |
+| `floor_wood`, `floor_build_minutes` | 15 kg, 20 minutes (was 1 hour) | A platform of sticks about a metre across | Estimate |
 | `ground_loss_per_mille`, `floor_loss_per_mille` | 5‰ and 1‰ a day | Damp and mice | Estimate |
 | `leaf_kg_per_year`, `leaf_season` | 5 kg within reach of the ground on one tree; on the tree or freshly fallen from 100‰ to 720‰ of the year, about 25 April to 8 December, then rotting away until spring | Only low branches can be reached. The dates are those the viewer draws | Estimate |
-| `leaf_load`, `leaf_kg_per_hour`, `leaf_lay_kg_per_hour` | 10 kg bundle; gathers 20 and lays 60 kg an hour | Leaves are bulky | Estimate |
+| `leaf_load`, `leaf_kg_per_hour`, `leaf_lay_kg_per_hour` | 5 kg in the arms; gathers 120 and lays 300 kg an hour (were 10, 20 and 60) | See the audit of task times | Estimate |
 | `bed_leaves`, `bed_kg_days` | 10 kg, crushed in 30 days | About 5 cm of pressed leaves under a sleeper | Estimate |
 | `bare_ground_kcal_per_hour` | 10 | Heat flow into soil from a lying body, with and without 5 cm of pressed leaves | Derived |
 | `hut_leaves`, `hut_leaf_days` | 40 kg; 1 kg rots in 5 days | A cover over the logs that lasts a little over half a year | Estimate |
-| `stack_kg_per_hour` | 60 | Same as laying leaves | Estimate |
+| `stack_kg_per_hour` | 900 (was 60) | See the audit of task times | Estimate |
 | `damp_loss_per_mille` | 50‰ a day of wood left lying in camp | Damp, trodden and scattered sticks | Estimate |
 | `mess_kg`, `mess_rule` | Most people clear 25 kg of loose sticks, about one load; very careful people nearly any, careless people about 50 kg | Conscientiousness includes orderliness | Estimate |
 | `night_fire_rule` | A worried or careful person (one standard deviation) lays 25% more than the night burns, at most 75% | Same trait effects as elsewhere | Estimate |
@@ -432,3 +432,33 @@ Sources added for step 19.4:
 
 68. FAO. Fermented fish in Africa: drying. http://www.fao.org/4/t0685e/T0685E06.htm
 69. Stockfish, a tertiary source. https://en.wikipedia.org/wiki/Stockfish
+
+## Audit of task times, 2026-12-22
+
+The owner saw someone pick up sticks for 20 minutes and asked for every task to be checked. The largest fault was `wood_per_hour`. The headload figures behind it [17] include the walk out and back, and the engine charges that walk separately, so it was counted twice. Nothing here was tuned to improve survival.
+
+What a stick is: 80 cm long and 5 cm thick, a kilogram of dry wood. The viewer draws exactly one for each kilogram. A tree has up to 16 under it.
+
+What someone carries without a container: an armful of 12 sticks (`wood_armful`), more for the strong and less for children. The 30 kg of `wood_load` is a headload tied into a bundle, and nobody has cord yet. It remains the limit for everything together.
+
+| Task | What someone does | Before | Now | Realistic, and why | Quality |
+|---|---|---|---|---|---|
+| Gather sticks | Pick up 12 sticks lying a metre apart | 48 minutes | 1 to 2 minutes | 6 seconds a stick, bending and stepping to the next. The owner's own figure is ten in about a minute | Estimate |
+| Gather a stone | Pick up one stone | 1 minute | 1 minute | A few seconds; the clock's shortest step is a minute | Clock limit |
+| Tidy | Stack 35 loose sticks | 35 minutes | 3 minutes | 4 seconds a stick, eight at a time to a stack a few steps away | Estimate |
+| Pick leaves | Strip 5 kg from shoots within reach | 15 minutes | 3 minutes | 2 kg a minute with both hands. Growers cutting leafy branches for fodder need 0.75 to 2 hours for about 23 kg with sorting and transport [70], a slower and more careful job | Estimate |
+| Lay leaves | Spread 5 kg on a bed | 5 minutes | 1 minute | Drop it and spread it | Estimate |
+| Spit | Push in two forked sticks, lay a third across | 20 minutes | 10 minutes | Includes finding and trimming the forks | Estimate |
+| Drying rack | Two trestles and a row of sticks, 15 pieces | 2 hours | 1 hour | 4 minutes a piece with its tie | Estimate |
+| Store floor | 15 sticks side by side on two bearers | 1 hour | 20 minutes | Nothing to tie, a minute or so a stick | Estimate |
+| Hang fish | Gut, split and hang one fish of 1 kg | 6 minutes | 3 minutes | Practised hands | Estimate |
+| Cook | A batch over the fire | 30 minutes | 30 minutes | Set by the fire, not by the cook | Estimate |
+| Drink | Half a litre | 50 seconds | 50 seconds | Swallows of cupped water | Estimate |
+| Cut a log | Fell and trim a 14 cm pole | 30 minutes | 30 minutes | Experiments with stone axes [15] | Measured, then derived |
+| Make an axe | Flaked, tranchet or ground | 1, 2 or 50 hours | Same | See the axe section | Measured, roughly |
+| Berries, nuts, fish | 2 kg of berries, 1.4 kg of nuts or 1 kg of fish an hour at best | Same | Same | See the food section | Measured, then derived |
+| Eat from the store | Crack and eat nuts, 6,000 kcal an hour | Same | Same | See `storeKcalPerHour` | Estimate |
+
+Still unrealistic: people carry up to 30 kg of berries, nuts or fish with nothing to put it in, and no building needs a tie. Both are in the [proposed specification](DELTA_SPEC_CORD_FLAKES_AND_CARRYING.md).
+
+70. Harvesting tree leaves as fodder, SARE project FNE22-013. https://projects.sare.org/project-reports/fne22-013/

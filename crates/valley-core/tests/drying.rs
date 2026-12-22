@@ -130,13 +130,14 @@ fn a_fresh_catch_is_cooked_while_the_dried_fish_still_keeps() {
 
 #[test]
 fn a_store_loses_less_on_a_floor() {
-    // Too little food for its owner to lay a floor for it.
+    // Laying a floor would take its owner all day, so they do without.
     let lost = |floor: bool| {
         let mut s = at_home(vec![FoodLot::new(
             FoodKind::Nuts,
             Kcal(8_000),
             Minute(NOON),
         )]);
+        s.config.floor_build_minutes = Minute(1_440);
         s.foragers[0].larder.floor = floor;
         if floor {
             s.totals.initial_wood += i64::from(s.config.floor_wood.0);

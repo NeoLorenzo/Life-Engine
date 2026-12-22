@@ -21,8 +21,11 @@ const PART: f32 = 7.0;
 
 /// Logs drawn beside a stump when all are left.
 pub const FELLED_LOGS: usize = 3;
-/// Branches under a tree when nobody has gathered any.
-pub const STICKS: usize = 14;
+/// Sticks under a tree when nobody has gathered any: a kilogram each, as in the engine.
+pub const STICKS: usize = 16;
+/// Leafy shoots within reach round a standing tree, and the bunches of leaves on each.
+pub const SHOOTS: usize = 8;
+const BUNCHES: usize = 9;
 
 fn part(i: usize, of: usize) -> f32 {
     PART + (i as f32 / of as f32).min(0.99) + 0.005
@@ -177,6 +180,7 @@ pub fn pine_near() -> ModelMeshData {
             },
         );
     }
+    push_shoots(&mut m, 0.24, PINE_BARK_LOW, PINE_GREEN, NEEDLE);
     m
 }
 
@@ -282,6 +286,7 @@ pub fn birch_near() -> ModelMeshData {
             },
         );
     }
+    push_shoots(&mut m, 0.16, twig, WHITE, LEAF);
     m
 }
 
@@ -365,6 +370,7 @@ pub fn broadleaf_near() -> ModelMeshData {
             },
         );
     }
+    push_shoots(&mut m, 0.34, bark, WHITE, LEAF);
     m
 }
 
@@ -544,27 +550,70 @@ pub fn wood_pile() -> ModelMeshData {
     m
 }
 
-/// Where the branches of [`wood_pile`] lie.
+/// Where the branches of [`wood_pile`] lie: one after another round the tree, so that whoever picks
+/// them up goes round it once.
 pub fn sticks() -> [Lying; STICKS] {
     std::array::from_fn(|i| {
         let h = |k: u32| visual_hash01(i as u32 * 131 + k);
-        let mid = Vec2::from_angle(i as f32 * 2.4 + h(7)) * (0.5 + 2.3 * h(1).sqrt());
-        let half = Vec2::from_angle(h(2) * TAU) * (0.45 + 0.45 * h(3));
+        let turn = (i as f32 + 0.5 * h(7)) / STICKS as f32 * TAU;
+        let mid = Vec2::from_angle(turn) * (0.9 + 1.7 * h(1).sqrt());
+        let half = Vec2::from_angle(h(2) * TAU) * (0.33 + 0.20 * h(3));
         Lying {
             ends: [mid - half, mid + half],
-            r: 0.02 + 0.025 * h(6),
+            // A kilogram, whatever its length: 5 cm thick at 80 cm.
+            r: 0.029 * (0.40 / half.length()).sqrt(),
         }
     })
+}
+
+/// Where shoot `i` ends, on the plan and how high.
+pub fn shoot(i: usize) -> (Vec2, f32) {
+    let h = |k: u32| visual_hash01(i as u32 * 517 + k);
+    let turn = (i as f32 + 0.4 * h(1)) / SHOOTS as f32 * TAU;
+    let out = Vec2::from_angle(turn) * (0.90 + 0.15 * h(2));
+    (out, 1.10 + 0.35 * h(3))
+}
+
+/// The leaves people can reach: shoots from the lower trunk. Bunch after bunch is gone as they are
+/// picked, which the shader tells from the kind. See `part_shown` in `valley.wgsl`.
+fn push_shoots(m: &mut ModelMeshData, trunk: f32, bark: [f32; 3], leaf: [f32; 3], kind: f32) {
+    for i in 0..SHOOTS {
+        let (out, up) = shoot(i);
+        let tip = Vec3::new(out.x, up, out.y);
+        let root = Vec3::new(out.x, 0.0, out.y).normalize() * trunk * 0.8 + Vec3::Y * (up - 0.32);
+        m.push_pole(root, tip, 0.016, 0.005, 4, bark, 0.0);
+        for k in 0..BUNCHES {
+            let h = |n: u32| visual_hash01((i * BUNCHES + k) as u32 * 211 + n);
+            // From the tip inwards, on either side.
+            let along = 1.0 - 0.72 * k as f32 / BUNCHES as f32;
+            let foot = root.lerp(tip, along);
+            let ahead = (tip - root).normalize();
+            let side = ahead.cross(Vec3::Y).normalize() * if k % 2 == 0 { 1.0 } else { -1.0 };
+            let way =
+                (ahead * (0.35 + 0.5 * h(1)) + side + Vec3::Y * (0.5 * h(2) - 0.35)).normalize();
+            let wide = way.cross(Vec3::Y).normalize() * (0.07 + 0.03 * h(3));
+            let long = way * (0.24 + 0.10 * h(4));
+            let (mid, end) = (foot + long * 0.5, foot + long - Vec3::Y * 0.05);
+            let n = wide.cross(long).normalize();
+            let n = if n.y < 0.0 { -n } else { n };
+            let kind = kind + 0.4 * (i * BUNCHES + k) as f32 / (SHOOTS * BUNCHES) as f32 + 0.005;
+            let c = scaled(leaf, 0.75 + 0.35 * h(5));
+            for p in [foot, mid - wide, mid + wide, mid + wide, mid - wide, end] {
+                push_vertex(m, p, n, c, kind);
+            }
+        }
+    }
 }
 
 /// One loose stone fit for an axe, gone once it is picked up.
 pub fn loose_stone() -> ModelMeshData {
     let mut m = ModelMeshData::default();
+    // Two kilograms of it.
     m.push_blob(
-        Vec3::Y * 0.05,
-        0.15,
-        0.09,
-        0.11,
+        Vec3::Y * 0.028,
+        0.075,
+        0.045,
+        0.055,
         7,
         4,
         ROCK_GREY,
