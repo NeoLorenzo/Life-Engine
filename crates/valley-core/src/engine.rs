@@ -20,6 +20,7 @@ use crate::fire::{FeedEvent, FireEvent};
 use crate::fish::{FishStock, fish_capacity};
 use crate::food::{EatenTotals, FoodLot, carried_by_food, carried_kcal};
 use crate::forager::{ForagerView, build_place_heights, walk_speed};
+use crate::gathering::{bush_at_work, picked};
 use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, age_years, day_need};
 use crate::hares::{HareLand, Hares};
@@ -2045,9 +2046,10 @@ pub fn plant_at_work(state: &ValleyState, id: usize, minute: Minute) -> Option<u
     let place = task.place_id?;
     let places = &state.layout.places;
     let kind = match task.kind {
-        TaskKind::Pick | TaskKind::Nuts | TaskKind::Store | TaskKind::Gather | TaskKind::Cut => {
-            places.kind[place]
+        TaskKind::Pick | TaskKind::Nuts | TaskKind::Store => {
+            return bush_at_work(state, id, minute).or_else(|| places.plants(place).next());
         }
+        TaskKind::Gather | TaskKind::Cut => places.kind[place],
         _ => return None,
     };
     let stocks = &state.stocks;
@@ -2063,11 +2065,7 @@ pub fn plant_at_work(state: &ValleyState, id: usize, minute: Minute) -> Option<u
     let mut done = (i64::from(task.production_per_hour) * elapsed).div_euclid(60);
     let mut last = None;
     for plant in order {
-        let holds = i64::from(if kind == PlaceKind::WoodStand {
-            stocks.tree(&state.config, plant).wood
-        } else {
-            stocks.food[plant]
-        });
+        let holds = i64::from(stocks.tree(&state.config, plant).wood);
         if holds > 0 {
             last = Some(plant);
             if done < holds {
@@ -2116,9 +2114,8 @@ pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
             leaf_load(config, &person.nature).0 - person.leaves.0,
         )),
         TaskKind::Strip => made(0),
-        TaskKind::Pick | TaskKind::Nuts => made(person.pick_remainder),
-        TaskKind::Store => {
-            made(person.pick_remainder).min(task.room_kcal.map_or(0, |k| i64::from(k.0)))
+        TaskKind::Pick | TaskKind::Nuts | TaskKind::Store => {
+            return picked(state, id, task.end_minute);
         }
         _ => return Vec::new(),
     };
@@ -2132,8 +2129,7 @@ pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
             TaskKind::Gather if stone => i32::from(!stocks.taken_stones.contains(&(plant as u32))),
             TaskKind::Gather => stocks.tree(config, plant).wood,
             TaskKind::Leaves => stocks.tree(config, plant).leaves_left(per_tree),
-            TaskKind::Strip => stocks.fibre_left(config, places, plant),
-            _ => stocks.food[plant],
+            _ => stocks.fibre_left(config, places, plant),
         };
         let takes = left.min(i64::from(holds)) as i32;
         if takes > 0 {

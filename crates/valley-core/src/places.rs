@@ -9,6 +9,7 @@ use std::ops::Range;
 
 use crate::calendar::{daily_share, day_of_year, window_day_index, year_of, years_to_days};
 use crate::config::ValleyConfig;
+use crate::gathering::Picking;
 use crate::geometry::distance_sq_xy;
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
@@ -251,11 +252,19 @@ pub struct TreeState {
     pub felled: Option<Minute>,
     /// Leaves of this year taken from its low branches or from under it.
     pub leaves_taken: i32,
-    /// Strip peeled off it this year, in cm.
+    /// Strip peeled off it, in cm, where the wound has not closed.
     pub bark_taken: i32,
+    /// When it was last peeled.
+    pub peeled: Option<Minute>,
 }
 
 impl TreeState {
+    /// Whole bark again, on a wound that has closed or a new trunk. Returns how much that is.
+    fn shed_scar(&mut self) -> i32 {
+        self.peeled = None;
+        std::mem::take(&mut self.bark_taken)
+    }
+
     /// Leaves still within reach of the `per_tree` an untouched one has now.
     #[inline]
     pub fn leaves_left(&self, per_tree: Kg) -> i32 {
@@ -295,6 +304,8 @@ pub struct PlaceStocks {
     pub taken_stones: BTreeSet<u32>,
     /// Stems of nettle cut this year at each berry clump.
     pub nettles_cut: BTreeMap<u32, i32>,
+    /// Those picking berries or nuts now.
+    pub pickers: BTreeMap<usize, Picking>,
 }
 
 impl PlaceStocks {
@@ -323,6 +334,7 @@ impl PlaceStocks {
             trees: BTreeMap::new(),
             taken_stones: BTreeSet::new(),
             nettles_cut: BTreeMap::new(),
+            pickers: BTreeMap::new(),
         }
     }
 
@@ -363,30 +375,6 @@ impl PlaceStocks {
         } else {
             self.trees.insert(tree as u32, state);
         }
-    }
-
-    /// Picks up to `wanted` kcal, emptying the bush nearest to `from` before the next.
-    pub fn take_food(
-        &mut self,
-        places: &PlaceTable,
-        id: usize,
-        wanted: i32,
-        from: PointCm,
-    ) -> Taken {
-        let mut taken = Taken::default();
-        for plant in places.plants_from(id, from) {
-            if taken.amount >= wanted {
-                break;
-            }
-            let some = (wanted - taken.amount).min(self.food[plant]);
-            if some > 0 {
-                self.food[plant] -= some;
-                taken.amount += some;
-                taken.last = Some(plant);
-            }
-        }
-        self.food_stock[id] -= taken.amount;
-        taken
     }
 
     /// Gathers up to `wanted` kg of fallen wood, clearing under the nearest tree before the next.
@@ -518,6 +506,7 @@ pub const fn whole_tree(config: &ValleyConfig) -> TreeState {
         felled: None,
         leaves_taken: 0,
         bark_taken: 0,
+        peeled: None,
     }
 }
 
@@ -752,6 +741,8 @@ pub fn regrow_places(
     };
     let log_delay = years_to_days(config.days_per_year, i64::from(config.tree_regrowth_years))
         * MINUTES_PER_DAY;
+    let bark_delay = years_to_days(config.days_per_year, i64::from(config.bark_regrowth_years))
+        * MINUTES_PER_DAY;
 
     for id in 0..places.count {
         let idx = match places.kind[id] {
@@ -787,7 +778,7 @@ pub fn regrow_places(
     }
 
     let whole = whole_tree(config);
-    // Trees leaf anew each spring, and heal where a little bark was taken.
+    // Trees leaf anew each spring. A wound takes far longer to close.
     let new_year = day == 0;
     let (wood_stock, log_stock) = (&mut stocks.wood_stock, &mut stocks.log_stock);
     stocks.trees.retain(|&tree, state| {
@@ -795,14 +786,16 @@ pub fn regrow_places(
         if new_year {
             summary.leaves += i64::from(state.leaves_taken);
             state.leaves_taken = 0;
-            summary.bark += i64::from(state.bark_taken);
-            state.bark_taken = 0;
+        }
+        if state.peeled.is_some_and(|at| minute.0 - at.0 >= bark_delay) {
+            summary.bark += i64::from(state.shed_scar());
         }
         if let Some(felled) = state.felled {
             if state.logs == 0 && minute.0 - felled.0 >= log_delay {
                 growth.logs = whole.logs;
                 state.logs = whole.logs;
                 state.felled = None;
+                summary.bark += i64::from(state.shed_scar());
             }
         } else {
             let fall_day = (day + i64::from(tree)).rem_euclid(dpy);

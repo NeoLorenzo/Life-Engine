@@ -23,6 +23,7 @@ const HARE_LAND_STREAM_SALT: u32 = 0x4841_4c41;
 const HARES_STREAM_SALT: u32 = 0x4841_5245;
 const TRAPS_STREAM_SALT: u32 = 0x5452_4150;
 const TRAP_IDEA_STREAM_SALT: u32 = 0x5452_4944;
+const FISH_STREAM_SALT: u32 = 0x4649_5348;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
 #[inline]
@@ -126,6 +127,7 @@ pub enum StreamKind {
     Hares { day: u32 },
     Traps { minute: Minute },
     TrapIdea { minute: Minute, forager_id: u32 },
+    Fish { minute: Minute, forager_id: u32 },
 }
 
 #[inline]
@@ -178,6 +180,9 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         }
         StreamKind::TrapIdea { minute, forager_id } => {
             mix_seed(root ^ TRAP_IDEA_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::Fish { minute, forager_id } => {
+            mix_seed(root ^ FISH_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
         }
     };
     normalize_seed(mixed)
@@ -433,6 +438,10 @@ mod tests {
                     forager_id: 0,
                 },
                 StreamKind::Attempt {
+                    minute: Minute(0),
+                    forager_id: 0,
+                },
+                StreamKind::Fish {
                     minute: Minute(0),
                     forager_id: 0,
                 },

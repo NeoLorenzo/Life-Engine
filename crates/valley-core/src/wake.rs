@@ -13,8 +13,8 @@ use crate::cooking::{
     light_fire, spent_before_eating, wood_seen, work_on_building,
 };
 use crate::cord::{
-    ask_for_gear, bind_axe, cut, food_room_kcal, knap, pass_on_gear, stick_load, strip, twist,
-    unbind_axe,
+    ask_for_gear, bind_axe, cut, fish_room, food_room_kcal, knap, pass_on_gear, stick_load, strip,
+    twist, unbind_axe,
 };
 use crate::drying::{HungEvent, hang_carried, pass_on, put_by};
 use crate::engine::{
@@ -31,6 +31,7 @@ use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, next_hungry, nut_room_kcal,
     route_for_scratch, walk_speed,
 };
+use crate::gathering::{landings, settle_on_fruit, settle_picked};
 use crate::geometry::distance_sq;
 use crate::hares::pass_through;
 use crate::hides::{SkinEvent, SkinWork, skin_work_left, work_on_skin};
@@ -416,7 +417,12 @@ fn schedule_task(
         let room = match choice.kind {
             TaskKind::Pick => room.min(eats + carry(FoodKind::Berries)),
             TaskKind::Nuts => room.min(eats + carry(FoodKind::Nuts)),
-            TaskKind::Fish => room.min(carry(FoodKind::Fish)),
+            // Fish come whole.
+            TaskKind::Fish => {
+                let one = i128::from(state.config.fish_kcal());
+                let fits = fish_room(&state.config, person).max(1);
+                i128::from(ceil_div(room, one).clamp(1, fits)) * one
+            }
             _ => room,
         };
         let net = match choice.kind {
@@ -427,6 +433,14 @@ fn schedule_task(
         let duration = ceil_div(stock * 60, rate.max(1)).min(ceil_div(room * 60, net.max(1)));
         let left = dusk_min - person.dusk_margin(&state.config).0 - mod_min - home;
         end = minute.0 + duration.min(left).max(1);
+        if choice.kind == TaskKind::Fish {
+            // They stop with the last one they want.
+            let last = (room / i128::from(state.config.fish_kcal())) as usize - 1;
+            let rate = choice.production_per_hour;
+            end = landings(&state.config, id, rate, minute, Minute(end))
+                .nth(last)
+                .map_or(end, |landed| landed.0);
+        }
     }
     if choice.kind == TaskKind::EatStore {
         let person = &state.foragers[id];
@@ -646,6 +660,7 @@ fn schedule_task(
         task.technique = state.foragers[id].making.map(|m| m.technique);
         task.practice = Some(choice.practice);
     }
+    settle_on_fruit(state, id, &mut task);
 
     state.queue.schedule(WakeEntry::new(
         task.end_minute,
@@ -728,14 +743,6 @@ fn credit_task(
         task.kind,
         TaskKind::Pick | TaskKind::Nuts | TaskKind::Fish | TaskKind::Store
     ) {
-        let owed =
-            state.foragers[id].pick_remainder + i64::from(task.production_per_hour) * elapsed;
-        let cap = if task.kind == TaskKind::Store {
-            i64::from(task.room_kcal.map_or(0, |k| k.0))
-        } else {
-            i64::MAX
-        };
-        let wanted = owed.div_euclid(60).min(cap) as i32;
         if task.kind == TaskKind::Fish {
             let pid = task.place_id.expect("fish requires bank id");
             let body_id = state.foragers[id]
@@ -749,7 +756,10 @@ fn credit_task(
                 .iter_mut()
                 .find(|b| b.body_id == body_id)
                 .expect("fish body must exist");
-            let caught = i64::from(wanted.max(0)).min(fish.stock);
+            let one = i64::from(state.config.fish_kcal());
+            let rate = task.production_per_hour;
+            let landed = landings(&state.config, id, rate, task.start_minute, minute).count();
+            let caught = (landed as i64).min(fish.stock / one) * one;
             fish.stock -= caught;
             fish.caught += caught;
             state.fish_kcal -= caught;
@@ -764,20 +774,10 @@ fn credit_task(
                 },
             );
             *state.today.fish_catch_by_body.entry(body_id).or_insert(0) += caught;
-            state.foragers[id].pick_remainder = if fstock > 0 { owed.rem_euclid(60) } else { 0 };
             produced.kcal = caught;
         } else {
-            let pid = task.place_id.expect("forage requires place id");
-            let from = state.foragers[id].position;
-            let taken = state
-                .stocks
-                .take_food(&state.layout.places, pid, wanted, from);
+            let taken = settle_picked(state, id, minute);
             worked_at = taken.last;
-            state.foragers[id].pick_remainder = if state.stocks.food_stock[pid] > 0 {
-                owed.rem_euclid(60)
-            } else {
-                0
-            };
             produced.kcal = i64::from(taken.amount);
         }
         if produced.kcal > 0 {

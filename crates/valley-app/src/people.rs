@@ -267,10 +267,14 @@ pub struct Carrying {
     pub peeled_m: f32,
     /// Metres of the cord they are twisting.
     pub twisted_m: f32,
+    /// How high the fruit they are picking hangs, against a height of 1.70 m, when it is known.
+    pub fruit_up: Option<f32>,
+    /// How far through driving the spear down at a fish.
+    pub thrust: Option<f32>,
 }
 
 impl Carrying {
-    fn food_kg(&self) -> f32 {
+    pub fn food_kg(&self) -> f32 {
         self.berries_kg + self.nuts_kg
     }
 
@@ -437,46 +441,49 @@ fn resting(c: f32, id: usize) -> Pose {
 }
 
 /// Crouched at a low bush: one hand into the leaves, then down to the heap, turn about.
-fn picking(c: f32, id: usize) -> Pose {
-    let side = |phase: f32| pulse((c + phase).fract(), 0.05, 0.75);
-    let (l, r) = (side(0.0), side(0.5));
-    let base = if id.is_multiple_of(2) {
+fn picking(c: f32, id: usize, up: Option<f32>) -> Pose {
+    let up = up.unwrap_or(0.40).clamp(0.20, 0.70);
+    let p = if id.is_multiple_of(2) {
         Pose {
-            lean: 0.45,
+            // The lower it hangs, the deeper they bend.
+            lean: 0.85 - 1.2 * (up - 0.28).max(0.0),
+            head_pitch: 0.10,
             ..KNEELING
         }
     } else {
         Pose {
-            lean: 0.85,
-            hip: [0.35, 0.25],
-            hip_out: [0.16, 0.16],
-            knee: [0.55, 0.45],
+            lean: 0.50,
+            head_pitch: 0.20,
+            hip: [2.05, 2.05],
+            hip_out: [0.30, 0.30],
+            knee: [2.45, 2.45],
             ..STANDING
         }
     };
-    Pose {
-        head_pitch: 0.10,
-        twist: 0.16 * (l - r),
-        shoulder: [0.45 + 0.95 * l, 0.45 + 0.95 * r],
-        arm_out: [0.35 - 0.3 * l, 0.35 - 0.3 * r],
-        elbow: [1.25 - 0.95 * l, 1.25 - 0.95 * r],
-        ..base
-    }
+    // Each hand is at the fruit at the start of its turn, then goes to what is picked.
+    let hand = |phase: f32, side: f32| {
+        let out = pulse((c + phase + 0.35).fract(), 0.0, 0.70);
+        let to = |from: f32, fruit: f32| from + (fruit - from) * out;
+        (to(0.18, 0.06) * side, to(0.34, BERRY_M), to(0.34, up))
+    };
+    p.reach(0, hand(0.0, 1.0)).reach(1, hand(0.5, -1.0))
 }
 
-/// Reaching up into hazel branches, then down again with the nuts.
-fn nutting(c: f32) -> Pose {
-    let c = c.fract();
-    let up = pulse(c, 0.0, 0.62);
-    let tug = up * 0.10 * (c * TAU * 4.0).sin();
-    Pose {
-        lean: 0.02 - 0.08 * up,
-        head_pitch: 0.15 - 0.60 * up,
-        shoulder: [0.35 + 1.0 * up, 0.45 + 2.15 * up + tug],
-        arm_out: [0.25, 0.22 - 0.1 * up],
-        elbow: [1.35 - 0.2 * up, 1.35 - 1.1 * up],
+/// Reaching up to a hazel shoot, which the left hand bends down, then down again with the nuts. The
+/// right hand is at them at the start of each turn.
+fn nutting(c: f32, up: Option<f32>) -> Pose {
+    let up = up.unwrap_or(1.65).clamp(0.90, 1.95);
+    let c = (c + 0.35).fract();
+    let out = pulse(c, 0.0, 0.70);
+    let to = |from: f32, fruit: f32| from + (fruit - from) * out;
+    let tug = 0.02 * out * (c * TAU * 4.0).sin();
+    let p = Pose {
+        lean: 0.02 + 0.06 * out,
+        head_pitch: 0.25 - 0.70 * out,
         ..STANDING
-    }
+    };
+    p.reach(0, (0.16, to(0.26, NUT_M), to(0.95, up + 0.06) + tug))
+        .reach(1, (-to(0.16, 0.05), to(0.24, NUT_M), to(0.92, up)))
 }
 
 /// Squatting for the one stick or stone in front, which the right hand takes at 0.5 of the way, and
@@ -647,17 +654,27 @@ fn knapping(c: f32) -> Pose {
     .hand(1, 0.34, 0.40 + 0.20 * strike)
 }
 
+/// How far in front of someone of 1.70 m their hand takes berries and nuts.
+pub const BERRY_M: f32 = 0.52;
+pub const NUT_M: f32 = 0.32;
+
 /// Shortest time on screen a fisher's thrust may take, and how long one takes in life.
 const THRUST_S: f32 = 0.22;
 const THRUST_LIFE_S: f32 = 1.6;
+/// How far through a thrust the spear is all the way down, and the fish on it.
+pub const LANDS_AT: f32 = 0.38;
 
-/// Standing still in the water with the spear ready, watching. One thrust ends each long wait.
-fn spear_fishing(c: f32, rate: f32) -> Pose {
+/// How far through a thrust someone is so many minutes after landing a fish with it, if at all.
+pub fn thrust_at(since: f64, pace: f32) -> Option<f32> {
+    let long = THRUST_LIFE_S.max(THRUST_S * pace);
+    let way = (since * 60.0) as f32 / long + LANDS_AT;
+    (0.0..1.0).contains(&way).then_some(way)
+}
+
+/// Standing still in the water with the spear ready, watching. They thrust only when a fish comes.
+fn spear_fishing(c: f32, thrust: Option<f32>) -> Pose {
     let a = c * TAU;
-    let length = (THRUST_LIFE_S * rhythm(Some(TaskKind::Fish)).0)
-        .max(THRUST_S * rate)
-        .min(0.5);
-    let c = (c.fract() - (1.0 - length)) / length;
+    let c = thrust.unwrap_or(0.0);
     // Drawn back a little, driven down fast, held, then slowly up again.
     let draw = pulse(c, 0.0, 0.34);
     let stab = ease((c - 0.26) / 0.12) * ease((1.0 - c) / 0.45);
@@ -909,7 +926,7 @@ fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
         // The stick is turned a few times a minute.
         Some(TaskKind::Cook) => (0.06, 0.3),
         Some(TaskKind::EatStore | TaskKind::Drink) => (0.28, 0.7),
-        // A thrust every minute and a half: a few fish an hour is a good catch.
+        // Shifting their weight and looking about while they wait.
         Some(TaskKind::Fish) => (0.011, 0.2),
         Some(TaskKind::Sleep) => (0.22, 0.25),
         Some(TaskKind::Rest | TaskKind::Carried | TaskKind::Walk) | None => (0.045, 0.2),
@@ -936,9 +953,9 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) ->
     match task {
         Some(TaskKind::Sleep) => sleeping(c),
         Some(TaskKind::Rest) => resting(c, id),
-        Some(TaskKind::Pick) => picking(c, id),
-        Some(TaskKind::Nuts | TaskKind::Store) => nutting(c),
-        Some(TaskKind::Fish) => spear_fishing(c, m.rate),
+        Some(TaskKind::Pick) => picking(c, id, with.fruit_up),
+        Some(TaskKind::Nuts | TaskKind::Store) => nutting(c, with.fruit_up),
+        Some(TaskKind::Fish) => spear_fishing(c, with.thrust),
         Some(TaskKind::Drink) => drinking(c),
         Some(TaskKind::Gather) => gathering(c),
         Some(TaskKind::Cut) => chopping(c),
@@ -2459,17 +2476,47 @@ mod tests {
     }
 
     #[test]
-    fn a_fisher_waits_far_longer_than_they_thrust() {
-        for pace in [LIFE, 60.0, 600.0, 3_600.0] {
-            let rate = repeats_per_s(pace, rhythm(Some(TaskKind::Fish)));
-            assert!(rate < 1.5, "{rate} thrusts a second at {pace}");
-            let ready = spear_fishing(0.0, rate).elbow[1];
-            let thrusting = (0..1_000)
-                .filter(|n| spear_fishing(*n as f32 / 1_000.0, rate).elbow[1] < ready - 0.2)
-                .count();
-            assert!((1..350).contains(&thrusting), "{thrusting} at {pace}");
+    fn a_fisher_thrusts_only_at_a_fish() {
+        let task = Some(TaskKind::Fish);
+        let arm = |t: f32, thrust| {
+            let with = Carrying {
+                thrust,
+                ..Carrying::default()
+            };
+            pose_for(task, motion(task, false, t), 1, with).elbow[1]
+        };
+        let ready = arm(0.0, None);
+        for second in 0..1_000 {
+            let t = second as f32;
+            assert!(
+                (arm(t, None) - ready).abs() < 0.05,
+                "a thrust at {second} s"
+            );
+            assert!(
+                arm(t, Some(LANDS_AT)) < ready - 1.0,
+                "no thrust at {second}"
+            );
+            assert!((arm(t, Some(0.0)) - ready).abs() < 0.05);
         }
-        assert!(1.0 / rhythm(Some(TaskKind::Fish)).0 > 60.0);
+    }
+
+    #[test]
+    fn a_picking_hand_is_at_the_fruit_when_it_comes_off() {
+        for id in 0..4 {
+            for up in [0.28, 0.40, 0.52] {
+                // One hand after the other.
+                for (cycle, hand) in [(0.0, 0), (0.5, 1), (1.0, 0)] {
+                    let at = palms(&picking(cycle, id, Some(up)))[hand];
+                    let off = (at.z - BERRY_M).hypot(at.y - up);
+                    assert!(off < 0.05 && at.x.abs() < 0.2, "{id} {up}: {at}");
+                }
+            }
+        }
+        for up in [1.45, 1.65, 1.85] {
+            let at = palms(&nutting(0.0, Some(up)))[1];
+            let off = (at.z - NUT_M).hypot(at.y - up);
+            assert!(off < 0.05 && at.x.abs() < 0.25, "{up}: {at}");
+        }
     }
 
     #[test]

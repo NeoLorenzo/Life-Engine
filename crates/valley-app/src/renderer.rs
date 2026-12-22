@@ -316,8 +316,8 @@ impl FrameScratch {
         if let Some(plant) = doing.plant.and_then(|p| world.plants.get(p)) {
             let size = plant.size.max(0.9);
             let reach = match plant.kind {
-                PlantKind::Berry => 0.80 * size,
-                PlantKind::Hazel => 1.15 * size,
+                PlantKind::Berry => 0.95 * size,
+                PlantKind::Hazel => 1.45 * size,
                 PlantKind::Tree if person.task == Some(TaskKind::Gather) => 1.5 * size,
                 PlantKind::Tree if person.task == Some(TaskKind::Leaves) => 1.35 * size,
                 PlantKind::Tree => chop_reach_m(plant.size),
@@ -2526,7 +2526,46 @@ mod tests {
     #[ignore = "pictures to look at; needs a graphics card"]
     fn camp_pictures() {
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 47] = [
+        let wishes: [(&str, i64, Wish); 51] = [
+            ("pick-berries", 10, |c, s| {
+                let v = at_plant(c, s, TaskKind::Pick)?;
+                Some(View {
+                    from: Vec2::new(-0.4, 1.0),
+                    distance: 3.2,
+                    pitch: 0.45,
+                    up: 0.4,
+                    ..v
+                })
+            }),
+            ("strip-berries", 90, |c, s| {
+                let v = at_plant(c, s, TaskKind::Pick)?;
+                Some(View {
+                    from: Vec2::new(-0.4, 1.0),
+                    distance: 4.0,
+                    pitch: 0.75,
+                    up: 0.3,
+                    ..v
+                })
+            }),
+            ("strip-hazel", 13, |c, s| {
+                let v = at_plant(c, s, TaskKind::Store)?;
+                Some(View {
+                    distance: 4.0,
+                    pitch: 0.15,
+                    up: 1.2,
+                    ..v
+                })
+            }),
+            ("land-fish", 1, |_, s| {
+                let mut people = s.persons.iter();
+                let p = people.find(|p| {
+                    let next = p.work.as_ref().and_then(|w| w.catches.first());
+                    by_day(s) && next == Some(&(s.minute + 1))
+                })?;
+                let at = plan(Vec3::from_array(p.world_pos));
+                let who = Some(p.id);
+                view(at, 0.7, Vec2::new(1.0, 0.4), 5.0, 0.3).map(|v| View { who, ..v })
+            }),
             ("hare-home", 3, |_, s| {
                 walking(s, |p| p.carrying.hares > 0 && p.carrying.skins)
             }),
@@ -2827,7 +2866,11 @@ mod tests {
             )
         }
         /// Pictures in the strip, and frames of a fortieth of a second between them.
-        const STRIPS: [(&str, usize, usize); 26] = [
+        const STRIPS: [(&str, usize, usize); 30] = [
+            ("pick-berries", 8, 30),
+            ("strip-berries", 8, 1_200),
+            ("strip-hazel", 8, 3_000),
+            ("land-fish", 8, 10),
             ("peel", 6, 300),
             ("nettles", 6, 300),
             ("knap", 3, 30),
@@ -2934,6 +2977,11 @@ mod tests {
                     const W: usize = 460;
                     const H: usize = 640;
                     let mut sheet = vec![0u8; W * n * H * 4];
+                    // A fish is landed on the minute.
+                    let wait = if name == "land-fish" { 2_350 } else { 0 };
+                    for _ in 0..wait {
+                        studio.frame(&mut world, &snap, &camera, 1.0 / 40.0);
+                    }
                     for k in 0..n {
                         for _ in 0..frames {
                             studio.frame(&mut world, &snap, &camera, 1.0 / 40.0);

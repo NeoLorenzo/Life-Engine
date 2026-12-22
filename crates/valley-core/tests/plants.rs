@@ -116,21 +116,6 @@ fn flat(kind: PlaceKind) -> (ValleyConfig, PlaceTable, PlaceStocks, usize) {
 }
 
 #[test]
-fn picking_empties_the_nearest_bush_before_the_next() {
-    let (_, places, mut stocks, id) = flat(PlaceKind::HazelThicket);
-    let from = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
-    let order = places.plants_from(id, from);
-    let full = stocks.food[order[0]];
-    let before = stocks.food_stock[id];
-    let taken = stocks.take_food(&places, id, full + 1, from);
-    assert_eq!(taken.amount, full + 1);
-    assert_eq!(taken.last, Some(order[1]));
-    assert_eq!(stocks.food[order[0]], 0);
-    assert_eq!(stocks.food[order[1]], full - 1);
-    assert_eq!(stocks.food_stock[id], before - full - 1);
-}
-
-#[test]
 fn gathering_clears_the_ground_under_the_nearest_trees() {
     let (cfg, places, mut stocks, id) = flat(PlaceKind::WoodStand);
     let from = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
@@ -162,6 +147,7 @@ fn a_felled_tree_leaves_its_crown_is_cut_up_and_grows_back_whole() {
             felled: Some(Minute(600)),
             leaves_taken: 0,
             bark_taken: 0,
+            peeled: None,
         }
     );
     for _ in 1..cfg.logs_per_tree {
@@ -306,4 +292,56 @@ fn a_place_never_spans_water() {
         .filter(|&id| region(places.plant_point(places.plants(id).start)) != Some(mesh.main_region))
         .count();
     assert!(islands > 0, "islands keep their plants");
+}
+
+#[test]
+fn a_peeled_tree_stays_peeled_until_its_wound_has_closed() {
+    let (cfg, places, mut stocks, id) = flat(PlaceKind::WoodStand);
+    let (day, year) = (MINUTES_PER_DAY, i64::from(cfg.days_per_year));
+    let from = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
+    let all = cfg.bark_cm_per_tree.0;
+    let at = Minute(30 * day);
+    let taken = stocks.take_fibre(&cfg, &places, id, all + 300, from, at);
+    let first = |p: &usize| places.tree_kind(*p) == TreeKind::Broadleaf;
+    let mut trees = places.plants_from(id, from).into_iter().filter(first);
+    let (bare, begun) = (trees.next().unwrap(), trees.next().unwrap());
+    assert_eq!((taken.amount, taken.last), (all + 300, Some(begun)));
+
+    let left =
+        |stocks: &PlaceStocks| [bare, begun].map(|tree| stocks.fibre_left(&cfg, &places, tree));
+    let mut healed = 0;
+    let closed = at.0 / day + year * i64::from(cfg.bark_regrowth_years);
+    for d in 31..closed {
+        let now = Minute(d * day);
+        healed += regrow_places(&cfg, &places, &mut stocks, now, None).bark;
+        assert_eq!(left(&stocks), [0, all - 300], "day {d}");
+    }
+    assert_eq!(healed, 0);
+    let now = Minute(closed * day);
+    healed += regrow_places(&cfg, &places, &mut stocks, now, None).bark;
+    assert_eq!(left(&stocks), [all, all]);
+    assert_eq!(healed, i64::from(all + 300));
+}
+
+#[test]
+fn a_tree_grown_again_from_its_stump_has_new_bark() {
+    let (cfg, places, mut stocks, id) = flat(PlaceKind::WoodStand);
+    let from = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
+    let peeled = Minute(30 * MINUTES_PER_DAY);
+    stocks.take_fibre(&cfg, &places, id, 300, from, peeled);
+    let (&tree, _) = stocks.trees.iter().next().expect("a peeled tree");
+    let at = places.plant_point(tree as usize);
+    for _ in 0..cfg.logs_per_tree {
+        let cut = stocks.cut_log(&cfg, &places, id, at, peeled).unwrap();
+        assert_eq!(cut.tree, tree as usize);
+    }
+    assert_eq!(stocks.fibre_left(&cfg, &places, tree as usize), 0);
+    let years = i64::from(cfg.tree_regrowth_years * cfg.days_per_year);
+    let mut healed = 0;
+    for d in 31..=30 + years {
+        let now = Minute(d * MINUTES_PER_DAY);
+        healed += regrow_places(&cfg, &places, &mut stocks, now, None).bark;
+    }
+    let left = stocks.fibre_left(&cfg, &places, tree as usize);
+    assert_eq!((healed, left), (300, cfg.bark_cm_per_tree.0));
 }

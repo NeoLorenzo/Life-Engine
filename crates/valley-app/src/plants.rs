@@ -865,7 +865,7 @@ mod tests {
             (id, places.plant_point(places.plants(id).end - 1))
         };
         let config = state.config.clone();
-        let (thicket, at_hazel) = of(PlaceKind::HazelThicket);
+        let (thicket, _) = of(PlaceKind::HazelThicket);
         state
             .stocks
             .set_food(places, thicket, places.capacity(&config, thicket));
@@ -882,9 +882,10 @@ mod tests {
             .take_stone(places, outcrop, at_stone)
             .last
             .expect("a stone");
-        let picked = state.stocks.take_food(places, thicket, 1_000_000, at_hazel);
+        let hung = state.stocks.food_stock[thicket];
+        state.stocks.set_food(places, thicket, 0);
         let hazels = places.plants(thicket);
-        assert!(picked.amount > 0);
+        assert!(hung > 0);
 
         let changes: BTreeMap<u32, PlantState> = seen.changes(&state).into_iter().collect();
         let logs_left = (config.logs_per_tree - 1) as u8;

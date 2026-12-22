@@ -10,6 +10,7 @@ use glam::{Vec2, Vec3};
 use valley_core::cooking::Structure;
 use valley_core::engine::{Forager, PlantShare, ValleyState, task_takes};
 use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal, take_raw};
+use valley_core::gathering::catches;
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
 use valley_core::places::capacity_of;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
@@ -19,7 +20,7 @@ use crate::camp::{Camps, Goods, Hung, Item, plan, skins_carried, tied_m};
 use crate::fibre::{STRIP_CM, cut_spot, peel_spot};
 use crate::flora;
 use crate::goods::{FISH_KG, hung_at, hut_tie_at, loose_at};
-use crate::people::{Carrying, PICK_M};
+use crate::people::{BERRY_M, Carrying, NUT_M, PICK_M, thrust_at};
 use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
@@ -39,6 +40,11 @@ pub struct Work {
     pub lays: Vec<(LeafPlace, i32)>,
     pub full_bed: i32,
     pub full_cover: i32,
+    /// Kcal picked in an hour, and what they had of the next one when they began.
+    pub per_hour: f32,
+    pub ahead: f32,
+    /// The minutes at which they land a fish.
+    pub catches: Vec<i64>,
     /// Sticks that can be stacked in the time, or metres of cord.
     pub kg: f32,
     /// What is hung, in kilograms, and whether it is hare.
@@ -57,6 +63,10 @@ impl Work {
             ..Self::default()
         };
         Some(match task.kind {
+            TaskKind::Fish => Self {
+                catches: catches(state, p.id).iter().map(|m| m.0).collect(),
+                ..work
+            },
             TaskKind::Tidy => Self {
                 kg: made.div_euclid(60) as f32,
                 ..work
@@ -88,6 +98,7 @@ impl Work {
             },
             kind => {
                 let takes = task_takes(state, p.id);
+                let picking = state.stocks.pickers.get(&p.id);
                 let place =
                     state.layout.places.kind[task.place_id.filter(|_| !takes.is_empty())?];
                 let food = match place {
@@ -98,13 +109,15 @@ impl Work {
                     full: match (kind, place) {
                         (TaskKind::Leaves, _) => config.leaf_kg_per_year.0,
                         (TaskKind::Strip, PlaceKind::BerryThicket) => config.nettles_per_bush,
-                        (TaskKind::Strip, _) => config.bark_cm_per_year.0,
+                        (TaskKind::Strip, _) => config.bark_cm_per_tree.0,
                         (_, PlaceKind::WoodStand) => config.tree_wood_kg.0,
                         (_, PlaceKind::StoneOutcrop) => 1,
                         _ => capacity_of(config, place),
                     },
                     kcal_per_kg: kcal_per_kg_of(config, food).0.max(1) as f32,
                     takes,
+                    per_hour: picking.map_or(0.0, |p| p.rate as f32),
+                    ahead: picking.map_or(0.0, |p| p.left_over as f32 / 60.0),
                     fallen: leaves_of_a_tree(config, task.start_minute) < config.leaf_kg_per_year,
                     ..work
                 }
@@ -155,6 +168,8 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         tied_m: if goods.tied_m > 0.0 { 0.0 } else { tied_m(p) },
         peeled_m: 0.0,
         twisted_m: 0.0,
+        fruit_up: None,
+        thrust: None,
     }
 }
 
@@ -169,6 +184,8 @@ const STICK_S: f64 = 2.4;
 const HEAP_S: f64 = 1.7;
 const STONE_S: f64 = 3.0;
 const DOWN_S: f64 = 2.6;
+/// Three hazelnuts, which mostly grow two to four together.
+const CLUSTER_KG: f32 = 0.0072;
 /// Loose sticks carried to the stack at once.
 const TRIP: usize = 8;
 
@@ -228,6 +245,10 @@ pub struct Works {
     pub covers: BTreeMap<usize, f32>,
     /// What is off trees and nettle clumps by now, as in [`crate::fibre::Fibre::taken`].
     pub fibre: BTreeMap<usize, i32>,
+    /// Kcal off each bush by now, in the hands of those picking there.
+    picked: BTreeMap<usize, i32>,
+    /// Who is at which bush, in turn.
+    pickers: Vec<(usize, usize)>,
 }
 
 impl Works {
@@ -246,6 +267,8 @@ impl Works {
     ) -> bool {
         self.doing.clear();
         self.plants.clear();
+        self.picked.clear();
+        self.pickers.clear();
         let goods = std::mem::take(&mut self.goods);
         let covers = std::mem::take(&mut self.covers);
         let fibre = std::mem::take(&mut self.fibre);
@@ -261,7 +284,7 @@ impl Works {
             });
             for p in &snap.persons {
                 if let Some(work) = &p.work {
-                    let doing = self.show(world, snap, camps, p, work, minute);
+                    let doing = self.show(world, snap, camps, p, work, (minute, pace));
                     let still = Doing {
                         stand: None,
                         beat: None,
@@ -272,6 +295,9 @@ impl Works {
                     self.doing
                         .insert(p.id, if faithful { doing } else { still });
                 }
+            }
+            if pace <= FAITHFUL_PACE {
+                self.reach_for_fruit(world, snap);
             }
         }
         goods != self.goods || covers != self.covers || fibre != self.fibre
@@ -284,7 +310,7 @@ impl Works {
         camps: &Camps,
         p: &PersonSnap,
         work: &Work,
-        minute: f64,
+        (minute, pace): (f64, f32),
     ) -> Doing {
         let long = (work.end - work.start).max(1) as f64;
         let share = ((minute - work.start as f64) / long).clamp(0.0, 1.0);
@@ -317,32 +343,98 @@ impl Works {
             }
             Some(TaskKind::Leaves) => self.strip(world, work, share as f32, &mut doing),
             Some(TaskKind::Pick | TaskKind::Nuts | TaskKind::Store) => {
-                let all: i32 = work.takes.iter().map(|s| s.takes).sum();
-                let mut left = (f64::from(all) * share) as i32;
-                let kg = left as f32 / work.kcal_per_kg.max(1.0);
-                if world.plants.get(work.takes[0].plant).map(|p| p.kind) == Some(PlantKind::Berry) {
-                    doing.with.berries_kg += kg;
-                } else {
-                    doing.with.nuts_kg += kg;
-                }
-                for take in &work.takes {
-                    let done = left.min(take.takes);
-                    left -= done;
-                    doing.plant = Some(take.plant);
-                    if done > 0 {
-                        self.plants
-                            .insert(take.plant, stock(take.holds - done, work.full));
-                    }
-                    if left == 0 && done < take.takes {
-                        break;
-                    }
-                }
+                self.pick(world, p, work, minute, &mut doing);
+            }
+            Some(TaskKind::Fish) => {
+                let landed = |at: &&i64| **at as f64 <= minute;
+                doing.with.fish += work.catches.iter().filter(landed).count();
+                let mut thrusts = work.catches.iter();
+                doing.with.thrust = thrusts.find_map(|&at| thrust_at(minute - at as f64, pace));
             }
             Some(TaskKind::Lay) => self.lay(snap, camps, work, share as f32, &mut doing),
             Some(TaskKind::Hang) => self.hang(camps, p, work, share as f32, &mut doing),
             _ => {}
         }
         doing
+    }
+
+    /// Berries come off a few at a time and nuts by the cluster, one bush after another. What is in
+    /// the hands is gone from the bushes.
+    fn pick(
+        &mut self,
+        world: &StaticWorld,
+        p: &PersonSnap,
+        work: &Work,
+        minute: f64,
+        doing: &mut Doing,
+    ) {
+        let all: i32 = work.takes.iter().map(|s| s.takes).sum();
+        let hours = (minute - work.start as f64) / 60.0;
+        let got = f64::from(work.ahead) + f64::from(work.per_hour) * hours.max(0.0);
+        let kind = |t: &PlantShare| world.plants.get(t.plant).map(|p| p.kind);
+        let berries = work.takes.first().and_then(kind) == Some(PlantKind::Berry);
+        // A kcal of berries is what a hand closes round once.
+        let (hands, at_once) = match berries {
+            true => (2.0, 1.0),
+            false => (1.0, f64::from((CLUSTER_KG * work.kcal_per_kg).round())),
+        };
+        doing.beat = Some(((got / at_once / hands) as f32, false));
+        let mut left = match got >= f64::from(all) {
+            true => all,
+            false => ((got / at_once).floor() * at_once) as i32,
+        };
+        let kg = left as f32 / work.kcal_per_kg.max(1.0);
+        match berries {
+            true => doing.with.berries_kg += kg,
+            false => doing.with.nuts_kg += kg,
+        }
+        for take in &work.takes {
+            let done = left.min(take.takes);
+            left -= done;
+            doing.plant = Some(take.plant);
+            if done > 0 {
+                let gone = self.picked.entry(take.plant).or_default();
+                *gone += done;
+                let state = stock(take.holds - *gone, work.full);
+                self.plants.insert(take.plant, state);
+            }
+            if done < take.takes {
+                break;
+            }
+        }
+        self.pickers.extend(doing.plant.map(|plant| (p.id, plant)));
+    }
+
+    /// Puts everyone picking beside the fruit they take next, which is still on the bush. Others at
+    /// the same bush are further round it.
+    fn reach_for_fruit(&mut self, world: &StaticWorld, snap: &LiveSnapshot) {
+        let mut there: BTreeMap<usize, usize> = BTreeMap::new();
+        for &(id, at) in &self.pickers {
+            let (Some(plant), Some(person)) = (
+                world.plants.get(at),
+                snap.persons.iter().find(|p| p.id == id),
+            ) else {
+                continue;
+            };
+            let PlantState::Stock(percent) = *self.plants.get(&at).unwrap_or(&plant.state) else {
+                continue;
+            };
+            let others = there.entry(at).or_default();
+            let next = |of| flora::fruit_left(percent, of).saturating_sub(1 + *others * 3);
+            let (fruit, reach) = match plant.kind {
+                PlantKind::Berry => (flora::berry(next(flora::BERRIES)), BERRY_M),
+                _ => (flora::nut(next(flora::NUTS)), NUT_M),
+            };
+            *others += 1;
+            let tall = person.height_cm as f32 / 170.0;
+            let foot = plan(plant.pos);
+            let hangs = on_plan(plant, Vec2::new(fruit.x, fruit.z));
+            let out = (hangs - foot).normalize_or(Vec2::Y);
+            let doing = self.doing.get_mut(&id).expect("shown");
+            doing.stand = Some((hangs + out * reach * tall, -out));
+            doing.trunk = Some(foot);
+            doing.with.fruit_up = Some(fruit.y * plant.size / tall);
+        }
     }
 
     /// The things of someone, as far as the tasks shown so far have changed them.
@@ -702,6 +794,7 @@ impl Works {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::people::LANDS_AT;
     use crate::plants::PlantsSeen;
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
@@ -711,7 +804,15 @@ mod tests {
     use valley_core::units::Minute;
 
     /// Two days in a small valley, seen just before each minute is over.
-    fn watch(mut see: impl FnMut(&mut Works, &StaticWorld, &Camps, &LiveSnapshot, &LiveSnapshot)) {
+    fn watch(see: impl FnMut(&mut Works, &StaticWorld, &Camps, &LiveSnapshot, &LiveSnapshot)) {
+        watch_from(0, see);
+    }
+
+    /// The same after so many days.
+    fn watch_from(
+        days: i64,
+        mut see: impl FnMut(&mut Works, &StaticWorld, &Camps, &LiveSnapshot, &LiveSnapshot),
+    ) {
         let settings = RunSettings {
             world_km: 2,
             founders: 12,
@@ -722,12 +823,14 @@ mod tests {
         let mut state = create_valley_with_shore(cfg, true).expect("valley");
         let bed = take_bed(&mut state);
         let mut workspace = ValleyWorkspace::for_valley(&state);
+        let from = days * 1_440;
+        advance_valley_with_cache(&mut state, Minute(from), &mut workspace);
         let mut world = extract_static_world(1, &state, bed);
         let mut seen = PlantsSeen::new(&state);
         let history = &mut HistoryCache::default();
         let mut before = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
         let (mut works, mut camps) = (Works::default(), Camps::default());
-        for minute in 1..=2 * 1_440 {
+        for minute in from + 1..=from + 2 * 1_440 {
             camps.update(&world, &before);
             advance_valley_with_cache(&mut state, Minute(minute), &mut workspace);
             let after = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
@@ -834,6 +937,180 @@ mod tests {
                 "{what}: {checked:?}"
             );
         }
+    }
+
+    /// Days with ripe nuts and with ripe berries.
+    const RIPE: [i64; 2] = [12, 92];
+
+    #[test]
+    fn hands_fill_as_the_engine_says_minute_by_minute() {
+        let mut checked: BTreeMap<String, usize> = BTreeMap::new();
+        for day in RIPE {
+            watch_from(day, |works, world, camps, before, after| {
+                let end = after.minute;
+                works.update(world, before, camps, end as f64, 1.0);
+                let early = before.persons.iter().filter_map(|p| {
+                    let work = p.work.as_ref()?;
+                    Some((p.id, (p.task?, work.start, works.of(p.id)?.with)))
+                });
+                let early: BTreeMap<usize, _> = early.collect();
+                works.update(world, after, camps, end as f64, 1.0);
+                for p in &after.persons {
+                    let Some(&(task, start, shown)) = early.get(&p.id) else {
+                        continue;
+                    };
+                    // Those still at it have in hand what this minute's state says, those who
+                    // stopped what the engine gave them.
+                    let now = match &p.work {
+                        Some(work) if work.start == start => works.of(p.id).expect("shown").with,
+                        _ => p.carrying,
+                    };
+                    let stopped = p.work.as_ref().is_none_or(|w| w.start != start);
+                    let what = format!("{task:?} of {} at {end}", p.id);
+                    match task {
+                        TaskKind::Pick | TaskKind::Nuts | TaskKind::Store => {
+                            // A cluster of nuts may be only half off.
+                            let off = shown.food_kg() - now.food_kg();
+                            // The hungry eat from their hands as they stop.
+                            let ate = stopped && off > 0.0;
+                            assert!(ate || off.abs() < 0.0076, "{what}: {off} kg");
+                            if off.abs() >= 0.0076 {
+                                continue;
+                            }
+                        }
+                        TaskKind::Fish => {
+                            // Someone may be handed it, or cook it, as soon as they stop.
+                            let gave = stopped && shown.fish > now.fish;
+                            assert!(gave || shown.fish == now.fish, "{what}");
+                            if gave {
+                                continue;
+                            }
+                        }
+                        _ => continue,
+                    }
+                    *checked.entry(format!("{task:?}")).or_default() += 1;
+                }
+            });
+        }
+        println!("{checked:?}");
+        for what in ["Pick", "Nuts", "Store", "Fish"] {
+            assert!(checked.get(what).is_some_and(|&n| n > 50), "{checked:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_in_the_hands_is_gone_from_the_bushes() {
+        let mut shared = 0;
+        let mut checked = 0;
+        for day in RIPE {
+            watch_from(day, |works, world, camps, before, _| {
+                let now = before.minute as f64 + 0.37;
+                works.update(world, before, camps, now, 1.0);
+                let (mut held, mut holds) = (0.0, BTreeMap::new());
+                let mut at_it = 0;
+                for p in &before.persons {
+                    let (Some(work), true) = (&p.work, picks(p.task)) else {
+                        continue;
+                    };
+                    at_it += 1;
+                    let with = works.of(p.id).expect("shown").with;
+                    held += (with.food_kg() - p.carrying.food_kg()) * work.kcal_per_kg;
+                    for take in &work.takes {
+                        holds.insert(take.plant, (take.holds, work.full));
+                    }
+                }
+                let off: i32 = works.picked.values().sum();
+                assert!((held - off as f32).abs() < 1.0, "{held} in hand, {off} off");
+                for (plant, held) in &works.picked {
+                    let (holds, full) = holds[plant];
+                    assert!(*held <= holds, "{held} off a bush with {holds}");
+                    assert_eq!(works.plants[plant], stock(holds - held, full));
+                    checked += 1;
+                }
+                shared += usize::from(at_it > works.picked.len() && off > 0);
+            });
+        }
+        println!("{checked} bushes, {shared} times shared");
+        assert!(checked > 500 && shared > 0, "{checked} {shared}");
+    }
+
+    #[test]
+    fn hands_go_to_fruit_that_is_there() {
+        let mut checked: BTreeMap<String, usize> = BTreeMap::new();
+        for day in RIPE {
+            watch_from(day, |works, world, camps, before, _| {
+                let now = before.minute as f64 + 0.61;
+                works.update(world, before, camps, now, 1.0);
+                let at_it = |p: &&PersonSnap| picks(p.task) && p.work.is_some();
+                for p in before.persons.iter().filter(at_it) {
+                    let doing = works.of(p.id).expect("shown");
+                    let plant = world.plants.get(doing.plant.expect("a bush")).expect("it");
+                    let state = works.plants.get(&doing.plant.expect("a bush"));
+                    let PlantState::Stock(left) = *state.unwrap_or(&plant.state) else {
+                        panic!("a bush has a stock");
+                    };
+                    let (all, reach): (Vec<Vec3>, f32) = match plant.kind {
+                        PlantKind::Berry => {
+                            ((0..flora::BERRIES).map(flora::berry).collect(), BERRY_M)
+                        }
+                        _ => ((0..flora::NUTS).map(flora::nut).collect(), NUT_M),
+                    };
+                    let tall = p.height_cm as f32 / 170.0;
+                    let (at, face) = doing.stand.expect("beside it");
+                    let hand = at + face * reach * tall;
+                    let up = doing.with.fruit_up.expect("known") * tall;
+                    let near = (all[..flora::fruit_left(left, all.len()).max(1)].iter())
+                        .map(|f| {
+                            let off = on_plan(plant, Vec2::new(f.x, f.z)).distance(hand);
+                            off.max((f.y * plant.size - up).abs())
+                        })
+                        .fold(f32::INFINITY, f32::min);
+                    assert!(near < 0.01, "{near} m from any fruit left");
+                    *checked.entry(format!("{:?}", plant.kind)).or_default() += 1;
+                }
+            });
+        }
+        assert!(
+            checked.len() == 2 && checked.values().all(|&n| n > 50),
+            "{checked:?}"
+        );
+    }
+
+    #[test]
+    fn a_thrust_goes_with_every_fish() {
+        let mut landed = 0;
+        watch(|works, world, camps, before, _| {
+            for part in 0..60 {
+                let now = before.minute as f64 + f64::from(part) / 60.0;
+                works.update(world, before, camps, now, 1.0);
+                for p in &before.persons {
+                    let Some(work) = p.work.as_ref().filter(|_| p.task == Some(TaskKind::Fish))
+                    else {
+                        continue;
+                    };
+                    let shown = works.of(p.id).expect("shown").with;
+                    let by_now = work.catches.iter().filter(|&&at| at as f64 <= now).count();
+                    assert_eq!(shown.fish, p.carrying.fish + by_now);
+                    let near = (work.catches.iter())
+                        .map(|&at| (at as f64 - now).abs() * 60.0)
+                        .fold(f64::INFINITY, f64::min);
+                    if near < 0.1 {
+                        let thrust = shown.thrust.expect("a thrust");
+                        assert!((thrust - LANDS_AT).abs() < 0.1, "{thrust}");
+                        landed += 1;
+                    }
+                    assert!(near < 2.0 || shown.thrust.is_none(), "{near} s from a fish");
+                }
+            }
+        });
+        assert!(landed > 5, "{landed} fish");
+    }
+
+    fn picks(task: Option<TaskKind>) -> bool {
+        matches!(
+            task,
+            Some(TaskKind::Pick | TaskKind::Nuts | TaskKind::Store)
+        )
     }
 
     #[test]

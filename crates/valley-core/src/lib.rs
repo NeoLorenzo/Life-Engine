@@ -18,6 +18,7 @@ pub mod fire;
 pub mod fish;
 pub mod food;
 pub mod forager;
+pub mod gathering;
 pub mod geometry;
 pub mod growth;
 pub mod hares;

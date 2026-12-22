@@ -401,6 +401,8 @@ pub struct ValleyConfig {
     pub berry_kcal_per_kg: Kcal,
     pub nut_kcal_per_kg: Kcal,
     pub fish_kcal_per_kg: Kcal,
+    /// Weight of every fish people land.
+    pub fish_grams: i32,
     /// Fish one person cooks at a time on a stick in the hand.
     pub cook_hand_kg: Kg,
     /// Fish one person cooks at a time on a spit.
@@ -542,8 +544,8 @@ pub struct ValleyConfig {
     pub strip_cm_per_minute: Cm,
     /// Two-ply cord twisted by hand in an hour.
     pub cord_cm_per_hour: Cm,
-    /// Strip one broad-leaved tree gives in a year and lives.
-    pub bark_cm_per_year: Cm,
+    /// Strip off a third of the way round a broad-leaved tree: all it gives if it is to live.
+    pub bark_cm_per_tree: Cm,
     /// Flakes one axe stone gives.
     pub flakes_per_stone: i32,
     /// Stems of nettle that stand round one clump of berries.
@@ -598,6 +600,8 @@ pub struct ValleyConfig {
 
     // Year-anchored durations
     pub tree_regrowth_years: i32,
+    /// Until the wound of a peeled tree has closed.
+    pub bark_regrowth_years: i32,
     pub experience_half_years: i32,
     pub solid_food_milli_years: i32,
     pub weaning_milli_years: i32,
@@ -804,6 +808,7 @@ impl Default for ValleyConfig {
             berry_kcal_per_kg: Kcal(600),
             nut_kcal_per_kg: Kcal(2_500),
             fish_kcal_per_kg: Kcal(600),
+            fish_grams: 1_000,
             cook_hand_kg: Kg(1),
             cook_spit_kg: Kg(5),
             spit_wood: Kg(3),
@@ -1040,7 +1045,7 @@ impl Default for ValleyConfig {
             strap_days: 90,
             strip_cm_per_minute: Cm(200),
             cord_cm_per_hour: Cm(300),
-            bark_cm_per_year: Cm(2_000),
+            bark_cm_per_tree: Cm(2_000),
             flakes_per_stone: 8,
             nettles_per_bush: 40,
             nettle_cord_cm: Cm(16),
@@ -1072,6 +1077,7 @@ impl Default for ValleyConfig {
             wood_stock_nights: 2,
 
             tree_regrowth_years: 20,
+            bark_regrowth_years: 60,
             experience_half_years: 10,
             solid_food_milli_years: 500,
             weaning_milli_years: 3_000,
@@ -1903,13 +1909,13 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.cord_cm_per_hour.0),
     },
     TimingSpec {
-        name: "bark_cm_per_year",
+        name: "bark_regrowth_years",
         anchor: Anchor::Year,
-        scale: TimingScale::AnnualRate,
-        min: 100,
-        max: 20_000,
-        default: 2_000,
-        get: |c| i64::from(c.bark_cm_per_year.0),
+        scale: TimingScale::YearsToDays,
+        min: 1,
+        max: 200,
+        default: 60,
+        get: |c| i64::from(c.bark_regrowth_years),
     },
     TimingSpec {
         name: "bed_kg_days",
@@ -2143,6 +2149,11 @@ impl ValleyConfig {
         self.valley_size_cm = size;
         self.start_area_cm = self.start_area_cm.min(size);
         self
+    }
+
+    /// Food in one fish.
+    pub const fn fish_kcal(&self) -> i32 {
+        self.fish_grams * self.fish_kcal_per_kg.0 / 1_000
     }
 
     /// Validates all declarative timing/rate bounds and cross-field physical constraints.
@@ -2536,11 +2547,13 @@ impl ValleyConfig {
             || self.company_radius_cm <= Cm(0)
             || self.tree_wood_kg <= Kg(0)
             || self.logs_per_tree <= 0
+            || !(100..=20_000).contains(&self.bark_cm_per_tree.0)
             || self.log_kg <= Kg(0)
             || self.hut_logs <= 0
             || self.berry_kcal_per_kg <= Kcal(0)
             || self.nut_kcal_per_kg <= Kcal(0)
             || self.fish_kcal_per_kg <= Kcal(0)
+            || !(100..=10_000).contains(&self.fish_grams)
             || self.cook_hand_kg <= Kg(0)
             || self.cook_spit_kg <= self.cook_hand_kg
             || self.spit_wood <= Kg(0)

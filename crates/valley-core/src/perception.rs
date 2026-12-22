@@ -90,7 +90,7 @@ pub struct Checked {
     pub logs: i32,
     /// Leaves missing from what its trees would hold untouched.
     pub leaves_gone: i32,
-    /// Bark peeled off its trees this year, or stems cut from its nettles.
+    /// Bark missing from its trees, or stems cut from its nettles.
     pub fibre_gone: i32,
 }
 
@@ -441,7 +441,9 @@ pub fn observe_at_scratch(
     for place_id in ctx.places.places_in(here) {
         let kind = ctx.places.kind[place_id];
         let stock = match kind {
-            PlaceKind::BerryThicket | PlaceKind::HazelThicket => ctx.stocks.food_stock[place_id],
+            PlaceKind::BerryThicket | PlaceKind::HazelThicket => {
+                ctx.stocks.hanging(place_id, minute)
+            }
             PlaceKind::WoodStand => ctx.stocks.wood_stock[place_id],
             PlaceKind::StoneOutcrop => ctx.stocks.stone_stock[place_id],
         };

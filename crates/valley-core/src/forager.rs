@@ -19,8 +19,8 @@ use crate::cooking::{
     spit_pays, with_cooking,
 };
 use crate::cord::{
-    Job, bark_peels, cord_per_hour, fibre_of, fibre_year_start, food_room_kcal, gear_minutes,
-    hands_full, nettles_stand, stick_load, strap_pays, tray_pays,
+    Job, bark_peels, cord_per_hour, fibre_grown_since, fibre_of, fish_room, food_room_kcal,
+    gear_minutes, hands_full, nettles_stand, stick_load, strap_pays, tray_pays,
 };
 use crate::drying::{floor_pays, hang_per_hour, rack_pays};
 use crate::engine::{Forager, TripGoal};
@@ -1739,7 +1739,7 @@ fn cut_fibre(
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
     let (config, person) = (view.config, view.person);
-    let grown = fibre_year_start(config, kind, view.minute);
+    let grown = fibre_grown_since(config, kind, view.minute);
     let expected = |id: usize| {
         let gone = person
             .memory
@@ -1917,12 +1917,12 @@ fn store_work(
 /// Raw fish to bring home at a time for drying.
 fn bundle_kcal(view: &ForagerView<'_>) -> i64 {
     let (config, person) = (view.config, view.person);
-    if hands_full(config, person) {
-        return raw_kcal(&person.carried);
-    }
-    fish_to_dry(view)
-        .min(person.larder.room_kcal(config))
-        .min(raw_kcal(&person.carried) + food_room_kcal(config, person, FoodKind::Fish))
+    let raw = raw_kcal(&person.carried);
+    let one = i64::from(config.fish_kcal());
+    let wanted = ceil_div(i128::from(fish_to_dry(view) - raw), i128::from(one));
+    let on_racks = (person.larder.room_kcal(config) - raw).div_euclid(one);
+    let fish = wanted.min(on_racks).min(fish_room(config, person));
+    raw + fish.max(0) * one
 }
 
 /// Fishing on from the bank where a fed person stands until there is a bundle to hang.
@@ -1990,8 +1990,7 @@ fn food_goal_body(
     };
     let cooked = |catch: i32| with_cooking(catch, cook_rate);
     // It has to be carried home to the fire.
-    let can_carry_fish = !hands_full(view.config, person);
-    let full_fish = if can_carry_fish {
+    let full_fish = if fish_room(view.config, person) > 0 {
         cooked(person.skills.fish_rate)
     } else {
         0
@@ -3097,7 +3096,7 @@ pub fn decide_task_with_workspace(
     } else {
         family_food_need(person, view.family_day_kcal)
     };
-    let full = hands_full(view.config, person);
+    let full = hands_full(view.config, person) || (raw && fish_room(view.config, person) == 0);
     if family > 0 && full {
         if !raw && !at_hearth(person) {
             return TaskChoice::walk_to(person.hearth, ActionReason::TakingFoodHomeToTheFamily);

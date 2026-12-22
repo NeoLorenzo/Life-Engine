@@ -32,7 +32,8 @@ const BUNCH: usize = 5;
 /// How the nettles and the bark of the valley stand.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Fibre {
-    /// By plant: strip in cm peeled off a tree, or stems of nettle cut at a clump, this year.
+    /// By plant: strip in cm peeled off a tree where the wound is open, or stems of nettle cut at a clump
+    /// this year.
     pub taken: BTreeMap<usize, i32>,
     /// Height of the nettles against full-grown ones.
     pub grown: f32,

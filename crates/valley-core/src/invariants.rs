@@ -4,9 +4,12 @@
 //! structural bounds in O(entities) integer operations — intentionally NOT a duplicate
 //! full behavioural replay engine.
 
+use std::collections::BTreeMap;
+
 use crate::cooking::built_wood;
 use crate::engine::{DeathCause, ValleyEvent, ValleyState};
 use crate::food::carried_kcal;
+use crate::gathering::Picking;
 use crate::geometry::distance;
 use crate::growth::death_hazard;
 use crate::kin::are_kin_foragers;
@@ -577,6 +580,22 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
                 format!("place {id} negative stock"),
             ));
         }
+    }
+
+    let mut picking = BTreeMap::new();
+    for &(plant, kcal) in state.stocks.pickers.values().flat_map(|p| &p.picks) {
+        *picking.entry(plant).or_insert(0) += kcal;
+    }
+    let over = |(&plant, &kcal): (&usize, &i32)| kcal > state.stocks.food[plant];
+    let at_it = |(&id, p): (&usize, &Picking)| {
+        let task = state.foragers[id].task.as_ref();
+        task.is_some_and(|t| t.place_id == Some(p.place))
+    };
+    if picking.iter().any(over) || !state.stocks.pickers.iter().all(at_it) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::StructuralBounds,
+            "people pick fruit that is not there, or that someone else picks".to_string(),
+        ));
     }
 
     for id in state.stocks.mismatches(config, &state.layout.places) {

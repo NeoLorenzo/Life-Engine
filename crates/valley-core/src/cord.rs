@@ -4,7 +4,7 @@
 
 use crate::axes::nearest_known;
 use crate::bank_search::nearest_bank_cm;
-use crate::calendar::{day_of_year, last_window_start_minute, window_days};
+use crate::calendar::{day_of_year, last_window_start_minute, window_days, years_to_days};
 use crate::config::ValleyConfig;
 use crate::cooking::Structure;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
@@ -299,18 +299,18 @@ pub fn nettles_stand(config: &ValleyConfig, minute: Minute) -> bool {
 }
 
 /// The first minute after which what was taken of this kind of place has not grown back yet.
-pub fn fibre_year_start(config: &ValleyConfig, kind: PlaceKind, minute: Minute) -> Minute {
+pub fn fibre_grown_since(config: &ValleyConfig, kind: PlaceKind, minute: Minute) -> Minute {
     if kind == PlaceKind::BerryThicket {
         return last_window_start_minute(config, config.leaf_season, minute);
     }
-    let midnight = minute.0.div_euclid(MINUTES_PER_DAY) * MINUTES_PER_DAY;
-    Minute(midnight - day_of_year(config, minute) * MINUTES_PER_DAY)
+    let years = i64::from(config.bark_regrowth_years);
+    Minute(minute.0 - years_to_days(config.days_per_year, years) * MINUTES_PER_DAY)
 }
 
-/// Bark strip in cm, or stems of nettle, that a place has when nobody has cut any this year.
+/// Bark strip in cm, or stems of nettle, that a place has when nobody has cut any.
 pub fn fibre_of(config: &ValleyConfig, places: &PlaceTable, id: usize) -> i32 {
     match places.kind[id] {
-        PlaceKind::WoodStand => places.broadleaves(id) * config.bark_cm_per_year.0,
+        PlaceKind::WoodStand => places.broadleaves(id) * config.bark_cm_per_tree.0,
         PlaceKind::BerryThicket => places.plant_count(id) * config.nettles_per_bush,
         PlaceKind::HazelThicket | PlaceKind::StoneOutcrop => 0,
     }
@@ -322,10 +322,10 @@ impl PlaceStocks {
         if places.tree_kind(tree) != TreeKind::Broadleaf || state.felled.is_some() {
             return 0;
         }
-        (config.bark_cm_per_year.0 - state.bark_taken).max(0)
+        (config.bark_cm_per_tree.0 - state.bark_taken).max(0)
     }
 
-    /// Bark strip in cm, or stems of nettle, still to be had from one plant this year.
+    /// Bark strip in cm, or stems of nettle, still to be had from one plant.
     pub fn fibre_left(&self, config: &ValleyConfig, places: &PlaceTable, plant: usize) -> i32 {
         match places.kind[places.place_of(plant)] {
             PlaceKind::WoodStand => self.bark_left(config, places, plant),
@@ -336,7 +336,7 @@ impl PlaceStocks {
         }
     }
 
-    /// What has been cut at a place this year, or lost with its felled trees.
+    /// What has been cut at a place and has not grown back, or is lost with its felled trees.
     pub fn fibre_gone(&self, config: &ValleyConfig, places: &PlaceTable, id: usize) -> i32 {
         let plants = places.plants(id);
         let range = plants.start as u32..plants.end as u32;
@@ -346,7 +346,7 @@ impl PlaceStocks {
                 .range(range)
                 .filter(|&(&tree, _)| places.tree_kind(tree as usize) == TreeKind::Broadleaf)
                 .map(|(&tree, _)| {
-                    config.bark_cm_per_year.0 - self.bark_left(config, places, tree as usize)
+                    config.bark_cm_per_tree.0 - self.bark_left(config, places, tree as usize)
                 })
                 .sum(),
             PlaceKind::BerryThicket => self.nettles_cut.range(range).map(|(_, &n)| n).sum(),
@@ -363,6 +363,7 @@ impl PlaceStocks {
         id: usize,
         wanted: i32,
         from: PointCm,
+        minute: Minute,
     ) -> Taken {
         let bark = places.kind[id] == PlaceKind::WoodStand;
         let mut taken = Taken::default();
@@ -378,6 +379,7 @@ impl PlaceStocks {
             if bark {
                 let mut state = self.tree(config, plant);
                 state.bark_taken += some;
+                state.peeled = Some(minute);
                 self.set_tree(config, plant, state);
             } else {
                 *self.nettles_cut.entry(plant as u32).or_insert(0) += some;
@@ -437,6 +439,11 @@ fn food_room_grams(config: &ValleyConfig, person: &Forager) -> i64 {
 /// How much more of `food` someone can carry, in kcal.
 pub fn food_room_kcal(config: &ValleyConfig, person: &Forager, food: FoodKind) -> i64 {
     food_room_grams(config, person) * i64::from(kcal_per_kg_of(config, food).0) / 1_000
+}
+
+/// How many fish more someone can carry.
+pub fn fish_room(config: &ValleyConfig, person: &Forager) -> i64 {
+    food_room_kcal(config, person, FoodKind::Fish) / i64::from(config.fish_kcal())
 }
 
 /// Whether someone has about all the food they can carry.
@@ -558,7 +565,7 @@ pub(crate) fn strip(
     let places = &state.layout.places;
     let taken = state
         .stocks
-        .take_fibre(&state.config, places, place, wanted, from);
+        .take_fibre(&state.config, places, place, wanted, from, minute);
     let gear = &mut state.foragers[id].gear;
     if places.kind[place] == PlaceKind::WoodStand {
         gear.put_strips(Cm(taken.amount), minute);
@@ -941,6 +948,22 @@ mod tests {
         let midwinter = i64::from(c.days_per_year) * 3 / 4;
         let at = Minute::from_days(crate::calendar::run_day_of(&c, 1, midwinter));
         assert!(!bark_peels(&c, at) && nettles_stand(&c, at));
+    }
+
+    #[test]
+    fn a_tree_seen_peeled_counts_as_peeled_until_its_wound_has_closed() {
+        let c = ValleyConfig::default();
+        let day = |year: i64, day: i64| {
+            Minute((year * i64::from(c.days_per_year) + day) * MINUTES_PER_DAY)
+        };
+        let years = i64::from(c.bark_regrowth_years);
+        let since = |now| fibre_grown_since(&c, PlaceKind::WoodStand, now);
+        assert!(day(0, 20) > since(day(1, 10)));
+        assert!(day(0, 20) > since(day(years, 19)));
+        assert!(day(0, 20) <= since(day(years, 20)));
+        // Nettles come up anew every spring.
+        let nettles = fibre_grown_since(&c, PlaceKind::BerryThicket, day(1, 40));
+        assert!(day(0, 40) < nettles);
     }
 
     #[test]

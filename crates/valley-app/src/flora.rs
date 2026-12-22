@@ -5,6 +5,7 @@
 //! middle distance and `distant` ones for everything beyond.
 
 use std::f32::consts::{PI, TAU};
+use std::sync::LazyLock;
 
 use glam::{Vec2, Vec3};
 
@@ -54,8 +55,50 @@ fn push_lying(m: &mut ModelMeshData, wood: &Lying, taper: f32, color: [f32; 3], 
     }
 }
 
-fn fruit(i: u32, of: u32) -> f32 {
+fn fruit(i: usize, of: usize) -> f32 {
     FRUIT + 0.45 * i as f32 / of as f32 + 0.0025
+}
+
+/// How many of the `of` drawn show on a plant with this percentage of its fruit left: always the
+/// first ones. As in `part_shown` in `valley.wgsl`.
+pub fn fruit_left(percent: u8, of: usize) -> usize {
+    let left = f32::from(percent) * 0.01;
+    (0..of)
+        .take_while(|&i| left >= (fruit(i, of) - FRUIT) * 2.0)
+        .count()
+}
+
+/// Bunches of berries on a clump and nuts on a hazel. They are picked from the last to the first, so
+/// one side after another.
+pub const BERRIES: usize = 16;
+pub const NUTS: usize = 24;
+
+/// Where a bunch of berries is on its clump: on the outside of the leaves.
+pub fn berry(i: usize) -> Vec3 {
+    static SPOTS: LazyLock<[Vec3; BERRIES]> = LazyLock::new(|| {
+        let leaves = clump();
+        std::array::from_fn(|i| {
+            let out = Vec2::from_angle(i as f32 / BERRIES as f32 * TAU);
+            let out = Vec3::new(out.x, 0.0, out.y);
+            let up = 0.20 + 0.16 * visual_hash01(i as u32 * 17);
+            let edge = edge_of(&leaves, out, up).expect("leaves all round");
+            out * (edge + 0.015) + Vec3::Y * up
+        })
+    });
+    SPOTS[i]
+}
+
+/// Where a nut hangs, three to each stem, on a shoot bent down to where hands reach.
+pub fn nut(i: usize) -> Vec3 {
+    let turn = i as f32 * 2.1;
+    let around = Vec3::new(turn.cos(), 0.0, turn.sin()) * 0.05;
+    drooping(i / 3) + around - Vec3::Y * 0.04 * (i % 3) as f32
+}
+
+/// Where the shoot of a hazel stem that carries its nuts ends.
+fn drooping(stem: usize) -> Vec3 {
+    let out = Vec2::from_angle(stem as f32 * TAU / 8.0);
+    Vec3::new(out.x, 1.50, out.y) * Vec3::new(1.15, 1.0, 1.15)
 }
 
 const PINE_BARK: [f32; 3] = [0.56, 0.35, 0.22];
@@ -624,7 +667,28 @@ pub fn loose_stone() -> ModelMeshData {
 
 /// Bilberry clump, about 0.6 m, with as many berries as are left to pick. Its skirts reach into the
 /// ground, or it would seem to hover.
-pub fn berry_bush() -> ModelMeshData {
+/// How far out from the middle the leaves of `m` reach towards `out` at height `y`.
+fn edge_of(m: &ModelMeshData, out: Vec3, y: f32) -> Option<f32> {
+    let from = Vec3::Y * y;
+    let corner = |v: &[f32]| Vec3::new(v[0], v[1], v[2]);
+    let hits = m
+        .floats
+        .chunks_exact(3 * MODEL_FLOATS_PER_VERT)
+        .filter_map(|t| {
+            let [a, b, c] = [0, 1, 2].map(|i| corner(&t[i * MODEL_FLOATS_PER_VERT..]));
+            let (ab, ac) = (b - a, c - a);
+            let side = out.cross(ac);
+            let flat = ab.dot(side);
+            let to = (from - a) / flat;
+            let (u, over) = (to.dot(side), to.cross(ab));
+            let v = over.dot(out);
+            (flat.abs() > 1e-9 && u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| over.dot(ac))
+        });
+    hits.reduce(f32::max).filter(|&far| far > 0.0)
+}
+
+/// The leaves of a clump of berries.
+fn clump() -> ModelMeshData {
     let mut m = ModelMeshData::default();
     let v = Vec3::new;
     for (i, (p, r)) in [
@@ -649,19 +713,21 @@ pub fn berry_bush() -> ModelMeshData {
             },
         );
     }
-    for i in 0..16u32 {
-        let a = i as f32 * 2.4;
-        let r = 0.16 + 0.42 * visual_hash01(i * 17);
-        let p = v(a.cos() * r, 0.63 - 0.55 * r, a.sin() * r);
+    m
+}
+
+pub fn berry_bush() -> ModelMeshData {
+    let mut m = clump();
+    for i in 0..BERRIES {
         m.push_blob(
-            p,
+            berry(i),
             0.035,
             0.035,
             0.035,
             5,
             3,
             [0.40, 0.12, 0.34],
-            fruit(i, 16),
+            fruit(i, BERRIES),
         );
     }
     m
@@ -735,20 +801,44 @@ pub fn hazel() -> ModelMeshData {
                 seed: 160 + i,
             },
         );
-        for k in 0..3u32 {
-            let b = a + k as f32 * 2.1;
-            let nut = tip + v(b.cos() * 0.55, -0.30, b.sin() * 0.55);
+        let end = drooping(i as usize);
+        m.push_pole(mid.lerp(tip, 0.6), end, 0.014, 0.005, 3, TRUNK_BROWN, 0.0);
+        for k in 0..3 {
+            let n = 3 * i as usize + k;
             m.push_blob(
-                nut,
-                0.05,
-                0.05,
-                0.05,
+                nut(n),
+                0.04,
+                0.04,
+                0.04,
                 5,
                 3,
                 [0.66, 0.50, 0.26],
-                fruit(i + 8 * k, 24),
+                fruit(n, NUTS),
             );
         }
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Leaves would hide it from people, and nobody picks what is too high for them.
+    #[test]
+    fn fruit_hangs_where_hands_get_at_it() {
+        for i in 0..BERRIES {
+            let at = berry(i);
+            let out = Vec3::new(at.x, 0.0, at.z).normalize();
+            let leaves = edge_of(&clump(), out, at.y).expect("leaves all round");
+            let past = Vec2::new(at.x, at.z).length() - leaves;
+            assert!((0.0..0.03).contains(&past), "{i}: {at} {past}");
+            assert!((0.1..0.5).contains(&at.y), "{i}: {at}");
+        }
+        for i in 0..NUTS {
+            // On the largest hazel somebody of 1.55 m reaches 1.78 m.
+            let high = nut(i).y * 1.18;
+            assert!((1.2..1.78).contains(&high), "{i}: {high}");
+        }
+    }
 }

@@ -120,6 +120,7 @@ Added in Life 9.7, after every forager starved in Life 9.6's valley of berries a
 | `fishKgPerHectare` | 100 kg a hectare, 1,800,000 kcal for the lake | Perch alone 16 to 44 kg a hectare in a Finnish lake [34]; a whole fish community up to about 540 kg a hectare in a rich reservoir [34] | Measured, then estimate |
 | Fish yield | `fishGrowthPercentPerYear` 40: at most 10 kg a hectare a year, at half the stock | 166 northern Finnish lakes yielded 0.2 to 43 kg a hectare a year [29] | Measured, then derived |
 | `fishKcalPerKg` | 600 kcal a kg of whole fish | Raw perch and pike flesh about 900 kcal a kg [27]; about two thirds of a fish is eaten with its roe and liver | Measured, then estimate |
+| `fish_grams` | 1,000 | Every fish is 1 kg and is landed at its own moment. Perch are smaller and pike larger | Estimate |
 | `fishKcalPerHour` | 600 at a full lake, 1 kg of fish | Anglers after perch catch 4 to 7 fish an hour [35], about 0.5 to 1 kg | Measured, then derived |
 | `fishShelfLifeHours` | 24 | Fresh fish spoils within a day unchilled | Estimate |
 | Work at either | `pickKcalPerHour`, 200 | Fishing from a bank and gathering nuts are light work, as picking fruit is | Estimate |
@@ -498,7 +499,8 @@ The audit left two faults standing: people carried up to 30 kg of berries, nuts 
 | `flake_minutes`, `flakes_per_stone` | 1 minute; 8 | A blow or two each; a hand-sized stone gives several useful flakes | Estimate |
 | `flake_cut_minutes` | 60 | An edge of flint is soon dull on bark and stems | Estimate |
 | `strip_cm_per_minute` | 200 | Cut across, get the fingers under it and pull | Estimate |
-| `bark_cm_per_year` | 2,000 | About ten strips of 2 m, a third of the way round the trunk. More would kill the tree | Estimate |
+| `bark_cm_per_tree` | 2,000 | About ten strips of 2 m, a third of the way round the trunk, once. Trees peeled three quarters of the way round lived two years; three in four of those peeled all the way round died [79] | Estimate, checked against tropical trees |
+| `bark_regrowth_years` | 60 | Until then the scar stays and the tree gives no more bark. Beech closes 0.6 to 1 cm of a wound a year, and a wound 10 cm wide takes 10 to 15 years [78]; a third of the way round is about 50 cm, so 50 to 80 years. In five of twelve tropical species wounds closed by less than 1 cm a year too [79] | Measured, then derived |
 | `bark_season` | 96 to 438 per mille of the year | Lime is peeled in May, when the sap rises [76]; the end is an estimate | Partly sourced |
 | `nettle_season` | 330 to 1,000 per mille | Tall enough from early summer; dry stalks can be used until the next leaves | Estimate |
 | `nettle_minutes`, `nettle_cord_cm` | 4 minutes; 16 cm of cord a stem | One maker's own figures: about 4 minutes and 1 g of fibre a stem [74] | One source |
@@ -525,7 +527,7 @@ Without bark, from autumn until spring, the ties come from nettles: 25 stems and
 
 People make a tray or a strap only when it saves them more walking over its life than it takes to make. Someone short of ties, a flake or cord makes them, or gets them from a campmate as they do an axe.
 
-Simplified: the weight of strips, cord and flakes is left out; what someone asks for an axe does not yet count the time spent on its cord; a tree is whole again at the start of the next year, where a real one keeps its scar.
+Simplified: the weight of strips, cord and flakes is left out; what someone asks for an axe does not yet count the time spent on its cord; the scar of a peeled tree keeps its full width until it closes, where a real one narrows year by year.
 
 What it did to 40 people over 900 days (ten 90-day years), as alive / born / died, with deaths by hunger in brackets:
 
@@ -559,3 +561,5 @@ In the joined valley 0.23 to 0.41 hares are caught per 100 trap nights, hares fa
 75. Cordage and basketry at La Draga, about 5300 BC: lime bast and nettle were both twisted into cord. https://ddd.uab.cat/pub/artpub/2023/7df72699be6e/1-s2.0-S2352409X23002675-main.pdf
 76. Review of Pointer and Harward on harvesting lime bast, EXARC Journal (2026). https://www.exarc.net/sites/default/files/2026-08/Book%20Review_%20Lime%20Bast%20Harvest%2C%20Preparation%20%26%20Use%20by%20Sally%20Pointer%20and%20Chiz%20Harward%20_%20The%20EXARC%20Journal.pdf
 77. Making cordage by hand. https://primitiveways.com/cordage.html
+78. T. Jelonek and others, wounds of bark-stripped beech, Forests 13 (2022) 1531; the closing rate is cited from an earlier study. https://www.mdpi.com/1999-4907/13/10/1531/html
+79. C. Delvaux and others, 925 debarked trees in Benin followed for two years, Biological Conservation 143 (2010) 2664 to 2671. https://www.africamuseum.be/publication_docs/Delvaux%20et%20al%202010_Biological%20Conservation.pdf
