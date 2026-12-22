@@ -8,6 +8,7 @@ use valley_core::terrain::{DIRT, STONE};
 
 use crate::camera::Camera;
 use crate::geometry::TERRAIN_FLOATS_PER_VERT;
+use crate::ground::Ground;
 use crate::season::visual_hash01;
 
 /// Vertex kinds read by `fs_terrain`.
@@ -185,6 +186,8 @@ pub enum Cover {
 pub struct CoverPlant {
     pub kind: Cover,
     pub pos: Vec3,
+    /// Rise of the ground per metre towards +X and +Z.
+    pub slope: [f32; 2],
     pub yaw: f32,
     pub scale: f32,
 }
@@ -201,6 +204,7 @@ pub fn ground_cover(
     let mesh = &nav.mesh;
     let lo = ((around - Vec2::splat(COVER_RADIUS_M)) / COVER_SPACING_M).floor();
     let n = (COVER_RADIUS_M * 2.0 / COVER_SPACING_M) as i32;
+    let mut surface = Ground::new(mesh, half_cm);
     let mut out = Vec::new();
     for j in 0..n {
         for i in 0..n {
@@ -238,10 +242,10 @@ pub fn ground_cover(
                 _ => continue,
             };
             let fade = 1.0 - smoothstep(0.7, 1.0, far);
-            let height = mesh_height(mesh, x as i32, y as i32) as f32 * 0.01;
             out.push(CoverPlant {
                 kind,
-                pos: Vec3::new(p.x, height, p.y),
+                pos: Vec3::new(p.x, surface.height(p.x, p.y), p.y),
+                slope: surface.slope(p.x, p.y, 0.2),
                 yaw: roll(5) * std::f32::consts::TAU,
                 scale: (0.65 + 0.7 * roll(6)) * fade.max(0.05),
             });

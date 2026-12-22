@@ -22,6 +22,7 @@ use valley_core::terrain::{DIRT, STONE};
 use valley_core::units::PointCm;
 
 use crate::camera::Camera;
+use crate::ground::Ground;
 use crate::landscape::build_terrain;
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
 use crate::people::Carrying;
@@ -101,7 +102,6 @@ pub struct PersonSnap {
     pub id: usize,
     pub world_pos: [f32; 3],
     pub hearth_pos: [f32; 3],
-    pub ground_normal: [f32; 3],
     pub facing_xz: [f32; 2],
     /// When resting/sleeping inside or beside a hut, aligns head `-door_dir` / feet `+door_dir`.
     pub shelter_door_dir: Option<[f32; 3]>,
@@ -328,7 +328,9 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState) -> StaticWorld {
 
     let minimap_rgba = bake_minimap(state, size_cm);
     let terrain = Arc::new(build_terrain(&state.nav, half_cm, mean_height_m));
-    let (plants, plant_instances) = PlantScene::new(drawn_plants(state, half_cm).collect());
+    let ground = Ground::new(mesh, half_cm);
+    let (plants, plant_instances) =
+        PlantScene::new(drawn_plants(state, half_cm).collect(), Some(&ground));
 
     StaticWorld {
         run_id,
@@ -390,28 +392,6 @@ fn bake_minimap(state: &ValleyState, size_cm: i32) -> Vec<u8> {
     pixels
 }
 
-/// Exact `+Y`-upward triangle normal in world space at `(x_cm, y_cm)`.
-pub fn triangle_normal_world(mesh: &GroundMesh, half_cm: f32, x_cm: i32, y_cm: i32) -> [f32; 3] {
-    let Some(t) = triangle_at(
-        mesh,
-        x_cm.clamp(0, mesh.size_cm.0),
-        y_cm.clamp(0, mesh.size_cm.0),
-    ) else {
-        return [0.0, 1.0, 0.0];
-    };
-    let i0 = mesh.tv[3 * t] as usize;
-    let i1 = mesh.tv[3 * t + 1] as usize;
-    let i2 = mesh.tv[3 * t + 2] as usize;
-    let p0 = Camera::cm_to_world(mesh.vx[i0], mesh.vh[i0], mesh.vy[i0], half_cm);
-    let p1 = Camera::cm_to_world(mesh.vx[i1], mesh.vh[i1], mesh.vy[i1], half_cm);
-    let p2 = Camera::cm_to_world(mesh.vx[i2], mesh.vh[i2], mesh.vy[i2], half_cm);
-    let mut n = (p1 - p0).cross(p2 - p0).normalize_or(Vec3::Y);
-    if n.y < 0.0 {
-        n = -n;
-    }
-    n.to_array()
-}
-
 /// Direction of the nearest open water within a few metres.
 fn toward_water(mesh: &GroundMesh, x_cm: i32, y_cm: i32) -> Option<[f32; 2]> {
     [100.0_f32, 250.0, 500.0, 900.0].into_iter().find_map(|r| {
@@ -426,7 +406,8 @@ fn toward_water(mesh: &GroundMesh, x_cm: i32, y_cm: i32) -> Option<[f32; 2]> {
     })
 }
 
-/// Push a ground-hugging polyline segment subdivided every ~10 m with exact `mesh_height + lift_cm`.
+/// Pushes a line that hugs the ground `lift_cm` above it, with a point every 10 m and more where the
+/// ground creases.
 fn push_draped_segment_cm(
     mesh: &GroundMesh,
     half_cm: f32,
@@ -439,14 +420,35 @@ fn push_draped_segment_cm(
     let dx = (b.x.0 - a.x.0) as f32;
     let dy = (b.y.0 - a.y.0) as f32;
     let dist_cm = (dx * dx + dy * dy).sqrt();
-    let steps = (dist_cm / 1_000.0).ceil().clamp(1.0, 16.0) as usize;
-    let start_i = usize::from(skip_first);
-    for i in start_i..=steps {
-        let t = i as f32 / steps as f32;
+    let steps = (dist_cm / 1_000.0).ceil().max(1.0) as usize;
+    let at = |t: f32| {
         let x = (a.x.0 as f32 + dx * t).round() as i32;
         let y = (a.y.0 as f32 + dy * t).round() as i32;
-        let h = mesh_height(mesh, x, y);
+        (t, x, y, mesh_height(mesh, x, y))
+    };
+    let mut push = |(_, x, y, h): (f32, i32, i32, i32)| {
         out.push(Camera::cm_to_world(x, h + lift_cm, y, half_cm).to_array());
+    };
+    let mut from = at(0.0);
+    if !skip_first {
+        push(from);
+    }
+    for i in 1..=steps {
+        // Halves the stretch ahead until the ground under it is straight.
+        let mut ahead = vec![at(i as f32 / steps as f32)];
+        while let Some(&to) = ahead.last() {
+            let strays = [0.25, 0.5, 0.75].into_iter().any(|k| {
+                let ground = at(from.0 + (to.0 - from.0) * k).3;
+                (from.3 as f32 + (to.3 - from.3) as f32 * k - ground as f32).abs() > 4.0
+            });
+            if strays && (to.0 - from.0) * dist_cm > 50.0 {
+                ahead.push(at((from.0 + to.0) * 0.5));
+            } else {
+                push(to);
+                from = to;
+                ahead.pop();
+            }
+        }
     }
 }
 
@@ -784,7 +786,6 @@ pub fn extract_live_snapshot(
             id: p.id,
             world_pos,
             hearth_pos,
-            ground_normal: [0.0, 1.0, 0.0],
             facing_xz,
             shelter_door_dir: None,
             task: task_kind,
@@ -865,6 +866,7 @@ pub fn extract_live_snapshot(
     }
 
     let mut huts = Vec::with_capacity(state.huts.len());
+    let mut ground = Ground::new(mesh, half_cm);
     let mut whole_huts = 0usize;
     let mut hut_door_by_builder: BTreeMap<usize, ([f32; 3], [f32; 3])> = BTreeMap::new();
     for h in &state.huts {
@@ -874,8 +876,7 @@ pub fn extract_live_snapshot(
         }
         let y_cm = mesh_height(mesh, h.position.x.0, h.position.y.0);
         let world_pos = Camera::cm_to_world(h.position.x.0, y_cm, h.position.y.0, half_cm);
-        let normal = triangle_normal_world(mesh, half_cm, h.position.x.0, h.position.y.0);
-        let n_vec = Vec3::from_array(normal);
+        let n_vec = ground.normal(world_pos.x, world_pos.z, 1.2);
         // Point the open shelter doorway directly toward the builder's campfire (or nearest active fire).
         let fire_pos = state
             .foragers
@@ -904,7 +905,7 @@ pub fn extract_live_snapshot(
         huts.push(HutSnap {
             builder_id: h.builder_id,
             world_pos: world_pos.to_array(),
-            normal,
+            normal: n_vec.to_array(),
             door_dir,
             logs: h.logs,
             abandoned,
@@ -915,7 +916,6 @@ pub fn extract_live_snapshot(
     for p in &mut persons {
         let px_cm = (p.world_pos[0] * 100.0 + half_cm).round() as i32;
         let py_cm = (p.world_pos[2] * 100.0 + half_cm).round() as i32;
-        p.ground_normal = triangle_normal_world(mesh, half_cm, px_cm, py_cm);
 
         if matches!(p.task, Some(TaskKind::Fish | TaskKind::Drink)) {
             if let Some(dir) = toward_water(mesh, px_cm, py_cm) {
@@ -1264,3 +1264,44 @@ pub fn death_cause_label(cause: DeathCause) -> &'static str {
 /// Unused-config guard helper ensuring `ValleyConfig` stays referenced cleanly.
 #[allow(dead_code)]
 pub fn _config_check(_c: &ValleyConfig) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::RunSettings;
+    use valley_core::engine::create_valley_with_shore;
+    use valley_core::units::Cm;
+
+    #[test]
+    fn trails_follow_the_ground_over_its_creases() {
+        const HALF_CM: f32 = 50_000.0;
+        let cfg = RunSettings {
+            world_km: 1,
+            founders: 4,
+            ..RunSettings::default()
+        }
+        .to_valley_config()
+        .expect("valid");
+        let state = create_valley_with_shore(cfg, false).expect("valley");
+        let mesh = &state.nav.mesh;
+        let mut ground = Ground::new(mesh, HALF_CM);
+        let (mut buried, mut all, mut points) = (0, 0, 0);
+        for i in 1..100 {
+            let end = |x: i32, y: i32| PointCm::new(Cm(x), Cm(y));
+            let (a, b) = (end(i * 1_000, 2_000), end(98_000 - i * 900, 97_000));
+            let mut line = Vec::new();
+            push_draped_segment_cm(mesh, HALF_CM, &mut line, a, b, 12, false);
+            points += line.len();
+            for ends in line.windows(2) {
+                let [a, b] = [ends[0], ends[1]].map(Vec3::from_array);
+                for k in 1..8 {
+                    let p = a.lerp(b, k as f32 / 8.0);
+                    all += 1;
+                    buried += usize::from(p.y < ground.height(p.x, p.z));
+                }
+            }
+        }
+        println!("{buried} of {all} buried, {points} points for 99 lines");
+        assert!(buried * 1_000 < all, "{buried} of {all} points are buried");
+    }
+}
