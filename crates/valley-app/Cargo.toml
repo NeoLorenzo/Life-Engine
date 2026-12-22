@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 
+[features]
+# For the copy on the desktop. Without a console it stays hidden when a script starts it, so
+# `--screenshot` runs use the plain build.
+desktop = []
+
 [dependencies]
 bytemuck = "1.25.2"
 clap = { version = "4", features = ["derive"] }

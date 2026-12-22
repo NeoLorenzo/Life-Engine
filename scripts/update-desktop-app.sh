@@ -13,16 +13,16 @@ mkdir -p "$state"
 find "$state" -maxdepth 1 -name lock -mmin +60 -exec rmdir {} \;
 mkdir "$state/lock" 2>/dev/null || exit 0
 trap 'rmdir "$state/lock"' EXIT
-exec >"$state/log.txt" 2>&1
 
 desktop=$(cygpath -u "$(powershell.exe -NoProfile -Command "[Environment]::GetFolderPath('Desktop')" | tr -d '\r')")
 version() { git rev-parse HEAD:crates HEAD:Cargo.lock HEAD:Cargo.toml; }
 
 # Goes round again if something was committed while it was building.
 while [ ! -f "$desktop/Valley.exe" ] || [ "$(version)" != "$(cat "$state/built" 2>/dev/null)" ]; do
+  exec >"$state/log.txt" 2>&1
   building=$(version)
-  cargo build --release -p valley-app
-  cp target/release/valley-app.exe "$state/Valley.new.exe"
+  cargo build --release -p valley-app --features desktop --target-dir "$state/build"
+  cp "$state/build/release/valley-app.exe" "$state/Valley.new.exe"
   # Windows lets a running program be moved but not overwritten, so an open valley keeps running.
   rm -f "$state"/old-*.exe 2>/dev/null || true
   [ ! -f "$desktop/Valley.exe" ] || mv "$desktop/Valley.exe" "$state/old-$(date +%s).exe"

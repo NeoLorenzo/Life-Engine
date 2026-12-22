@@ -1,7 +1,7 @@
 //! Native Windows 3D desktop viewer for Econ-Engine (Life 19).
 #![forbid(unsafe_code)]
 // No console window beside the valley when it is opened from the desktop.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(feature = "desktop", windows_subsystem = "windows")]
 
 mod camera;
 mod camp;
