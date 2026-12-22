@@ -1,0 +1,116 @@
+//! Fish someone does not need today dries on a rack and joins their store, which keeps better on a
+//! floor of sticks.
+
+use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
+use valley_core::config::ValleyConfig;
+use valley_core::engine::{ValleyEvent, ValleyState, create_valley, step_valley};
+use valley_core::food::{FoodKind, FoodLot, carried_by_food, carried_kcal};
+use valley_core::invariants::check_valley_invariants;
+use valley_core::units::{Kcal, Kg, Minute};
+
+const NOON: i64 = 1_440 + 720;
+
+/// Someone well fed at home at noon, with a rack, plenty of firewood and `lots` in hand.
+fn at_home(lots: Vec<FoodLot>) -> ValleyState {
+    let mut cfg = ValleyConfig::flat_land();
+    cfg.founders = 1;
+    let mut s = create_valley(cfg).expect("create valley");
+    s.minute = Minute(NOON);
+    s.stocks.food.fill(0);
+    s.stocks.food_stock.fill(0);
+    s.queue = WakeQueue::new();
+    let p = &mut s.foragers[0];
+    p.memory.own_knowledge().fill_all();
+    p.last_wake_minute = Minute(NOON);
+    p.position = p.hearth;
+    p.energy_kcal = p.nature.reserve_max_kcal;
+    p.wood = Kg(40);
+    p.larder.racks = 1;
+    p.carried = lots;
+    s.queue.schedule(WakeEntry::new(
+        Minute(NOON),
+        WakePhase::Person,
+        0,
+        WakeKind::End,
+    ));
+    // Each hourly wake-up schedules the next one.
+    s.queue.schedule(WakeEntry::new(
+        Minute(NOON + 60),
+        WakePhase::World,
+        0,
+        WakeKind::World,
+    ));
+    let p = &s.foragers[0];
+    s.totals.initial_kcal = i64::from(p.energy_kcal.0) + carried_kcal(&p.carried) + s.fish_kcal;
+    s.totals.initial_wood += 40 + p.larder.wood(&s.config);
+    s
+}
+
+fn books_balance(s: &ValleyState) {
+    let wrong: Vec<_> = check_valley_invariants(s)
+        .err()
+        .into_iter()
+        .flatten()
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+fn raw_fish(kcal: i32) -> Vec<FoodLot> {
+    vec![FoodLot::new(FoodKind::Fish, Kcal(kcal), Minute(NOON))]
+}
+
+#[test]
+fn a_fed_person_hangs_their_catch_up_to_dry() {
+    let end = step_valley(&at_home(raw_fish(6_000)), Minute(NOON + 120));
+    let p = &end.foragers[0];
+    assert_eq!(carried_by_food(&p.carried).fish, 0);
+    assert!(p.larder.hanging_kcal() > 5_000, "{:?}", p.larder);
+    assert!(
+        end.last_interval
+            .iter()
+            .any(|e| matches!(e, ValleyEvent::Hung(_)))
+    );
+    books_balance(&end);
+}
+
+#[test]
+fn a_rack_holds_only_so_much() {
+    let end = step_valley(&at_home(raw_fish(20_000)), Minute(NOON + 180));
+    let p = &end.foragers[0];
+    assert_eq!(p.larder.hanging_kcal(), 12_000);
+    books_balance(&end);
+}
+
+#[test]
+fn dry_fish_goes_into_the_store() {
+    let end = step_valley(&at_home(raw_fish(6_000)), Minute(NOON + 100 * 60));
+    let p = &end.foragers[0];
+    assert!(end.totals.dried_kcal > 5_000);
+    assert!(
+        p.store.iter().any(|l| l.food == FoodKind::DriedFish),
+        "{:?}",
+        p.store
+    );
+    books_balance(&end);
+}
+
+#[test]
+fn a_store_loses_less_on_a_floor() {
+    // Too little food for its owner to lay a floor for it.
+    let lost = |floor: bool| {
+        let mut s = at_home(vec![FoodLot::new(
+            FoodKind::Nuts,
+            Kcal(8_000),
+            Minute(NOON),
+        )]);
+        s.foragers[0].larder.floor = floor;
+        if floor {
+            s.totals.initial_wood += i64::from(s.config.floor_wood.0);
+        }
+        let end = step_valley(&s, Minute(NOON + 13 * 60));
+        books_balance(&end);
+        end.totals.spoiled_kcal
+    };
+    let (ground, floor) = (lost(false), lost(true));
+    assert_eq!((ground, floor), (40, 8));
+}

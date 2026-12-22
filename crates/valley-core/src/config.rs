@@ -353,6 +353,16 @@ pub struct ValleyConfig {
     pub cook_spit_kg: Kg,
     /// Sticks in a spit.
     pub spit_wood: Kg,
+    /// The pole and sticks in a drying rack.
+    pub rack_wood: Kg,
+    /// Fresh fish a drying rack holds.
+    pub rack_kg: Kg,
+    /// Fish one person splits and hangs in an hour.
+    pub hang_kg_per_hour: Kg,
+    /// Weight fish keeps when dried.
+    pub dried_weight_per_mille: PerMille,
+    /// Sticks in the floor under a store.
+    pub floor_wood: Kg,
 
     // Bodies & personality
     pub woman_height_cm: Cm,
@@ -436,6 +446,17 @@ pub struct ValleyConfig {
     /// Time to cook one batch of fish.
     pub cook_minutes: Minute,
     pub spit_build_minutes: Minute,
+    pub rack_build_minutes: Minute,
+    pub floor_build_minutes: Minute,
+    /// Days fish takes to dry in the half of the year with the longer days, in the other half, and
+    /// in the smoke of a burning fire.
+    pub dry_days_warm: i32,
+    pub dry_days_cold: i32,
+    pub dry_days_fire: i32,
+    pub dried_fish_shelf_life_per_mille: PerMille,
+    /// Stored food lost each day to damp and mice, on the bare ground and on a floor of sticks.
+    pub ground_loss_per_mille: PerMille,
+    pub floor_loss_per_mille: PerMille,
     pub terms_memory_hours: i32,
     pub hut_log_days: i32,
     pub leisure_walk_days: i32,
@@ -626,6 +647,11 @@ impl Default for ValleyConfig {
             cook_hand_kg: Kg(1),
             cook_spit_kg: Kg(5),
             spit_wood: Kg(3),
+            rack_wood: Kg(15),
+            rack_kg: Kg(20),
+            hang_kg_per_hour: Kg(10),
+            dried_weight_per_mille: PerMille(250),
+            floor_wood: Kg(15),
 
             woman_height_cm: Cm(154),
             man_height_cm: Cm(165),
@@ -813,6 +839,14 @@ impl Default for ValleyConfig {
             cooked_fish_shelf_life_hours: 48,
             cook_minutes: Minute(30),
             spit_build_minutes: Minute(20),
+            rack_build_minutes: Minute(120),
+            floor_build_minutes: Minute(60),
+            dry_days_warm: 3,
+            dry_days_cold: 10,
+            dry_days_fire: 1,
+            dried_fish_shelf_life_per_mille: PerMille(500),
+            ground_loss_per_mille: PerMille(5),
+            floor_loss_per_mille: PerMille(1),
             terms_memory_hours: 24,
             hut_log_days: 60,
             leisure_walk_days: 7,
@@ -1026,6 +1060,87 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 1_440,
         default: 20,
         get: |c| c.spit_build_minutes.0,
+    },
+    TimingSpec {
+        name: "rack_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 120,
+        get: |c| c.rack_build_minutes.0,
+    },
+    TimingSpec {
+        name: "floor_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 60,
+        get: |c| c.floor_build_minutes.0,
+    },
+    TimingSpec {
+        name: "hang_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 100,
+        default: 10,
+        get: |c| i64::from(c.hang_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "dry_days_warm",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 3,
+        get: |c| i64::from(c.dry_days_warm),
+    },
+    TimingSpec {
+        name: "dry_days_cold",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 10,
+        get: |c| i64::from(c.dry_days_cold),
+    },
+    TimingSpec {
+        name: "dry_days_fire",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 1,
+        get: |c| i64::from(c.dry_days_fire),
+    },
+    TimingSpec {
+        name: "dried_fish_shelf_life_per_mille",
+        anchor: Anchor::Year,
+        scale: TimingScale::MilliYearsToDays,
+        min: 1,
+        max: 5_000,
+        default: 500,
+        get: |c| i64::from(c.dried_fish_shelf_life_per_mille.0),
+    },
+    TimingSpec {
+        name: "ground_loss_per_mille",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 0,
+        max: 1_000,
+        default: 5,
+        get: |c| i64::from(c.ground_loss_per_mille.0),
+    },
+    TimingSpec {
+        name: "floor_loss_per_mille",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 0,
+        max: 1_000,
+        default: 1,
+        get: |c| i64::from(c.floor_loss_per_mille.0),
     },
     TimingSpec {
         name: "terms_memory_hours",
@@ -1874,6 +1989,10 @@ impl ValleyConfig {
             || self.cook_hand_kg <= Kg(0)
             || self.cook_spit_kg <= self.cook_hand_kg
             || self.spit_wood <= Kg(0)
+            || self.rack_wood <= Kg(0)
+            || self.rack_kg <= Kg(0)
+            || self.floor_wood <= Kg(0)
+            || self.dried_weight_per_mille <= PerMille(0)
         {
             errors.push(
                 "positive physical sizes, stocks, speeds, and counts must be > 0".to_string(),

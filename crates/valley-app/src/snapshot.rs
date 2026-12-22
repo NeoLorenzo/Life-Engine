@@ -9,7 +9,7 @@ use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
 use valley_core::engine::{DaySummary, DeathCause, ValleyState, plant_at_work};
-use valley_core::food::carried_by_food;
+use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
@@ -1011,8 +1011,7 @@ fn extract_followed_detail(
 ) -> FollowedDetail {
     let mesh = &state.nav.mesh;
     let am = age_milli(&state.config, p.birth_minute, state.minute);
-    let food = carried_by_food(&p.carried);
-    let carried_total = food.berries + food.nuts + food.fish + food.cooked_fish;
+    let carried_total = carried_kcal(&p.carried);
     let actor = p.task_actor();
     let ld = load_of(&actor);
     let cur_load_kg = load_kg(&state.config, &ld).0;
@@ -1191,6 +1190,7 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Make) => "Making axe",
         Some(TaskKind::Cook) => "Cooking",
         Some(TaskKind::Build) => "Building",
+        Some(TaskKind::Hang) => "Hanging fish",
         Some(TaskKind::Store) => "Storing nuts",
         Some(TaskKind::EatStore) => "Eating from store",
         Some(TaskKind::Carried) => "Being carried",
@@ -1255,6 +1255,12 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::TakingFishHomeToCook) => "Taking fish home to cook",
         Some(ActionReason::FetchingWoodToCook) => "Fetching wood to cook with",
         Some(ActionReason::Building(Structure::Spit)) => "Building a cooking spit",
+        Some(ActionReason::Building(Structure::Rack)) => "Building a drying rack",
+        Some(ActionReason::Building(Structure::Floor)) => "Laying a floor for the store",
+        Some(ActionReason::GoingHomeToBuild(_)) => "Going home to build",
+        Some(ActionReason::FetchingWoodToBuild(_)) => "Fetching wood to build with",
+        Some(ActionReason::FishingToDry) => "Fishing to dry some for the store",
+        Some(ActionReason::HangingFish) => "Hanging fish up to dry",
         None => "—",
     }
 }

@@ -3,12 +3,12 @@
 
 use crate::calendar::days_to_window;
 use crate::config::ValleyConfig;
-use crate::food::{FoodKind, FoodLot, carried_kcal, spoil, take_oldest};
+use crate::food::{FoodLot, carried_kcal, spoil, take_oldest};
 use crate::growth::{age_milli, day_need};
 use crate::nature::{Personality, trait_factor};
 use crate::units::{Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 
-/// Event emitted when carried nut lots are deposited into a person's hearth store.
+/// Event emitted when lots that keep are deposited into a person's hearth store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredEvent {
     pub minute: Minute,
@@ -116,8 +116,8 @@ pub fn family_store_target(
     store_target(config, weight_kg, traits, minute, family)
 }
 
-/// Moves every carried nut lot into `store` (kept sorted oldest-first by `harvest_tick`).
-/// Returns `None` when no nuts are carried.
+/// Moves every carried lot of nuts and dried fish into `store` (kept sorted oldest-first by `harvest_tick`).
+/// Returns `None` when none is carried.
 pub fn put_into_store(
     forager_id: usize,
     position: PointCm,
@@ -125,13 +125,13 @@ pub fn put_into_store(
     store: &mut Vec<FoodLot>,
     minute: Minute,
 ) -> Option<StoredEvent> {
-    if !carried.iter().any(|lot| lot.food == FoodKind::Nuts) {
+    if !carried.iter().any(|lot| lot.food.keeps()) {
         return None;
     }
     let mut deposited = Vec::new();
     let mut kept = Vec::with_capacity(carried.len());
     for lot in carried.drain(..) {
-        if lot.food == FoodKind::Nuts {
+        if lot.food.keeps() {
             deposited.push(FoodLot::new(lot.food, lot.kcal, lot.harvest_tick));
         } else {
             kept.push(lot);
@@ -194,6 +194,7 @@ pub const fn last_midnight(minute: Minute) -> Minute {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::food::FoodKind;
     use crate::units::{Cm, Kcal};
 
     const NUT_DAY: i64 = 12;

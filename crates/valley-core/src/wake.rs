@@ -11,6 +11,7 @@ use crate::cooking::{
     COOK_MINUTES, CookedEvent, begin_building, by_hand_per_hour, cook_carried, inherit_spits,
     light_fire, wood_seen, work_on_building,
 };
+use crate::drying::{HungEvent, hang_carried, pass_on, put_by};
 use crate::engine::{
     AxeRequestEvent, CarriedEvent, DeathCause, DeathEvent, DeliveryEvent, DrinkEvent,
     ExchangeEvent, FireTendEvent, FishMemory, Forager, MeetEvent, Paid, Produced, TaskEndEvent,
@@ -18,7 +19,7 @@ use crate::engine::{
     release_route_if_unused,
 };
 use crate::fire::{campfire_burn, feed_fire};
-use crate::food::{FoodKind, add_lots, carried_kcal, count_eaten, eat_carried, spoil};
+use crate::food::{FoodKind, add_lots, carried_kcal, count_eaten, eat_carried, raw_kcal, spoil};
 use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, next_hungry, nut_room_kcal,
     route_for_scratch, walk_speed,
@@ -42,8 +43,7 @@ use crate::skills::{InventTarget, invent_after, practice_budget};
 use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
 use crate::stores::{
-    DependentChild, day_kcal, family_day_kcal, put_into_store, store_kcal, store_target,
-    take_from_store,
+    DependentChild, day_kcal, family_day_kcal, store_kcal, store_target, take_from_store,
 };
 use crate::tasks::{ActionReason, StartTaskParams, TaskKind, position_at_map, start_task};
 use crate::ties::{TieContext, TieEvent, ask, count_together, pair_at};
@@ -260,6 +260,9 @@ fn schedule_task(
                 i128::from((person.nature.load_capacity_kg.0 - person.trip_wood.0).max(0))
             }
             TaskKind::Store => i128::from(nut_room_kcal(&state.config, person)),
+            TaskKind::Fish if choice.reason == ActionReason::FishingToDry => i128::from(
+                (choice.desired_carried_kcal.unwrap_or(0) - raw_kcal(&person.carried)).max(0),
+            ),
             _ if state.family_need(id, minute).1 => i128::from(
                 (choice.desired_carried_kcal.unwrap_or(0) - carried_kcal(&person.carried)).max(0),
             ),
@@ -273,6 +276,7 @@ fn schedule_task(
         };
         let net = match choice.kind {
             TaskKind::Gather | TaskKind::Store => rate,
+            TaskKind::Fish if choice.reason == ActionReason::FishingToDry => rate,
             _ => rate - i128::from(person.nature.rates.pick_kcal_per_hour.0),
         };
         let duration = ceil_div(stock * 60, rate.max(1)).min(ceil_div(room * 60, net.max(1)));
@@ -313,6 +317,10 @@ fn schedule_task(
         let rate = i128::from(choice.production_per_hour.max(1));
         end = minute.0
             + ceil_div(i128::from(choice.expected_stock) * 60, rate).clamp(1, COOK_MINUTES);
+    }
+    if choice.kind == TaskKind::Hang {
+        let rate = i128::from(choice.production_per_hour.max(1));
+        end = minute.0 + ceil_div(i128::from(choice.expected_stock) * 60, rate).max(1);
     }
     if let ActionReason::Building(what) = choice.reason {
         begin_building(state, id, what);
@@ -681,6 +689,17 @@ fn credit_task(
             }
         }
     }
+    if task.kind == TaskKind::Hang {
+        let rate = i64::from(task.production_per_hour);
+        let kcal = hang_carried(state, id, (rate * elapsed).div_euclid(60));
+        if kcal > 0 {
+            events.push(ValleyEvent::Hung(HungEvent {
+                minute,
+                forager_id: id,
+                kcal,
+            }));
+        }
+    }
     if task.kind == TaskKind::Build
         && let Some(built) = work_on_building(state, id, elapsed, minute)
     {
@@ -1028,7 +1047,12 @@ fn move_in_with_partner(state: &mut ValleyState, id: usize, minute: Minute) {
 
 /// The hut and stored food of someone who has died stay with the family at their hearth: their
 /// partner, else their eldest child there.
-fn leave_home_to_family(state: &mut ValleyState, id: usize, partner: Option<usize>) {
+fn leave_home_to_family(
+    state: &mut ValleyState,
+    id: usize,
+    partner: Option<usize>,
+    minute: Minute,
+) {
     let hearth = state.foragers[id].hearth;
     let heir = partner
         .filter(|&pid| state.foragers[pid].alive && state.foragers[pid].hearth == hearth)
@@ -1037,6 +1061,7 @@ fn leave_home_to_family(state: &mut ValleyState, id: usize, partner: Option<usiz
                 .into_iter()
                 .min_by_key(|&cid| (state.foragers[cid].birth_minute, cid))
         });
+    pass_on(state, id, heir, minute);
     let Some(heir) = heir else { return };
     let store = std::mem::take(&mut state.foragers[id].store);
     let hut = state.foragers[id].hut_id;
@@ -1202,7 +1227,7 @@ pub(crate) fn person_wake_with_workspace(
         if let Some(pid) = partner {
             state.foragers[pid].partner_id = None;
         }
-        leave_home_to_family(state, id, partner);
+        leave_home_to_family(state, id, partner, minute);
         events.push(ValleyEvent::Death(DeathEvent {
             minute,
             forager_id: id,
@@ -1263,13 +1288,8 @@ pub(crate) fn person_wake_with_workspace(
     count_eaten(&mut state.today.eaten, &eaten_lots);
 
     if at_hearth(&state.foragers[id]) {
-        let pos = state.foragers[id].position;
+        put_by(state, id, minute, &mut events);
         let person = &mut state.foragers[id];
-        if let Some(stored) =
-            put_into_store(id, pos, &mut person.carried, &mut person.store, minute)
-        {
-            events.push(ValleyEvent::Stored(stored));
-        }
         person.store_trip = false;
         person.on_the_move = false;
     }

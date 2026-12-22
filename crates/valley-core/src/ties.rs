@@ -824,6 +824,7 @@ mod tests {
             berries_kcal: Kcal::ZERO,
             nuts_kcal: Kcal::ZERO,
             fish_kcal: Kcal::ZERO,
+            dried_fish_kcal: Kcal::ZERO,
             log: 0,
             child_kg: Kg::ZERO,
         };

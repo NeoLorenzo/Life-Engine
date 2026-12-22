@@ -113,6 +113,12 @@ pub const fn season_of(config: &ValleyConfig, minute: Minute) -> u8 {
     }
 }
 
+/// Whether the day of `minute` is in the half of the year with the longer days.
+#[inline]
+pub const fn is_warm_half(config: &ValleyConfig, minute: Minute) -> bool {
+    2 * day_of_year(config, minute) < config.days_per_year as i64
+}
+
 /// Half-open day range `[start, end)` for a season window, always at least 1 day long.
 #[inline]
 pub const fn window_days(days_per_year: i32, window: SeasonWindow) -> (i64, i64) {

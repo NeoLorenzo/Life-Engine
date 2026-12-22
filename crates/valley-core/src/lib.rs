@@ -11,6 +11,7 @@ pub mod calendar;
 pub mod clock;
 pub mod config;
 pub mod cooking;
+pub mod drying;
 pub mod engine;
 pub mod fire;
 pub mod fish;

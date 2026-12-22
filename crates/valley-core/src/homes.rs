@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
 use crate::cooking::{abandon_building, inherit_spits};
 use crate::engine::{Forager, ValleyEvent, ValleyState, ValleyWorkspace};
+use crate::food::kcal_per_kg_of;
 use crate::forager::{FoodSource, at_hearth, food_sources, route_for_scratch};
 use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, day_need};
@@ -19,7 +20,7 @@ use crate::nature::trait_factor;
 use crate::routes::learn_triangle;
 use crate::social::{choose_camp_flag, choose_hut_site, dissolve_if_alone, new_group};
 use crate::stores::{day_kcal, store_kcal};
-use crate::tasks::{TaskKind, food_kg};
+use crate::tasks::TaskKind;
 use crate::trade::NIGHT_HOURS;
 use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
 
@@ -890,7 +891,7 @@ fn tell_of_water(state: &mut ValleyState, teller: usize, listener: usize, flag: 
 fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
     let mut lots = Vec::new();
     for id in home.people() {
-        abandon_building(state, id);
+        lots.append(&mut abandon_building(state, id, state.minute));
         lots.append(&mut state.foragers[id].store);
         let wood = std::mem::replace(&mut state.foragers[id].wood, Kg::ZERO);
         state.foragers[id].trip_wood = Kg::ZERO;
@@ -908,11 +909,11 @@ fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
     for &id in &home.heads {
         let person = &mut state.foragers[id];
         let room = Kg((person.nature.load_capacity_kg.0 - person.child_kg.0).max(0));
-        let mut held = Kcal::ZERO;
-        let per_kg = state.config.nut_kcal_per_kg;
+        // Grams, as foods weigh differently.
+        let mut held = 0i64;
         while let Some(lot) = lots.first_mut() {
-            let fits = i64::from(room.0 - food_kg(&state.config, Kcal::ZERO, held, Kcal::ZERO).0)
-                * i64::from(per_kg.0);
+            let per_kg = i64::from(kcal_per_kg_of(&state.config, lot.food).0);
+            let fits = (i64::from(room.0) * 1_000 - held) * per_kg / 1_000;
             let take = i64::from(lot.kcal.0).min(fits);
             if take <= 0 {
                 break;
@@ -920,7 +921,7 @@ fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
             let mut part = *lot;
             part.kcal = Kcal(take as i32);
             person.carried.push(part);
-            held = Kcal(held.0 + take as i32);
+            held += (take * 1_000 + per_kg - 1) / per_kg;
             lot.kcal = Kcal(lot.kcal.0 - take as i32);
             if lot.kcal.0 == 0 {
                 lots.remove(0);

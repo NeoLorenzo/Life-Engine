@@ -22,6 +22,8 @@ pub enum TaskKind {
     Make,
     /// Cooking raw fish over the fire at home.
     Cook,
+    /// Splitting fish and hanging it up to dry.
+    Hang,
     /// Putting up something out of sticks at home.
     Build,
     Store,
@@ -98,6 +100,10 @@ pub enum ActionReason {
     TakingFishHomeToCook,
     FetchingWoodToCook,
     Building(Structure),
+    GoingHomeToBuild(Structure),
+    FetchingWoodToBuild(Structure),
+    FishingToDry,
+    HangingFish,
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -114,6 +120,7 @@ pub struct Load {
     pub berries_kcal: Kcal,
     pub nuts_kcal: Kcal,
     pub fish_kcal: Kcal,
+    pub dried_fish_kcal: Kcal,
     pub log: i32,
     pub child_kg: Kg,
 }
@@ -191,6 +198,7 @@ pub struct TaskActor<'a> {
     pub berries_kcal: Kcal,
     pub nuts_kcal: Kcal,
     pub fish_kcal: Kcal,
+    pub dried_fish_kcal: Kcal,
     pub log: i32,
     pub child_kg: Kg,
 }
@@ -252,6 +260,7 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
         berries_kcal: actor.berries_kcal,
         nuts_kcal: actor.nuts_kcal,
         fish_kcal: actor.fish_kcal,
+        dried_fish_kcal: actor.dried_fish_kcal,
         log: actor.log,
         child_kg: actor.child_kg,
     }
@@ -260,8 +269,14 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
 /// Total carried load in whole kilograms (`forager.ts:loadKg`).
 #[inline]
 pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
+    // Dried fish as the fresh fish that weighs the same.
+    let fish = Kcal(
+        load.fish_kcal.0
+            + (i64::from(load.dried_fish_kcal.0) * i64::from(config.dried_weight_per_mille.0)
+                / 1_000) as i32,
+    );
     Kg(load.wood.0
-        + food_kg(config, load.berries_kcal, load.nuts_kcal, load.fish_kcal).0
+        + food_kg(config, load.berries_kcal, load.nuts_kcal, fish).0
         + load.log * config.log_kg.0
         + load.child_kg.0)
 }
@@ -304,7 +319,9 @@ pub fn task_rates(
         }
         TaskKind::Gather => personal.gather_kcal_per_hour,
         TaskKind::Cut => personal.chop_kcal_per_hour,
-        TaskKind::Make | TaskKind::Cook | TaskKind::Build => personal.make_kcal_per_hour,
+        TaskKind::Make | TaskKind::Cook | TaskKind::Hang | TaskKind::Build => {
+            personal.make_kcal_per_hour
+        }
         TaskKind::Rest | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
             personal.rest_kcal_per_hour
         }
@@ -474,6 +491,7 @@ mod tests {
             berries_kcal: Kcal(0),
             nuts_kcal: Kcal(0),
             fish_kcal: Kcal(0),
+            dried_fish_kcal: Kcal(0),
             log: 0,
             child_kg: Kg(0),
         }

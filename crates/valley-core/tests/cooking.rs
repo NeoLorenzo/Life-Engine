@@ -34,14 +34,13 @@ fn cook_at_home(raw: i32, wood: i32) -> ValleyState {
         0,
         WakeKind::End,
     ));
-    for hour in 1..=6 {
-        s.queue.schedule(WakeEntry::new(
-            Minute(NOON + hour * 60),
-            WakePhase::World,
-            0,
-            WakeKind::World,
-        ));
-    }
+    // Each hourly wake-up schedules the next one.
+    s.queue.schedule(WakeEntry::new(
+        Minute(NOON + 60),
+        WakePhase::World,
+        0,
+        WakeKind::World,
+    ));
     s.totals.initial_kcal = i64::from(p_energy(&s)) + carried_kcal(&s.foragers[0].carried);
     s.totals.initial_kcal += s.fish_kcal;
     s.totals.initial_wood += i64::from(wood);

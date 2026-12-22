@@ -6,6 +6,7 @@ use crate::body::first_threshold_minute_map;
 use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::cooking::{cooks_at, light_fire};
+use crate::drying::{dry_racks, lose_to_the_ground};
 use crate::engine::{
     FireTendEvent, FishRegrowthEvent, HarvestEvent, RateChangeEvent, RegrowthEvent,
     StoreSpoiledEvent, ValleyEvent, ValleyState, ValleyWorkspace,
@@ -47,6 +48,9 @@ pub(crate) fn world_wake_with_workspace(
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
         for id in 0..state.foragers.len() {
+            let lost = lose_to_the_ground(state, id);
+            state.totals.spoiled_kcal += lost;
+            state.today.store_spoiled_kcal += lost;
             let kcal = spoil_store(&state.config, &mut state.foragers[id].store, minute);
             if kcal == 0 {
                 continue;
@@ -256,6 +260,7 @@ pub(crate) fn world_wake_with_workspace(
             }
         }
     }
+    dry_racks(state, minute);
 
     events
 }

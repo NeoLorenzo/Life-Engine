@@ -309,8 +309,13 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         .map(|p| carried_kcal(&p.carried))
         .sum();
     let stored_total_kcal: i64 = state.foragers.iter().map(|p| store_kcal(&p.store)).sum();
-    let end_energy_total =
-        food_on_places + state.fish_kcal + body_kcal + carried_total_kcal + stored_total_kcal;
+    let hanging_kcal: i64 = state.foragers.iter().map(|p| p.larder.hanging_kcal()).sum();
+    let end_energy_total = food_on_places
+        + state.fish_kcal
+        + body_kcal
+        + carried_total_kcal
+        + stored_total_kcal
+        + hanging_kcal;
     let energy_diff =
         (state.totals.initial_kcal + state.totals.regrown_kcal + state.totals.fish_grown_kcal)
             - (end_energy_total

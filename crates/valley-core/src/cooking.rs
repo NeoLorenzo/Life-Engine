@@ -2,9 +2,10 @@
 //! time on a stick in the hand or many at once on a spit.
 
 use crate::config::ValleyConfig;
+use crate::drying::take_down;
 use crate::engine::{FireTendEvent, Forager, ValleyEvent, ValleyState};
 use crate::fire::{FireEvent, campfire_burn};
-use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal};
+use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal, take_raw};
 use crate::forager::at_hearth;
 use crate::kin::parents_at_hearth;
 use crate::tasks::TaskKind;
@@ -23,6 +24,10 @@ pub const SPITS_ROUND_A_FIRE: i32 = 3;
 pub enum Structure {
     /// Two forked sticks and a crossbar over the fire.
     Spit,
+    /// A frame of poles and sticks by the fire to dry fish on.
+    Rack,
+    /// Sticks laid side by side to keep a store off the ground.
+    Floor,
 }
 
 impl Structure {
@@ -31,6 +36,8 @@ impl Structure {
     pub const fn wood(self, config: &ValleyConfig) -> Kg {
         match self {
             Self::Spit => config.spit_wood,
+            Self::Rack => config.rack_wood,
+            Self::Floor => config.floor_wood,
         }
     }
 
@@ -39,6 +46,8 @@ impl Structure {
     pub const fn minutes(self, config: &ValleyConfig) -> i64 {
         match self {
             Self::Spit => config.spit_build_minutes.0,
+            Self::Rack => config.rack_build_minutes.0,
+            Self::Floor => config.floor_build_minutes.0,
         }
     }
 }
@@ -147,6 +156,16 @@ fn fire_keepers(state: &ValleyState, id: usize) -> Vec<usize> {
 
 fn burns_now(person: &Forager, minute: Minute) -> bool {
     person.warm && person.fire_hour == Some(minute.0.div_euclid(60))
+}
+
+/// Whether the fire at the hearth of `id` burns at `minute`.
+pub(crate) fn burns_for(state: &ValleyState, id: usize, minute: Minute) -> bool {
+    match state.foragers[id].group_id {
+        Some(gid) => state.groups[gid].fire_lit,
+        None => fire_keepers(state, id)
+            .into_iter()
+            .any(|k| burns_now(&state.foragers[k], minute)),
+    }
 }
 
 /// The fire `id` would cook at, as far as they know it.
@@ -320,8 +339,9 @@ fn leave_old_spits(state: &mut ValleyState, id: usize) {
     }
 }
 
-/// Gives up what `id` has built or begun at home before moving away.
-pub(crate) fn abandon_building(state: &mut ValleyState, id: usize) {
+/// Gives up what `id` has built or begun at home before moving away, and returns the fish that hung
+/// there.
+pub(crate) fn abandon_building(state: &mut ValleyState, id: usize, minute: Minute) -> Vec<FoodLot> {
     let person = &mut state.foragers[id];
     let begun = person
         .building
@@ -329,6 +349,7 @@ pub(crate) fn abandon_building(state: &mut ValleyState, id: usize) {
         .map_or(0, |b| i64::from(b.what.wood(&state.config).0));
     let spits = i64::from(std::mem::replace(&mut person.spits, 0));
     state.totals.left_wood += begun + spits * i64::from(state.config.spit_wood.0);
+    take_down(state, id, minute)
 }
 
 /// Turns up to `kcal` of the raw fish `id` holds, the oldest first, into cooked fish. Returns how
@@ -339,15 +360,7 @@ pub(crate) fn cook_carried(state: &mut ValleyState, id: usize, kcal: i64, minute
     if cooked <= 0 {
         return 0;
     }
-    let mut left = cooked;
-    for lot in &mut person.carried {
-        if lot.food == FoodKind::Fish {
-            let part = left.min(i64::from(lot.kcal.0));
-            lot.kcal = Kcal(lot.kcal.0 - part as i32);
-            left -= part;
-        }
-    }
-    person.carried.retain(|lot| lot.kcal.0 > 0);
+    take_raw(&mut person.carried, cooked);
     person.carried = add_lots(
         &person.carried,
         &[FoodLot::new(
@@ -408,6 +421,8 @@ pub(crate) fn work_on_building(
             leave_old_spits(state, id);
             state.foragers[id].spits += 1;
         }
+        (Structure::Rack, _) => person.larder.racks += 1,
+        (Structure::Floor, _) => person.larder.floor = true,
     }
     Some(BuiltEvent {
         minute,
@@ -426,6 +441,7 @@ pub fn built_wood(state: &ValleyState) -> i64 {
         .iter()
         .map(|p| {
             i64::from(p.spits) * spit
+                + p.larder.wood(&state.config)
                 + p.building
                     .map_or(0, |b| i64::from(b.what.wood(&state.config).0))
         })

@@ -199,6 +199,7 @@ pub fn new_person(
         spits: 0,
         spits_at: p.hearth,
         building: None,
+        larder: crate::drying::Larder::none(p.hearth),
         fire_given: 0,
         warm_by_fire_minutes: 0,
         swap_totals: crate::trade::SwapTotals::default(),
