@@ -19,13 +19,14 @@ pub const PATCH_RING: [(usize, usize); 8] = [
 ];
 
 /// Vertex on a clipped bank patch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BankVertex {
     pub x: i32,
     pub y: i32,
     pub h: i32,
     pub level: i32,
-    pub bodies: Vec<i32>,
+    /// Water bodies of the cells that meet here, then -1.
+    pub bodies: [i32; 4],
 }
 
 /// Shoreline segment separating ground and water within a bank patch.
@@ -48,7 +49,7 @@ pub struct BankPatch {
     pub segments: Vec<ShoreSegment>,
 }
 
-/// Immutable bank contours, clipped patches, areas, and static centre-to-centre blockage masks.
+/// Immutable bank contours, clipped patches and areas.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BankGeometry {
     pub cells: usize,
@@ -59,7 +60,6 @@ pub struct BankGeometry {
     pub segments: BTreeMap<usize, ShoreSegment>,
     /// Twice polygon area in square centimetres (exact integer).
     pub area2: Vec<i128>,
-    pub blocked: BTreeMap<usize, u16>,
 }
 
 /// Dry bank drinking point derived from a shoreline segment.
@@ -111,84 +111,67 @@ fn push_triangles(polygon: &[BankVertex], into: &mut Vec<i32>, surface: bool) ->
     area2
 }
 
-type EdgeKey = ((i32, i32, i32, i32), (i32, i32, i32, i32));
-
-fn clipped(
-    points: &[BankVertex],
-    wet: bool,
-    intersections: &mut BTreeMap<EdgeKey, BankVertex>,
-) -> Vec<BankVertex> {
-    let mut output = Vec::with_capacity(points.len() + 1);
+/// The part of a polygon on one side of the waterline, written over `output`.
+fn clipped(points: &[BankVertex], wet: bool, output: &mut Vec<BankVertex>) {
+    output.clear();
+    let mut push = |p: BankVertex| {
+        if output
+            .last()
+            .is_none_or(|prev| prev.x != p.x || prev.y != p.y)
+        {
+            output.push(p);
+        }
+    };
     let inside = |p: &BankVertex| if wet { p.h <= p.level } else { p.h >= p.level };
     for i in 0..points.len() {
         let a = &points[i];
         let b = &points[(i + 1) % points.len()];
         if inside(a) {
-            output.push(a.clone());
+            push(*a);
         }
-        if inside(a) == inside(b) {
-            continue;
+        if inside(a) != inside(b) {
+            push(waterline_on_edge(a, b));
         }
-        let ka = (a.x, a.y, a.h, a.level);
-        let kb = (b.x, b.y, b.h, b.level);
-        let (key, from, to) = if ka < kb {
-            ((ka, kb), a, b)
-        } else {
-            ((kb, ka), b, a)
-        };
-        let p = intersections
-            .entry(key)
-            .or_insert_with(|| {
-                let num = i128::from(from.level) - i128::from(from.h);
-                let den = (i128::from(to.h) - i128::from(to.level))
-                    - (i128::from(from.h) - i128::from(from.level));
-                let dx = to.x - from.x;
-                let dy = to.y - from.y;
-                let (x, y, level) = if dx.abs() >= dy.abs() {
-                    let x = from.x + round_div_half_up(i128::from(dx) * num, den) as i32;
-                    if dx != 0 {
-                        let tx_num = i128::from(x - from.x);
-                        let tx_den = i128::from(dx);
-                        let y = from.y + round_div_half_up(i128::from(dy) * tx_num, tx_den) as i32;
-                        let level = from.level
-                            + round_div_half_up(i128::from(to.level - from.level) * tx_num, tx_den)
-                                as i32;
-                        (x, y, level)
-                    } else {
-                        (x, from.y, from.level)
-                    }
-                } else {
-                    let y = from.y + round_div_half_up(i128::from(dy) * num, den) as i32;
-                    let ty_num = i128::from(y - from.y);
-                    let ty_den = i128::from(dy);
-                    let x = from.x + round_div_half_up(i128::from(dx) * ty_num, ty_den) as i32;
-                    let level = from.level
-                        + round_div_half_up(i128::from(to.level - from.level) * ty_num, ty_den)
-                            as i32;
-                    (x, y, level)
-                };
-                BankVertex {
-                    x,
-                    y,
-                    h: level,
-                    level,
-                    bodies: Vec::new(),
-                }
-            })
-            .clone();
-        output.push(p);
     }
+}
 
-    let mut deduped: Vec<BankVertex> = Vec::with_capacity(output.len());
-    for p in output {
-        if deduped
-            .last()
-            .is_none_or(|prev| prev.x != p.x || prev.y != p.y)
-        {
-            deduped.push(p);
+/// Where an edge meets the waterline: the same point from either end.
+fn waterline_on_edge(a: &BankVertex, b: &BankVertex) -> BankVertex {
+    let key = |p: &BankVertex| (p.x, p.y, p.h, p.level);
+    let (from, to) = if key(a) < key(b) { (a, b) } else { (b, a) };
+    let num = i128::from(from.level) - i128::from(from.h);
+    let den =
+        (i128::from(to.h) - i128::from(to.level)) - (i128::from(from.h) - i128::from(from.level));
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    let (x, y, level) = if dx.abs() >= dy.abs() {
+        let x = from.x + round_div_half_up(i128::from(dx) * num, den) as i32;
+        if dx != 0 {
+            let tx_num = i128::from(x - from.x);
+            let tx_den = i128::from(dx);
+            let y = from.y + round_div_half_up(i128::from(dy) * tx_num, tx_den) as i32;
+            let level = from.level
+                + round_div_half_up(i128::from(to.level - from.level) * tx_num, tx_den) as i32;
+            (x, y, level)
+        } else {
+            (x, from.y, from.level)
         }
+    } else {
+        let y = from.y + round_div_half_up(i128::from(dy) * num, den) as i32;
+        let ty_num = i128::from(y - from.y);
+        let ty_den = i128::from(dy);
+        let x = from.x + round_div_half_up(i128::from(dx) * ty_num, ty_den) as i32;
+        let level = from.level
+            + round_div_half_up(i128::from(to.level - from.level) * ty_num, ty_den) as i32;
+        (x, y, level)
+    };
+    BankVertex {
+        x,
+        y,
+        h: level,
+        level,
+        bodies: [-1; 4],
     }
-    deduped
 }
 
 fn is_boundary_wet_cell(water: &WaterGrid, id: usize) -> bool {
@@ -226,7 +209,6 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
     let mut patches = BTreeMap::new();
     let mut segments = BTreeMap::new();
     let mut area2 = vec![0i128; water.bodies.len()];
-    let blocked: BTreeMap<usize, u16> = BTreeMap::new();
     let mut candidates = BTreeSet::new();
 
     for id in 0..body.len() {
@@ -257,12 +239,7 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
         }
     }
 
-    let mut node_cache: BTreeMap<usize, BankVertex> = BTreeMap::new();
-    let mut get_node = |gx: usize, gy: usize| -> BankVertex {
-        let key = gy * (2 * cells + 1) + gx;
-        if let Some(saved) = node_cache.get(&key) {
-            return saved.clone();
-        }
+    let node = |gx: usize, gy: usize| -> BankVertex {
         let x = (gx as i32) * half;
         let y = (gy as i32) * half;
         let i = gx / 2;
@@ -282,7 +259,7 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
             + c11 * fx2 * fy2)
             .div_euclid(4) as i32;
 
-        let mut incident: Vec<usize> = Vec::with_capacity(4);
+        let (mut around, mut found) = ([0usize; 4], 0);
         let xs: &[isize] = if gx % 2 == 1 {
             &[i as isize]
         } else {
@@ -298,12 +275,14 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
                 if cx >= 0 && cy >= 0 && cx < cells as isize && cy < cells as isize {
                     let cid = (cy as usize) * cells + (cx as usize);
                     if body[cid] >= 0 {
-                        incident.push(cid);
+                        around[found] = cid;
+                        found += 1;
                     }
                 }
             }
         }
 
+        let incident = &around[..found];
         let mut level = h;
         if !incident.is_empty() {
             let lake_cell = incident
@@ -325,19 +304,21 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
             }
         }
 
-        let result = BankVertex {
+        let mut bodies = [-1; 4];
+        for (slot, &id) in bodies.iter_mut().zip(incident) {
+            *slot = body[id];
+        }
+        BankVertex {
             x,
             y,
             h,
             level,
-            bodies: incident.into_iter().map(|id| body[id]).collect(),
-        };
-        node_cache.insert(key, result.clone());
-        result
+            bodies,
+        }
     };
 
     let mut patch_mask = vec![false; body.len()];
-    let mut intersections: BTreeMap<EdgeKey, BankVertex> = BTreeMap::new();
+    let (mut submerged, mut dry) = (Vec::new(), Vec::new());
 
     for &cell in &candidates {
         patch_mask[cell] = true;
@@ -368,17 +349,14 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
         let source_u = source as usize;
         let owner = body[source_u];
         let is_lake = water.bodies[owner as usize].kind == WaterBodyKind::Lake;
-        let ring: Vec<BankVertex> = PATCH_RING
-            .iter()
-            .map(|&(dx, dy)| get_node(2 * x + dx, 2 * y + dy))
-            .collect();
-        let centre = get_node(2 * x + 1, 2 * y + 1);
+        let ring = PATCH_RING.map(|(dx, dy)| node(2 * x + dx, 2 * y + dy));
+        let centre = node(2 * x + 1, 2 * y + 1);
         let mut ground = Vec::new();
         let mut wet = Vec::new();
         let mut shore = Vec::new();
 
         for i in 0..8 {
-            let mut triangle = [centre.clone(), ring[i].clone(), ring[(i + 1) % 8].clone()];
+            let mut triangle = [centre, ring[i], ring[(i + 1) % 8]];
             if is_lake {
                 let spill = water.level[source_u];
                 for p in &mut triangle {
@@ -394,8 +372,8 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
                 push_triangles(&triangle, &mut ground, false);
                 continue;
             }
-            let submerged = clipped(&triangle, true, &mut intersections);
-            let dry = clipped(&triangle, false, &mut intersections);
+            clipped(&triangle, true, &mut submerged);
+            clipped(&triangle, false, &mut dry);
             if connected {
                 area2[owner as usize] += push_triangles(&submerged, &mut wet, true);
             }
@@ -414,8 +392,8 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
                         cell,
                         wet_cell: source_u,
                         body: owner,
-                        a: a.clone(),
-                        b: b.clone(),
+                        a: *a,
+                        b: *b,
                     };
                     segments.insert(segment.id, segment.clone());
                     shore.push(segment);
@@ -434,7 +412,7 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
         );
     }
 
-    let mut geometry = BankGeometry {
+    BankGeometry {
         cells,
         cell_cm,
         body,
@@ -442,82 +420,7 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
         patches,
         segments,
         area2,
-        blocked,
-    };
-
-    // Static centre-to-centre edge safety is independent of what any person has learned.
-    let mut initial_blocked: BTreeMap<usize, u16> = BTreeMap::new();
-    for &cell in &candidates {
-        let x = cell % cells;
-        let y = cell / cells;
-        let cx = (x as i32) * cell_cm.0 + half;
-        let cy = (y as i32) * cell_cm.0 + half;
-        if bank_water_height(&geometry, PointCm::new(Cm(cx), Cm(cy)), Some(&water.level)).is_some()
-        {
-            continue;
-        }
-        let mut mask = 0u16;
-        for dy in -1..=1isize {
-            for dx in -1..=1isize {
-                if dx == 0 && dy == 0 {
-                    continue;
-                }
-                let nx = x as isize + dx;
-                let ny = y as isize + dy;
-                if nx < 0
-                    || ny < 0
-                    || nx >= cells as isize
-                    || ny >= cells as isize
-                    || geometry.body[(ny as usize) * cells + (nx as usize)] >= 0
-                {
-                    continue;
-                }
-                let ncx = (nx as i32) * cell_cm.0 + half;
-                let ncy = (ny as i32) * cell_cm.0 + half;
-                let mut wet_edge = false;
-                'offsets: for ox in -1..=1 {
-                    for oy in -1..=1 {
-                        if bank_segment_wet(
-                            &geometry,
-                            PointCm::new(Cm(cx + ox), Cm(cy + oy)),
-                            PointCm::new(Cm(ncx + ox), Cm(ncy + oy)),
-                        ) {
-                            wet_edge = true;
-                            break 'offsets;
-                        }
-                    }
-                }
-                if wet_edge {
-                    mask |= 1u16 << ((dy + 1) * 3 + dx + 1);
-                }
-            }
-        }
-        if mask != 0 {
-            initial_blocked.insert(cell, mask);
-        }
     }
-
-    let mut symmetric_blocked = initial_blocked.clone();
-    for (cell, mask) in initial_blocked {
-        let x = cell % cells;
-        let y = cell / cells;
-        for dy in -1..=1isize {
-            for dx in -1..=1isize {
-                if (mask & (1u16 << ((dy + 1) * 3 + dx + 1))) == 0 {
-                    continue;
-                }
-                let nx = x as isize + dx;
-                let ny = y as isize + dy;
-                if nx >= 0 && ny >= 0 && nx < cells as isize && ny < cells as isize {
-                    let other = (ny as usize) * cells + (nx as usize);
-                    let bit = 1u16 << ((1 - dy) * 3 + 1 - dx);
-                    *symmetric_blocked.entry(other).or_insert(0) |= bit;
-                }
-            }
-        }
-    }
-    geometry.blocked = symmetric_blocked;
-    geometry
 }
 
 #[inline]

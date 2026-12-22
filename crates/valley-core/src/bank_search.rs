@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::config::ValleyConfig;
-use crate::geometry::distance;
+use crate::geometry::{distance, distance_sq};
 use crate::mesh::GroundMesh;
 use crate::routes::{
     BankMemory, Knowledge, KnowledgeCache, NavMap, SharedNavScratch, cached_height,
@@ -652,6 +652,38 @@ fn nearest_banks_inner(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Whether any of `known_banks` is within `reach` of `from`.
+pub(crate) fn knows_bank_within(
+    nav: &NavMap,
+    known_banks: &BankMemorySet,
+    from: PointCm,
+    reach: Cm,
+) -> bool {
+    fn within(tree: &BankTree, known: &dyn Fn(&BankMemory) -> bool, at: PointCm, sq: u64) -> bool {
+        let nearest = PointCm::new(
+            Cm(at.x.0.clamp(tree.x0, tree.x1)),
+            Cm(at.y.0.clamp(tree.y0, tree.y1)),
+        );
+        distance_sq(at, nearest) <= sq
+            && (tree
+                .points
+                .iter()
+                .flatten()
+                .any(|bank| distance_sq(at, bank.point) <= sq && known(bank))
+                || [&tree.left, &tree.right]
+                    .into_iter()
+                    .flatten()
+                    .any(|part| within(part, known, at, sq)))
+    }
+    let reach_sq = i64::from(reach.0).pow(2) as u64;
+    let known = |bank: &BankMemory| known_banks.contains_in(nav, bank.id);
+    nav.bank_index
+        .all
+        .as_ref()
+        .is_some_and(|tree| within(tree, &known, from, reach_sq))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn visit_tree(
     tree: &BankTree,
     nav: &NavMap,
@@ -794,12 +826,12 @@ pub struct BodyGrid {
     pub size_cm: i32,
     pub columns: usize,
     pub cells: Vec<Vec<i32>>,
-    /// Dense slot indices into `BankIndex::body_boxes` aligned with `cells`.
-    pub slot_cells: Vec<Vec<u32>>,
+    /// Slots in `BankIndex::body_boxes` of the waters in each cell that are large enough for fish.
+    pub fishing_cells: Vec<Vec<u32>>,
 }
 
-/// Builds the 32x32 [`BodyGrid`] for a [`BankIndex`].
-pub fn build_body_grid(bank_index: &BankIndex) -> BodyGrid {
+/// Builds the 32x32 [`BodyGrid`] for a [`BankIndex`]; fish live in waters of `fish_min_area_m2`.
+pub fn build_body_grid(bank_index: &BankIndex, fish_min_area_m2: i64) -> BodyGrid {
     const COLUMNS: usize = 32;
     let Some(all) = &bank_index.all else {
         return BodyGrid {
@@ -808,13 +840,13 @@ pub fn build_body_grid(bank_index: &BankIndex) -> BodyGrid {
             size_cm: 1,
             columns: COLUMNS,
             cells: vec![Vec::new(); COLUMNS * COLUMNS],
-            slot_cells: vec![Vec::new(); COLUMNS * COLUMNS],
+            fishing_cells: vec![Vec::new(); COLUMNS * COLUMNS],
         };
     };
     let span = i64::from(all.x1 - all.x0).max(i64::from(all.y1 - all.y0)) + 1;
     let size_cm = 1.max((span + COLUMNS as i64 - 1) / COLUMNS as i64) as i32;
     let mut cells = vec![Vec::new(); COLUMNS * COLUMNS];
-    let mut slot_cells = vec![Vec::new(); COLUMNS * COLUMNS];
+    let mut fishing_cells = vec![Vec::new(); COLUMNS * COLUMNS];
     let cell = |v: i32, origin: i32| -> usize {
         (COLUMNS - 1).min(((v - origin).div_euclid(size_cm)).max(0) as usize)
     };
@@ -826,7 +858,9 @@ pub fn build_body_grid(bank_index: &BankIndex) -> BodyGrid {
         for row in r0..=r1 {
             for col in c0..=c1 {
                 cells[row * COLUMNS + col].push(b.id);
-                slot_cells[row * COLUMNS + col].push(slot as u32);
+                if b.area_m2 >= fish_min_area_m2 {
+                    fishing_cells[row * COLUMNS + col].push(slot as u32);
+                }
             }
         }
     }
@@ -836,7 +870,7 @@ pub fn build_body_grid(bank_index: &BankIndex) -> BodyGrid {
         size_cm,
         columns: COLUMNS,
         cells,
-        slot_cells,
+        fishing_cells,
     }
 }
 

@@ -49,12 +49,14 @@ pub(crate) fn mess_seen(state: &ValleyState, id: usize) -> Mess {
     let mut nearest = u64::MAX;
     for other in camp() {
         let loose = loose_wood(other);
-        let taken_on = camp().any(|o| {
-            o.id != id
-                && o.position == other.hearth
-                && o.task.as_ref().is_some_and(|t| t.kind == TaskKind::Tidy)
-        });
-        if loose.0 == 0 || taken_on {
+        let taken_on = || {
+            camp().any(|o| {
+                o.id != id
+                    && o.position == other.hearth
+                    && o.task.as_ref().is_some_and(|t| t.kind == TaskKind::Tidy)
+            })
+        };
+        if loose.0 == 0 || taken_on() {
             continue;
         }
         mess.loose.0 += loose.0;

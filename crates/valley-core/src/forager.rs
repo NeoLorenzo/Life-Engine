@@ -6,9 +6,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::axes::{HutPlan, nearest_known, sale_price, worth_to};
-use crate::bank_search::{body_box, body_distance_bound, is_puddle, nearest_banks_scratch};
-use crate::body::water_thresholds_ref;
+use crate::axes::{HutPlan, farthest_on_the_way, nearest_known, sale_price, worth_to};
+use crate::bank_search::{
+    body_box, body_distance_bound, is_puddle, knows_bank_within, nearest_banks_scratch,
+};
+use crate::body::water_thresholds;
 use crate::calendar::{day_of_year, days_to_window, dusk_minute, is_warm_half, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
@@ -23,7 +25,7 @@ use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kca
 use crate::geometry::{distance, distance_sq};
 use crate::hides::SkinWork;
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
-use crate::nature::{person_config, trait_factor};
+use crate::nature::{PersonNature, trait_factor};
 use crate::perception::{Checked, CropSeen};
 use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
 use crate::routes::{
@@ -33,7 +35,7 @@ use crate::routes::{
 use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
 use crate::stores::{day_kcal, store_kcal};
-use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, speed_for_load};
+use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, loaded_speed};
 use crate::tidy::{Mess, mess_bearable};
 use crate::trade::{buying_pays, known_terms, night_wood, selling_pays, spare_wood, wanted_wood};
 use crate::traps::{OwnTrap, TRAP_WOOD_CM, TrapNeed, build_minutes};
@@ -340,16 +342,22 @@ pub fn forager_load_kg(config: &ValleyConfig, forager: &Forager) -> Kg {
 /// Walking speed in cm/s under `forager`'s current load, reusing `tasks::speed_for_load`.
 #[inline]
 pub fn walk_speed(config: &ValleyConfig, forager: &Forager) -> i32 {
-    let pcfg = person_config(config, &forager.nature);
-    speed_for_load(&pcfg, forager_load_kg(config, forager)).0
+    let nature = &forager.nature;
+    loaded_speed(
+        config,
+        nature.weight_kg,
+        nature.walk_cm_per_second,
+        forager_load_kg(config, forager),
+    )
+    .0
 }
 
-/// Hunger flag update with hysteresis.
+/// Hunger flag update with hysteresis, for someone with this `nature`.
 #[inline]
-pub const fn next_hungry(config: &ValleyConfig, energy_kcal: Kcal, hungry: bool) -> bool {
-    if energy_kcal.0 < config.hungry_below_kcal.0 {
+pub const fn next_hungry(nature: &PersonNature, energy_kcal: Kcal, hungry: bool) -> bool {
+    if energy_kcal.0 < nature.hungry_below_kcal.0 {
         true
-    } else if energy_kcal.0 >= config.satiated_at_kcal.0 {
+    } else if energy_kcal.0 >= nature.satiation_kcal.0 {
         false
     } else {
         hungry
@@ -981,6 +989,8 @@ fn reachability(
 const fn ceil_div(num: i128, den: i128) -> i64 {
     if num <= 0 {
         0
+    } else if den > 0 && num + den <= i64::MAX as i128 {
+        (num as i64 + den as i64 - 1) / den as i64
     } else {
         ((num + den - 1).div_euclid(den)) as i64
     }
@@ -1022,14 +1032,18 @@ pub fn food_sources(
     let memory = &person.memory;
     let share = person.expected_share(config);
     // One spot to fish from for each water in each chunk of land.
-    let mut waters: Vec<Vec<i32>> = vec![Vec::new(); nav.chunk_cells * nav.chunk_cells];
+    let mut taken = vec![0u64; nav.access_banks.len().div_ceil(64)];
     let mut out = Vec::new();
     memory.known_banks.for_each_in(nav, |bank| {
-        let here = &mut waters[crate::routes::chunk_of(nav, bank.point)];
-        if here.contains(&bank.body_id) {
+        let spot = nav.bank_spots[nav.bank_slot_by_halfedge[bank.id] as usize];
+        if spot == u32::MAX {
             return;
         }
-        here.push(bank.body_id);
+        let (word, bit) = (spot as usize / 64, 1u64 << (spot % 64));
+        if taken[word] & bit != 0 {
+            return;
+        }
+        taken[word] |= bit;
         let (rate, stock_kcal) = match person.fish_memory.get(&bank.body_id) {
             Some(mem) => (
                 crate::fish::fish_rate(
@@ -1329,9 +1343,10 @@ fn food_goal_inner(
 fn catch_rate(view: &ForagerView<'_>, body_id: i32) -> i32 {
     let person = view.person;
     match person.fish_memory.get(&body_id) {
-        Some(mem) if mem.capacity > 0 => (i128::from(person.skills.fish_rate)
-            * i128::from(mem.stock))
-        .div_euclid(i128::from(mem.capacity)) as i32,
+        Some(mem) if mem.capacity > 0 => {
+            (i64::from(person.skills.fish_rate) * i64::from(mem.stock))
+                .div_euclid(i64::from(mem.capacity)) as i32
+        }
         Some(_) => 0,
         None if is_puddle(view.nav, view.config, body_id) => 0,
         None => untried_fish_rate(view.config, person),
@@ -1580,6 +1595,17 @@ fn fill_the_bundle(
     if view.person.hungry || raw_kcal(&view.person.carried) >= bundle {
         return None;
     }
+    if view.person.store_trip
+        || !dries_fish(view)
+        || !knows_bank_within(
+            view.nav,
+            &view.person.memory.known_banks,
+            view.person.position,
+            view.config.reach_cm,
+        )
+    {
+        return None;
+    }
     food_goal_inner(view, true, false, speed, kcache, shared, first_tri)
         .filter(|c| c.kind == TaskKind::Fish && c.reason == ActionReason::FishingToDry)
         .map(|c| TaskChoice {
@@ -1623,12 +1649,19 @@ fn food_goal_body(
     let full_fish = cooked(person.skills.fish_rate);
     // Doubt ranks untried water last, it does not rule it out.
     let untried = cooked(untried_fish_rate(view.config, person)).max(full_fish.min(pick_cost + 1));
+    // The same for every water they never fished and that is large enough for fish.
+    let unknown_rate = if untried_fish_rate(view.config, person) > 0 {
+        untried
+    } else {
+        0
+    };
     let fish_rate_at = |body_id: i32| -> i32 {
-        let catch = catch_rate(view, body_id);
-        if catch > 0 && !person.fish_memory.contains_key(&body_id) {
-            untried
+        if person.fish_memory.contains_key(&body_id) {
+            cooked(catch_rate(view, body_id))
+        } else if is_puddle(view.nav, view.config, body_id) {
+            0
         } else {
-            cooked(catch)
+            unknown_rate
         }
     };
 
@@ -1841,14 +1874,16 @@ fn food_goal_body(
             }
         }
         let mut ready = CellHeap::with_capacity(8);
+        // Whether water that far off cannot beat the best so far.
+        let hopeless = |rate: i32, minutes: i64, best_score: Score| {
+            !Score::whole(i64::from(rate)).gt(best_score)
+                || Score::of_rate(rate, minutes).lt(best_score)
+        };
         let offer_box = |body_id: i32,
-                         x0: i32,
-                         y0: i32,
-                         x1: i32,
-                         y1: i32,
-                         min_h_cm: i32,
+                         rate: i32,
+                         (x0, y0, x1, y1, min_h_cm): (i32, i32, i32, i32, i32),
+                         best_score: Score,
                          ready: &mut CellHeap| {
-            let rate = fish_rate_at(body_id);
             if Score::whole(i64::from(rate)).lt(least) || rate <= pick_cost {
                 return;
             }
@@ -1858,7 +1893,7 @@ fn food_goal_body(
             );
             let dist_p = distance(person.position, cp);
             let min_p = ceil_div(i128::from(dist_p.0), speed_i128);
-            if Score::of_rate(rate, min_p).lt(least) {
+            if Score::of_rate(rate, min_p).lt(least) || hopeless(rate, min_p, best_score) {
                 return;
             }
             let ch = PointCm::new(
@@ -1879,11 +1914,10 @@ fn food_goal_body(
             );
             ready.push(body_id as u32, bound.0);
         };
-        let offer = |body_id: i32, ready: &mut CellHeap| {
-            let Some((x0, y0, x1, y1, min_h_cm)) = body_box(view.nav, body_id) else {
-                return;
-            };
-            offer_box(body_id, x0, y0, x1, y1, min_h_cm, ready);
+        let offer = |body_id: i32, best_score: Score, ready: &mut CellHeap| {
+            if let Some(bounds) = body_box(view.nav, body_id) {
+                offer_box(body_id, fish_rate_at(body_id), bounds, best_score, ready);
+            }
         };
 
         if Score::whole(i64::from(unfished)).lt(least) {
@@ -1902,9 +1936,10 @@ fn food_goal_body(
             pending.sort_by_key(|&(id, mins)| (mins, id));
             let mut next = 0usize;
             loop {
-                let nearest_bound = ready.min_priority().unwrap_or(i64::MAX);
-                while next < pending.len() && pending[next].1 <= nearest_bound {
-                    offer(pending[next].0, &mut ready);
+                while next < pending.len()
+                    && pending[next].1 <= ready.min_priority().unwrap_or(i64::MAX)
+                {
+                    offer(pending[next].0, best_score, &mut ready);
                     next += 1;
                 }
                 let Some((body_idx, bound)) = ready.pop() else {
@@ -1979,30 +2014,43 @@ fn food_goal_body(
                     speed_i128,
                 )
             };
-            let take_cell =
-                |c: i32, r: i32, ready: &mut CellHeap, shared: &mut SharedNavScratch| {
-                    if c < 0 || r < 0 || c >= cols || r >= cols {
-                        return;
-                    }
-                    let idx = (r as usize) * waters.columns + (c as usize);
-                    if let Some(cell) = waters.slot_cells.get(idx) {
-                        let boxes = &view.nav.bank_index.body_boxes;
-                        let known_banks = &person.memory.known_banks;
-                        for &slot_u32 in cell {
-                            let slot = slot_u32 as usize;
-                            if shared.body_stamp[slot] != bstamp {
-                                shared.body_stamp[slot] = bstamp;
-                                if known_banks.contains_body_slot(slot) {
-                                    let b = boxes[slot];
-                                    offer_box(b.id, b.x0, b.y0, b.x1, b.y1, b.height, ready);
-                                }
-                            }
-                        }
-                    }
-                };
+            let boxes = &view.nav.bank_index.body_boxes;
+            let take_slot = |slot: usize,
+                             best_score: Score,
+                             ready: &mut CellHeap,
+                             shared: &mut SharedNavScratch| {
+                if shared.body_stamp[slot] == bstamp {
+                    return;
+                }
+                shared.body_stamp[slot] = bstamp;
+                if person.memory.known_banks.contains_body_slot(slot) {
+                    let b = boxes[slot];
+                    let rate = if person.fish_memory.contains_key(&b.id) {
+                        fish_rate_at(b.id)
+                    } else {
+                        unknown_rate
+                    };
+                    let bounds = (b.x0, b.y0, b.x1, b.y1, b.height);
+                    offer_box(b.id, rate, bounds, best_score, ready);
+                }
+            };
+            let take_cell = |c: i32,
+                             r: i32,
+                             best_score: Score,
+                             ready: &mut CellHeap,
+                             shared: &mut SharedNavScratch| {
+                if c < 0 || r < 0 || c >= cols || r >= cols {
+                    return;
+                }
+                let idx = (r as usize) * waters.columns + (c as usize);
+                for &slot in waters.fishing_cells.get(idx).into_iter().flatten() {
+                    take_slot(slot as usize, best_score, ready, shared);
+                }
+            };
             loop {
-                let nearest_bound = ready.min_priority().unwrap_or(i64::MAX);
-                while ring <= last_ring && ring_minutes(ring) <= nearest_bound {
+                while ring <= last_ring
+                    && ring_minutes(ring) <= ready.min_priority().unwrap_or(i64::MAX)
+                {
                     let rm = ring_minutes(ring);
                     if Score::of_rate(top_rate, rm).lt(least)
                         || top_rate <= pick_cost
@@ -2011,16 +2059,26 @@ fn food_goal_body(
                         ring = last_ring + 1;
                         break;
                     }
+                    // From here on only waters they remember as better than the rest can win.
+                    if hopeless(unknown_rate, rm, best_score) {
+                        for body_id in person.fish_memory.keys() {
+                            if let Ok(slot) = boxes.binary_search_by_key(body_id, |b| b.id) {
+                                take_slot(slot, best_score, &mut ready, shared);
+                            }
+                        }
+                        ring = last_ring + 1;
+                        break;
+                    }
                     if ring == 0 {
-                        take_cell(col, row, &mut ready, shared);
+                        take_cell(col, row, best_score, &mut ready, shared);
                     } else {
                         for c in (col - ring)..=(col + ring) {
-                            take_cell(c, row - ring, &mut ready, shared);
-                            take_cell(c, row + ring, &mut ready, shared);
+                            take_cell(c, row - ring, best_score, &mut ready, shared);
+                            take_cell(c, row + ring, best_score, &mut ready, shared);
                         }
                         for r in (row - ring + 1)..=(row + ring - 1) {
-                            take_cell(col - ring, r, &mut ready, shared);
-                            take_cell(col + ring, r, &mut ready, shared);
+                            take_cell(col - ring, r, best_score, &mut ready, shared);
+                            take_cell(col + ring, r, best_score, &mut ready, shared);
                         }
                     }
                     ring += 1;
@@ -2103,11 +2161,13 @@ fn nearest_stand(
         - minute_of_day(view.minute);
     let person_height = cached_height(&view.nav.mesh, person.position, &mut shared.height_cache);
     let mut minutes = 0;
+    let both_cm = (daylight - 1) * i64::from(speed.max(1));
     nearest_known(
         view.places,
         &person.memory,
         person.position,
         PlaceKind::WoodStand,
+        farthest_on_the_way(person.position, person.hearth, both_cm),
         |id, _| {
             let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
             if expected(id) <= 0
@@ -2185,6 +2245,9 @@ fn leaf_work(
         return None;
     }
     let per_tree = leaves_of_a_tree(config, view.minute);
+    if per_tree <= Kg::ZERO {
+        return carrying.then_some(home);
+    }
     let year_start = view.minute.0
         - minute_of_day(view.minute)
         - day_of_year(config, view.minute) * MINUTES_PER_DAY;
@@ -2536,8 +2599,8 @@ pub fn decide_task_with_workspace(
     shared: &mut SharedNavScratch,
 ) -> TaskChoice {
     let person = view.person;
-    let pcfg = person_config(view.config, &person.nature);
-    let severe = person.water_deficit_ml >= water_thresholds_ref(&pcfg).urgent;
+    let severe =
+        person.water_deficit_ml >= water_thresholds(view.config, person.nature.weight_kg).urgent;
     if !view.can_walk {
         return non_walker_task(view, severe);
     }
@@ -2840,7 +2903,8 @@ pub fn decide_task_with_workspace(
             return skin;
         }
         // An hour with nothing to do costs them only what they burn by not resting.
-        let spare_hour = pcfg.walk_kcal_per_hour.0 - pcfg.rest_kcal_per_hour.0;
+        let rates = &person.nature.rates;
+        let spare_hour = rates.walk_kcal_per_hour.0 - rates.rest_kcal_per_hour.0;
         if !raw
             && let Some(mut trap) = trap_round(view, spare_hour, speed, shared)
                 .or_else(|| trap_site(view, spare_hour, speed, shared))
@@ -3038,6 +3102,11 @@ fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
         &person.memory,
         person.position,
         PlaceKind::StoneOutcrop,
+        farthest_on_the_way(
+            person.position,
+            person.hearth,
+            (left - 1) * i64::from(speed.max(1)),
+        ),
         |id, cm| {
             let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
             let back = distance(target, person.hearth).0;

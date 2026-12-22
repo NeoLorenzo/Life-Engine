@@ -5,8 +5,10 @@
 //! draw for a camera, and turns a change of state into a write of one instance.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use glam::{Vec2, Vec3, Vec4};
+use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::mesh::mesh_height;
 use valley_core::places::{TreeState, capacity_of, whole_tree};
@@ -22,8 +24,10 @@ use crate::season::visual_hash01;
 /// Floats per instance: foot and yaw, then width, height, state and look plus tint, then the ground
 /// round it as in [`ground_words`].
 pub const PLANT_FLOATS: usize = 16;
-/// The one of them that changes.
-pub const STATE_FLOAT: usize = 6;
+/// The [`shape_of`] the plant among them, which its state is part of.
+pub const SHAPE: Range<usize> = 4..8;
+/// Unchanged plants between two changed ones that are quicker to send along than to leave out.
+const WRITE_GAP: u32 = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlantKind {
@@ -106,36 +110,51 @@ fn tree_states(state: &ValleyState) -> impl Iterator<Item = TreeState> {
     })
 }
 
-/// What every entry of [`drawn_plants`] holds now, in the same order.
-pub fn plant_states(state: &ValleyState) -> impl Iterator<Item = PlantState> {
-    let (places, stocks, config) = (&state.layout.places, &state.stocks, &state.config);
-    let stock = |left: i32, full: i32| {
-        let percent = (left.max(0) as u64 * 100).div_ceil(full.max(1) as u64);
-        PlantState::Stock(percent.min(100) as u8)
-    };
-    let of_kind = move |kind: PlaceKind| {
-        (0..places.count)
-            .filter(move |&id| places.kind[id] == kind)
-            .flat_map(|id| places.plants(id))
-    };
-    let food = move |kind: PlaceKind| {
-        let full = capacity_of(config, kind);
-        of_kind(kind).map(move |plant| stock(stocks.food[plant], full))
-    };
-    let leaves = config.leaf_kg_per_year.0.max(1);
-    let standing = tree_states(state).map(move |tree| match tree.felled {
+/// How much of `full` is left, in percent.
+fn stock(left: i32, full: i32) -> PlantState {
+    let percent = (left.max(0) as u64 * 100).div_ceil(full.max(1) as u64);
+    PlantState::Stock(percent.min(100) as u8)
+}
+
+fn standing_state(config: &ValleyConfig, tree: &TreeState) -> PlantState {
+    match tree.felled {
         None if tree.leaves_taken > 0 => {
+            let leaves = config.leaf_kg_per_year.0.max(1);
             PlantState::Picked((tree.leaves_taken * 100 / leaves).clamp(1, 99) as u8)
         }
         None => PlantState::Standing,
         Some(_) => PlantState::Felled {
             logs_left: tree.logs.clamp(0, 255) as u8,
         },
-    });
-    let stones = of_kind(PlaceKind::StoneOutcrop)
+    }
+}
+
+fn pile_state(config: &ValleyConfig, tree: &TreeState) -> PlantState {
+    stock(tree.wood, config.tree_wood_kg.0)
+}
+
+/// The indices of all plants of one kind, which follow each other.
+fn all_of(state: &ValleyState, kind: PlaceKind) -> Range<usize> {
+    let places = &state.layout.places;
+    let first = places.kind.partition_point(|&k| (k as u8) < kind as u8);
+    let end = places.kind.partition_point(|&k| k as u8 <= kind as u8);
+    if first == end {
+        return 0..0;
+    }
+    places.plants(first).start..places.plants(end - 1).end
+}
+
+/// What every entry of [`drawn_plants`] holds now, in the same order.
+pub fn plant_states(state: &ValleyState) -> impl Iterator<Item = PlantState> {
+    let (stocks, config) = (&state.stocks, &state.config);
+    let food = move |kind: PlaceKind| {
+        let full = capacity_of(config, kind);
+        all_of(state, kind).map(move |plant| stock(stocks.food[plant], full))
+    };
+    let standing = tree_states(state).map(move |tree| standing_state(config, &tree));
+    let stones = all_of(state, PlaceKind::StoneOutcrop)
         .map(move |s| stock(i32::from(!stocks.taken_stones.contains(&(s as u32))), 1));
-    let full = config.tree_wood_kg.0;
-    let piles = tree_states(state).map(move |tree| stock(tree.wood, full));
+    let piles = tree_states(state).map(move |tree| pile_state(config, &tree));
     food(PlaceKind::BerryThicket)
         .chain(food(PlaceKind::HazelThicket))
         .chain(standing)
@@ -143,23 +162,74 @@ pub fn plant_states(state: &ValleyState) -> impl Iterator<Item = PlantState> {
         .chain(piles)
 }
 
-/// Brings `seen` up to date and lists what changed as `(index, new state)`.
-pub fn changed_states(
-    seen: &mut [PlantState],
-    now: impl Iterator<Item = PlantState>,
-) -> Vec<(u32, PlantState)> {
-    let mut changes = Vec::new();
-    // `for_each` keeps the long chain of plants fast.
-    seen.iter_mut()
-        .zip(now)
-        .enumerate()
-        .for_each(|(i, (old, now))| {
-            if *old != now {
-                *old = now;
-                changes.push((i as u32, now));
+/// The plants as the viewer last heard of them.
+pub struct PlantsSeen {
+    states: Vec<PlantState>,
+    /// Food on each bush.
+    food: Vec<i32>,
+    /// Trees that were used, and stones that were taken.
+    used: Vec<u32>,
+}
+
+impl PlantsSeen {
+    pub fn new(state: &ValleyState) -> Self {
+        Self {
+            states: plant_states(state).collect(),
+            food: state.stocks.food.clone(),
+            used: used_plants(state),
+        }
+    }
+
+    /// Lists what has changed since the last call as `(index, new state)`. Only bushes whose food
+    /// changed and what was or is used can have: every other tree is whole and every other stone
+    /// still there.
+    pub fn changes(&mut self, state: &ValleyState) -> Vec<(u32, PlantState)> {
+        let (stocks, config) = (&state.stocks, &state.config);
+        let mut changes = Vec::new();
+        let states = &mut self.states;
+        let mut now = |index: usize, state: PlantState| {
+            if states[index] != state {
+                states[index] = state;
+                changes.push((index as u32, state));
             }
-        });
-    changes
+        };
+        for kind in [PlaceKind::BerryThicket, PlaceKind::HazelThicket] {
+            let full = capacity_of(config, kind);
+            let bushes = all_of(state, kind);
+            // Most stretches are as they were, and comparing them whole is quick.
+            for first in bushes.clone().step_by(256) {
+                let part = first..bushes.end.min(first + 256);
+                if self.food[part.clone()] != stocks.food[part.clone()] {
+                    self.food[part.clone()].copy_from_slice(&stocks.food[part.clone()]);
+                    part.for_each(|plant| now(plant, stock(stocks.food[plant], full)));
+                }
+            }
+        }
+        let trees = all_of(state, PlaceKind::WoodStand);
+        let plants = state.layout.places.plant_x.len();
+        let used = used_plants(state);
+        for &plant in self.used.iter().chain(&used) {
+            let at = plant as usize;
+            if trees.contains(&at) {
+                let tree = stocks.tree(config, at);
+                now(at, standing_state(config, &tree));
+                now(plants + at - trees.start, pile_state(config, &tree));
+            } else {
+                now(
+                    at,
+                    stock(i32::from(!stocks.taken_stones.contains(&plant)), 1),
+                );
+            }
+        }
+        self.used = used;
+        changes
+    }
+}
+
+fn used_plants(state: &ValleyState) -> Vec<u32> {
+    let stocks = &state.stocks;
+    let trees = stocks.trees.keys();
+    trees.chain(&stocks.taken_stones).copied().collect()
 }
 
 /// Side of a culling chunk.
@@ -435,12 +505,14 @@ pub fn log_points(plant: &DrawnPlant) -> Vec<Vec2> {
 }
 
 fn instance(plant: &DrawnPlant, look: usize) -> [f32; 8] {
+    let [x, y, z] = plant.pos.to_array();
+    let [width, height, state, look] = shape_of(plant, look);
+    [x, y, z, yaw_of(plant), width, height, state, look]
+}
+
+fn shape_of(plant: &DrawnPlant, look: usize) -> [f32; 4] {
     let roll = |k: u32| roll_of(plant, k);
     [
-        plant.pos.x,
-        plant.pos.y,
-        plant.pos.z,
-        yaw_of(plant),
         plant.size,
         plant.size * (0.88 + 0.24 * roll(2)),
         state_value(plant.state),
@@ -545,11 +617,20 @@ impl PlantScene {
         self.changed.push(index);
     }
 
-    /// Instances changed since the last call, as `(slot, new state)`.
-    pub fn take_writes(&mut self) -> Vec<(u32, f32)> {
-        self.changed
-            .drain(..)
-            .map(|i| (self.seats[i].slot, state_value(self.plants[i].state)))
+    /// The shapes of the instances changed since the last call, as runs that start at a slot.
+    pub fn take_writes(&mut self) -> Vec<(u32, Vec<[f32; 4]>)> {
+        let mut slots: Vec<u32> = self.changed.iter().map(|&i| self.seats[i].slot).collect();
+        self.changed.clear();
+        slots.sort_unstable();
+        slots
+            .chunk_by(|a, b| b - a <= WRITE_GAP)
+            .map(|run| {
+                let shapes = (run[0]..=run[run.len() - 1]).map(|slot| {
+                    let i = self.order[slot as usize] as usize;
+                    shape_of(&self.plants[i], self.seats[i].look as usize)
+                });
+                (run[0], shapes.collect())
+            })
             .collect()
     }
 
@@ -737,7 +818,7 @@ mod tests {
         state
             .stocks
             .set_food(places, thicket, places.capacity(&config, thicket));
-        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let mut seen = PlantsSeen::new(&state);
 
         let (stand, at_tree) = of(PlaceKind::WoodStand);
         let cut = state
@@ -754,9 +835,7 @@ mod tests {
         let hazels = places.plants(thicket);
         assert!(picked.amount > 0);
 
-        let changes: BTreeMap<u32, PlantState> = changed_states(&mut seen, plant_states(&state))
-            .into_iter()
-            .collect();
+        let changes: BTreeMap<u32, PlantState> = seen.changes(&state).into_iter().collect();
         let logs_left = (config.logs_per_tree - 1) as u8;
         assert_eq!(changes[&(tree as u32)], PlantState::Felled { logs_left });
         assert_eq!(changes[&(stone as u32)], PlantState::Stock(0));
@@ -772,17 +851,26 @@ mod tests {
             .stocks
             .take_wood(&config, places, places.place_of(first), 1, at);
         assert_eq!(wood.last, Some(first));
-        let changes = changed_states(&mut seen, plant_states(&state));
+        let changes = seen.changes(&state);
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].0 as usize, places.plant_x.len());
-        assert!(changed_states(&mut seen, plant_states(&state)).is_empty());
+        assert!(seen.changes(&state).is_empty());
+
+        // A few days of the simulation leave the same picture as looking at every plant.
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        for _ in 0..12 {
+            let later = Minute(state.minute.0 + 6 * 60);
+            advance_valley_with_cache(&mut state, later, &mut workspace);
+            seen.changes(&state);
+            assert!(plant_states(&state).eq(seen.states.iter().copied()));
+        }
     }
 
     #[test]
     fn workers_are_shown_at_a_plant_of_the_place_they_work() {
         let mut state = small_valley();
         let mut workspace = ValleyWorkspace::for_valley(&state);
-        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let mut seen = PlantsSeen::new(&state);
         let history = &mut HistoryCache::default();
         let mut at_work = 0;
         for quarter in 1..=3 * 24 * 4 {
@@ -819,7 +907,7 @@ mod tests {
         let x = |slot: usize| instances[slot * PLANT_FLOATS];
         assert!(!drawn.is_empty());
         assert!(drawn.iter().all(|&s| x(s as usize) > 300.0 - 250.0));
-        let standing = |s: usize| instances[s * PLANT_FLOATS + STATE_FLOAT] == STANDING;
+        let standing = |s: usize| instances[s * PLANT_FLOATS..][SHAPE][2] == STANDING;
         for slot in (0..instances.len() / PLANT_FLOATS).filter(|&s| x(s) > 300.0 && standing(s)) {
             assert!(drawn.binary_search(&(slot as u32)).is_ok());
         }
@@ -852,12 +940,16 @@ mod tests {
         scene.set_state(700, PlantState::Felled { logs_left: 2 });
         let writes = scene.take_writes();
         assert_eq!(writes.len(), 1);
-        let (slot, state) = writes[0];
-        let old = &instances[slot as usize * PLANT_FLOATS..][..PLANT_FLOATS];
+        let (slot, shapes) = &writes[0];
+        let [shape] = shapes[..] else {
+            panic!("one plant");
+        };
+        let old = &instances[*slot as usize * PLANT_FLOATS..][..PLANT_FLOATS];
         let foot = scene.get(700).expect("plant").pos;
         assert_eq!(old[..3], foot.to_array());
-        assert_eq!(old[STATE_FLOAT], STANDING);
-        assert!(state < STANDING);
+        assert_eq!(old[SHAPE][2], STANDING);
+        assert!(shape[2] < STANDING);
+        assert_eq!((old[4], old[5], old[7]), (shape[0], shape[1], shape[3]));
         assert!(scene.take_writes().is_empty());
 
         // Its chunk now also draws stumps and logs, until it has grown back.

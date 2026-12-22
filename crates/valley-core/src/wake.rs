@@ -4,7 +4,7 @@
 use crate::axes::{
     AxeExchangeEvent, begin_axe, cut_at, exchange_axes, log_cut, nearest_known, work_axe,
 };
-use crate::body::{energy_at_map, first_threshold_minute_map, water_at_map, water_thresholds_ref};
+use crate::body::{energy_at_map, first_threshold_minute_map, water_at_map, water_thresholds};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::cooking::{
@@ -52,7 +52,9 @@ use crate::stores::{
 };
 use crate::tasks::{ActionReason, StartTaskParams, TaskKind, position_at_map, start_task};
 use crate::tidy::{settle_stack, stack_wood};
-use crate::ties::{TieContext, TieEvent, ask, count_together, offer, pair_at};
+use crate::ties::{
+    TieContext, TieEvent, ask, count_together, needs_food, needs_wood, offer, pair_at,
+};
 use crate::trade::{next_short_of_wood, swap};
 use crate::traps::{
     TrapEvent, TrapNews, look_at_traps, notice_signs, show_catch, work_left, work_on_trap,
@@ -66,6 +68,8 @@ use crate::work::{tend_fire, warmth_at};
 const fn ceil_div(num: i128, den: i128) -> i64 {
     if num <= 0 {
         0
+    } else if den > 0 && num + den <= i64::MAX as i128 {
+        (num as i64 + den as i64 - 1) / den as i64
     } else {
         ((num + den - 1).div_euclid(den)) as i64
     }
@@ -435,6 +439,7 @@ fn schedule_task(
                 &state.foragers[id].memory,
                 actor.hearth,
                 PlaceKind::StoneOutcrop,
+                i64::from(i32::MAX),
                 |pid, _| {
                     let seen = state.foragers[id]
                         .memory
@@ -1050,9 +1055,8 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
             Some(task) => water_at_map(task, minute, Some(&state.body_routes)).ml,
             None => other.water_deficit_ml,
         };
-        let pcfg = person_config(&state.config, &other.nature);
-        let alive_now =
-            other.alive && energy > Kcal::ZERO && water < water_thresholds_ref(&pcfg).fatal;
+        let fatal = water_thresholds(&state.config, other.nature.weight_kg).fatal;
+        let alive_now = other.alive && energy > Kcal::ZERO && water < fatal;
         let mut t = other.trader_state();
         t.position = point;
         t.energy_kcal = energy;
@@ -1335,8 +1339,8 @@ pub(crate) fn person_wake_with_workspace(
     }
 
     let starved = state.foragers[id].energy_kcal <= Kcal::ZERO;
-    let pcfg = person_config(&state.config, &state.foragers[id].nature);
-    let parched = state.foragers[id].water_deficit_ml >= water_thresholds_ref(&pcfg).fatal;
+    let parched = state.foragers[id].water_deficit_ml
+        >= water_thresholds(&state.config, state.foragers[id].nature.weight_kg).fatal;
     if starved || parched || fate.is_some() {
         let illness = !starved && !parched;
         state.today.deaths += 1;
@@ -1467,10 +1471,9 @@ pub(crate) fn person_wake_with_workspace(
     let was_hungry = state.foragers[id].hungry;
     let was_thirsty = state.foragers[id].thirsty;
     let set_flags = |p: &mut Forager, config: &crate::config::ValleyConfig| {
-        let pcfg = person_config(config, &p.nature);
-        p.hungry = next_hungry(&pcfg, p.energy_kcal, was_hungry);
+        p.hungry = next_hungry(&p.nature, p.energy_kcal, was_hungry);
         let mut t = was_thirsty;
-        if p.water_deficit_ml >= water_thresholds_ref(&pcfg).thirsty {
+        if p.water_deficit_ml >= water_thresholds(config, p.nature.weight_kg).thirsty {
             t = true;
         } else if p.water_deficit_ml <= config.drink_stop_ml {
             t = false;
@@ -1726,7 +1729,7 @@ pub(crate) fn person_wake_with_workspace(
             let local_id = ids.binary_search(&id).expect("id present");
             let mut tie_people: Vec<crate::ties::TiePerson> = ids
                 .iter()
-                .map(|&pid| state.foragers[pid].tie_person())
+                .map(|&pid| state.foragers[pid].take_tie_person())
                 .collect();
             if can_count {
                 let together = count_together(
@@ -1744,7 +1747,7 @@ pub(crate) fn person_wake_with_workspace(
                 }
             }
             if can_pair {
-                let mut tie_day = state.tie_day_totals();
+                let mut tie_day = state.take_tie_day_totals();
                 let paired = pair_at(
                     &state.config,
                     &mut tie_day,
@@ -1778,10 +1781,15 @@ pub(crate) fn person_wake_with_workspace(
         exchange(state, id, minute, &mut events);
     }
 
-    let asked_ate = if seen_people.is_empty() {
+    let lwp = lives_with_parent(&state.foragers, &state.foragers[id]);
+    let asks = {
+        let p = &state.foragers[id];
+        (p.hungry && needs_food(&state.config, &p.carried, p.birth_minute, minute))
+            || needs_wood(&state.config, p.wood, lwp)
+    };
+    let asked_ate = if seen_people.is_empty() || !asks {
         0
     } else {
-        let lwp = lives_with_parent(&state.foragers, &state.foragers[id]);
         let mut ids = Vec::with_capacity(1 + seen_people.len());
         ids.push(id);
         ids.extend_from_slice(&seen_people);
@@ -1808,7 +1816,7 @@ pub(crate) fn person_wake_with_workspace(
             }
             tp.asks_strangers = p.hunger_per_mille(&state.config) >= 1_000;
         }
-        let mut tie_day = state.tie_day_totals();
+        let mut tie_day = state.take_tie_day_totals();
         let mut ctx = TieContext {
             config: &state.config,
             day_totals: &mut tie_day,
@@ -1888,9 +1896,8 @@ pub(crate) fn person_wake_with_workspace(
         }
     }
 
-    let pcfg = person_config(&state.config, &state.foragers[id].nature);
     state.foragers[id].hungry = next_hungry(
-        &pcfg,
+        &state.foragers[id].nature,
         state.foragers[id].energy_kcal,
         state.foragers[id].hungry,
     );
@@ -1954,14 +1961,13 @@ pub fn arrival(state: &mut ValleyState, entry: WakeEntry) -> bool {
                 .as_ref()
                 .is_some_and(|t| t.kind == TaskKind::Sleep)
             {
-                let pcfg = person_config(&state.config, &other.nature);
                 let ml = water_at_map(
                     other.task.as_ref().unwrap(),
                     entry.minute,
                     Some(&state.body_routes),
                 )
                 .ml;
-                if ml < water_thresholds_ref(&pcfg).urgent {
+                if ml < water_thresholds(&state.config, other.nature.weight_kg).urgent {
                     return;
                 }
             }
@@ -1995,9 +2001,8 @@ pub fn arrival(state: &mut ValleyState, entry: WakeEntry) -> bool {
     if let Some(task) = &person.task
         && task.kind == TaskKind::Sleep
     {
-        let pcfg = person_config(&state.config, &person.nature);
         let ml = water_at_map(task, entry.minute, Some(&state.body_routes)).ml;
-        return ml >= water_thresholds_ref(&pcfg).urgent;
+        return ml >= water_thresholds(&state.config, person.nature.weight_kg).urgent;
     }
     true
 }

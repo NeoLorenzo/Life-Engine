@@ -21,7 +21,7 @@ use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
 use crate::flora;
 use crate::geometry::{
-    INSTANCE_FLOATS, LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, ModelMeshData,
+    INSTANCE_FLOATS, LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, ModelMeshData, SharedMesh,
     TERRAIN_FLOATS_PER_VERT, append_draped_ring, mesh_flame, mesh_hearth, push_instance,
     push_line_segment, terrain_basis,
 };
@@ -33,7 +33,7 @@ use crate::people::{
     Animator, Goal, PARTS, Tick, chop_reach_m, ease, lie_down, part_mesh, place_parts, roast_turn,
     spell, work_spot,
 };
-use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, STATE_FLOAT, plant_meshes};
+use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, plant_meshes};
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01, year_fraction};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 use crate::traps::{self, draw_traps};
@@ -60,7 +60,30 @@ enum MeshSlot {
 
 struct GpuMesh {
     vb: wgpu::Buffer,
-    vert_count: u32,
+    corners: wgpu::Buffer,
+    corner_count: u32,
+}
+
+impl GpuMesh {
+    fn new(device: &wgpu::Device, label: &str, mesh: &SharedMesh) -> Self {
+        let upload = |contents: &[u8], usage: wgpu::BufferUsages| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        Self {
+            vb: upload(cast_slice(&mesh.floats), wgpu::BufferUsages::VERTEX),
+            corners: upload(cast_slice(&mesh.corners), wgpu::BufferUsages::INDEX),
+            corner_count: mesh.corners.len() as u32,
+        }
+    }
+
+    fn bind(&self, rpass: &mut wgpu::RenderPass<'_>) {
+        rpass.set_vertex_buffer(0, self.vb.slice(..));
+        rpass.set_index_buffer(self.corners.slice(..), wgpu::IndexFormat::Uint32);
+    }
 }
 
 struct OffscreenTargets {
@@ -88,15 +111,15 @@ pub struct ValleyGpuState {
     shadow_view: wgpu::TextureView,
     shadow_bind_group: wgpu::BindGroup,
     plant_meshes: Vec<GpuMesh>,
-    plant_vb: Option<wgpu::Buffer>,
+    /// Where each plant stands and how it lies, then its shape, which changes.
+    plant_vb: Option<[wgpu::Buffer; 2]>,
     line_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
     blit_layout: wgpu::BindGroupLayout,
     blit_sampler: wgpu::Sampler,
     meshes: Vec<GpuMesh>,
-    terrain_vb: Option<wgpu::Buffer>,
-    terrain_vert_count: u32,
+    terrain: Option<GpuMesh>,
     loaded_run_id: u64,
     instance_vb: wgpu::Buffer,
     instance_cap_bytes: u64,
@@ -461,7 +484,7 @@ impl Default for FrameScratch {
 
 /// Static buffers sent to the GPU once per run.
 pub struct Scenery {
-    pub terrain: Arc<Vec<f32>>,
+    pub terrain: Arc<SharedMesh>,
     pub plants: Vec<f32>,
 }
 
@@ -478,7 +501,7 @@ pub struct FrameDrawData {
     pub overlay_verts: Vec<f32>,
     pub overlay_vert_count: u32,
     /// Plants whose state changed: instance and its new contents.
-    pub plant_writes: Vec<(u32, f32)>,
+    pub plant_writes: Vec<(u32, Vec<[f32; 4]>)>,
     plant_draws: Vec<PlantDraw>,
     plant_shadow_draws: Vec<PlantDraw>,
     cast_shadows: bool,
@@ -718,7 +741,7 @@ impl ValleyGpuState {
         });
 
         let plant_layout = wgpu::VertexBufferLayout {
-            array_stride: (PLANT_FLOATS * 4) as u64,
+            array_stride: ((PLANT_FLOATS - SHAPE.len()) * 4) as u64,
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &[
                 wgpu::VertexAttribute {
@@ -727,21 +750,25 @@ impl ValleyGpuState {
                     shader_location: 4,
                 },
                 wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x4,
-                    offset: 16,
-                    shader_location: 5,
-                },
-                wgpu::VertexAttribute {
                     format: wgpu::VertexFormat::Uint32x4,
-                    offset: 32,
+                    offset: 16,
                     shader_location: 6,
                 },
                 wgpu::VertexAttribute {
                     format: wgpu::VertexFormat::Uint32x4,
-                    offset: 48,
+                    offset: 32,
                     shader_location: 7,
                 },
             ],
+        };
+        let shape_layout = wgpu::VertexBufferLayout {
+            array_stride: (SHAPE.len() * 4) as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 0,
+                shader_location: 5,
+            }],
         };
         // Solid geometry drawn into the scene, two-sided because leaves and blades are single sheets.
         let solid_pipeline =
@@ -777,7 +804,11 @@ impl ValleyGpuState {
                 })
             };
         let model_buffers = [Some(model_vert_layout.clone()), Some(instance_layout)];
-        let plant_buffers = [Some(model_vert_layout), Some(plant_layout)];
+        let plant_buffers = [
+            Some(model_vert_layout),
+            Some(plant_layout),
+            Some(shape_layout),
+        ];
         let instanced_pipeline = solid_pipeline(
             "valley-instanced-pipeline",
             "vs_instanced",
@@ -979,15 +1010,7 @@ impl ValleyGpuState {
         });
 
         let upload = |label: &str, data: ModelMeshData| -> GpuMesh {
-            let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: cast_slice(&data.floats),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            GpuMesh {
-                vb,
-                vert_count: data.vertex_count(),
-            }
+            GpuMesh::new(device, label, &SharedMesh::new(&data.floats))
         };
 
         let mut models = vec![
@@ -1049,8 +1072,7 @@ impl ValleyGpuState {
             blit_layout,
             blit_sampler,
             meshes,
-            terrain_vb: None,
-            terrain_vert_count: 0,
+            terrain: None,
             loaded_run_id: 0,
             instance_vb,
             instance_cap_bytes: init_inst_bytes,
@@ -1162,8 +1184,8 @@ impl SizedValleyCallback {
         rpass.set_vertex_buffer(1, gpu.instance_vb.slice(..));
         for (mesh, &(first, count)) in gpu.meshes.iter().zip(&self.data.mesh_ranges) {
             if count > 0 {
-                rpass.set_vertex_buffer(0, mesh.vb.slice(..));
-                rpass.draw(0..mesh.vert_count, first..first + count);
+                mesh.bind(rpass);
+                rpass.draw_indexed(0..mesh.corner_count, 0, first..first + count);
             }
         }
     }
@@ -1173,15 +1195,16 @@ fn draw_plants(gpu: &ValleyGpuState, rpass: &mut wgpu::RenderPass<'_>, draws: &[
     let Some(vb) = &gpu.plant_vb else {
         return;
     };
-    rpass.set_vertex_buffer(1, vb.slice(..));
+    rpass.set_vertex_buffer(1, vb[0].slice(..));
+    rpass.set_vertex_buffer(2, vb[1].slice(..));
     let mut bound = usize::MAX;
     for d in draws {
         let mesh = &gpu.plant_meshes[d.mesh];
         if bound != d.mesh {
-            rpass.set_vertex_buffer(0, mesh.vb.slice(..));
+            mesh.bind(rpass);
             bound = d.mesh;
         }
-        rpass.draw(0..mesh.vert_count, d.first..d.first + d.count);
+        rpass.draw_indexed(0..mesh.corner_count, 0, d.first..d.first + d.count);
     }
 }
 
@@ -1210,17 +1233,28 @@ impl CallbackTrait for SizedValleyCallback {
                     usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 })
             };
-            gpu.terrain_vb = Some(upload("valley-terrain-vb", &scenery.terrain));
-            gpu.terrain_vert_count = (scenery.terrain.len() / TERRAIN_FLOATS_PER_VERT) as u32;
-            let plants = &scenery.plants;
-            gpu.plant_vb = (!plants.is_empty()).then(|| upload("valley-plant-vb", plants));
+            gpu.terrain = Some(GpuMesh::new(device, "valley-terrain", &scenery.terrain));
+            let plants = scenery.plants.as_chunks::<PLANT_FLOATS>().0;
+            gpu.plant_vb = (!plants.is_empty()).then(|| {
+                let mut places = Vec::with_capacity(plants.len() * (PLANT_FLOATS - SHAPE.len()));
+                let mut shapes = Vec::with_capacity(plants.len() * SHAPE.len());
+                for plant in plants {
+                    places.extend_from_slice(&plant[..SHAPE.start]);
+                    places.extend_from_slice(&plant[SHAPE.end..]);
+                    shapes.extend_from_slice(&plant[SHAPE]);
+                }
+                [
+                    upload("valley-plant-vb", &places),
+                    upload("valley-plant-shape-vb", &shapes),
+                ]
+            });
             gpu.loaded_run_id = self.data.run_id;
         }
 
-        if let Some(vb) = &gpu.plant_vb {
-            for (slot, state) in &self.data.plant_writes {
-                let at = *slot as usize * PLANT_FLOATS + STATE_FLOAT;
-                queue.write_buffer(vb, at as u64 * 4, cast_slice(&[*state]));
+        if let Some([_, shapes]) = &gpu.plant_vb {
+            for (slot, run) in &self.data.plant_writes {
+                let at = *slot as usize * SHAPE.len() * 4;
+                queue.write_buffer(shapes, at as u64, cast_slice(run));
             }
         }
 
@@ -1337,12 +1371,12 @@ impl CallbackTrait for SizedValleyCallback {
             rpass.set_bind_group(0, &gpu.uniform_bind_group, &[]);
             rpass.set_bind_group(1, &gpu.shadow_bind_group, &[]);
 
-            if let Some(tvb) = &gpu.terrain_vb
-                && gpu.terrain_vert_count > 0
+            if let Some(terrain) = &gpu.terrain
+                && terrain.corner_count > 0
             {
                 rpass.set_pipeline(&gpu.terrain_pipeline);
-                rpass.set_vertex_buffer(0, tvb.slice(..));
-                rpass.draw(0..gpu.terrain_vert_count, 0..1);
+                terrain.bind(&mut rpass);
+                rpass.draw_indexed(0..terrain.corner_count, 0, 0..1);
             }
 
             rpass.set_pipeline(&gpu.instanced_pipeline);
@@ -1435,7 +1469,7 @@ fn sample_ground_height_m(mesh: &GroundMesh, half_cm: f32, wx: f32, wz: f32) -> 
 pub fn build_frame_data(
     world: &StaticWorld,
     scenery: Option<Scenery>,
-    plant_writes: Vec<(u32, f32)>,
+    plant_writes: Vec<(u32, Vec<[f32; 4]>)>,
     snap: &LiveSnapshot,
     camera: &Camera,
     aspect: f32,
@@ -1995,7 +2029,7 @@ mod tests {
     use super::*;
     use crate::camp::{Goods, Item};
     use crate::hares::{Stance, lying_dead, place_hare};
-    use crate::plants::{PlantState, changed_states, plant_states};
+    use crate::plants::{PlantState, PlantsSeen, plant_states};
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
     use crate::traps::TrapSnap;
@@ -2613,7 +2647,7 @@ mod tests {
         let bed = take_bed(&mut state);
         let mut workspace = ValleyWorkspace::for_valley(&state);
         let mut world = extract_static_world(1, &state, bed);
-        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let mut seen = PlantsSeen::new(&state);
         let history = &mut HistoryCache::default();
         let mut studio = Studio::new(&mut world);
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
@@ -2696,7 +2730,7 @@ mod tests {
                 }
                 if name == "picked-tree" {
                     // The same with the trees round there picked almost bare.
-                    let picked: Vec<usize> = (0..seen.len())
+                    let picked: Vec<usize> = (0..plant_states(&state).count())
                         .filter(|&i| {
                             world.plants.get(i).is_some_and(|p| {
                                 let near = plan(p.pos).distance(v.at) < 25.0;
@@ -2740,7 +2774,7 @@ mod tests {
         let bed = take_bed(&mut state);
         let mut workspace = ValleyWorkspace::for_valley(&state);
         let mut world = extract_static_world(1, &state, bed);
-        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let mut seen = PlantsSeen::new(&state);
         let history = &mut HistoryCache::default();
         let mut studio = Studio::new(&mut world);
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
@@ -2858,14 +2892,14 @@ mod tests {
         let start = Instant::now();
         let mut world = extract_static_world(1, &state, bed);
         println!("build once: {:.1?}", start.elapsed());
-        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let mut seen = PlantsSeen::new(&state);
         let history = &mut HistoryCache::default();
         let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
 
         let places = &state.layout.places;
         println!("{} plants, piles not counted", places.plant_x.len());
         let start = Instant::now();
-        let changes = changed_states(&mut seen, plant_states(&state));
+        let changes = seen.changes(&state);
         println!("look for changes: {:.1?}", start.elapsed());
         assert!(changes.is_empty());
         let instances = std::mem::take(&mut world.plant_instances);
@@ -2972,7 +3006,7 @@ mod tests {
         let mut workspace = ValleyWorkspace::for_valley(&state);
         advance_valley_with_cache(&mut state, Minute(11 * 60), &mut workspace);
         let mut world = extract_static_world(1, &state, bed);
-        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let mut seen = PlantsSeen::new(&state);
         let history = &mut HistoryCache::default();
         let mut snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
 
@@ -2987,7 +3021,7 @@ mod tests {
             Vec2::new(along(Vec3::X * 3.0), along(Vec3::Z * 3.0))
         };
         let spot = |world: &StaticWorld, kind: PlantKind, steep: std::ops::Range<f32>| {
-            (0..seen.len())
+            (0..plant_states(&state).count())
                 .filter_map(|i| world.plants.get(i))
                 .find(|p| {
                     let dry = (0..8).all(|k| {
@@ -3006,7 +3040,7 @@ mod tests {
         let stone = spot(&world, PlantKind::Stone, 0.70..1.2);
         let bush = spot(&world, PlantKind::Berry, 0.35..0.6);
         let camp = spot(&world, PlantKind::Hazel, 0.35..0.45);
-        for i in 0..seen.len() {
+        for i in 0..plant_states(&state).count() {
             let p = *world.plants.get(i).expect("plant");
             let near = |at: Vec3, r: f32| p.pos.distance(at) < r;
             if p.kind == PlantKind::Tree && (near(wood, 16.0) || near(camp, 12.0)) {

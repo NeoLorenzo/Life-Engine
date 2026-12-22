@@ -820,7 +820,7 @@ fn spots(home: &Home, item: Item) -> Vec<Plot> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plants::plant_states;
+    use crate::plants::PlantsSeen;
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
     use valley_core::engine::{
@@ -870,7 +870,7 @@ mod tests {
         let mut workspace = ValleyWorkspace::for_valley(&state);
         advance_valley_with_cache(&mut state, Minute(600), &mut workspace);
         let world = extract_static_world(1, &state, bed);
-        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let mut seen = PlantsSeen::new(&state);
         let history = &mut HistoryCache::default();
         let mut snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
         rich(&mut snap);

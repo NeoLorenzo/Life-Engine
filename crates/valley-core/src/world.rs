@@ -117,7 +117,8 @@ pub(crate) fn world_wake_with_workspace(
             &mut state.stocks,
             minute,
             Some(&mut |place_id, g| {
-                if g.kcal != 0 || g.lost != 0 || g.wood != 0 || g.logs != 0 {
+                if state.record_events && (g.kcal != 0 || g.lost != 0 || g.wood != 0 || g.logs != 0)
+                {
                     regrowth_events.push(ValleyEvent::Regrowth(RegrowthEvent {
                         minute,
                         place_id,

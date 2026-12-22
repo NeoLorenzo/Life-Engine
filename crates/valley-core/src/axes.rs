@@ -4,7 +4,7 @@
 use crate::calendar::minute_of_day;
 use crate::config::ValleyConfig;
 use crate::food::{FoodLot, add_lots, ready_kcal, take_oldest};
-use crate::geometry::distance;
+use crate::geometry::{distance, distance_sq_xy, isqrt_u64};
 use crate::huts::{Hut, wants_logs};
 use crate::nature::{PersonNature, person_config};
 use crate::perception::PersonMemory;
@@ -440,23 +440,32 @@ pub fn plan_hut_ref(
     let remaining_min = i128::from(crate::calendar::dusk_minute(config, minute))
         - i128::from(actor.nature.dusk_margin_minutes.0)
         - i128::from(minute_of_day(minute));
+    let there_and_home = ((remaining_min - 1) * speed_per_min) as i64;
+    let farthest = farthest_on_the_way(actor.position, actor.hearth, there_and_home);
 
     let nearest = |kind: PlaceKind| -> Option<usize> {
-        nearest_known(places, actor.memory, actor.position, kind, |id, cm| {
-            let point = PointCm::new(
-                crate::units::Cm(places.x[id]),
-                crate::units::Cm(places.y[id]),
-            );
-            let total_cm = i128::from(cm) + i128::from(distance(point, actor.hearth).0);
-            total_cm <= (remaining_min - 1) * speed_per_min
-                && actor.memory.checked_at(places, id).is_none_or(|c| {
-                    if kind == PlaceKind::WoodStand {
-                        c.logs > 0
-                    } else {
-                        c.stock > 0
-                    }
-                })
-        })
+        nearest_known(
+            places,
+            actor.memory,
+            actor.position,
+            kind,
+            farthest,
+            |id, cm| {
+                let point = PointCm::new(
+                    crate::units::Cm(places.x[id]),
+                    crate::units::Cm(places.y[id]),
+                );
+                let total_cm = i64::from(cm) + i64::from(distance(point, actor.hearth).0);
+                total_cm <= there_and_home
+                    && actor.memory.checked_at(places, id).is_none_or(|c| {
+                        if kind == PlaceKind::WoodStand {
+                            c.logs > 0
+                        } else {
+                            c.stock > 0
+                        }
+                    })
+            },
+        )
         .map(|(id, _)| id)
     };
 
@@ -503,32 +512,49 @@ pub fn plan_hut_ref(
     (actor.wood.0 >= config.axe_wood.0).then_some(HutPlan::Make)
 }
 
+/// How far from `from` a place can lie when going there and on to `home` may take `both_cm` in all.
+/// Never too small, and negative when no place can be near enough.
+pub fn farthest_on_the_way(from: PointCm, home: PointCm, both_cm: i64) -> i64 {
+    let direct = i64::from(distance(from, home).0);
+    if both_cm < 0 || direct > both_cm + 2 {
+        -1
+    } else {
+        (both_cm + direct + 4) / 2
+    }
+}
+
 /// The nearest known place of `kind` that `accept` takes, given its id and distance, with that
-/// distance in cm. Of two equally near, the lower id.
+/// distance in cm. Of two equally near, the lower id. `accept` must take none beyond `farthest_cm`.
 pub fn nearest_known(
     places: &PlaceTable,
     memory: &PersonMemory,
     from: PointCm,
     kind: PlaceKind,
+    farthest_cm: i64,
     mut accept: impl FnMut(usize, i32) -> bool,
 ) -> Option<(usize, i32)> {
     let mut best: Option<(usize, i32)> = None;
+    let mut limit_cm = farthest_cm;
+    // Everything whose squared distance reaches this lies beyond the limit.
+    let mut beyond_sq = ((limit_cm + 1).max(0) as u64).saturating_pow(2);
     if memory.known_places[kind as usize] == 0 {
         return None;
     }
     places.patches_outwards(from.x.0, from.y.0, |floor, patch| {
-        if best.is_some_and(|(_, cm)| floor > i64::from(cm)) {
+        if floor > limit_cm {
             return false;
         }
         if memory.known_patches[patch] {
             for id in places.places_of(patch, kind) {
-                let point = PointCm::new(
-                    crate::units::Cm(places.x[id]),
-                    crate::units::Cm(places.y[id]),
-                );
-                let cm = distance(from, point).0;
+                let sq = distance_sq_xy(from.x.0, from.y.0, places.x[id], places.y[id]);
+                if sq >= beyond_sq {
+                    continue;
+                }
+                let cm = isqrt_u64(sq) as i32;
                 if best.is_none_or(|(b, d)| (cm, id) < (d, b)) && accept(id, cm) {
                     best = Some((id, cm));
+                    limit_cm = i64::from(cm);
+                    beyond_sq = ((limit_cm + 1) as u64).pow(2);
                 }
             }
         }
