@@ -302,12 +302,27 @@ pub fn notice_signs(
         minute.0 - s.minute.0 < SIGN_DAYS * MINUTES_PER_DAY && distance_sq(s.at, hearth) <= near
     });
     if !trapping.knows {
-        trapping.knows = way.windows(2).any(|w| {
-            let from_way = |t: &Trap| away_from_line(t.at, w[0].0, w[1].0).0;
-            state.traps.list.iter().any(|t| from_way(t) <= SEEN_CM)
+        let xs = || way.iter().map(|w| i64::from(w.0.x.0));
+        let ys = || way.iter().map(|w| i64::from(w.0.y.0));
+        let bounds = |low: Option<i64>, high: Option<i64>| {
+            low.unwrap_or(0) - SEEN_CM..=high.unwrap_or(0) + SEEN_CM
+        };
+        let (across, along) = (
+            bounds(xs().min(), xs().max()),
+            bounds(ys().min(), ys().max()),
+        );
+        trapping.knows = state.traps.list.iter().any(|t| {
+            across.contains(&i64::from(t.at.x.0))
+                && along.contains(&i64::from(t.at.y.0))
+                && way
+                    .windows(2)
+                    .any(|w| away_from_line(t.at, w[0].0, w[1].0).0 <= SEEN_CM)
         });
     }
     let mut thought = false;
+    if state.foragers[id].trapping.signs.len() >= MAX_SIGNS {
+        return thought;
+    }
     for pair in way.windows(2) {
         if state.foragers[id].trapping.signs.len() >= MAX_SIGNS {
             break;

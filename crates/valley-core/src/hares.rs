@@ -33,6 +33,11 @@ const GRAZE_SECONDS: i64 = 240;
 /// Time to go from the middle of a spot to where the hare settles in it.
 const SETTLE_SECONDS: i64 = 25;
 const STOP_SECONDS: i64 = 4;
+/// Somebody this close to a spot may come close to a hare at it.
+const MEET_CM: i64 = SPOT_RADIUS_CM as i64 + FLUSH_CM;
+const CELL_CM: i32 = 5_000;
+/// No point of a cell is further from its middle than this.
+const CELL_REACH_CM: i64 = 3_600;
 /// A hare this close to a trap on its run goes by it.
 const PASS_CM: i32 = 300;
 const HOLLOWS: usize = 8;
@@ -58,8 +63,18 @@ pub struct HareLand {
     squares: Vec<Option<u16>>,
     side_cm: i32,
     across: i32,
+    /// For each cell of the land, [`CELL_CM`] across: the spots a walker there may come close to,
+    /// and the runs through it.
+    cells: Vec<Cell>,
+    cells_across: i32,
     /// Hares the land can feed.
     pub room: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Cell {
+    spots: Vec<u16>,
+    runs: Vec<RunKey>,
 }
 
 /// One hare.
@@ -251,6 +266,8 @@ impl HareLand {
             squares,
             side_cm,
             across,
+            cells: Vec::new(),
+            cells_across: config.valley_size_cm.0.div_euclid(CELL_CM) + 1,
             room: 0,
         };
         let longest = land.longest_run();
@@ -268,6 +285,7 @@ impl HareLand {
             let found = hollows_of(places, land.spots[spot], spot as u32);
             land.hollows.extend(found);
         }
+        land.fill_cells();
         let land_cm2 = mesh
             .region_area2
             .get(&mesh.main_region)
@@ -301,18 +319,79 @@ impl HareLand {
         self.spots[usize::from(id)]
     }
 
+    /// Notes in each cell what lies near it.
+    fn fill_cells(&mut self) {
+        let mut cells = vec![Cell::default(); (self.cells_across * self.cells_across) as usize];
+        let middle = |cell: usize| {
+            let (col, row) = (
+                cell as i32 % self.cells_across,
+                cell as i32 / self.cells_across,
+            );
+            PointCm::new(
+                Cm(col * CELL_CM + CELL_CM / 2),
+                Cm(row * CELL_CM + CELL_CM / 2),
+            )
+        };
+        for (s, &spot) in self.spots.iter().enumerate() {
+            for cell in self.cells_between(spot, spot, MEET_CM as i32) {
+                if i64::from(distance(middle(cell), spot).0) <= MEET_CM + CELL_REACH_CM {
+                    cells[cell].spots.push(s as u16);
+                }
+            }
+            for &t in self.runs[s].iter().filter(|&&t| usize::from(t) > s) {
+                let to = self.spot(t);
+                for cell in self.cells_between(spot, to, 0) {
+                    if away_from_line(middle(cell), spot, to).0 <= CELL_REACH_CM {
+                        cells[cell].runs.push((s as u16, t));
+                    }
+                }
+            }
+        }
+        self.cells = cells;
+    }
+
+    /// The cells of the upright rectangle round `a` and `b`, `more` cm wider on every side.
+    fn cells_between(
+        &self,
+        a: PointCm,
+        b: PointCm,
+        more: i32,
+    ) -> impl Iterator<Item = usize> + use<> {
+        let across = self.cells_across;
+        let cell = |v: i32| v.div_euclid(CELL_CM).clamp(0, across - 1);
+        let (cols, rows) = (
+            cell(a.x.0.min(b.x.0) - more)..=cell(a.x.0.max(b.x.0) + more),
+            cell(a.y.0.min(b.y.0) - more)..=cell(a.y.0.max(b.y.0) + more),
+        );
+        rows.flat_map(move |row| cols.clone().map(move |col| (row * across + col) as usize))
+    }
+
     /// The runs that the way from `a` to `b` crosses, and where.
     pub(crate) fn runs_crossed(&self, a: PointCm, b: PointCm) -> Vec<(RunKey, PointCm)> {
-        let reach = distance(a, b).0 / 2 + self.longest_run() + 1;
-        let mut found = Vec::new();
-        for s in self.spots_near(between(a, b, 1, 2), reach) {
-            for &t in self.runs[usize::from(s)].iter().filter(|&&t| t > s) {
-                if let Some(at) = crossing(self.spot(s), self.spot(t), a, b) {
-                    found.push(((s, t), at));
+        let mut found: Vec<(RunKey, PointCm)> = Vec::new();
+        for cell in self.cells_between(a, b, 0) {
+            for &run in &self.cells[cell].runs {
+                if let Some(at) = crossing(self.spot(run.0), self.spot(run.1), a, b)
+                    && found.iter().all(|f| f.0 != run)
+                {
+                    found.push((run, at));
                 }
             }
         }
         found
+    }
+
+    /// The spots whose hares somebody walking from `a` to `b` may come close to.
+    fn spots_met(&self, a: PointCm, b: PointCm) -> Vec<u16> {
+        let mut met: Vec<u16> = Vec::new();
+        for cell in self.cells_between(a, b, 0) {
+            for &spot in &self.cells[cell].spots {
+                if away_from_line(self.spot(spot), a, b).0 <= MEET_CM && !met.contains(&spot) {
+                    met.push(spot);
+                }
+            }
+        }
+        met
     }
 
     const fn longest_run(&self) -> i32 {
@@ -696,7 +775,12 @@ impl Hares {
 
     /// Whether any hare goes along a run on its round.
     pub fn use_run(&self, run: RunKey) -> bool {
-        self.list.iter().any(|h| h.runs().contains(&run))
+        self.list.iter().any(|h| {
+            (0..ROUND).any(|i| {
+                let next = h.round[(i + 1) % ROUND];
+                (h.round[i], next) == run || (next, h.round[i]) == run
+            })
+        })
     }
 
     /// Every time a hare gets to one of `points` on the runs from second `from` until `to`: the
@@ -759,14 +843,18 @@ pub fn pass_through(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i6
     let mut met: Vec<(u16, usize)> = Vec::new();
     for (i, pair) in way.windows(2).enumerate() {
         let (a, b) = (pair[0].0, pair[1].0);
-        let middle = between(a, b, 1, 2);
-        let reach = i64::from(SPOT_RADIUS_CM) + FLUSH_CM;
-        let half = distance(a, b).0 / 2 + 1;
-        for spot in land.spots_near(middle, half + reach as i32) {
-            if away_from_line(land.spot(spot), a, b).0 <= reach {
-                met.push((spot, i));
-            }
-        }
+        met.extend(land.spots_met(a, b).into_iter().map(|spot| (spot, i)));
+    }
+    // The hares that ever come to each of those spots.
+    let mut visitors: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
+    for &(spot, _) in &met {
+        visitors.entry(spot).or_insert_with(|| {
+            let hares = state.hares.list.iter().enumerate();
+            hares
+                .filter(|(_, hare)| hare.round.contains(&spot))
+                .map(|(i, _)| i)
+                .collect()
+        });
     }
     for (spot, i) in met {
         let ((a, start), (b, end)) = (way[i], way[i + 1]);
@@ -776,7 +864,8 @@ pub fn pass_through(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i6
         let second = when.0 * 60;
         let time = time_at(&state.config, second);
         let step = time.step();
-        for hare in &mut state.hares.list {
+        for &hare in &visitors[&spot] {
+            let hare = &mut state.hares.list[hare];
             if hare.spot(hare.phase, step) != spot && hare.spot(hare.phase, step + 1) != spot {
                 continue;
             }
