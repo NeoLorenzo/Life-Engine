@@ -1,6 +1,8 @@
-# Econ-Engine (Life 19)
+# Life-Engine (Life 19)
 
 A deterministic, integer-only agent-based simulation engine in native Rust. Strangers dropped on a generated young-moraine landscape forage, drink, remember routes, form relationships, craft tools, store food for lean seasons, build shelters, raise children, and let social structure emerge from individual decisions.
+
+Formerly Econ-Engine. The project goes back to 2023: see [its history](docs/history/README.md).
 
 ## Workspace
 

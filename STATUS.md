@@ -2,7 +2,7 @@
 
 ## Phase 1 Summary
 
-Econ-Engine (Life) has moved off TypeScript/browser onto a native Windows Rust workspace (`stable-x86_64-pc-windows-msvc`). The entire TypeScript engine, browser UI, and frozen MVP9 reference remain preserved at git tag `archive/ts-browser-life19`.
+Life-Engine has moved off TypeScript/browser onto a native Windows Rust workspace (`stable-x86_64-pc-windows-msvc`). The entire TypeScript engine, browser UI, and frozen MVP9 reference remain preserved at git tag `archive/ts-browser-life19`.
 
 ### Workspace Crates
 
