@@ -409,6 +409,7 @@ fn schedule_task(
                 &state.foragers[id].memory,
                 actor.hearth,
                 PlaceKind::StoneOutcrop,
+                i64::from(i32::MAX),
                 |pid, _| {
                     let seen = state.foragers[id]
                         .memory

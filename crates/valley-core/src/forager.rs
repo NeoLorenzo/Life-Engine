@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::axes::{HutPlan, nearest_known, sale_price, worth_to};
+use crate::axes::{HutPlan, farthest_on_the_way, nearest_known, sale_price, worth_to};
 use crate::bank_search::{body_box, body_distance_bound, is_puddle, nearest_banks_scratch};
 use crate::body::water_thresholds_ref;
 use crate::calendar::{day_of_year, days_to_window, dusk_minute, window_days};
@@ -2083,11 +2083,13 @@ fn nearest_stand(
         - minute_of_day(view.minute);
     let person_height = cached_height(&view.nav.mesh, person.position, &mut shared.height_cache);
     let mut minutes = 0;
+    let both_cm = (daylight - 1) * i64::from(speed.max(1));
     nearest_known(
         view.places,
         &person.memory,
         person.position,
         PlaceKind::WoodStand,
+        farthest_on_the_way(person.position, person.hearth, both_cm),
         |id, _| {
             let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
             if expected(id) <= 0
@@ -2165,6 +2167,9 @@ fn leaf_work(
         return None;
     }
     let per_tree = leaves_of_a_tree(config, view.minute);
+    if per_tree <= Kg::ZERO {
+        return carrying.then_some(home);
+    }
     let year_start = view.minute.0
         - minute_of_day(view.minute)
         - day_of_year(config, view.minute) * MINUTES_PER_DAY;
@@ -2835,6 +2840,11 @@ fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
         &person.memory,
         person.position,
         PlaceKind::StoneOutcrop,
+        farthest_on_the_way(
+            person.position,
+            person.hearth,
+            (left - 1) * i64::from(speed.max(1)),
+        ),
         |id, cm| {
             let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
             let back = distance(target, person.hearth).0;
