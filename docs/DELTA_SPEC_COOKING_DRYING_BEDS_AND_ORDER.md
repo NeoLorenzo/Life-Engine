@@ -1,4 +1,4 @@
-# Step 19.4: Cooking, dried fish, leaf beds, and tidy people (proposed 2026-12-22, not approved, not built)
+# Step 19.4: Cooking, dried fish, leaf beds, and tidy people (approved 2026-12-22, not built)
 
 To be built in this order. Each part is tested and measured before the next.
 
@@ -13,6 +13,7 @@ To be built in this order. Each part is tested and measured before the next.
      - Dried fish is light, needs no cooking, and joins the nuts in the family's store. It lasts through the winter but not for good.
      - The wish to store already exists: enough food to last until the next berries, more for worriers, and more for the conscientious. It covers only nuts now and will cover fish.
      - The rack and its fish belong to whoever built and filled it. Others can ask for food as they do now.
+     - A family's store gets a **floor of sticks** (added by the owner on approval). It keeps food off the damp ground, where some is lost each day. People build one when it saves them more food than the work costs, so a handful of nuts stays on the ground and a winter's store gets a floor. On the floor each kind of food has its own pile, as big as what is in it. Firewood and stones are stacked beside it.
   3. **Trees have leaves, and people make beds of them.**
      - Leaves come out in spring, fall in autumn, and lie as litter that rots away over the winter. People take them from low branches or from the ground, and a stripped branch stays bare until spring.
      - A **bed** is a pile of leaves that belongs to one sleeper (a small child shares a parent's). The bare ground draws heat from a sleeper, which costs food. A bed stops most of that. It is slowly crushed and has to be topped up.
@@ -46,6 +47,8 @@ To be built in this order. Each part is tested and measured before the next.
   | Weight lost in drying | 75% | none | About 80% of the water goes in stockfish [2] |
   | Dried fish keeps | half a year | Year | Nearly six months [1] |
   | Cooked fish keeps | 48 hours | Day | Estimate |
+  | Store floor | 15 kg of sticks, 1 hour | none | Estimate |
+  | Stored food lost, bare ground / floor | 0.5% / 0.1% a day | Day | Estimate |
   | Leaves in reach on one tree | 5 kg | Year | Estimate |
   | Bed | 10 kg of leaves, crushed in 30 days | Day | Estimate |
   | Sleeping on bare ground | 10 kcal an hour more | Day | Worked out from heat flow into soil, with and without 5 cm of pressed leaves |
@@ -69,7 +72,7 @@ Drying does not add fish to the lakes. They grow back at most about 10 kg a hect
 
 ## What will be drawn
 
-Every item comes from the engine's state: spits with the fish on them, racks filling and emptying, each bed at its real size, leaves missing from picked branches, loose sticks where they were dropped, and stacks as big as the wood in them.
+Every item comes from the engine's state: spits with the fish on them, racks filling and emptying, store floors with a separate pile for each food, each bed at its real size, leaves missing from picked branches, loose sticks where they were dropped, and stacks as big as the wood in them.
 
 ## Sources
 
