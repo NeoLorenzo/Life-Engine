@@ -42,16 +42,35 @@ pub const SKIN_TONE: [f32; 3] = rgb_u32(0xc7_9a_74);
 pub const HAIR_DARK: [f32; 3] = rgb_u32(0x3a_2c_22);
 pub const LEATHER_DARK: [f32; 3] = rgb_u32(0x46_35_28);
 
-/// Group colour palette shared visually with `valley-video`.
-pub const GROUP_PALETTE: [[u8; 3]; 8] = [
-    [176, 82, 45],  // terracotta
-    [42, 118, 128], // deep teal
-    [138, 72, 112], // muted plum
-    [172, 128, 38], // warm ochre
-    [68, 124, 68],  // moss green
-    [62, 92, 152],  // slate cobalt
-    [158, 56, 62],  // oxide rust
-    [112, 96, 68],  // umber bronze
+/// One colour for each group: clothes, camp rings, map dots, charts and names in the events list.
+///
+/// Bright enough to read as text on the dark panels, and ordered so that the groups alive at the
+/// same time, whose numbers lie close together, look as different as they can. It repeats after 24.
+pub const GROUP_PALETTE: [[u8; 3]; 24] = [
+    [251, 144, 106], // terracotta
+    [215, 121, 186], // raspberry
+    [63, 225, 191],  // mint
+    [88, 139, 224],  // cobalt
+    [140, 123, 218], // violet
+    [186, 120, 109], // brick
+    [185, 209, 98],  // lime
+    [190, 189, 250], // lilac
+    [22, 165, 110],  // fern
+    [80, 150, 182],  // slate
+    [232, 187, 135], // sand
+    [252, 137, 157], // rose
+    [197, 119, 15],  // rust
+    [19, 220, 246],  // cyan
+    [236, 165, 252], // orchid
+    [121, 154, 45],  // moss
+    [160, 124, 176], // plum
+    [157, 212, 167], // sage
+    [137, 207, 241], // ice
+    [152, 141, 78],  // khaki
+    [241, 174, 199], // blossom
+    [212, 172, 50],  // ochre
+    [64, 190, 253],  // sky
+    [4, 161, 155],   // teal
 ];
 
 pub const UNGROUPED_COLOR: [f32; 3] = [0.46, 0.44, 0.40];
@@ -406,6 +425,25 @@ mod tests {
         let midnight = sun_at(sky, 0.0);
         assert!(midnight.up < -0.5);
         assert!(midnight.light < 0.01);
+    }
+
+    #[test]
+    fn every_group_colour_reads_on_the_dark_panels_and_differs_from_the_others() {
+        let brightness = |c: [u8; 3]| {
+            let [r, g, b] = c.map(|v| (f32::from(v) / 255.0).powf(2.2));
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let panel = brightness([33, 39, 49]);
+        for (i, &a) in GROUP_PALETTE.iter().enumerate() {
+            let contrast = (brightness(a) + 0.05) / (panel + 0.05);
+            assert!(contrast > 4.0, "{a:?}: {contrast}");
+            for &b in &GROUP_PALETTE[i + 1..] {
+                let apart: i32 = (0..3)
+                    .map(|k| (i32::from(a[k]) - i32::from(b[k])).abs())
+                    .sum();
+                assert!(apart > 50, "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]

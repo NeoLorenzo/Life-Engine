@@ -3,14 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use glam::Vec3;
-use valley_core::engine::{ValleyEvent, ValleyState};
+use valley_core::calendar::{season_of, year_of};
+use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
 use valley_core::mesh::mesh_height;
 use valley_core::nature::Sex;
 use valley_core::tasks::ActionReason;
 use valley_core::ties::GiftGood;
-use valley_core::units::{MINUTES_PER_DAY, PointCm};
+use valley_core::units::{MINUTES_PER_DAY, Minute, PointCm};
 
 use crate::camera::Camera;
+use crate::icons::Icon;
 use crate::season::crop_name;
 use crate::snapshot::{death_cause_label, reason_label};
 
@@ -18,21 +20,37 @@ use crate::snapshot::{death_cause_label, reason_label};
 const MINOR_PER_STEP: usize = 60;
 const KEPT: usize = 250;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NewsKind {
-    Camp,
-    Family,
-    Birth,
-    Death,
-    Land,
-    Everyday,
+/// A piece of a sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    Say(String),
+    /// Someone's name, or a figure worth seeing first.
+    Name(String),
+    /// A group's name, shown in its colour.
+    Camp(usize),
+}
+
+/// What [`big_news`] and [`small_news`] tell of an event.
+struct Told {
+    icon: Icon,
+    text: Vec<Part>,
+    /// The groups it happened to, where `None` is living alone. Empty when it concerns no one.
+    camps: Vec<Option<usize>>,
+    /// The person to go to.
+    forager_id: Option<usize>,
+    /// The place, if not where that person is.
+    at: Option<PointCm>,
 }
 
 #[derive(Debug, Clone)]
 pub struct News {
     pub minute: i64,
-    pub kind: NewsKind,
-    pub text: String,
+    /// Calendar year and season, both from 0.
+    pub season: (i64, u8),
+    pub icon: Icon,
+    pub everyday: bool,
+    pub text: Vec<Part>,
+    pub camps: Vec<Option<usize>>,
     pub forager_id: Option<usize>,
     pub pos: Option<[f32; 3]>,
 }
@@ -43,15 +61,36 @@ pub struct Reporter {
     whole_huts: BTreeSet<usize>,
     /// What each person was last reported doing.
     doing: BTreeMap<usize, ActionReason>,
+    /// Each person's group as of the event being read.
+    homes: Vec<Option<usize>>,
     news: Vec<News>,
 }
 
-fn who(id: usize) -> String {
-    format!("Forager {}", id + 1)
+fn say(text: impl Into<String>) -> Part {
+    Part::Say(text.into())
 }
 
-fn both(a: usize, b: usize) -> String {
-    format!("Foragers {} and {}", a + 1, b + 1)
+fn who(id: usize) -> Part {
+    Part::Name(format!("Forager {}", id + 1))
+}
+
+fn both(a: usize, b: usize) -> Part {
+    Part::Name(format!("Foragers {} and {}", a + 1, b + 1))
+}
+
+/// The groups of the people named, each once.
+fn camps_of(homes: &[Option<usize>], people: &[usize]) -> Vec<Option<usize>> {
+    each_once(people.iter().filter_map(|&id| homes.get(id).copied()))
+}
+
+fn each_once(camps: impl IntoIterator<Item = Option<usize>>) -> Vec<Option<usize>> {
+    let mut out = Vec::new();
+    for camp in camps {
+        if !out.contains(&camp) {
+            out.push(camp);
+        }
+    }
+    out
 }
 
 fn with_children(n: usize) -> String {
@@ -73,52 +112,105 @@ fn moved_on(state: &ValleyState, group: usize) -> bool {
     members.any(|&id| state.foragers[id].alive)
 }
 
-/// Kind, text, the person to go to and, if not where that person is, the place.
-type Told = (NewsKind, String, Option<usize>, Option<PointCm>);
-
-fn big_news(state: &ValleyState, event: &ValleyEvent) -> Option<Told> {
+fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
     Some(match event {
         ValleyEvent::GroupFounded(e) => {
             let [a, b] = e.founder_ids;
-            let text = format!(
-                "{} formed Group {} and set up camp{}",
-                both(a, b),
-                e.group_id + 1,
-                with_children(e.children.len())
-            );
-            (NewsKind::Camp, text, Some(a), Some(e.flag))
+            Told {
+                icon: Icon::Tent,
+                text: vec![
+                    both(a, b),
+                    say(" formed "),
+                    Part::Camp(e.group_id),
+                    say(format!(
+                        " and set up camp{}",
+                        with_children(e.children.len())
+                    )),
+                ],
+                camps: vec![Some(e.group_id)],
+                forager_id: Some(a),
+                at: Some(e.flag),
+            }
         }
-        ValleyEvent::GroupJoined(e) => {
-            let text = format!(
-                "{} joined Group {}{}",
+        ValleyEvent::GroupJoined(e) => Told {
+            icon: Icon::Join,
+            text: vec![
                 who(e.forager_id),
-                e.group_id + 1,
-                with_children(e.children.len())
-            );
-            (NewsKind::Camp, text, Some(e.forager_id), Some(e.hearth))
-        }
+                say(" joined "),
+                Part::Camp(e.group_id),
+                say(with_children(e.children.len())),
+            ],
+            camps: vec![Some(e.group_id)],
+            forager_id: Some(e.forager_id),
+            at: Some(e.hearth),
+        },
         ValleyEvent::Moved(e) => {
-            let party = match e.people.len() {
-                1 => who(e.proposer),
-                2 => format!("{} and another", who(e.proposer)),
-                n => format!("{} and {} others", who(e.proposer), n - 1),
-            };
-            let name = |g: Option<usize>| g.map_or(String::new(), |g| format!("Group {}", g + 1));
-            let (from, to) = (name(e.from_group), name(e.to_group));
+            let party = Part::Name(match e.people.len() {
+                1 => format!("Forager {}", e.proposer + 1),
+                2 => format!("Forager {} and another", e.proposer + 1),
+                n => format!("Forager {} and {} others", e.proposer + 1, n - 1),
+            });
             let emptied = e.from_group.is_some_and(|g| !anyone_in(state, g));
-            let text = match (e.whole_camp, e.joins, e.from_group, e.to_group) {
-                (true, ..) => format!("{from} moved camp, all {} of them", e.people.len()),
-                (_, true, Some(_), _) if emptied => format!("{from} merged into {to}: {party}"),
-                (_, true, Some(_), _) => format!("{party} left {from} to live with {to}"),
-                (_, true, None, _) => format!("{party} went to live with {to}"),
-                (_, _, Some(_), Some(_)) => {
-                    format!("{from} split: {party} left to camp elsewhere as {to}")
-                }
-                (_, _, None, Some(_)) => format!("{party} settled elsewhere as {to}"),
-                (_, _, Some(_), None) => format!("{party} left {from} to live alone"),
-                (_, _, None, None) => format!("{party} moved, still living alone"),
+            let all = Part::Name(e.people.len().to_string());
+            use Part::Camp;
+            let (icon, text) = match (e.from_group, e.to_group) {
+                (Some(from), _) if e.whole_camp => (
+                    Icon::TentMoved,
+                    vec![Camp(from), say(" moved camp, all "), all, say(" of them")],
+                ),
+                (Some(from), Some(to)) if e.joins && emptied => (
+                    Icon::Join,
+                    vec![Camp(from), say(" merged into "), Camp(to), say(": "), party],
+                ),
+                (Some(from), Some(to)) if e.joins => (
+                    Icon::Join,
+                    vec![
+                        party,
+                        say(" left "),
+                        Camp(from),
+                        say(" to live with "),
+                        Camp(to),
+                    ],
+                ),
+                (None, Some(to)) if e.joins => (
+                    Icon::Join,
+                    vec![party, say(" went to live with "), Camp(to)],
+                ),
+                (Some(from), Some(to)) => (
+                    Icon::Split,
+                    vec![
+                        Camp(from),
+                        say(" split: "),
+                        party,
+                        say(" left to camp elsewhere as "),
+                        Camp(to),
+                    ],
+                ),
+                (None, Some(to)) => (
+                    Icon::Tent,
+                    vec![party, say(" settled elsewhere as "), Camp(to)],
+                ),
+                (Some(from), None) => (
+                    Icon::Leave,
+                    vec![party, say(" left "), Camp(from), say(" to live alone")],
+                ),
+                (None, None) => (
+                    Icon::TentMoved,
+                    vec![party, say(" moved, still living alone")],
+                ),
             };
-            (NewsKind::Camp, text, Some(e.proposer), Some(e.flag))
+            let camps = match (e.from_group, e.to_group) {
+                (None, to) => vec![to],
+                (from, _) if e.whole_camp => vec![from],
+                (from, to) => each_once([from, to]),
+            };
+            Told {
+                icon,
+                text,
+                camps,
+                forager_id: Some(e.proposer),
+                at: Some(e.flag),
+            }
         }
         // Told as a move when they all went to live elsewhere.
         ValleyEvent::GroupDissolved(e)
@@ -127,56 +219,129 @@ fn big_news(state: &ValleyState, event: &ValleyEvent) -> Option<Told> {
             return None;
         }
         ValleyEvent::GroupDissolved(e) => {
-            let left = e.survivor_id.map_or("nobody is left".to_string(), |id| {
-                format!("only {} is left", who(id))
-            });
-            let text = format!("Group {} broke up: {left}", e.group_id + 1);
-            let flag = state.groups.get(e.group_id).map(|g| g.flag);
-            (NewsKind::Camp, text, e.survivor_id, flag)
+            let mut text = vec![Part::Camp(e.group_id), say(" broke up: ")];
+            match e.survivor_id {
+                Some(id) => text.extend([say("only "), who(id), say(" is left")]),
+                None => text.push(say("nobody is left")),
+            }
+            Told {
+                icon: Icon::TentGone,
+                text,
+                camps: vec![Some(e.group_id)],
+                forager_id: e.survivor_id,
+                at: state.groups.get(e.group_id).map(|g| g.flag),
+            }
         }
-        ValleyEvent::Paired(e) => (
-            NewsKind::Family,
-            format!("{} became partners", both(e.forager_id, e.other_id)),
-            Some(e.forager_id),
-            None,
-        ),
-        ValleyEvent::Conceived(e) => (
-            NewsKind::Family,
-            format!("{} is pregnant", who(e.forager_id)),
-            Some(e.forager_id),
-            None,
-        ),
+        ValleyEvent::Paired(e) => Told {
+            icon: Icon::Heart,
+            text: vec![both(e.forager_id, e.other_id), say(" became partners")],
+            camps: camps_of(homes, &[e.forager_id, e.other_id]),
+            forager_id: Some(e.forager_id),
+            at: None,
+        },
+        ValleyEvent::Conceived(e) => Told {
+            icon: Icon::Pregnant,
+            text: vec![who(e.forager_id), say(" is pregnant")],
+            camps: camps_of(homes, &[e.forager_id]),
+            forager_id: Some(e.forager_id),
+            at: None,
+        },
         ValleyEvent::Born(e) => {
             let child = match e.sex {
                 Sex::Female => "girl",
                 Sex::Male => "boy",
             };
-            let text = format!(
-                "A {child}, {}, was born to {}",
-                who(e.forager_id),
-                both(e.mother_id, e.father_id)
-            );
-            (NewsKind::Birth, text, Some(e.forager_id), Some(e.position))
+            Told {
+                icon: Icon::Baby,
+                text: vec![
+                    say(format!("A {child}, ")),
+                    who(e.forager_id),
+                    say(", born to "),
+                    both(e.mother_id, e.father_id),
+                ],
+                camps: vec![e.group_id],
+                forager_id: Some(e.forager_id),
+                at: Some(e.position),
+            }
         }
-        ValleyEvent::Death(e) => {
-            let text = format!(
-                "{} died at {}: {}",
+        ValleyEvent::Death(e) => Told {
+            icon: death_icon(e.cause),
+            text: vec![
                 who(e.forager_id),
-                age(e.age_milli),
-                death_cause_label(e.cause).to_lowercase()
-            );
-            (NewsKind::Death, text, Some(e.forager_id), None)
-        }
+                say(" died at "),
+                Part::Name(age(e.age_milli)),
+                say(format!(": {}", death_cause_label(e.cause).to_lowercase())),
+            ],
+            camps: camps_of(homes, &[e.forager_id]),
+            forager_id: Some(e.forager_id),
+            at: None,
+        },
         ValleyEvent::Harvest(e) => {
-            let text = format!(
-                "A new year. Hazelnuts: {}, berries: {}",
-                crop_name(e.harvest.hazel).to_lowercase(),
-                crop_name(e.harvest.berries).to_lowercase()
-            );
-            (NewsKind::Land, text, None, None)
+            let crop = |c| Part::Name(crop_name(c).to_lowercase());
+            Told {
+                icon: Icon::Leaf,
+                text: vec![
+                    say("A new year. Hazelnuts: "),
+                    crop(e.harvest.hazel),
+                    say(", berries: "),
+                    crop(e.harvest.berries),
+                ],
+                camps: Vec::new(),
+                forager_id: None,
+                at: None,
+            }
         }
         _ => return None,
     })
+}
+
+const fn death_icon(cause: DeathCause) -> Icon {
+    match cause {
+        DeathCause::Starvation => Icon::Starved,
+        DeathCause::Dehydration => Icon::Thirst,
+        DeathCause::StarvationAndDehydration => Icon::StarvedAndThirst,
+        DeathCause::Illness => Icon::Ill,
+    }
+}
+
+const fn task_icon(reason: ActionReason) -> Icon {
+    use ActionReason as R;
+    match reason {
+        R::Drinking | R::SeekingWater => Icon::Water,
+        R::GoingHome => Icon::Hut,
+        R::Sleepy | R::GoingHomeToRest => Icon::Moon,
+        R::ByTheFire => Icon::Fire,
+        R::Foraging
+        | R::FillingALoad
+        | R::TakingALoadHome
+        | R::SeekingFood
+        | R::PickingFoodToBuyAnAxe
+        | R::TakingFoodHomeToBuyAnAxe
+        | R::GatheringFoodForTheFamily
+        | R::TakingFoodHomeToTheFamily => Icon::Berries,
+        R::GatheringNuts | R::GatheringNutsForTheStore | R::TakingNutsHomeToStore => Icon::Nut,
+        R::Fishing => Icon::Fish,
+        R::Gathering | R::SeekingWood | R::TakingALogHome | R::CuttingALog | R::SeekingATree => {
+            Icon::Wood
+        }
+        R::SeekingCompany | R::WaitingForCompany | R::Visiting => Icon::People,
+        R::Exploring | R::Searching | R::OutForAWalk => Icon::Walk,
+        R::MakingAnAxe | R::GoingHomeToMakeAnAxe | R::Practising | R::GoingHomeToPractise => {
+            Icon::Axe
+        }
+        R::FetchingAStone | R::PickingUpAStone | R::FetchingAStoneToPractise => Icon::Stone,
+        R::EatingFromTheStore | R::GoingHomeToEatFromTheStore => Icon::Store,
+        R::FetchingAChild | R::WaitingToBeCarried | R::Carried => Icon::Baby,
+        R::WaitingToSetOff | R::MovingCamp => Icon::TentMoved,
+        R::NoKnownRoute
+        | R::Satiated
+        | R::WaitingToSwap
+        | R::TooLateToSetOut
+        | R::WaitingForRegrowth
+        | R::WaitingForAnAxeBeingMade
+        | R::GoingHomeToWaitForAnAxe
+        | R::WaitingToBuyAnAxe => Icon::Wait,
+    }
 }
 
 fn age(milli: i32) -> String {
@@ -187,47 +352,111 @@ fn age(milli: i32) -> String {
     }
 }
 
-fn small_news(event: &ValleyEvent) -> Option<(usize, String)> {
+fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
+    let told = |icon, people: &[usize], text| Told {
+        icon,
+        text,
+        camps: camps_of(homes, people),
+        forager_id: people.first().copied(),
+        at: None,
+    };
     Some(match event {
         ValleyEvent::TaskStart(e) => {
             let doing = reason_label(Some(e.task.reason)).to_lowercase();
-            (e.forager_id, format!("{}: {doing}", who(e.forager_id)))
+            told(
+                task_icon(e.task.reason),
+                &[e.forager_id],
+                vec![who(e.forager_id), say(format!(": {doing}"))],
+            )
         }
-        ValleyEvent::Fed(e) => (
-            e.mother_id,
-            format!("{} nursed {}", who(e.mother_id), who(e.forager_id)),
+        ValleyEvent::Fed(e) => told(
+            Icon::Baby,
+            &[e.mother_id, e.forager_id],
+            vec![who(e.mother_id), say(" nursed "), who(e.forager_id)],
         ),
         ValleyEvent::Gift(e) => {
-            let what = match e.good {
-                GiftGood::Food => format!("{} kcal of food", e.amount),
-                GiftGood::Wood => format!("{} kg of wood", e.amount),
+            let (icon, amount, what) = match e.good {
+                GiftGood::Food => (Icon::Food, format!("{} kcal", e.amount), " of food"),
+                GiftGood::Wood => (Icon::Wood, format!("{} kg", e.amount), " of wood"),
             };
-            let text = format!("{} gave {} {what}", who(e.giver_id), who(e.receiver_id));
-            (e.giver_id, text)
+            told(
+                icon,
+                &[e.giver_id, e.receiver_id],
+                vec![
+                    who(e.giver_id),
+                    say(" gave "),
+                    who(e.receiver_id),
+                    say(" "),
+                    Part::Name(amount),
+                    say(what),
+                ],
+            )
         }
         ValleyEvent::Refusal(e) => {
             let what = match e.good {
-                GiftGood::Food => "food",
-                GiftGood::Wood => "wood",
+                GiftGood::Food => " food",
+                GiftGood::Wood => " wood",
             };
-            let text = format!("{} refused {} {what}", who(e.forager_id), who(e.asker_id));
-            (e.forager_id, text)
+            told(
+                Icon::Refused,
+                &[e.forager_id, e.asker_id],
+                vec![
+                    who(e.forager_id),
+                    say(" refused "),
+                    who(e.asker_id),
+                    say(what),
+                ],
+            )
         }
-        ValleyEvent::Stored(e) => (
-            e.forager_id,
-            format!("{} put food in the store", who(e.forager_id)),
+        ValleyEvent::Stored(e) => told(
+            Icon::Store,
+            &[e.forager_id],
+            vec![who(e.forager_id), say(" put food in the store")],
         ),
-        ValleyEvent::Made(e) => (e.forager_id, format!("{} made an axe", who(e.forager_id))),
-        ValleyEvent::Sale(e) => (
-            e.buyer_id,
-            format!("{} got an axe from {}", who(e.buyer_id), who(e.seller_id)),
+        ValleyEvent::Made(e) => told(
+            Icon::Axe,
+            &[e.forager_id],
+            vec![who(e.forager_id), say(" made an axe")],
         ),
-        ValleyEvent::Learnt(e) => (
-            e.forager_id,
-            format!("{} learnt a new way to make axes", who(e.forager_id)),
+        ValleyEvent::Sale(e) => told(
+            Icon::Swap,
+            &[e.buyer_id, e.seller_id],
+            vec![who(e.buyer_id), say(" got an axe from "), who(e.seller_id)],
+        ),
+        ValleyEvent::Learnt(e) => told(
+            Icon::Idea,
+            &[e.forager_id],
+            vec![who(e.forager_id), say(" learnt a new way to make axes")],
         ),
         _ => return None,
     })
+}
+
+/// Follows people from group to group, so that news read a day at a time still names the group
+/// they were in when it happened.
+fn follow_homes(homes: &mut Vec<Option<usize>>, event: &ValleyEvent) {
+    let mut settle = |people: &[usize], group: Option<usize>| {
+        for &id in people {
+            if homes.len() <= id {
+                homes.resize(id + 1, None);
+            }
+            homes[id] = group;
+        }
+    };
+    match event {
+        ValleyEvent::GroupFounded(e) => {
+            settle(&e.founder_ids, Some(e.group_id));
+            settle(&e.children, Some(e.group_id));
+        }
+        ValleyEvent::GroupJoined(e) => {
+            settle(&[e.forager_id], Some(e.group_id));
+            settle(&e.children, Some(e.group_id));
+        }
+        ValleyEvent::Moved(e) if !e.whole_camp => settle(&e.people, e.to_group),
+        ValleyEvent::GroupDissolved(e) => settle(e.survivor_id.as_slice(), None),
+        ValleyEvent::Born(e) => settle(&[e.forager_id], e.group_id),
+        _ => {}
+    }
 }
 
 impl Reporter {
@@ -235,6 +464,7 @@ impl Reporter {
         Self {
             whole_huts: whole_huts(state).collect(),
             doing: BTreeMap::new(),
+            homes: state.foragers.iter().map(|f| f.group_id).collect(),
             news: Vec::new(),
         }
     }
@@ -247,44 +477,50 @@ impl Reporter {
             Camera::cm_to_world(p.x.0, h, p.y.0, half_cm).to_array()
         };
         let place = |id: usize| state.foragers.get(id).map(|f| f.position);
-        let mut small = Vec::new();
+        let news = |minute: i64, everyday, told: Told| News {
+            minute,
+            season: (
+                year_of(&state.config, Minute(minute)),
+                season_of(&state.config, Minute(minute)),
+            ),
+            icon: told.icon,
+            everyday,
+            text: told.text,
+            camps: told.camps,
+            forager_id: told.forager_id,
+            pos: told
+                .at
+                .or(told.forager_id.filter(|_| !everyday).and_then(place))
+                .map(world),
+        };
+        let mut small = VecDeque::new();
         for event in &state.last_interval {
+            let minute = event_minute(event, state);
             // People take up the same task again whenever something stirs them: tell only changes.
             let again = matches!(event, ValleyEvent::TaskStart(e)
                 if self.doing.insert(e.forager_id, e.task.reason) == Some(e.task.reason));
-            if !again {
-                small.push(event);
+            if !again && let Some(told) = small_news(&self.homes, event) {
+                small.push_back(news(minute, true, told));
+                if small.len() > MINOR_PER_STEP {
+                    small.pop_front();
+                }
             }
-            if let Some((kind, text, forager_id, at)) = big_news(state, event) {
-                self.news.push(News {
-                    minute: event_minute(event, state),
-                    kind,
-                    text,
-                    forager_id,
-                    pos: at.or(forager_id.and_then(place)).map(world),
-                });
+            if let Some(told) = big_news(state, &self.homes, event) {
+                self.news.push(news(minute, false, told));
             }
+            follow_homes(&mut self.homes, event);
         }
-        let small = small.into_iter().rev().filter_map(|event| {
-            let (id, text) = small_news(event)?;
-            Some(News {
-                minute: event_minute(event, state),
-                kind: NewsKind::Everyday,
-                text,
-                forager_id: Some(id),
-                pos: None,
-            })
-        });
-        self.news.extend(small.take(MINOR_PER_STEP));
+        self.news.extend(small);
         for hut in state.huts.iter().filter(|h| is_whole(state, h.logs)) {
             if self.whole_huts.insert(hut.id) {
-                self.news.push(News {
-                    minute: state.minute.0,
-                    kind: NewsKind::Camp,
-                    text: format!("{} finished a hut", who(hut.builder_id)),
+                let told = Told {
+                    icon: Icon::Hut,
+                    text: vec![who(hut.builder_id), say(" finished a hut")],
+                    camps: camps_of(&self.homes, &[hut.builder_id]),
                     forager_id: Some(hut.builder_id),
-                    pos: Some(world(hut.position)),
-                });
+                    at: Some(hut.position),
+                };
+                self.news.push(news(state.minute.0, false, told));
             }
         }
         self.news[start..].sort_by_key(|n| n.minute);
@@ -341,7 +577,7 @@ pub struct Feed {
 impl Feed {
     pub fn add(&mut self, news: Vec<News>) {
         for n in news {
-            let list = if n.kind == NewsKind::Everyday {
+            let list = if n.everyday {
                 &mut self.small
             } else {
                 &mut self.big
@@ -375,6 +611,15 @@ impl News {
         format!("Day {day} · {:02}:{:02}", m / 60, m % 60)
     }
 
+    /// The groups to name beside the time: those of the people in it, unless the text names them.
+    pub fn camps_untold(&self) -> &[Option<usize>] {
+        if self.text.iter().any(|p| matches!(p, Part::Camp(_))) {
+            &[]
+        } else {
+            &self.camps
+        }
+    }
+
     pub fn place(&self) -> Option<Vec3> {
         self.pos.map(Vec3::from_array)
     }
@@ -385,7 +630,19 @@ mod tests {
     use super::*;
     use crate::settings::RunSettings;
     use valley_core::engine::{ValleyWorkspace, advance_valley_with_cache, create_valley};
-    use valley_core::units::Minute;
+    use valley_core::homes::MovedEvent;
+    use valley_core::ties::GiftEvent;
+    use valley_core::units::Cm;
+
+    fn words(news: &News) -> String {
+        news.text
+            .iter()
+            .map(|part| match part {
+                Part::Say(s) | Part::Name(s) => s.clone(),
+                Part::Camp(id) => format!("Group {}", id + 1),
+            })
+            .collect()
+    }
 
     #[test]
     fn big_events_survive_a_flood_of_small_ones_and_match_the_engine() {
@@ -410,11 +667,13 @@ mod tests {
                 .filter(|e| matches!(e, ValleyEvent::GroupFounded(_)))
                 .count();
             reporter.read(&state, 50_000.0);
+            let homes: Vec<_> = state.foragers.iter().map(|f| f.group_id).collect();
+            assert_eq!(reporter.homes, homes, "hour {hour}");
             feed.add(reporter.take());
         }
         let told = |part: &str| {
             let big = feed.latest(false);
-            big.iter().filter(|n| n.text.contains(part)).count()
+            big.iter().filter(|n| words(n).contains(part)).count()
         };
         assert!(groups > 0);
         assert_eq!(told("set up camp"), groups);
@@ -426,19 +685,87 @@ mod tests {
         let doing: Vec<&News> = feed
             .small
             .iter()
-            .filter(|n| n.text.contains(": "))
+            .filter(|n| words(n).contains(": "))
             .collect();
         for (i, n) in doing.iter().enumerate() {
             let before = doing[i + 1..].iter().find(|o| o.forager_id == n.forager_id);
             assert!(before.is_none_or(|o| o.text != n.text), "{n:?}");
         }
-        assert!(
-            feed.latest(false)
-                .iter()
-                .all(|n| n.kind != NewsKind::Everyday)
-        );
+        assert!(feed.latest(false).iter().all(|n| !n.everyday));
         assert!(feed.latest(true).len() <= KEPT);
         let minutes: Vec<i64> = feed.latest(true).iter().map(|n| n.minute).collect();
         assert!(minutes.is_sorted_by(|a, b| a >= b));
+    }
+    #[test]
+    fn a_move_shows_the_groups_it_was_between() {
+        let settings = RunSettings {
+            seed: 42,
+            days_per_year: 8,
+            world_km: 1,
+            founders: 4,
+            scattered: true,
+        };
+        let state = create_valley(settings.to_valley_config().unwrap()).unwrap();
+        let told = |from_group, to_group, whole_camp, joins| {
+            let event = ValleyEvent::Moved(MovedEvent {
+                minute: Minute(0),
+                proposer: 0,
+                from_group,
+                to_group,
+                flag: PointCm { x: Cm(0), y: Cm(0) },
+                people: vec![0, 1],
+                whole_camp,
+                joins,
+            });
+            let told = big_news(&state, &[None; 4], &event).unwrap();
+            (told.icon, told.camps)
+        };
+        let (a, b) = (Some(1), Some(2));
+        assert_eq!(told(a, a, true, false), (Icon::TentMoved, vec![a]));
+        assert_eq!(told(a, b, false, true), (Icon::Join, vec![a, b]));
+        assert_eq!(told(a, b, false, false), (Icon::Split, vec![a, b]));
+        assert_eq!(told(a, None, false, false), (Icon::Leave, vec![a, None]));
+        assert_eq!(told(None, b, false, true), (Icon::Join, vec![b]));
+        assert_eq!(told(None, b, false, false), (Icon::Tent, vec![b]));
+        assert_eq!(
+            told(None, None, false, false),
+            (Icon::TentMoved, vec![None])
+        );
+    }
+
+    #[test]
+    fn everyday_news_shows_the_groups_of_the_people_in_it() {
+        let homes = [Some(4), Some(4), Some(7), None];
+        let gift = |giver_id, receiver_id, good| {
+            let event = ValleyEvent::Gift(GiftEvent {
+                minute: Minute(0),
+                giver_id,
+                receiver_id,
+                good,
+                amount: 3,
+                giver_credit: 0,
+                receiver_credit: 0,
+                kin_per_mille: 0,
+            });
+            let told = small_news(&homes, &event).unwrap();
+            (told.icon, told.camps)
+        };
+        assert_eq!(gift(0, 1, GiftGood::Food), (Icon::Food, vec![Some(4)]));
+        assert_eq!(
+            gift(2, 0, GiftGood::Wood),
+            (Icon::Wood, vec![Some(7), Some(4)])
+        );
+        assert_eq!(gift(3, 0, GiftGood::Food).1, vec![None, Some(4)]);
+    }
+
+    #[test]
+    fn each_cause_of_death_has_its_own_icon() {
+        let icons = BTreeSet::from([
+            death_icon(DeathCause::Starvation),
+            death_icon(DeathCause::Dehydration),
+            death_icon(DeathCause::StarvationAndDehydration),
+            death_icon(DeathCause::Illness),
+        ]);
+        assert_eq!(icons.len(), 4);
     }
 }
