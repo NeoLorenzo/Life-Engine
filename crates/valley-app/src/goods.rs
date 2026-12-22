@@ -141,6 +141,8 @@ const CUT_WOOD: [f32; 3] = [0.74, 0.60, 0.40];
 pub const BARK: [f32; 3] = [0.44, 0.33, 0.23];
 /// Peeled sticks for building with.
 pub const PEELED: [f32; 3] = [0.58, 0.45, 0.29];
+/// The end of a spear, hardened in the fire.
+const CHAR: [f32; 3] = [0.12, 0.10, 0.09];
 const LOG_BARK: [f32; 3] = [0.47, 0.35, 0.24];
 const NUT: [f32; 3] = [0.62, 0.41, 0.20];
 const FRESH_FISH: [f32; 3] = [0.62, 0.68, 0.68];
@@ -1354,6 +1356,14 @@ fn draw_store(
         let at = Vec3::new(0.22, height + 0.035, 0.09 * i as f32 - 0.03);
         let m = wood * Mat4::from_translation(at) * Mat4::from_rotation_y(-PI * 0.5 + 0.12);
         put(Thing::Axe, m, WHITE);
+    }
+    // Fishing spears lie along the stack, their charred points to the front.
+    for i in 0..goods.spears.max(0) {
+        let from = Vec3::new(-0.20 - 0.05 * i as f32, 0.02, -0.95);
+        let neck = from + Vec3::Z * 1.90;
+        put(Thing::Pole, wood * pole(from, neck, 0.014), PEELED);
+        let tip = neck + Vec3::Z * 0.23;
+        put(Thing::Pole, wood * pole(neck, tip, 0.008), CHAR);
     }
     // Bark and cord wound up, a tray, and flakes, on the far side of the floor.
     if goods.tied_m > 0.0 {

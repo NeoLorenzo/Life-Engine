@@ -30,7 +30,6 @@ pub const BERRY_RED: [f32; 3] = rgb_u32(0xc8_24_3f);
 pub const NUT_BROWN: [f32; 3] = rgb_u32(0x9a_6a_35);
 pub const ROCK_GREY: [f32; 3] = rgb_u32(0x8c_87_7c);
 pub const HUT_LOG: [f32; 3] = rgb_u32(0x74_52_34);
-pub const SHELTER_MAT: [f32; 3] = rgb_u32(0x625032);
 pub const FIREWOOD_BROWN: [f32; 3] = rgb_u32(0x78_56_36);
 pub const EMBER_DARK: [f32; 3] = rgb_u32(0x32_2c_29);
 pub const EMBER_GLOW: [f32; 3] = rgb_u32(0xe0_58_1c);

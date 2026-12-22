@@ -8,6 +8,7 @@ use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
 use valley_core::hides::SkinWork;
 use valley_core::huts::Hut;
+use valley_core::lore::{How, Skill};
 use valley_core::mesh::mesh_height;
 use valley_core::nature::Sex;
 use valley_core::tasks::ActionReason;
@@ -15,6 +16,7 @@ use valley_core::ties::GiftGood;
 use valley_core::traps::TrapNews;
 use valley_core::units::{MINUTES_PER_DAY, Minute, PointCm};
 
+use crate::badges::skill_icon;
 use crate::camera::Camera;
 use crate::icons::Icon;
 use crate::season::crop_name;
@@ -57,6 +59,8 @@ pub struct News {
     pub camps: Vec<Option<usize>>,
     pub forager_id: Option<usize>,
     pub pos: Option<[f32; 3]>,
+    /// What that person has just invented.
+    pub invented: Option<Skill>,
 }
 
 /// Turns the events of each simulation step into [`News`].
@@ -280,6 +284,18 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
             forager_id: Some(e.forager_id),
             at: None,
         },
+        ValleyEvent::Skill(e) if e.how == How::Invented && e.first => Told {
+            icon: skill_icon(e.skill),
+            text: vec![
+                who(e.forager_id),
+                say(" invented "),
+                Part::Name(e.skill.name().to_string()),
+                say(". Nobody here knew it before"),
+            ],
+            camps: camps_of(homes, &[e.forager_id]),
+            forager_id: Some(e.forager_id),
+            at: None,
+        },
         ValleyEvent::Harvest(e) => {
             let crop = |c| Part::Name(crop_name(c).to_lowercase());
             Told {
@@ -314,8 +330,9 @@ const fn structure_icon(what: Structure) -> Icon {
         Structure::Rack => Icon::Rack,
         Structure::Floor => Icon::Store,
         Structure::Hut => Icon::Hut,
-        Structure::Tray => Icon::Food,
-        Structure::Strap => Icon::Wood,
+        Structure::Tray => Icon::Tray,
+        Structure::Strap => Icon::Strap,
+        Structure::Spear => Icon::Spear,
     }
 }
 
@@ -456,6 +473,7 @@ fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
                     Structure::Hut => " tied their hut together",
                     Structure::Tray => " folded a bark tray to carry food in",
                     Structure::Strap => " knotted a strap to carry sticks with",
+                    Structure::Spear => " made a fishing spear",
                 }),
             ],
         ),
@@ -469,14 +487,24 @@ fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
             &[e.buyer_id, e.seller_id],
             vec![who(e.buyer_id), say(" got an axe from "), who(e.seller_id)],
         ),
-        ValleyEvent::Learnt(e) => told(
-            Icon::Idea,
-            &[e.forager_id],
-            vec![who(e.forager_id), say(" learnt a new way to make axes")],
-        ),
+        ValleyEvent::Skill(e) if !(e.how == How::Invented && e.first) => {
+            let from = match (e.how, e.from) {
+                (How::Invented, _) => vec![say(" by themselves")],
+                (_, None) => vec![say(" from seeing one")],
+                (How::Seen, Some(id)) => vec![say(" from watching "), who(id)],
+                (How::Shown, Some(id)) => vec![say(" from "), who(id), say(" by the fire")],
+                (_, Some(id)) => vec![say(" from their parent, "), who(id)],
+            };
+            let mut text = vec![
+                who(e.forager_id),
+                say(" learned "),
+                Part::Name(e.skill.name().to_string()),
+            ];
+            text.extend(from);
+            told(skill_icon(e.skill), &[e.forager_id], text)
+        }
         ValleyEvent::Trap(e) => {
             let (icon, text) = match e.news {
-                TrapNews::Thought => (Icon::Idea, " thought of a trap for hares"),
                 TrapNews::Built => (Icon::Trap, " built a trap for hares"),
                 TrapNews::SetAgain => (Icon::Trap, " set a trap again"),
                 TrapNews::Skinned { killed: true, .. } => {
@@ -563,6 +591,7 @@ impl Reporter {
                 .at
                 .or(told.forager_id.filter(|_| !everyday).and_then(place))
                 .map(world),
+            invented: None,
         };
         let mut small = VecDeque::new();
         let mut now = self.doing.clone();
@@ -574,14 +603,22 @@ impl Reporter {
             };
             // People take up the same task again whenever something stirs them: tell only changes.
             let again = doing.is_some_and(|(id, reason)| now.insert(id, reason) == Some(reason));
+            let invented = match event {
+                ValleyEvent::Skill(e) if e.how == How::Invented => Some(e.skill),
+                _ => None,
+            };
             if !again && let Some(told) = small_news(&self.homes, event) {
-                small.push_back((doing, news(minute, true, told)));
+                let mut told = news(minute, true, told);
+                told.invented = invented;
+                small.push_back((doing, told));
                 if small.len() > MINOR_PER_STEP {
                     small.pop_front();
                 }
             }
             if let Some(told) = big_news(state, &self.homes, event) {
-                self.news.push(news(minute, false, told));
+                let mut told = news(minute, false, told);
+                told.invented = invented;
+                self.news.push(told);
             }
             follow_homes(&mut self.homes, event);
         }
@@ -643,7 +680,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Built(e) => e.minute,
         ValleyEvent::Made(e) => e.minute,
         ValleyEvent::Sale(e) => e.minute,
-        ValleyEvent::Learnt(e) => e.minute,
+        ValleyEvent::Skill(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
         _ => state.minute,
@@ -688,11 +725,16 @@ impl Feed {
     }
 }
 
+/// The day of the run, from 1, and the time of day.
+pub fn time_label(minute: i64) -> String {
+    let m = minute.rem_euclid(MINUTES_PER_DAY);
+    let day = minute.div_euclid(MINUTES_PER_DAY) + 1;
+    format!("Day {day} · {:02}:{:02}", m / 60, m % 60)
+}
+
 impl News {
     pub fn time_label(&self) -> String {
-        let m = self.minute.rem_euclid(MINUTES_PER_DAY);
-        let day = self.minute.div_euclid(MINUTES_PER_DAY) + 1;
-        format!("Day {day} · {:02}:{:02}", m / 60, m % 60)
+        time_label(self.minute)
     }
 
     /// The groups to name beside the time: those of the people in it, unless the text names them.
@@ -715,6 +757,7 @@ mod tests {
     use crate::settings::RunSettings;
     use valley_core::engine::{ValleyWorkspace, advance_valley_with_cache, create_valley};
     use valley_core::homes::MovedEvent;
+    use valley_core::lore::SkillEvent;
     use valley_core::ties::GiftEvent;
     use valley_core::units::Cm;
 
@@ -841,6 +884,35 @@ mod tests {
             (Icon::Wood, vec![Some(7), Some(4)])
         );
         assert_eq!(gift(3, 0, GiftGood::Food).1, vec![None, Some(4)]);
+    }
+
+    #[test]
+    fn the_first_to_find_a_skill_is_big_news_and_who_learns_it_is_not() {
+        let event = |how, from, first| {
+            ValleyEvent::Skill(SkillEvent {
+                minute: Minute(0),
+                forager_id: 0,
+                skill: Skill::Cord,
+                how,
+                from,
+                first,
+            })
+        };
+        let homes = [Some(4), Some(7)];
+        let found = event(How::Invented, None, true);
+        let state = create_valley(RunSettings::default().to_valley_config().unwrap()).unwrap();
+        assert!(big_news(&state, &homes, &found).is_some() && small_news(&homes, &found).is_none());
+        for (how, from) in [
+            (How::Invented, None),
+            (How::Seen, Some(1)),
+            (How::Shown, Some(1)),
+            (How::Parent, Some(1)),
+        ] {
+            let learned = event(how, from, false);
+            assert!(big_news(&state, &homes, &learned).is_none(), "{how:?}");
+            let told = small_news(&homes, &learned).unwrap();
+            assert_eq!(told.icon, Icon::Cord);
+        }
     }
 
     #[test]

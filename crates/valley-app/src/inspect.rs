@@ -132,7 +132,7 @@ impl Scene<'_> {
                 let g = self.goods(id)?;
                 let any = g.floor
                     || g.food_kg.iter().any(|&kg| kg > 0.0)
-                    || g.axes + g.stones + g.logs + g.flakes > 0
+                    || g.axes + g.spears + g.stones + g.logs + g.flakes > 0
                     || g.tied_m > 0.0
                     || g.tray
                     || matches!(g.building, Some((Structure::Floor, _)));
@@ -352,6 +352,7 @@ impl Scene<'_> {
                 }
                 for (n, one, many) in [
                     (g.axes, "axe", "axes"),
+                    (g.spears, "fishing spear", "fishing spears"),
                     (g.stones, "stone", "stones"),
                     (g.logs, "log", "logs"),
                     (g.flakes, "stone flake", "stone flakes"),
@@ -560,7 +561,7 @@ mod tests {
             founders: 12,
             ..RunSettings::default()
         };
-        let cfg = settings.to_valley_config().expect("valid");
+        let cfg = settings.to_valley_config().expect("valid").skilled();
         let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
         let mut state = create_valley_with_shore(cfg, true).expect("valley");
         let bed = take_bed(&mut state);

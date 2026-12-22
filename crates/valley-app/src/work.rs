@@ -149,6 +149,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         high: false,
         fallen: false,
         axe: p.axe.is_some(),
+        spear: p.spear.is_some(),
         strap: p.gear.strap.is_some(),
         // At home these lie by the store.
         tray: p.gear.tray.is_some() && !goods.tray,
@@ -717,7 +718,7 @@ mod tests {
             founders: 12,
             ..RunSettings::default()
         };
-        let cfg = settings.to_valley_config().expect("valid");
+        let cfg = settings.to_valley_config().expect("valid").skilled();
         let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
         let mut state = create_valley_with_shore(cfg, true).expect("valley");
         let bed = take_bed(&mut state);

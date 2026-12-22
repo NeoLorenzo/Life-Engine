@@ -14,6 +14,7 @@ use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
 use valley_core::hares::Hares;
 use valley_core::leaves::leaves_of_a_tree;
+use valley_core::lore::{Learned, Lore, Skill, first_found};
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
 use valley_core::places::CropClass;
@@ -214,6 +215,10 @@ pub struct FollowedDetail {
     pub axe_known_mask: u32,
     pub axe_ideas_mask: u32,
     pub axe_proficiency: [i32; 3],
+    /// What they know how to do, and how they came by it.
+    pub lore: Lore,
+    /// How worn their fishing spear is, if they have one.
+    pub spear_worn_pct: Option<i64>,
     pub has_axe: bool,
     pub axe_logs_left: i32,
     pub has_spare_axe: bool,
@@ -241,6 +246,16 @@ pub struct SkillPoint {
     pub forage: f32,
     pub wood: f32,
     pub craft: f32,
+}
+
+/// How far a skill has come in the valley.
+#[derive(Debug, Clone, Copy)]
+pub struct SkillSpread {
+    pub skill: Skill,
+    /// Whoever could do it first, alive or dead.
+    pub first: Option<(usize, Learned)>,
+    /// How many of the living can do it.
+    pub knowers: usize,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -325,6 +340,8 @@ pub struct LiveSnapshot {
     pub followed: Option<FollowedDetail>,
     pub tie_edges: Vec<TieEdge>,
     pub skill_points: Vec<SkillPoint>,
+    /// One for each skill, in the order of `Skill::ALL`.
+    pub skill_spread: Vec<SkillSpread>,
     pub history: Vec<MacroDay>,
     pub latest_gini: f64,
     pub latest_buffer_days: f64,
@@ -606,6 +623,16 @@ fn hungry(energy_kcal: &[f64]) -> f64 {
     energy_kcal.iter().filter(|&&e| e < 15_000.0).count() as f64
 }
 
+fn skill_spread(state: &ValleyState) -> Vec<SkillSpread> {
+    let people = &state.foragers;
+    let spread = |skill| SkillSpread {
+        skill,
+        first: first_found(people, skill),
+        knowers: people.iter().filter(|p| p.alive && p.knows(skill)).count(),
+    };
+    Skill::ALL.into_iter().map(spread).collect()
+}
+
 fn count_knowers(known: impl Iterator<Item = u32>) -> [f64; 3] {
     let mut out = [0.0; 3];
     for mask in known {
@@ -664,7 +691,7 @@ fn live_day(state: &ValleyState, before: &MacroDay) -> MacroDay {
         adults: living - under_15,
         groups: groups as f64,
         huts_whole: whole_huts as f64,
-        known: count_knowers(alive.iter().map(|p| p.known)),
+        known: count_knowers(alive.iter().map(|p| p.known())),
         ..add_totals(before, &state.today)
     }
 }
@@ -1018,6 +1045,7 @@ pub fn extract_live_snapshot(
         followed,
         tie_edges,
         skill_points,
+        skill_spread: skill_spread(state),
         history,
         latest_gini: last_m.store_gini,
         latest_buffer_days: last_m.buffer_days,
@@ -1176,9 +1204,13 @@ fn extract_followed_detail(
         forage_talent: p.talents.forage,
         wood_talent: p.talents.wood,
         craft_talent: p.talents.craft,
-        axe_known_mask: p.known,
-        axe_ideas_mask: p.ideas,
+        axe_known_mask: p.known(),
+        axe_ideas_mask: p.ideas(),
         axe_proficiency: prof,
+        lore: p.lore.clone(),
+        spear_worn_pct: p
+            .spear
+            .map(|s| s.used * 100 / state.config.spear_lasts_minutes.0.max(1)),
         has_axe: p.axe.is_some(),
         axe_logs_left: p.axe.map_or(0, |a| a.logs_left),
         has_spare_axe: p.spare_axe.is_some(),
@@ -1293,9 +1325,12 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Building(Structure::Hut)) => "Tying the hut together",
         Some(ActionReason::Building(Structure::Tray)) => "Folding a bark tray",
         Some(ActionReason::Building(Structure::Strap)) => "Knotting a carrying strap",
+        Some(ActionReason::Building(Structure::Spear)) => "Scraping a fishing spear to a point",
         Some(ActionReason::GoingHomeToBuild(Structure::Hut)) => "Going home to tie the hut",
         Some(ActionReason::GoingHomeToBuild(Structure::Tray)) => "Going home to fold a tray",
         Some(ActionReason::GoingHomeToBuild(Structure::Strap)) => "Going home to knot a strap",
+        Some(ActionReason::GoingHomeToBuild(Structure::Spear)) => "Going home to make a spear",
+        Some(ActionReason::FetchingWoodToBuild(Structure::Spear)) => "Fetching wood for a spear",
         Some(ActionReason::FetchingWoodToBuild(
             Structure::Hut | Structure::Tray | Structure::Strap,
         )) => "Fetching wood to build with",

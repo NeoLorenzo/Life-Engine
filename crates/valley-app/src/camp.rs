@@ -71,6 +71,7 @@ pub struct Goods {
     /// The fire of someone of no camp burns.
     pub fire_lit: bool,
     pub axes: i32,
+    pub spears: i32,
     pub stones: i32,
     pub logs: i32,
     /// Flakes, bark strip, fibre and cord in metres, and a bark tray, while their owner is there.
@@ -155,6 +156,7 @@ impl Goods {
                 && p.fire_hour == Some(minute.0.div_euclid(60)),
             axes: i32::from(p.spare_axe.is_some())
                 + i32::from(at_home && p.axe.is_some() && doing(TaskKind::Walk).is_none()),
+            spears: i32::from(here && p.spear.is_some()),
             stones: if at_home { p.stone } else { 0 },
             logs: if at_home && doing(TaskKind::Walk).is_none() {
                 p.log
@@ -183,7 +185,7 @@ impl Goods {
         self.floor
             || self.food_kg.iter().any(|&kg| kg > 0.0)
             || self.stacked_kg > 0
-            || self.axes + self.stones + self.logs + self.flakes > 0
+            || self.axes + self.spears + self.stones + self.logs + self.flakes > 0
             || self.tied_m > 0.0
             || self.tray
             || matches!(self.building, Some((Structure::Floor, _)))

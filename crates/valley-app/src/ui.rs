@@ -15,6 +15,7 @@ use eframe::egui_wgpu;
 use glam::{Vec2 as GVec2, Vec3};
 use valley_core::units::MINUTES_PER_DAY;
 
+use crate::badges::{GOLD, MARK_S, Mark, draw_inventions_tab, draw_mark, person_badges};
 use crate::camera::Camera;
 use crate::charts::{
     draw_demographics_tab, draw_food_tab, draw_macro_tab, draw_skills_relations_tab, draw_work_tab,
@@ -74,6 +75,7 @@ pub enum AnalyticsTab {
     Demographics,
     WorkTime,
     SkillsRelations,
+    Inventions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +142,8 @@ pub struct ValleyApp {
     /// Clock for water, wind and flames.
     scene_s: f32,
     feed: Feed,
+    /// Inventions to show over people's heads.
+    marks: Vec<Mark>,
     show_feed: bool,
     show_everyday: bool,
     minimap_tex: Option<TextureHandle>,
@@ -231,6 +235,7 @@ impl ValleyApp {
             follow_from: None,
             scene_s: 5.0,
             feed: Feed::default(),
+            marks: Vec::new(),
             show_feed: true,
             show_everyday,
             minimap_tex: None,
@@ -288,12 +293,24 @@ impl ValleyApp {
                     self.last_snap_minute = snapshot.minute;
                     self.followed_id = None;
                     self.feed.clear();
+                    self.marks.clear();
                     self.world = Some(*world);
                     self.pointed = None;
                     self.chosen = None;
                     self.snap = Some(*snapshot);
                 }
-                SimMessage::News(news) => self.feed.add(news),
+                SimMessage::News(news) => {
+                    let now = ctx.input(|i| i.time);
+                    self.marks.extend(news.iter().filter_map(|n| {
+                        Some(Mark {
+                            forager_id: n.forager_id?,
+                            skill: n.invented?,
+                            minute: n.minute,
+                            shown_s: now,
+                        })
+                    }));
+                    self.feed.add(news);
+                }
                 SimMessage::Snapshot(snapshot) => {
                     self.apply_plant_changes(&snapshot);
                     let m = snapshot.minute;
@@ -879,6 +896,9 @@ impl ValleyApp {
         });
 
         ui.add_space(6.0);
+        card(ui, |ui| person_badges(ui, &d.lore));
+
+        ui.add_space(6.0);
         card(ui, |ui| {
             ui.label(RichText::new("Needs & Stores").strong().color(INK_MAIN));
             bar_row(
@@ -997,7 +1017,7 @@ impl ValleyApp {
 
         ui.add_space(6.0);
         card(ui, |ui| {
-            ui.label(RichText::new("Skills & Tools").strong().color(INK_MAIN));
+            ui.label(RichText::new("Practice & Tools").strong().color(INK_MAIN));
             kv_row(
                 ui,
                 "Foraging",
@@ -1035,6 +1055,8 @@ impl ValleyApp {
                 "No axe".to_string()
             };
             kv_row(ui, "Tool", &axe_txt);
+            let spear = d.spear_worn_pct.map(|worn| format!("{worn}% worn"));
+            kv_row(ui, "Fishing spear", spear.as_deref().unwrap_or("None"));
             let gear = &d.gear;
             let much = |cm: i32| match cm {
                 0 => "none".to_string(),
@@ -1123,7 +1145,8 @@ impl ValleyApp {
                         (AnalyticsTab::FoodSurvival, "Food & Survival"),
                         (AnalyticsTab::Demographics, "People & Demographics"),
                         (AnalyticsTab::WorkTime, "Work & Time"),
-                        (AnalyticsTab::SkillsRelations, "Skills & Relationships"),
+                        (AnalyticsTab::SkillsRelations, "Practice & Relationships"),
+                        (AnalyticsTab::Inventions, "Skills & Inventions"),
                     ] {
                         if ui
                             .selectable_label(self.analytics_tab == tab, label)
@@ -1146,6 +1169,10 @@ impl ValleyApp {
                         return;
                     };
 
+                    let place_of = |pid: usize| {
+                        let person = snap.persons.iter().find(|p| p.id == pid);
+                        person.map(|p| Vec3::from_array(p.world_pos))
+                    };
                     match self.analytics_tab {
                         AnalyticsTab::Macroeconomy => {
                             draw_macro_tab(ui, snap);
@@ -1165,13 +1192,11 @@ impl ValleyApp {
                         }
                         AnalyticsTab::SkillsRelations => {
                             let clicked = draw_skills_relations_tab(ui, snap, self.followed_id);
-                            let pos = clicked.and_then(|pid| {
-                                snap.persons
-                                    .iter()
-                                    .find(|p| p.id == pid)
-                                    .map(|p| Vec3::from_array(p.world_pos))
-                            });
-                            (clicked, pos)
+                            (clicked, clicked.and_then(place_of))
+                        }
+                        AnalyticsTab::Inventions => {
+                            let clicked = draw_inventions_tab(ui, snap);
+                            (clicked, clicked.and_then(place_of))
                         }
                     }
                 };
@@ -1336,6 +1361,7 @@ impl ValleyApp {
             }
 
             self.draw_found(ui, rect);
+            self.draw_marks(ui, rect);
             let (Some(_), Some(snap)) = (&self.world, &self.snap) else {
                 return;
             };
@@ -1455,6 +1481,34 @@ impl ValleyApp {
                                 });
                         });
                 });
+        }
+    }
+
+    /// The badges of what people have just invented, over their heads.
+    fn draw_marks(&mut self, ui: &Ui, rect: Rect) {
+        let Some(snap) = &self.snap else {
+            return;
+        };
+        let now = ui.input(|i| i.time);
+        // Days skipped in one go bring old news.
+        let in_time = SPEED_PRESETS[self.speed_idx].1 * MARK_S;
+        let oldest = snap.minute as f64 - in_time.max(MINUTES_PER_DAY as f64);
+        self.marks
+            .retain(|m| now - m.shown_s < MARK_S && m.minute as f64 >= oldest);
+        let painter = ui.painter().with_clip_rect(rect);
+        let size = GVec2::new(rect.width(), rect.height());
+        for mark in &self.marks {
+            let Some(p) = snap.persons.iter().find(|p| p.id == mark.forager_id) else {
+                continue;
+            };
+            let feet = self.frame_scratch.drawn_pos(p.id);
+            let feet = feet.unwrap_or(Vec3::from_array(p.world_pos));
+            let head = feet + Vec3::Y * (p.height_cm as f32 * 0.01 + 0.1);
+            if let Some((px, _)) = self.camera.project_to_screen(head, size) {
+                let at = rect.min + Vec2::new(px.x, px.y);
+                let near = self.camera.distance < 350.0;
+                draw_mark(&painter, at, mark, now - mark.shown_s, near);
+            }
         }
     }
 
@@ -1783,6 +1837,7 @@ fn feed_row(ui: &mut Ui, news: &News) -> egui::Response {
     let icon_col = match news.icon {
         Icon::Baby if !news.everyday => ACCENT_MOSS,
         Icon::Starved | Icon::Thirst | Icon::StarvedAndThirst | Icon::Ill => ACCENT_RUST,
+        _ if news.invented.is_some() => GOLD,
         _ => say_col,
     };
     let width = ui.available_width();
@@ -2007,6 +2062,7 @@ mod tests {
             text: vec![Part::Say("A girl was born".into())],
             camps: vec![Some(0)],
             forager_id: Some(1),
+            invented: None,
             pos: None,
         };
         let run = |events| {
