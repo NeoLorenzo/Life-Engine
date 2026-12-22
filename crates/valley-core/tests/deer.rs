@@ -233,6 +233,35 @@ fn groups_hold_together_and_calves_stay_beside_their_mothers() {
 }
 
 #[test]
+fn deer_drink_with_the_water_before_them() {
+    let s = emptied(valley(3));
+    let mut drinking = 0;
+    for second in (0..86_400).step_by(97) {
+        for deer in &s.deer.list {
+            let pose = s.deer.pose(deer, second);
+            if pose.doing != Doing::Drinking {
+                continue;
+            }
+            drinking += 1;
+            let (dx, dy) = (i64::from(pose.facing.0), i64::from(pose.facing.1));
+            let long = (dx * dx + dy * dy).isqrt();
+            let ahead = |cm: i64| {
+                PointCm::new(
+                    Cm(pose.point.x.0 + (dx * cm / long) as i32),
+                    Cm(pose.point.y.0 + (dy * cm / long) as i32),
+                )
+            };
+            assert!(
+                !walkable_at(&s.nav.mesh, ahead(100)),
+                "deer {} drinks from the ground at {second}: {pose:?}",
+                deer.id
+            );
+        }
+    }
+    assert!(drinking > 20, "{drinking} seen drinking");
+}
+
+#[test]
 fn no_deer_stands_in_deep_water_in_a_plant_or_in_a_hut() {
     let mut s = valley(3);
     let mut workspace = ValleyWorkspace::new();

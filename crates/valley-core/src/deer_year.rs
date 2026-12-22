@@ -118,7 +118,7 @@ impl Deer {
         let own = 850 + i64::from(hash(self.id, 0, 31) % 300);
         let age = i64::from(self.age_per_mille(config, minute));
         let grown = i64::from(kind_of(self.species).grown);
-        own * (650 + 350 * age.min(grown) / grown) / 1_000
+        own * (740 + 260 * age.min(grown) / grown) / 1_000
     }
 
     /// Whether she can conceive in the rut: a thin one does not come into heat, a young one only
@@ -538,12 +538,13 @@ impl Deers {
                 // She waits until she is at a quiet place.
                 continue;
             }
-            let (mother, species, thin) = (d.id, d.species, d.reserves < 150);
+            let (mother, species, fat) = (d.id, d.species, d.reserves);
             let kind = kind_of(species);
             self.list[i].due = None;
             let young = match species {
                 Species::Red => 1,
-                Species::Roe => 1 + usize::from(!thin && rng.int(100) < 75),
+                // The fatter she is, the likelier two.
+                Species::Roe => 1 + usize::from((rng.int(600) as i32) < fat - 250),
             };
             let days = i64::from(config.days_per_year) * i64::from(kind.hidden) / 1_000;
             for _ in 0..young {
@@ -558,7 +559,7 @@ impl Deers {
                     birth: minute,
                     mother: Some(mother),
                     herd: self.herds[h].id,
-                    reserves: if thin { 150 } else { 320 },
+                    reserves: if fat < 150 { 150 } else { 320 },
                     due: None,
                     hides: Some((at, Minute(minute.0 + days.max(1) * MINUTES_PER_DAY))),
                     rutting: false,

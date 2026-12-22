@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::calendar::{day_of_year, is_daylight, is_warm_half};
 use crate::config::ValleyConfig;
-use crate::deer_land::{DeerLand, Shut};
+use crate::deer_land::{Bank, DeerLand, Shut};
 pub use crate::deer_land::{GROUND_RADIUS_CM, SHORE_RADIUS_CM};
 use crate::engine::ValleyState;
 use crate::geometry::distance;
@@ -558,7 +558,7 @@ impl Herd {
         let banks = land.banks(stay.node);
         let slot = usize::from(deer.slot);
         let waits = self.place(land, stay, deer, 0);
-        let bank = banks[slot % banks.len()];
+        let Bank { stand: bank, water } = banks[slot % banks.len()];
         let turn = (slot / banks.len()) as i64;
         let begins = self.gathered(land, i) + turn * DRINK_SECONDS;
         let there = seconds_for(waits, bank, WALK);
@@ -575,8 +575,7 @@ impl Herd {
         } else if t < there {
             pose(between(waits, bank, t, there), Doing::Walking, to_bank)
         } else if t < DRINK_SECONDS - there {
-            let middle = land.node(stay.node);
-            pose(bank, Doing::Drinking, towards(middle, bank, to_bank))
+            pose(bank, Doing::Drinking, towards(bank, water, to_bank))
         } else {
             let t = DRINK_SECONDS - t;
             let back = (-to_bank.0, -to_bank.1);
@@ -600,7 +599,7 @@ impl Herd {
             return beside;
         }
         let banks = land.banks(stay.node);
-        let bank = banks[usize::from(mother.slot) % banks.len()];
+        let bank = banks[usize::from(mother.slot) % banks.len()].stand;
         let waits = self.place(land, stay, mother, 0);
         let whole = distance(waits, bank).0.max(1);
         let gone = distance(waits, at).0.min(whole);

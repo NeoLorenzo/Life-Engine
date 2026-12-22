@@ -13,7 +13,7 @@ use crate::mesh::{
 };
 use crate::places::PATCH_CM;
 use crate::rng::{RngStream, StreamKind};
-use crate::routes::NavMap;
+use crate::routes::{BankMemory, NavMap};
 use crate::units::{Cm, PointCm};
 use crate::view::PlaceKind;
 
@@ -30,8 +30,35 @@ const WAY_HALF_CM: i32 = 500;
 const TO_WATER_CM: i32 = 45_000;
 /// Deer at a drinking place spread out along this much of the bank to either side.
 const BANK_REACH_CM: i32 = 1_600;
+/// Where a deer stands to drink, and the edge of the water before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Bank {
+    pub stand: PointCm,
+    pub water: PointCm,
+}
+
+/// The middle of the shore edge `id`, and straight back from it on land, as far as a deer reaches
+/// with its head.
+fn bank_at(mesh: &GroundMesh, id: usize) -> Bank {
+    let corner = |e: usize| mesh.tv[e] as usize;
+    let (a, b) = (corner(id), corner(id / 3 * 3 + (id + 1) % 3));
+    let dx = i64::from(mesh.vx[b] - mesh.vx[a]);
+    let dy = i64::from(mesh.vy[b] - mesh.vy[a]);
+    let long = (dx * dx + dy * dy).isqrt().max(1);
+    let water = PointCm::new(
+        Cm((mesh.vx[a] + mesh.vx[b]) / 2),
+        Cm((mesh.vy[a] + mesh.vy[b]) / 2),
+    );
+    // The land lies left of its shore edge.
+    let stand = PointCm::new(
+        Cm(water.x.0 - (dy * HEAD_CM / long) as i32),
+        Cm(water.y.0 + (dx * HEAD_CM / long) as i32),
+    );
+    Bank { stand, water }
+}
+
 /// From the middle of a deer to its mouth when it drinks.
-const HEAD_CM: i64 = 100;
+const HEAD_CM: i64 = 75;
 /// How far a deer keeps from the middle of a tree, a hazel, a berry bush and a stone.
 const TREE_CM: i32 = 80;
 const HAZEL_CM: i32 = 120;
@@ -74,7 +101,7 @@ pub struct DeerLand {
     /// Where a straight way leads from each node.
     ways: Vec<Vec<Way>>,
     /// Dry places at the edge of the water, for each drinking place.
-    banks: Vec<Vec<PointCm>>,
+    banks: Vec<Vec<Bank>>,
     /// Trees and bushes on each ground.
     pub cover: Vec<i32>,
     pub most_cover: i32,
@@ -135,10 +162,9 @@ impl DeerLand {
                 let sq = i64::from(reach).pow(2) as u64;
                 nav.access_banks
                     .iter()
-                    .map(|b| b.point)
-                    .filter(move |b| distance_sq(*b, from) <= sq)
+                    .filter(move |b| distance_sq(b.point, from) <= sq)
             };
-            let mut shores: Vec<PointCm> = near(TO_WATER_CM, at).collect();
+            let mut shores: Vec<PointCm> = near(TO_WATER_CM, at).map(|b| b.point).collect();
             shores.sort_by_key(|b| (distance_sq(*b, at), b.x, b.y));
             let found = shores.iter().step_by(4).take(60).find_map(|&bank| {
                 let far = i64::from(distance(bank, at).0);
@@ -150,20 +176,19 @@ impl DeerLand {
                 if !circle_walkable(mesh, middle, Cm(SHORE_RADIUS_CM)) || !dry(at, middle) {
                     return None;
                 }
-                let mut stands: Vec<PointCm> = Vec::new();
-                let mut edge: Vec<PointCm> = near(BANK_REACH_CM, middle).collect();
-                edge.sort_by_key(|b| (distance_sq(*b, bank), b.x, b.y));
-                for b in edge {
-                    // Its head reaches the water from here.
-                    let whole = i64::from(distance(b, middle).0);
-                    let b = crate::hares::between(b, middle, HEAD_CM, whole);
-                    let apart = |o: &PointCm| distance(*o, b).0 >= 220;
+                let mut stands: Vec<Bank> = Vec::new();
+                let mut edge: Vec<&BankMemory> = near(BANK_REACH_CM, middle).collect();
+                edge.sort_by_key(|b| (distance_sq(b.point, bank), b.point.x, b.point.y));
+                for edge in edge {
+                    let place = bank_at(mesh, edge.id);
+                    let b = place.stand;
+                    let apart = |o: &Bank| distance(o.stand, b).0 >= 220;
                     if stands.iter().all(apart)
                         && walkable_at(mesh, b)
                         && line_is_walkable(mesh, middle, b)
                         && layout.places.is_clear(b, HAZEL_CM + 5)
                     {
-                        stands.push(b);
+                        stands.push(place);
                     }
                 }
                 stands.truncate(8);
@@ -246,7 +271,7 @@ impl DeerLand {
         ways.iter().map(|w| w.to).find(|&n| !self.is_ground(n))
     }
 
-    pub(crate) fn banks(&self, node: u16) -> &[PointCm] {
+    pub(crate) fn banks(&self, node: u16) -> &[Bank] {
         &self.banks[usize::from(node) - self.grounds]
     }
 
