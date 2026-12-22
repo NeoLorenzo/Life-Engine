@@ -25,6 +25,11 @@ var<uniform> u: SceneUniforms;
 var shadow_map: texture_depth_2d;
 @group(1) @binding(1)
 var shadow_sampler: sampler_comparison;
+// Terrain only: x = metres into the water / 6 (land negative), y = how strongly the water laps.
+@group(2) @binding(0)
+var shore_map: texture_2d<f32>;
+@group(2) @binding(1)
+var shore_sampler: sampler;
 
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let clamped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -244,16 +249,81 @@ fn ground_albedo(p: vec2<f32>, paint: vec3<f32>, n: vec3<f32>, near: f32) -> vec
     return c * (0.86 + 0.20 * fine + 0.12 * (grain - 0.5) + 0.10 * (broad - 0.5));
 }
 
+/// Metres into the water, negative on land, and how strongly the water laps here.
+/// Good to 6 m from the shore.
+fn shore_at(p: vec2<f32>) -> vec2<f32> {
+    let uv = p / (2.0 * u.misc.w) + 0.5;
+    return textureSampleLevel(shore_map, shore_sampler, uv, 0.0).xy * vec2<f32>(6.0, 1.0);
+}
+
 @fragment
 fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let p = in.world_pos.xz;
     let eye_d = distance(u.eye_pos.xyz, in.world_pos);
-    var n = normalize(in.normal);
+    let ground_n = normalize(in.normal);
     let sun_l = normalize(u.sun_dir.xyz);
     let view_v = normalize(u.eye_pos.xyz - in.world_pos);
+    let t = u.eye_pos.w;
 
-    if (in.kind > 1.0) {
-        let t = u.eye_pos.w;
+    // The mesh says where the water is. Close to its edge the shore map takes over and the edge is
+    // drawn there: broken up by at most 0.2 m and lapping by at most 0.15 m, to and fro.
+    let is_water = in.kind > 1.0;
+    let across = vec2<f32>(length(dpdx(p)), length(dpdy(p)));
+    let pixel = max(across.x, across.y);
+    let shore = shore_at(p);
+    var into = shore.x;
+    let soft = clamp(fwidth(into), 0.06, 4.0);
+    var still = into;
+    var swell = 0.0;
+    let inside = max(abs(p.x), abs(p.y)) < u.misc.w;
+    let close = 1.0 - smoothstep(0.12, 0.60, pixel);
+    let by_shore = inside && abs(into) < 5.9;
+    if (by_shore && close > 0.0) {
+        let rough = (noise(p * 0.9) - 0.5) * 0.26 + (noise(p * 3.7) - 0.5) * 0.14;
+        // Neighbouring stretches of shore are at different points of the swell.
+        let turn = noise(p * 0.22 + 9.0) * 14.0;
+        swell = sin(t * 1.25 + turn) * 0.65 + sin(t * 1.93 - turn * 1.7) * 0.35;
+        still = into + rough * close;
+        into = still + swell * (0.03 + 0.12 * shore.y) * close;
+    }
+    var cover = f32(is_water);
+    if (by_shore) {
+        let drawn = smoothstep(-0.5, 0.5, into / soft);
+        cover = mix(drawn, cover, smoothstep(1.5, 4.0, pixel));
+    }
+
+    // The ground, also seen through the shallows.
+    let shallow = by_shore && into < 2.5 && close > 0.0;
+    var albedo = vec3<f32>(0.0);
+    let near = 1.0 - smoothstep(40.0, 260.0, eye_d);
+    if (cover < 1.0 || shallow) {
+        albedo = srgb_to_linear(ground_albedo(p, in.paint * f32(!is_water), ground_n, near));
+        if (by_shore) {
+            // Bare and wet as far as the water reaches, and still so when it draws back.
+            let mud = srgb_to_linear(vec3<f32>(0.43, 0.40, 0.32)) * (0.75 + 0.5 * noise(p * 2.3));
+            albedo = mix(albedo, mud, smoothstep(-1.4, 0.1, still) * 0.7);
+            albedo = albedo * (1.0 - 0.42 * smoothstep(-0.55, -0.12, still));
+        }
+    }
+
+    var land = vec3<f32>(0.0);
+    let sun = sun_visible(in.world_pos, ground_n);
+    if (cover < 1.0) {
+        var n = ground_n;
+        if (near > 0.0) {
+            let e = 0.25;
+            let q = p * 1.6;
+            let h0 = noise(q) + noise(q * 3.1) * 0.35;
+            let hx = noise(q + vec2<f32>(e, 0.0)) + noise((q + vec2<f32>(e, 0.0)) * 3.1) * 0.35;
+            let hz = noise(q + vec2<f32>(0.0, e)) + noise((q + vec2<f32>(0.0, e)) * 3.1) * 0.35;
+            n = normalize(n + vec3<f32>(h0 - hx, 0.0, h0 - hz) * 0.45 * near);
+        }
+        land = albedo * (ambient_at(n) + sun_light() * max(dot(n, sun_l), 0.0) * sun
+            + campfire_glow(in.world_pos, n));
+    }
+
+    var water = vec3<f32>(0.0);
+    if (cover > 0.0) {
         let calm = 1.0 - smoothstep(80.0, 1500.0, eye_d);
         let a = p * 0.55 + vec2<f32>(t * 0.35, t * 0.22);
         let b = p * 1.7 - vec2<f32>(t * 0.5, -t * 0.31);
@@ -262,39 +332,49 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
         let hx = noise(a + vec2<f32>(e, 0.0)) + noise(b + vec2<f32>(e, 0.0)) * 0.4;
         let hz = noise(a + vec2<f32>(0.0, e)) + noise(b + vec2<f32>(0.0, e)) * 0.4;
         let k = 0.10 * calm + 0.012;
-        n = normalize(vec3<f32>((h0 - hx) * k / e, 1.0, (h0 - hz) * k / e));
+        var tilt = vec2<f32>(h0 - hx, h0 - hz) * k / e;
 
-        let depth = in.paint.x + (noise(p * 0.35) - 0.5) * 0.12;
+        let depth = in.paint.x * f32(is_water) + (noise(p * 0.35) - 0.5) * 0.12;
+        var see = max(depth + 0.25, 0.0);
+        if (by_shore) {
+            see = mix(max(into, 0.0) * 0.16, see, smoothstep(0.5, 5.0, into));
+            // Small waves run in to the shore, in patches, and die out at the edge.
+            let fine = 1.0 - smoothstep(0.05, 0.22, pixel);
+            if (fine > 0.0) {
+                let d = 0.5;
+                let up = vec2<f32>(shore_at(p + vec2<f32>(d, 0.0)).x, shore_at(p + vec2<f32>(0.0, d)).x);
+                let way = (up - shore.x) / d;
+                let size = smoothstep(0.0, 0.5, into) * (1.0 - smoothstep(1.5, 5.0, into))
+                    * smoothstep(0.45, 0.95, h0) * (0.25 + 0.75 * shore.y);
+                tilt = tilt - way * cos(into * 7.0 + t * 2.6) * size * fine * 0.10;
+            }
+        }
+        let n = normalize(vec3<f32>(tilt.x, 1.0, tilt.y));
+
         let deep = srgb_to_linear(vec3<f32>(0.10, 0.21, 0.23));
         let bed = srgb_to_linear(vec3<f32>(0.31, 0.34, 0.26));
-        let body = mix(bed, deep, 1.0 - exp(-max(depth + 0.25, 0.0) * 1.5));
-        let sun = sun_visible(in.world_pos, vec3<f32>(0.0, 1.0, 0.0));
-        var c = body * (ambient_at(n) + sun_light() * max(sun_l.y, 0.0) * sun * 0.8
+        var body = mix(bed, deep, 1.0 - exp(-see * 1.5));
+        if (shallow) {
+            body = mix(body, albedo, exp(-see * 9.0) * close * (1.0 - smoothstep(1.5, 2.5, into)));
+        }
+        water = body * (ambient_at(n) + sun_light() * max(sun_l.y, 0.0) * sun * 0.8
             + campfire_glow(in.world_pos, n));
         let ndv = max(dot(n, view_v), 0.0);
         let fresnel = 0.05 + 0.95 * pow(1.0 - ndv, 4.0);
         var r = reflect(-view_v, n);
         r.y = abs(r.y);
-        c = mix(c, sky_at(normalize(r)) * 0.85, fresnel);
+        water = mix(water, sky_at(normalize(r)) * 0.85, fresnel);
         let spec = pow(max(dot(n, normalize(sun_l + view_v)), 0.0), 220.0) * sun;
-        c = c + sun_light() * spec * 0.9;
-        return vec4<f32>(finish_color(c, in.world_pos), 1.0);
+        water = water + sun_light() * spec * 0.9;
+        if (shallow) {
+            // The rim of the water catches the light, in patches and more so on wide lakes.
+            let off = (into - 0.06) / max(soft, 0.08);
+            let rim = exp(-off * off) * (0.06 + 0.12 * shore.y) * (1.0 + 0.7 * swell)
+                * smoothstep(0.2, 0.9, noise(p * 1.3));
+            water = mix(water, (ambient_at(n) + sun_light() * max(sun_l.y, 0.0) * sun) * 0.55, rim * close);
+        }
     }
-
-    let near = 1.0 - smoothstep(40.0, 260.0, eye_d);
-    if (near > 0.0) {
-        let e = 0.25;
-        let q = p * 1.6;
-        let h0 = noise(q) + noise(q * 3.1) * 0.35;
-        let hx = noise(q + vec2<f32>(e, 0.0)) + noise((q + vec2<f32>(e, 0.0)) * 3.1) * 0.35;
-        let hz = noise(q + vec2<f32>(0.0, e)) + noise((q + vec2<f32>(0.0, e)) * 3.1) * 0.35;
-        n = normalize(n + vec3<f32>(h0 - hx, 0.0, h0 - hz) * 0.45 * near);
-    }
-    let albedo = srgb_to_linear(ground_albedo(p, in.paint, normalize(in.normal), near));
-    let sun = sun_visible(in.world_pos, normalize(in.normal));
-    let lit = albedo * (ambient_at(n) + sun_light() * max(dot(n, sun_l), 0.0) * sun
-        + campfire_glow(in.world_pos, n));
-    return vec4<f32>(finish_color(lit, in.world_pos), 1.0);
+    return vec4<f32>(finish_color(mix(land, water, cover), in.world_pos), 1.0);
 }
 
 // ============================================================================

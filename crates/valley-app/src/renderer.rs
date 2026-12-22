@@ -28,7 +28,7 @@ use crate::geometry::{
 use crate::goods::{THINGS, Thing, bed_lift, draw_camps, draw_hut, draw_roast, thing_meshes};
 use crate::ground::Ground;
 use crate::hares::{HareView, coat, draw_hares};
-use crate::landscape::{COVER_RADIUS_M, Cover, ground_cover};
+use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
     Animator, Goal, PARTS, Tick, chop_reach_m, ease, lie_down, part_mesh, place_parts, roast_turn,
     spell, work_spot,
@@ -110,6 +110,8 @@ pub struct ValleyGpuState {
     plant_shadow_pipeline: wgpu::RenderPipeline,
     shadow_view: wgpu::TextureView,
     shadow_bind_group: wgpu::BindGroup,
+    shore_layout: wgpu::BindGroupLayout,
+    shore_bind_group: Option<wgpu::BindGroup>,
     plant_meshes: Vec<GpuMesh>,
     /// Where each plant stands and how it lies, then its shape, which changes.
     plant_vb: Option<[wgpu::Buffer; 2]>,
@@ -484,7 +486,7 @@ impl Default for FrameScratch {
 
 /// Static buffers sent to the GPU once per run.
 pub struct Scenery {
-    pub terrain: Arc<SharedMesh>,
+    pub terrain: Arc<Land>,
     pub plants: Vec<f32>,
 }
 
@@ -609,6 +611,36 @@ impl ValleyGpuState {
             bind_group_layouts: &[Some(&uniform_layout), Some(&shadow_layout)],
             immediate_size: 0,
         });
+        let shore_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("valley-shore-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let terrain_pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("valley-terrain-layout"),
+            bind_group_layouts: &[
+                Some(&uniform_layout),
+                Some(&shadow_layout),
+                Some(&shore_layout),
+            ],
+            immediate_size: 0,
+        });
         let shadow_pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("valley-shadow-pass-layout"),
             bind_group_layouts: &[Some(&uniform_layout)],
@@ -707,7 +739,7 @@ impl ValleyGpuState {
 
         let terrain_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("valley-terrain-pipeline"),
-            layout: Some(&scene_pipe_layout),
+            layout: Some(&terrain_pipe_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_terrain"),
@@ -1064,6 +1096,8 @@ impl ValleyGpuState {
             plant_shadow_pipeline,
             shadow_view,
             shadow_bind_group,
+            shore_layout,
+            shore_bind_group: None,
             plant_meshes,
             plant_vb: None,
             line_pipeline,
@@ -1082,6 +1116,50 @@ impl ValleyGpuState {
             overlay_cap_bytes: init_overlay_bytes,
             offscreen: None,
         }
+    }
+
+    fn upload_shore(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shore: &ShoreMap,
+    ) -> wgpu::BindGroup {
+        let map = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("valley-shore-map"),
+                size: wgpu::Extent3d {
+                    width: shore.side,
+                    height: shore.side,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rg8Snorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            Default::default(),
+            cast_slice(&shore.spots),
+        );
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("valley-shore-bg"),
+            layout: &self.shore_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &map.create_view(&Default::default()),
+                    ),
+                },
+                // Smooth between spots and level past the edge, as for the final picture.
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.blit_sampler),
+                },
+            ],
+        })
     }
 
     fn ensure_offscreen(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -1233,7 +1311,12 @@ impl CallbackTrait for SizedValleyCallback {
                     usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 })
             };
-            gpu.terrain = Some(GpuMesh::new(device, "valley-terrain", &scenery.terrain));
+            gpu.terrain = Some(GpuMesh::new(
+                device,
+                "valley-terrain",
+                &scenery.terrain.mesh,
+            ));
+            gpu.shore_bind_group = Some(gpu.upload_shore(device, queue, &scenery.terrain.shore));
             let plants = scenery.plants.as_chunks::<PLANT_FLOATS>().0;
             gpu.plant_vb = (!plants.is_empty()).then(|| {
                 let mut places = Vec::with_capacity(plants.len() * (PLANT_FLOATS - SHAPE.len()));
@@ -1372,9 +1455,11 @@ impl CallbackTrait for SizedValleyCallback {
             rpass.set_bind_group(1, &gpu.shadow_bind_group, &[]);
 
             if let Some(terrain) = &gpu.terrain
+                && let Some(shore) = &gpu.shore_bind_group
                 && terrain.corner_count > 0
             {
                 rpass.set_pipeline(&gpu.terrain_pipeline);
+                rpass.set_bind_group(2, shore, &[]);
                 terrain.bind(&mut rpass);
                 rpass.draw_indexed(0..terrain.corner_count, 0, 0..1);
             }
@@ -3182,6 +3267,229 @@ mod tests {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"));
             let path = path.join(format!("../../target/slope-{name}.png"));
             save_picture(gpu, &device, &queue, &path);
+        }
+    }
+
+    /// The water's edge on a big lake, a small one and a river, near and far, at noon and in low sun,
+    /// saved as `target/water/*.png` with strips of the movement, and what each view costs.
+    /// `WATER_OUT` names another folder, `WATER_PICTURES=0` only takes the times.
+    /// `cargo test --release -p valley-app water_edge_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn water_edge_pictures() {
+        use valley_core::mesh::{LAKE_AREA, RIVER_AREA};
+
+        let instance = wgpu::Instance::default();
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .expect("graphics card");
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::TIMESTAMP_QUERY
+                | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+            ..Default::default()
+        }))
+        .expect("device");
+        let stamps = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: None,
+            ty: wgpu::QueryType::Timestamp,
+            count: 2,
+        });
+        let buffer = |usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 16,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let resolved = buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC);
+        let read = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        advance_valley_with_cache(&mut state, Minute(12 * 60), &mut workspace);
+        let start = Instant::now();
+        let mut world = extract_static_world(1, &state, bed);
+        println!("build once: {:.1?}", start.elapsed());
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+
+        // Shores as middle, way to the water and size of the water in square metres.
+        let nav = Arc::clone(&world.nav);
+        let mesh = &nav.mesh;
+        let mut size = BTreeMap::<(u8, i32), f64>::new();
+        for t in 0..mesh.triangles {
+            *size.entry((mesh.area[t], mesh.body[t])).or_default() += mesh.area2[t] as f64 / 2e4;
+        }
+        let is_water = |p: Vec2| {
+            let cm = |v: f32| (v * 100.0 + half_cm) as i32;
+            triangle_at(mesh, cm(p.x), cm(p.y)).is_some_and(|t| mesh.area[t] != GROUND_AREA)
+        };
+        // The barest stretch with `reach` metres of water off it, for a clear view.
+        let site = |kind: u8, area: std::ops::Range<f64>, reach: f32| {
+            let mut best: Option<(usize, Vec2, Vec2)> = None;
+            for t in (0..mesh.triangles).filter(|&t| mesh.area[t] == kind) {
+                if !area.contains(&size[&(kind, mesh.body[t])]) {
+                    continue;
+                }
+                for e in (0..3).filter(|&e| mesh.shore[3 * t + e] != 0) {
+                    let at = |k: usize| {
+                        let v = mesh.tv[3 * t + k % 3] as usize;
+                        plan(Camera::cm_to_world(mesh.vx[v], 0, mesh.vy[v], half_cm))
+                    };
+                    let (a, b, c) = (at(e), at(e + 1), at(e + 2));
+                    let mid = (a + b) * 0.5;
+                    if a.distance(b) < 4.0 || mid.abs().max_element() > half_cm * 0.0085 {
+                        continue;
+                    }
+                    let mut way = (b - a).perp().normalize();
+                    way *= (c - mid).dot(way).signum();
+                    let ground = |p: Vec2| Ground::new(mesh, half_cm).height(p.x, p.y);
+                    if ground(mid - way * 8.0) - ground(mid) > 0.6 {
+                        continue;
+                    }
+                    let steps = (reach / 2.0) as i32;
+                    if !(1..=steps).all(|i| is_water(mid + way * (i * 2) as f32))
+                        || (1..=8).any(|i| is_water(mid - way * (i * 2) as f32))
+                    {
+                        continue;
+                    }
+                    let trees = [2.0, 8.0, 15.0, 22.0]
+                        .map(|back| world.plants.near(mid - way * back, 9.0))
+                        .into_iter()
+                        .flatten()
+                        .filter(|p| p.kind == PlantKind::Tree || p.kind == PlantKind::Hazel)
+                        .count();
+                    if best.is_none_or(|b| trees < b.0) {
+                        best = Some((trees, mid, way));
+                    }
+                }
+            }
+            best.expect("a bare shore")
+        };
+        let sites = [
+            ("lake", site(LAKE_AREA, 1e5..1e12, 80.0)),
+            ("pond", site(LAKE_AREA, 1e3..6e3, 16.0)),
+            ("river", site(RIVER_AREA, 0.0..1e12, 4.0)),
+        ];
+
+        let out = std::env::var("WATER_OUT").unwrap_or("../../target/water".into());
+        let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(out);
+        std::fs::create_dir_all(&out).expect("folder");
+        let pictures = std::env::var("WATER_PICTURES").as_deref() != Ok("0");
+        let low = (12 * 60..24 * 60)
+            .find(|&m| atmosphere_at(world.sky, f64::from(m)).sun.up < 0.16)
+            .expect("evening");
+        let mut resources = CallbackResources::default();
+        resources.insert(ValleyGpuState::new(&device, FORMAT));
+        let mut scenery = Some(Scenery {
+            terrain: Arc::clone(&world.terrain),
+            plants: std::mem::take(&mut world.plant_instances),
+        });
+        let screen = ScreenDescriptor {
+            size_in_pixels: [WIDTH, HEIGHT],
+            pixels_per_point: 1.0,
+        };
+        let mut scratch = FrameScratch::default();
+        let mut draw = |camera: &Camera, minute: i32, second: f32, place: bool| {
+            let tick = Tick {
+                dt: 0.0,
+                pace: 1.0,
+                place,
+            };
+            let minute = f64::from(minute);
+            scratch.move_people(&world, &snap, minute, true, tick);
+            let data = build_frame_data(
+                &world,
+                scenery.take(),
+                Vec::new(),
+                &snap,
+                camera,
+                WIDTH as f32 / HEIGHT as f32,
+                minute,
+                false,
+                None,
+                second,
+                false,
+                &mut scratch,
+            );
+            let callback = SizedValleyCallback {
+                width_px: WIDTH,
+                height_px: HEIGHT,
+                data: Arc::new(data),
+            };
+            let mut encoder = device.create_command_encoder(&Default::default());
+            encoder.write_timestamp(&stamps, 0);
+            callback.prepare(&device, &queue, &screen, &mut encoder, &mut resources);
+            encoder.write_timestamp(&stamps, 1);
+            encoder.resolve_query_set(&stamps, 0..2, &resolved, 0);
+            encoder.copy_buffer_to_buffer(&resolved, 0, &read, 0, 16);
+            queue.submit([encoder.finish()]);
+            read.slice(..)
+                .map_async(wgpu::MapMode::Read, |r| r.expect("mapped"));
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("poll");
+            let bytes = read.slice(..).get_mapped_range().expect("range").to_vec();
+            read.unmap();
+            let at = |i: usize| u64::from_le_bytes(bytes[i..i + 8].try_into().expect("8 bytes"));
+            let took = (at(8) - at(0)) as f32 * queue.get_timestamp_period() * 1e-6;
+            let gpu = resources.get::<ValleyGpuState>().expect("state");
+            let picture = (pictures && place).then(|| read_picture(gpu, &device, &queue));
+            (took, picture)
+        };
+        let save = |name: &str, picture: &[u8], w: u32, h: u32| {
+            let path = out.join(format!("{name}.png"));
+            image::save_buffer(path, picture, w, h, image::ColorType::Rgba8).expect("saved");
+        };
+        for (name, (trees, mid, way)) in sites {
+            println!("{name}: {mid}, water towards {way}, {trees} trees near");
+            for (from, distance, pitch) in [
+                ("walking", 9.0, 0.19),
+                ("above", 30.0, 1.0),
+                ("middle", 110.0, 0.35),
+                ("far", 700.0, 0.40),
+                ("valley", 4_000.0, 0.60),
+            ] {
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                let mut ground = Ground::new(mesh, half_cm);
+                camera.target = Vec3::new(mid.x, ground.height(mid.x, mid.y), mid.y);
+                (camera.distance, camera.pitch) = (distance, pitch);
+                camera.yaw = (-way.x).atan2(-way.y) + 0.5;
+                for (light, minute) in [("noon", 12 * 60), ("low", low)] {
+                    let mut times: Vec<f32> = (0..40)
+                        .map(|i| draw(&camera, minute, 1.0 + i as f32 / 60.0, false).0)
+                        .collect();
+                    times.sort_by(f32::total_cmp);
+                    println!("{name}-{from}-{light}: {:.3} ms", times[20]);
+                    if let (_, Some(picture)) = draw(&camera, minute, 1.0, true) {
+                        save(&format!("{name}-{from}-{light}"), &picture, WIDTH, HEIGHT);
+                    }
+                }
+                if !pictures || !matches!(from, "walking" | "above" | "middle" | "far") {
+                    continue;
+                }
+                // Eight moments, half a second apart, of the middle of the view.
+                let (w, h) = (WIDTH / 4, HEIGHT / 3);
+                let mut strip = vec![0; (w * 4 * h * 2 * 4) as usize];
+                for i in 0..8 {
+                    let picture = draw(&camera, 12 * 60, 1.0 + i as f32 * 0.5, true).1;
+                    let picture = picture.expect("drawn");
+                    for y in 0..h {
+                        let from = ((HEIGHT / 3 + y) * WIDTH + (WIDTH - w) / 2) as usize * 4;
+                        let to = ((i / 4 * h + y) * w * 4 + i % 4 * w) as usize * 4;
+                        let row = w as usize * 4;
+                        strip[to..to + row].copy_from_slice(&picture[from..from + row]);
+                    }
+                }
+                save(&format!("{name}-{from}-strip"), &strip, w * 4, h * 2);
+            }
         }
     }
 }
