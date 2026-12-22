@@ -186,6 +186,22 @@ pub struct Route {
 }
 
 impl Route {
+    /// A route of these pieces, with their time and energy added up.
+    pub(crate) fn of(segments: Vec<RouteSegment>) -> Self {
+        let time_units: i64 = segments.iter().map(|s| s.time_units).sum();
+        let energy: i128 = segments
+            .iter()
+            .map(|s| i128::from(s.energy_per_hour.0) * i128::from(s.time_units))
+            .sum();
+        let per_min = i128::from(TIME_UNITS_PER_MINUTE);
+        Self {
+            segments,
+            time_units,
+            minutes: Minute(((i128::from(time_units) + per_min - 1).div_euclid(per_min)) as i64),
+            kcal: Kcal((energy.div_euclid(60 * per_min)) as i32),
+        }
+    }
+
     pub fn empty() -> Self {
         Self::default()
     }
@@ -2143,9 +2159,38 @@ pub(crate) fn line_corridor_half(
     if !triangle_contains_half(mesh, first, from) {
         return None;
     }
+    let there = |t: usize| triangle_contains_half(mesh, t, to);
+    line_triangles_half(mesh, first, from, to, open, there).filter(|c| c[c.len() - 1] == last)
+}
+
+/// [`line_corridor`] to whichever triangle `to` lies in. Either end may lie a centimetre outside its
+/// triangle, as rounded points on a walk do.
+pub(crate) fn line_triangles(
+    mesh: &GroundMesh,
+    first: usize,
+    from: PointCm,
+    to: PointCm,
+    open: impl Fn(usize) -> bool,
+) -> Option<Vec<usize>> {
+    let half = PointHalfCm::from_cm;
+    let at_end = |t: usize| triangle_distance_sq_le(mesh, t, to.x.0, to.y.0, 2);
+    if !triangle_distance_sq_le(mesh, first, from.x.0, from.y.0, 2) {
+        return None;
+    }
+    line_triangles_half(mesh, first, half(from), half(to), open, at_end)
+}
+
+fn line_triangles_half(
+    mesh: &GroundMesh,
+    first: usize,
+    from: PointHalfCm,
+    to: PointHalfCm,
+    open: impl Fn(usize) -> bool,
+    at_end: impl Fn(usize) -> bool,
+) -> Option<Vec<usize>> {
     let mut corridor = vec![first];
     let mut t = first;
-    while !triangle_contains_half(mesh, t, to) {
+    while !at_end(t) {
         // Leaving a CCW triangle across edge a -> b: a lies right of the line (< 0) and b left (> 0).
         let mut next: i32 = -1;
         for e in 0..3 {
@@ -2182,7 +2227,7 @@ pub(crate) fn line_corridor_half(
         corridor.push(next_u);
         t = next_u;
     }
-    (t == last).then_some(corridor)
+    Some(corridor)
 }
 
 fn shared_midpoint_half(mesh: &GroundMesh, t: usize, u: usize) -> PointHalfCm {
@@ -2616,55 +2661,56 @@ fn corridor_route_with_rates_inner(
         &mut shared.cut_pieces,
     );
     let speed = loaded_speed(config, load_kg);
-    let mut segments = Vec::with_capacity(shared.cut_pieces.len());
-    let mut time_units = 0i64;
-    let mut energy = 0i128;
+    Route::of(
+        shared
+            .cut_pieces
+            .iter()
+            .filter_map(|&piece| segment_on(nav, config, rates, speed, piece))
+            .collect(),
+    )
+}
 
-    for &piece in &shared.cut_pieces {
-        let dx = i64::from(piece.x1) - i64::from(piece.x0);
-        let dy = i64::from(piece.y1) - i64::from(piece.y0);
-        let length_cm = Cm(((dx * dx + dy * dy) as u64).isqrt() as i32);
-        if length_cm.0 == 0 {
-            continue;
-        }
-        let rise = triangle_rise(mesh, piece.triangle, piece.x0, piece.y0, piece.x1, piece.y1);
-        let (slope, uphill) = slope_class(rise, length_cm);
-        let ground = match nav.wade[piece.triangle] {
-            LAND => nav.ground[piece.triangle],
-            SHALLOW => SHALLOWS,
-            _ => DEEPER,
-        };
-        let duration = segment_time_units(config, length_cm, slope, uphill, ground, speed);
-        let energy_per_hour = segment_energy_rate_for(rates, slope, uphill);
-        let kcal = Kcal(
-            ((i64::from(energy_per_hour.0) * duration).div_euclid(60 * TIME_UNITS_PER_MINUTE))
-                as i32,
-        );
-        segments.push(RouteSegment {
-            x0: piece.x0,
-            y0: piece.y0,
-            x1: piece.x1,
-            y1: piece.y1,
-            triangle: piece.triangle,
-            length_cm,
-            slope,
-            uphill,
-            ground,
-            time_units: duration,
-            kcal,
-            energy_per_hour,
-        });
-        time_units += duration;
-        energy += i128::from(energy_per_hour.0) * i128::from(duration);
+/// The time and energy of one straight piece of a walk at `speed`, or `None` for no length.
+pub(crate) fn segment_on(
+    nav: &NavMap,
+    config: &ValleyConfig,
+    rates: WalkEnergyRates,
+    speed: i32,
+    piece: CutPiece,
+) -> Option<RouteSegment> {
+    let mesh = &nav.mesh;
+    let dx = i64::from(piece.x1) - i64::from(piece.x0);
+    let dy = i64::from(piece.y1) - i64::from(piece.y0);
+    let length_cm = Cm(((dx * dx + dy * dy) as u64).isqrt() as i32);
+    if length_cm.0 == 0 {
+        return None;
     }
-
-    let per_min = i128::from(TIME_UNITS_PER_MINUTE);
-    Route {
-        segments,
-        time_units,
-        minutes: Minute(((i128::from(time_units) + per_min - 1).div_euclid(per_min)) as i64),
-        kcal: Kcal((energy.div_euclid(60 * per_min)) as i32),
-    }
+    let rise = triangle_rise(mesh, piece.triangle, piece.x0, piece.y0, piece.x1, piece.y1);
+    let (slope, uphill) = slope_class(rise, length_cm);
+    let ground = match nav.wade[piece.triangle] {
+        LAND => nav.ground[piece.triangle],
+        SHALLOW => SHALLOWS,
+        _ => DEEPER,
+    };
+    let duration = segment_time_units(config, length_cm, slope, uphill, ground, speed);
+    let energy_per_hour = segment_energy_rate_for(rates, slope, uphill);
+    let kcal = Kcal(
+        ((i64::from(energy_per_hour.0) * duration).div_euclid(60 * TIME_UNITS_PER_MINUTE)) as i32,
+    );
+    Some(RouteSegment {
+        x0: piece.x0,
+        y0: piece.y0,
+        x1: piece.x1,
+        y1: piece.y1,
+        triangle: piece.triangle,
+        length_cm,
+        slope,
+        uphill,
+        ground,
+        time_units: duration,
+        kcal,
+        energy_per_hour,
+    })
 }
 
 /// Pure-integer position along `route` after `elapsed_time_units`, rounding half toward `+inf`.

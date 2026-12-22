@@ -1,0 +1,305 @@
+//! The bends a walk makes round the trees that stand in its way.
+
+use crate::config::ValleyConfig;
+use crate::geometry::distance_sq;
+use crate::nature::{PersonNature, person_config};
+use crate::places::{PATCH_CM, PlaceStocks, PlaceTable};
+use crate::routes::{
+    CutPiece, Knowledge, NavMap, Route, RouteSegment, WalkEnergyRates, cut_path, knows,
+    line_triangles, loaded_speed, portals_of, segment_on,
+};
+use crate::units::{Cm, Kg, PointCm};
+
+/// How near a line may come to a trunk below the clearance, for the rounding to whole centimetres.
+const SLACK_CM: i64 = 2;
+/// How far past the clearance a bend is made, so that the lines to and from it keep clear too.
+const PAST_CM: i64 = 4;
+/// Bends made in one leg before it is given up.
+const DEEPEST: u32 = 7;
+
+/// A standing tree, and how far a walker's middle keeps from its own.
+#[derive(Debug, Clone, Copy)]
+struct Trunk {
+    at: PointCm,
+    room: i64,
+}
+
+/// The nearest point to `c` on the line from `a` to `b`.
+fn nearest_on(a: PointCm, b: PointCm, c: PointCm) -> PointCm {
+    let (dx, dy) = (i64::from(b.x.0 - a.x.0), i64::from(b.y.0 - a.y.0));
+    let square = dx * dx + dy * dy;
+    if square == 0 {
+        return a;
+    }
+    let along = i64::from(c.x.0 - a.x.0) * dx + i64::from(c.y.0 - a.y.0) * dy;
+    let along = along.clamp(0, square);
+    let part = |d: i64| ((2 * along * d + square).div_euclid(2 * square)) as i32;
+    PointCm::new(Cm(a.x.0 + part(dx)), Cm(a.y.0 + part(dy)))
+}
+
+fn touches(a: PointCm, b: PointCm, trunk: &Trunk) -> bool {
+    let room = trunk.room - SLACK_CM;
+    room > 0 && (distance_sq(nearest_on(a, b, trunk.at), trunk.at) as i64) < room * room
+}
+
+/// The point `far` cm from `c` in the direction `(dx, dy)`.
+fn beside(c: PointCm, dx: i64, dy: i64, far: i64) -> PointCm {
+    let length = ((dx * dx + dy * dy) as u64).isqrt().max(1) as i64;
+    let part = |d: i64| ((2 * d * far + length).div_euclid(2 * length)) as i32;
+    PointCm::new(Cm(c.x.0 + part(dx)), Cm(c.y.0 + part(dy)))
+}
+
+/// The point clear of `trunk` on the side where the line from `a` to `b` passes it.
+fn side_of(trunk: &Trunk, a: PointCm, b: PointCm) -> PointCm {
+    let near = nearest_on(a, b, trunk.at);
+    let (mut dx, mut dy) = (
+        i64::from(near.x.0 - trunk.at.x.0),
+        i64::from(near.y.0 - trunk.at.y.0),
+    );
+    if (dx, dy) == (0, 0) {
+        (dx, dy) = (i64::from(a.y.0 - b.y.0), i64::from(b.x.0 - a.x.0));
+    }
+    beside(trunk.at, dx, dy, trunk.room + PAST_CM)
+}
+
+/// Adds to `out` the points of a way from `a` to `b` clear of `trunks`, `b` included.
+fn bend(a: PointCm, b: PointCm, trunks: &[Trunk], depth: u32, out: &mut Vec<PointCm>) -> bool {
+    let hit = trunks
+        .iter()
+        .filter(|t| touches(a, b, t))
+        .min_by_key(|t| (distance_sq(nearest_on(a, b, t.at), a), t.at.x, t.at.y));
+    let Some(trunk) = hit else {
+        out.push(b);
+        return true;
+    };
+    let round = side_of(trunk, a, b);
+    depth < DEEPEST
+        && round != a
+        && round != b
+        && bend(a, round, trunks, depth + 1, out)
+        && bend(round, b, trunks, depth + 1, out)
+}
+
+/// Adds the straight line from `a` in triangle `first` to `b`, cut where it crosses from triangle to
+/// triangle, and gives the one it ends in. `None` where it leaves the `open` ground.
+fn leg(
+    nav: &NavMap,
+    first: usize,
+    a: PointCm,
+    b: PointCm,
+    open: &impl Fn(usize) -> bool,
+    out: &mut Vec<CutPiece>,
+) -> Option<usize> {
+    let mesh = &nav.mesh;
+    let corridor = line_triangles(mesh, first, a, b, open)?;
+    let portals = portals_of(mesh, &corridor);
+    out.extend(cut_path(mesh, &corridor, &portals, &[a, b]));
+    corridor.last().copied()
+}
+
+/// The stretch of a walk in `within` made clear of `trunks`: from end to end, or with `turns` by way
+/// of each of its turns that is clear, keeping the pieces that already are. `side` is 0 to take the
+/// straight line as it comes, or 1 or -1 to go left or right of the first tree in the way.
+fn past(
+    nav: &NavMap,
+    within: &[CutPiece],
+    trunks: &[Trunk],
+    turns: bool,
+    side: i64,
+    open: &impl Fn(usize) -> bool,
+) -> Option<Vec<CutPiece>> {
+    let mut out = Vec::new();
+    let mut here = PointCm::new(Cm(within[0].x0), Cm(within[0].y0));
+    let mut triangle = within[0].triangle;
+    let mut first_hit = None;
+    for (i, piece) in within.iter().enumerate() {
+        let begin = PointCm::new(Cm(piece.x0), Cm(piece.y0));
+        let end = PointCm::new(Cm(piece.x1), Cm(piece.y1));
+        let hit = trunks.iter().find(|t| touches(begin, end, t));
+        if turns && hit.is_none() && here == begin {
+            out.push(*piece);
+            (here, triangle) = (end, piece.triangle);
+            continue;
+        }
+        first_hit = first_hit.or(hit);
+        if i + 1 < within.len() && (!turns || trunks.iter().any(|t| touches(end, end, t))) {
+            continue;
+        }
+        let mut points = vec![here];
+        let round = first_hit.take().filter(|_| side != 0).map(|t: &Trunk| {
+            let (dx, dy) = (end.x.0 - here.x.0, end.y.0 - here.y.0);
+            let (dx, dy) = (i64::from(dx) * side, i64::from(dy) * side);
+            beside(t.at, -dy, dx, t.room + PAST_CM)
+        });
+        for next in round.into_iter().chain([end]) {
+            if !bend(points[points.len() - 1], next, trunks, 0, &mut points) {
+                return None;
+            }
+        }
+        for p in points.windows(2) {
+            triangle = leg(nav, triangle, p[0], p[1], open, &mut out)?;
+        }
+        here = end;
+    }
+    Some(out)
+}
+
+/// `route` with a bend round each standing tree it would brush, or `None` when it brushes none. A
+/// walk to a tree stops beside it.
+///
+/// The bend starts a few steps before the tree and costs the time its extra length takes. Where
+/// water or unknown ground leaves no room on either side, the walk squeezes past.
+#[allow(clippy::too_many_arguments)]
+pub fn round_trunks(
+    nav: &NavMap,
+    config: &ValleyConfig,
+    places: &PlaceTable,
+    stocks: &PlaceStocks,
+    nature: &PersonNature,
+    knowledge: &Knowledge,
+    load_kg: Kg,
+    route: &Route,
+) -> Option<Route> {
+    let clear = i64::from(config.trunk_clearance_cm.0);
+    let old = &route.segments;
+    let (first, last) = (old.first()?, old.last()?);
+    let start = PointCm::new(Cm(first.x0), Cm(first.y0));
+    let end = PointCm::new(Cm(last.x1), Cm(last.y1));
+    let ends = |s: &RouteSegment| {
+        (
+            PointCm::new(Cm(s.x0), Cm(s.y0)),
+            PointCm::new(Cm(s.x1), Cm(s.y1)),
+        )
+    };
+
+    // How far along the walk each piece begins, and the walk's length.
+    let mut begins = Vec::with_capacity(old.len() + 1);
+    let mut length = 0i64;
+    for s in old {
+        begins.push(length);
+        length += i64::from(s.length_cm.0);
+    }
+    begins.push(length);
+
+    let run = 3 * clear;
+    let mut trunks: Vec<Trunk> = Vec::new();
+    let mut bends: Vec<(i64, i64)> = Vec::new();
+    let mut stop = length;
+    for (s, &begin) in old.iter().zip(&begins) {
+        let (a, b) = ends(s);
+        let reach = run as i32;
+        let span = |a: i32, b: i32| {
+            let last = places.patches as i32 - 1;
+            let patch = |v: i32| v.div_euclid(PATCH_CM).clamp(0, last);
+            patch(a.min(b) - reach)..=patch(a.max(b) + reach)
+        };
+        for row in span(s.y0, s.y1) {
+            for col in span(s.x0, s.x1) {
+                for tree in places.trees_in(row as usize * places.patches + col as usize) {
+                    let at = places.plant_point(tree);
+                    let (x, y) = (at.x.0, at.y.0);
+                    if x < s.x0.min(s.x1) - reach
+                        || x > s.x0.max(s.x1) + reach
+                        || y < s.y0.min(s.y1) - reach
+                        || y > s.y0.max(s.y1) + reach
+                    {
+                        continue;
+                    }
+                    let near = nearest_on(a, b, at);
+                    if distance_sq(near, at) as i64 > run * run
+                        || stocks.tree(config, tree).felled.is_some()
+                    {
+                        continue;
+                    }
+                    let from_start = (distance_sq(start, at).isqrt()) as i64;
+                    let mut room = clear.min(from_start);
+                    if at == end && from_start > clear {
+                        stop = length - clear;
+                    } else {
+                        room = room.min(distance_sq(end, at).isqrt() as i64);
+                    }
+                    let trunk = Trunk { at, room };
+                    if touches(a, b, &trunk) && at != end {
+                        let along = begin + distance_sq(a, near).isqrt() as i64;
+                        bends.push((along - run, along + run));
+                    }
+                    if !trunks.iter().any(|t| t.at == at) {
+                        trunks.push(trunk);
+                    }
+                }
+            }
+        }
+    }
+    if bends.is_empty() && stop == length {
+        return None;
+    }
+    bends.sort_unstable();
+    let mut joined: Vec<(i64, i64)> = Vec::new();
+    for (from, to) in bends {
+        let (from, to) = (from.max(0), to.min(stop));
+        match joined.last_mut() {
+            Some(before) if from <= before.1 => before.1 = before.1.max(to),
+            _ if from < to => joined.push((from, to)),
+            _ => {}
+        }
+    }
+
+    let point_at = |along: i64| {
+        let i = begins.partition_point(|&b| b <= along).clamp(1, old.len()) - 1;
+        let s = &old[i];
+        let part = along - begins[i];
+        let whole = i64::from(s.length_cm.0);
+        if part >= whole {
+            return ends(s).1;
+        }
+        let step = |d: i32| ((2 * part * i64::from(d) + whole).div_euclid(2 * whole)) as i32;
+        PointCm::new(Cm(s.x0 + step(s.x1 - s.x0)), Cm(s.y0 + step(s.y1 - s.y0)))
+    };
+    // The old walk between two lengths along it.
+    let pieces_of = |from: i64, to: i64| -> Vec<CutPiece> {
+        (0..old.len())
+            .filter(|&i| begins[i + 1] > from && begins[i] < to)
+            .map(|i| {
+                let (a, b) = ends(&old[i]);
+                let a = if begins[i] < from { point_at(from) } else { a };
+                let b = if begins[i + 1] > to { point_at(to) } else { b };
+                CutPiece {
+                    x0: a.x.0,
+                    y0: a.y.0,
+                    x1: b.x.0,
+                    y1: b.y.0,
+                    triangle: old[i].triangle,
+                }
+            })
+            .collect()
+    };
+
+    let mut pieces: Vec<CutPiece> = Vec::with_capacity(old.len() + 6 * joined.len());
+    let mut done = 0;
+    for (from, to) in joined {
+        let within = pieces_of(from, to);
+        let deepest = within.iter().map(|p| nav.wade[p.triangle]).max()?;
+        let open = |t: usize| nav.wade[t] <= deepest && knows(knowledge, t);
+        // Straight past the turns of the old walk, or else by way of them.
+        let bent = [false, true]
+            .into_iter()
+            .flat_map(|turns| [0, 1, -1].map(|side| (turns, side)))
+            .find_map(|(turns, side)| past(nav, &within, &trunks, turns, side, &open));
+        if let Some(bent) = bent {
+            pieces.extend(pieces_of(done, from));
+            pieces.extend(bent);
+            done = to;
+        }
+    }
+    pieces.extend(pieces_of(done, stop));
+
+    let personal = person_config(config, nature);
+    let rates = WalkEnergyRates::from_nature(nature);
+    let speed = loaded_speed(&personal, load_kg);
+    Some(Route::of(
+        pieces
+            .into_iter()
+            .filter_map(|piece| segment_on(nav, &personal, rates, speed, piece))
+            .collect(),
+    ))
+}

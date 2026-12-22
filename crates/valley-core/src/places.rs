@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use crate::calendar::{daily_share, day_of_year, window_day_index, year_of, years_to_days};
 use crate::config::ValleyConfig;
-use crate::geometry::distance_sq_xy;
+use crate::geometry::{distance_sq, distance_sq_xy};
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
@@ -32,6 +32,8 @@ pub struct Harvest {
 
 /// Side of the square patches people know the land by.
 pub const PATCH_CM: i32 = 5_000;
+/// How near someone stands to a plant to work at it, trunk and all.
+const BESIDE_CM: u64 = 160;
 
 const KINDS: [PlaceKind; 4] = [
     PlaceKind::BerryThicket,
@@ -108,6 +110,16 @@ impl PlaceTable {
             .collect();
     }
 
+    /// Every tree in a patch, those nobody can walk to among them.
+    pub fn trees_in(&self, patch: usize) -> Range<usize> {
+        let of = |kind: PlaceKind| self.kind.partition_point(|&k| (k as u8) < kind as u8);
+        let (from, to) = (of(PlaceKind::WoodStand), of(PlaceKind::StoneOutcrop));
+        let stands = &self.patch[from..to];
+        let start = from + stands.partition_point(|&p| (p as usize) < patch);
+        let end = from + stands.partition_point(|&p| p as usize <= patch);
+        self.plant_start[start] as usize..self.plant_start[end] as usize
+    }
+
     /// The plants of one place.
     #[inline]
     pub fn plants(&self, id: usize) -> Range<usize> {
@@ -168,12 +180,14 @@ impl PlaceTable {
     }
 
     /// Whether someone at `point` can start work at a place: anywhere in its patch, since they work
-    /// from plant to plant, unless water divides the patch. Then they must be at one of its plants.
+    /// from plant to plant, unless water divides the patch. Then they must be beside one of its plants.
     pub fn is_at(&self, point: PointCm, id: usize) -> bool {
         let patch = self.patch[id] as usize;
         self.patch_at(point.x.0, point.y.0) == patch
             && (!self.split.get(patch).is_some_and(|&split| split)
-                || self.plants(id).any(|p| self.plant_point(p) == point))
+                || self
+                    .plants(id)
+                    .any(|p| distance_sq(self.plant_point(p), point) <= BESIDE_CM * BESIDE_CM))
     }
 
     /// Visits the patches whose middle lies within `radius_cm` of `(x, y)`, and the one holding it.

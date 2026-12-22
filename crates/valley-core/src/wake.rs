@@ -28,8 +28,8 @@ use crate::food::{
     FoodKind, add_lots, carried_kcal, count_eaten, eat_carried, raw_kcal, ready_kcal, spoil,
 };
 use crate::forager::{
-    TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, next_hungry, nut_room_kcal,
-    route_for_scratch, walk_speed,
+    TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, forager_load_kg, next_hungry,
+    nut_room_kcal, route_for_scratch, walk_speed,
 };
 use crate::geometry::distance_sq;
 use crate::hares::pass_through;
@@ -64,6 +64,7 @@ use crate::trade::{next_short_of_wood, swap};
 use crate::traps::{
     TrapEvent, TrapNews, look_at_traps, notice_signs, show_catch, work_left, work_on_trap,
 };
+use crate::trunks::round_trunks;
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::wading::{in_water, nearest_shore, wades};
@@ -319,9 +320,22 @@ fn schedule_task(
                 )
             });
         }
-        if let Some(w) = walk
+        if let Some(mut w) = walk
             && !w.route.segments.is_empty()
         {
+            let person = &state.foragers[id];
+            if let Some(bent) = round_trunks(
+                &state.nav,
+                &state.config,
+                &state.layout.places,
+                &state.stocks,
+                &person.nature,
+                &person.memory.knowledge,
+                forager_load_kg(&state.config, person),
+                &w.route,
+            ) {
+                w.route = bent;
+            }
             let rev = state.foragers[id].memory.knowledge.revision;
             remember_walk(&state.config, rev, &mut state.foragers[id].ways, &w, minute);
             if choice.reason == ActionReason::OutForAWalk {

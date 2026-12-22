@@ -329,6 +329,8 @@ pub struct ValleyConfig {
     pub wade_shallow_percent: i32,
     /// The same through deeper water, up to `wade_depth_cm`.
     pub wade_deep_percent: i32,
+    /// How far a walker's middle keeps from the middle of a standing tree.
+    pub trunk_clearance_cm: Cm,
     pub drink_bank_height_cm: Cm,
     /// Lakes smaller than this that no river meets have dried up: their hollows are bare clearings.
     pub pool_min_area_m2: i32,
@@ -767,6 +769,7 @@ impl Default for ValleyConfig {
             wade_depth_cm: Cm(100),
             wade_shallow_percent: 200,
             wade_deep_percent: 230,
+            trunk_clearance_cm: Cm(60),
             drink_bank_height_cm: Cm(100),
             pool_min_area_m2: 1_000,
             fish_min_area_m2: 1_000,
@@ -2517,6 +2520,9 @@ impl ValleyConfig {
             if pct < 100 {
                 errors.push(format!("{name} must be at least 100"));
             }
+        }
+        if !(0..=150).contains(&self.trunk_clearance_cm.0) {
+            errors.push("trunk_clearance_cm must be from 0 to 150".to_string());
         }
         if self.wade_child_depth_cm < Cm(0) || self.wade_depth_cm < self.wade_child_depth_cm {
             errors.push(
