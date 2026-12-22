@@ -11,6 +11,7 @@ use crate::food::{FoodLot, add_lots, raw_kcal, take_raw};
 use crate::forager::at_hearth;
 use crate::kin::{can_walk, parents_at_hearth};
 use crate::nature::{PersonNature, Personality, trait_factor};
+use crate::store_tiers::StoreTier;
 use crate::tasks::TaskKind;
 use crate::trade::wood_matters;
 use crate::units::{Kg, Minute, PointCm};
@@ -31,6 +32,8 @@ pub enum Structure {
     Rack,
     /// Sticks laid side by side to keep a store off the ground.
     Floor,
+    /// Low walls of stacked sticks round such a floor, to pile more on it.
+    Crib,
     /// The ridge and rafters of a hut whose logs are all there, tied together.
     Hut,
     /// A sheet of bark folded and tied at the corners to carry food in.
@@ -47,6 +50,7 @@ impl Structure {
             Self::Spit => config.spit_wood,
             Self::Rack => config.rack_wood,
             Self::Floor => config.floor_wood,
+            Self::Crib => config.crib_wood,
             Self::Hut | Self::Tray | Self::Strap => Kg::ZERO,
         }
     }
@@ -58,6 +62,7 @@ impl Structure {
             Self::Spit => config.spit_build_minutes.0,
             Self::Rack => config.rack_build_minutes.0,
             Self::Floor => config.floor_build_minutes.0,
+            Self::Crib => config.crib_build_minutes.0,
             Self::Hut => config.hut_tie_minutes.0,
             Self::Tray => config.tray_build_minutes.0,
             Self::Strap => config.strap_build_minutes.0,
@@ -491,7 +496,8 @@ pub(crate) fn work_on_building(
             state.foragers[id].spits += 1;
         }
         (Structure::Rack, _) => person.larder.racks += 1,
-        (Structure::Floor, _) => person.larder.floor = true,
+        (Structure::Floor, _) => person.larder.tier = StoreTier::Floor,
+        (Structure::Crib, _) => person.larder.tier = StoreTier::Crib,
         (Structure::Hut, _) => match state.untied_hut(id) {
             Some(hut) => state.huts[hut].tied = true,
             None => lose_ties(state, Structure::Hut),

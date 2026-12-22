@@ -6,7 +6,8 @@ use crate::config::ValleyConfig;
 use crate::food::{FoodLot, carried_kcal, spoil, take_oldest};
 use crate::growth::{age_milli, day_need};
 use crate::nature::{Personality, trait_factor};
-use crate::units::{Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
+use crate::store_tiers::{StoreTier, room_kcal};
+use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 
 /// Event emitted when lots that keep are deposited into a person's hearth store.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,9 +103,11 @@ pub fn family_day_kcal(
     total
 }
 
-/// Moves every carried lot of nuts and dried fish into `store` (kept sorted oldest-first by `harvest_tick`).
-/// Returns `None` when none is carried.
+/// Moves the carried nuts and dried fish that fit into `store` of `tier` (kept sorted oldest-first by
+/// `harvest_tick`). Returns `None` when there is none to put in.
 pub fn put_into_store(
+    config: &ValleyConfig,
+    tier: StoreTier,
     forager_id: usize,
     position: PointCm,
     carried: &mut Vec<FoodLot>,
@@ -115,16 +118,19 @@ pub fn put_into_store(
         return None;
     }
     let mut deposited = Vec::new();
-    let mut kept = Vec::with_capacity(carried.len());
-    for lot in carried.drain(..) {
-        if lot.food.keeps() {
-            deposited.push(FoodLot::new(lot.food, lot.kcal, lot.harvest_tick));
-        } else {
-            kept.push(lot);
+    for lot in carried.iter_mut().filter(|lot| lot.food.keeps()) {
+        let part = room_kcal(config, tier, store, lot.food).min(i64::from(lot.kcal.0)) as i32;
+        if part > 0 {
+            lot.kcal.0 -= part;
+            let part = FoodLot::new(lot.food, Kcal(part), lot.harvest_tick);
+            store.push(part);
+            deposited.push(part);
         }
     }
-    *carried = kept;
-    store.extend_from_slice(&deposited);
+    if deposited.is_empty() {
+        return None;
+    }
+    carried.retain(|lot| lot.kcal.0 > 0);
     store.sort_by_key(|lot| lot.harvest_tick);
     let total = store_kcal(store);
     Some(StoredEvent {
@@ -275,7 +281,16 @@ mod tests {
             FoodLot::from_store_lot(FoodKind::Nuts, Kcal(2_000), Minute(5)),
         ];
         let mut store = Vec::new();
-        let event = put_into_store(0, pos, &mut carried, &mut store, Minute(30)).expect("stored");
+        let event = put_into_store(
+            &c,
+            StoreTier::Heap,
+            0,
+            pos,
+            &mut carried,
+            &mut store,
+            Minute(30),
+        )
+        .expect("stored");
         assert_eq!(event.store_kcal, 5_000);
         assert_eq!(carried.len(), 1);
         assert_eq!(carried[0].food, FoodKind::Berries);

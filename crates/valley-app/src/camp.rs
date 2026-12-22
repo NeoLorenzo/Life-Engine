@@ -13,6 +13,7 @@ use valley_core::engine::{Forager, ValleyState};
 use valley_core::food::{FoodKind, kcal_per_kg_of};
 use valley_core::kin::{can_walk, parents_at_hearth};
 use valley_core::mesh::{GROUND_AREA, triangle_at};
+use valley_core::store_tiers::{StoreTier, store_ml};
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::tidy::loose_wood;
 
@@ -55,7 +56,9 @@ const FOOD_KINDS: usize = FoodKind::ALL.len();
 pub struct Goods {
     /// Food put by, by [`FoodKind::index`].
     pub food_kg: [f32; FOOD_KINDS],
-    pub floor: bool,
+    /// What it is kept in, and how much of the room there is taken, from 0 to 1.
+    pub tier: StoreTier,
+    pub taken: f32,
     pub stacked_kg: i32,
     pub loose_kg: i32,
     pub racks: i32,
@@ -66,8 +69,9 @@ pub struct Goods {
     pub bed_share: f32,
     /// What they are putting up, and how much of the work is done.
     pub building: Option<(Structure, f32)>,
-    /// How much is done of the floor and the rack someone of the household is putting up here.
-    pub floor_begun: Option<f32>,
+    /// How much is done of the next tier of the store and of the rack someone of the household is
+    /// putting up here.
+    pub store_begun: Option<(StoreTier, f32)>,
     pub rack_begun: Option<f32>,
     /// Spits of someone of no camp.
     pub spits: i32,
@@ -96,6 +100,7 @@ impl Goods {
             food_kg[lot.food.index()] += kg(lot.food, i64::from(lot.kcal.0));
         }
         let kept = p.larder.at == p.hearth;
+        let tier = p.larder.tier_at(p.hearth);
         // As `dry_enough` in the engine's drying.rs.
         let dry = 24
             * i64::from(config.dry_days_warm)
@@ -133,7 +138,8 @@ impl Goods {
         };
         Self {
             food_kg,
-            floor: kept && p.larder.floor,
+            tier,
+            taken: store_ml(config, &p.store) as f32 / (tier.litres(config) * 1_000) as f32,
             stacked_kg: p.stacked.0,
             loose_kg: loose_wood(p).0,
             racks: if kept { p.larder.racks } else { 0 },
@@ -148,7 +154,7 @@ impl Goods {
             bed_kg,
             bed_share: bed_kg as f32 / config.bed_leaves.0.max(1) as f32,
             building,
-            floor_begun: None,
+            store_begun: None,
             rack_begun: None,
             spits: if p.group_id.is_none() && p.spits_at == p.hearth {
                 p.spits
@@ -185,12 +191,12 @@ impl Goods {
     }
 
     fn has_store(&self) -> bool {
-        self.floor
+        self.tier > StoreTier::Heap
             || self.food_kg.iter().any(|&kg| kg > 0.0)
             || self.stacked_kg > 0
             || self.axes + self.stones + self.logs + self.flakes + self.trays > 0
             || self.tied_m > 0.0
-            || self.floor_begun.is_some()
+            || self.store_begun.is_some()
     }
 
     /// Racks standing or going up.
@@ -229,9 +235,12 @@ pub fn household_goods(
         all.tied_m += goods.tied_m;
         all.trays += goods.trays;
         match goods.building {
-            Some((Structure::Floor, share)) => all.floor_begun = Some(share),
             Some((Structure::Rack, share)) => all.rack_begun = Some(share),
-            _ => {}
+            Some((what, share)) => {
+                let tier = StoreTier::of(what).map(|tier| (tier, share));
+                all.store_begun = all.store_begun.or(tier);
+            }
+            None => {}
         }
     }
     all
@@ -786,7 +795,7 @@ impl Camps {
             }
             (TaskKind::EatStore, _) => store(p.household),
             (TaskKind::Hang, _) => rack(self.place(Item::Rack(p.household, 0))),
-            (TaskKind::Build, Some((Structure::Floor, _))) => store(p.household),
+            (TaskKind::Build, Some((Structure::Floor | Structure::Crib, _))) => store(p.household),
             // The new one is the last.
             (TaskKind::Build, Some((Structure::Rack, _))) => rack(racks.last()),
             (TaskKind::Build, Some((Structure::Spit, _))) => {
@@ -928,7 +937,7 @@ mod tests {
             p.hearth_pos = (flag + Vec3::new(out.x, 0.0, out.y)).to_array();
             p.group_id = Some(group);
             p.goods = Goods {
-                floor: true,
+                tier: StoreTier::Crib,
                 stacked_kg: 20,
                 loose_kg: 10,
                 racks: 1,
@@ -1018,7 +1027,7 @@ mod tests {
             let p = &mut state.foragers[id];
             p.partner_id = Some(1 - id);
             (p.hearth, p.position, p.group_id) = (hearth, hearth, group_id);
-            p.store = vec![FoodLot::new(FoodKind::Nuts, Kcal(100_000), Minute(0))];
+            p.store = vec![FoodLot::new(FoodKind::Nuts, Kcal(12_000), Minute(0))];
             (p.wood, p.stacked) = (Kg(20), Kg(20));
         }
         advance_valley_with_cache(&mut state, Minute(60), &mut workspace);
@@ -1032,7 +1041,7 @@ mod tests {
         let hearth = state.foragers[keeper].hearth;
         assert_eq!(state.foragers[builder].hearth, hearth);
         let larder = &mut state.foragers[keeper].larder;
-        (larder.at, larder.racks, larder.floor) = (hearth, 2, false);
+        (larder.at, larder.racks, larder.tier) = (hearth, 2, StoreTier::Heap);
         state.foragers[keeper].building = None;
         state.foragers[builder].building = Some(Building {
             what: Structure::Floor,
@@ -1053,10 +1062,10 @@ mod tests {
         let of = |id: usize| snap.persons.iter().find(|p| p.id == id).unwrap();
         let (one, other) = (of(keeper), of(builder));
         let drawn = |id: usize| household_goods(&snap, &BTreeMap::new(), of(id));
-        assert!(drawn(keeper).food_kg[FoodKind::Nuts.index()] > 25.0);
-        assert!(drawn(keeper).floor_begun.is_some() && !drawn(builder).has_store());
+        assert!(drawn(keeper).food_kg[FoodKind::Nuts.index()] > 8.0);
+        assert!(drawn(keeper).store_begun.is_some() && !drawn(builder).has_store());
         // Each of them has half of it.
-        assert!((one.store_kcal - other.store_kcal).abs() <= 1 && other.store_kcal > 90_000);
+        assert!((one.store_kcal - other.store_kcal).abs() <= 1 && other.store_kcal > 10_000);
         // Whoever lays the floor or eats from the store does so there.
         let mut other = other.clone();
         let home = camps.home(builder).expect("a home");

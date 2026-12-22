@@ -3,7 +3,7 @@
 //! ported from `archive/ts-browser-life19:src/valley/world.ts`.
 
 use crate::body::first_threshold_minute_map;
-use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
+use crate::calendar::{day_of, day_of_year, is_daylight, minute_of_day, year_of};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::cooking::{cooks_at, light_fire};
 use crate::cord::wear_gear;
@@ -25,6 +25,7 @@ use crate::lifecycle::lifecycle;
 use crate::nature::person_config;
 use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
+use crate::store_tiers::think_of_stores;
 use crate::stores::spoil_store;
 use crate::tasks::RateChange;
 use crate::tidy::lose_damp_wood;
@@ -60,6 +61,7 @@ pub(crate) fn world_wake_with_workspace(
             let lost = lose_to_the_ground(state, id);
             state.totals.spoiled_kcal += lost;
             state.today.store_spoiled_kcal += lost;
+            think_of_stores(state, id, lost, day_of(minute));
             let kcal = spoil_store(&state.config, &mut state.foragers[id].store, minute);
             if kcal == 0 {
                 continue;

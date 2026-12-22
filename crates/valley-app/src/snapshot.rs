@@ -1299,6 +1299,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Building(Structure::Spit)) => "Building a cooking spit",
         Some(ActionReason::Building(Structure::Rack)) => "Building a drying rack",
         Some(ActionReason::Building(Structure::Floor)) => "Laying a floor for the store",
+        Some(ActionReason::Building(Structure::Crib)) => "Putting walls round the store",
         Some(ActionReason::Building(Structure::Hut)) => "Tying the hut together",
         Some(ActionReason::Building(Structure::Tray)) => "Folding a bark tray",
         Some(ActionReason::Building(Structure::Strap)) => "Knotting a carrying strap",
@@ -1317,9 +1318,13 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingHomeToBuild(Structure::Spit)) => "Going home to build a spit",
         Some(ActionReason::GoingHomeToBuild(Structure::Rack)) => "Going home to build a rack",
         Some(ActionReason::GoingHomeToBuild(Structure::Floor)) => "Going home to lay a floor",
+        Some(ActionReason::GoingHomeToBuild(Structure::Crib)) => "Going home to wall in the store",
         Some(ActionReason::FetchingWoodToBuild(Structure::Spit)) => "Fetching wood for a spit",
         Some(ActionReason::FetchingWoodToBuild(Structure::Rack)) => "Fetching wood for a rack",
         Some(ActionReason::FetchingWoodToBuild(Structure::Floor)) => "Fetching wood for a floor",
+        Some(ActionReason::FetchingWoodToBuild(Structure::Crib)) => {
+            "Fetching wood to wall in the store"
+        }
         Some(ActionReason::FishingToDry) => "Fishing to dry some for the store",
         Some(ActionReason::HangingFish) => "Hanging food up to dry",
         Some(ActionReason::GoingToBuildATrap) => "Going to build a trap",

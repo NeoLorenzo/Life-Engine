@@ -36,7 +36,7 @@ use crate::hares::pass_through;
 use crate::hides::{SkinEvent, SkinWork, skin_work_left, work_on_skin};
 use crate::homes::{set_off, weigh_home};
 use crate::household::{
-    children_day_kcal, drop_second_floor, settle, speakers, take_up, winter_target, wood_target,
+    children_day_kcal, drop_second_store, settle, speakers, take_up, winter_target, wood_target,
 };
 use crate::huts::{lay_log, leave_hut_if_moved};
 use crate::kin::{
@@ -55,6 +55,7 @@ use crate::routes::{chunk_of, estimate_minutes, nearest_frontier_scratch, route_
 use crate::skills::{InventTarget, invent_after, practice_budget};
 use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
+use crate::store_tiers::{leave_stores_behind, look_at_stores};
 use crate::stores::{day_kcal, store_kcal, take_from_store};
 use crate::tasks::{ActionReason, StartTaskParams, TaskKind, position_at_map, start_task};
 use crate::tidy::{settle_stack, stack_wood};
@@ -1343,7 +1344,8 @@ pub(crate) fn person_wake_with_workspace(
     }
     settle(state, minute);
     take_up(state, id, minute);
-    drop_second_floor(state, id);
+    drop_second_store(state, id);
+    look_at_stores(state, id);
     let events = wake_up(state, id, minute, fate, workspace);
     settle(state, minute);
     events
@@ -1736,6 +1738,7 @@ fn wake_up(
     if rehomed {
         settle(state, minute);
         take_up(state, id, minute);
+        leave_stores_behind(state);
     }
 
     weigh_home(state, id, minute, workspace);

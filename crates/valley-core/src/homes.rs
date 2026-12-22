@@ -22,6 +22,7 @@ use crate::leaves::{cover_of, drop_leaves, hut_over};
 use crate::nature::trait_factor;
 use crate::routes::learn_triangle;
 use crate::social::{choose_camp_flag, choose_hut_site, dissolve_if_alone, new_group};
+use crate::store_tiers::spill;
 use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::TaskKind;
 use crate::trade::NIGHT_HOURS;
@@ -376,7 +377,7 @@ impl Evening<'_> {
         let refill = left * 60 / i64::from(head.skills.nut_rate.max(1));
         // The walk, and the morning spent packing and waiting for the others.
         let lost = (walk + PACKING_MINUTES) * home.heads.len() as i64;
-        // Racks and floors stay behind, so whoever has one has it to build again.
+        // Racks and what the store lies in stay behind, so whoever has them has them to build again.
         let rebuild: i64 = stocks
             .iter()
             .map(|&stock| {
@@ -1014,6 +1015,7 @@ fn pack_stocks(
         let store = &mut state.foragers[stays].store;
         store.append(&mut lots);
         store.sort_by_key(|lot| lot.harvest_tick);
+        spill(state, stays);
     }
     let left: i64 = lots.iter().map(|lot| i64::from(lot.kcal.0)).sum();
     state.totals.spoiled_kcal += left;

@@ -2179,6 +2179,7 @@ mod tests {
     use valley_core::food::FoodKind;
     use valley_core::hares::Doing;
     use valley_core::mesh::{GROUND_AREA, triangle_at};
+    use valley_core::store_tiers::StoreTier;
     use valley_core::units::{Minute, PointCm};
 
     const WIDTH: u32 = 1440;
@@ -2526,7 +2527,7 @@ mod tests {
     #[ignore = "pictures to look at; needs a graphics card"]
     fn camp_pictures() {
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 48] = [
+        let wishes: [(&str, i64, Wish); 50] = [
             ("couple", 60, |c, s| by_day(s).then(|| a_couple(c, s))?),
             ("hare-home", 3, |_, s| {
                 walking(s, |p| p.carrying.hares > 0 && p.carrying.skins)
@@ -2599,7 +2600,9 @@ mod tests {
             }),
             ("heap", 2, |c, s| {
                 let p = s.persons.iter().find(|p| {
-                    by_day(s) && !p.goods.floor && p.goods.food_kg.iter().any(|&kg| kg > 1.0)
+                    by_day(s)
+                        && p.goods.tier == StoreTier::Heap
+                        && p.goods.food_kg.iter().any(|&kg| kg > 1.0)
                 })?;
                 a_store(c, p.id)
             }),
@@ -2614,7 +2617,7 @@ mod tests {
             ("store", 20, |c, s| {
                 let full = |p: &&PersonSnap| {
                     let g = &p.goods;
-                    by_day(s) && g.floor && g.food_kg.iter().filter(|&&kg| kg > 3.0).count() > 1
+                    by_day(s) && g.tier == StoreTier::Floor && g.food_kg.iter().any(|&kg| kg > 10.0)
                 };
                 let p = s
                     .persons
@@ -2683,6 +2686,19 @@ mod tests {
             ("build-floor", 5, |c, s| {
                 at_work(c, s, |p| {
                     matches!(p.goods.building, Some((Structure::Floor, 0.3..0.8)))
+                        && p.task == Some(TaskKind::Build)
+                })
+            }),
+            ("crib", 20, |c, s| {
+                let full = |p: &&PersonSnap| {
+                    let g = &p.goods;
+                    by_day(s) && g.tier == StoreTier::Crib && g.taken > 0.5
+                };
+                a_store(c, s.persons.iter().find(full)?.id)
+            }),
+            ("build-crib", 5, |c, s| {
+                at_work(c, s, |p| {
+                    matches!(p.goods.building, Some((Structure::Crib, 0.3..0.8)))
                         && p.task == Some(TaskKind::Build)
                 })
             }),
@@ -2843,7 +2859,7 @@ mod tests {
             )
         }
         /// Pictures in the strip, and frames of a fortieth of a second between them.
-        const STRIPS: [(&str, usize, usize); 26] = [
+        const STRIPS: [(&str, usize, usize); 27] = [
             ("peel", 6, 300),
             ("nettles", 6, 300),
             ("knap", 3, 30),
@@ -2861,6 +2877,7 @@ mod tests {
             ("lay", 5, 380),
             ("build-rack", 4, 30),
             ("build-floor", 4, 30),
+            ("build-crib", 4, 30),
             ("build-spit", 4, 30),
             ("leaves", 4, 30),
             ("fish", 4, 30),
@@ -3330,7 +3347,7 @@ mod tests {
             p.hearth_pos = at.to_array();
             p.group_id = Some(snap.groups[0].id);
             p.goods = Goods {
-                floor: true,
+                tier: StoreTier::Crib,
                 stacked_kg: 20,
                 loose_kg: 6,
                 racks: 1,

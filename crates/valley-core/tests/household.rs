@@ -10,6 +10,7 @@ use valley_core::forager::decide_task;
 use valley_core::homes::MovePlan;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::kin::children_at_home;
+use valley_core::store_tiers::StoreTier;
 use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::units::{Cm, Kcal, Kg, Minute};
@@ -23,6 +24,8 @@ fn camp(people: i32) -> ValleyState {
     cfg.founders = people;
     cfg.scattered = false;
     cfg.death_per_million_by_age = [0; 111];
+    // Whatever they have fits, on the ground as well.
+    (cfg.heap_litres, cfg.floor_litres, cfg.crib_litres) = (1_000, 1_000, 1_000);
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = Minute(MORNING);
     s.queue = WakeQueue::new();
@@ -32,6 +35,7 @@ fn camp(people: i32) -> ValleyState {
         p.last_wake_minute = Minute(MORNING);
         p.position = p.hearth;
         p.energy_kcal = p.nature.reserve_max_kcal;
+        p.storing.floor = true;
         s.queue.schedule(WakeEntry::new(
             Minute(MORNING),
             WakePhase::Person,
@@ -81,7 +85,7 @@ fn build(s: &mut ValleyState, id: usize, racks: i32, floor: bool) {
     let p = &mut s.foragers[id];
     p.larder.at = p.hearth;
     p.larder.racks = racks;
-    p.larder.floor = floor;
+    p.larder.tier = [StoreTier::Heap, StoreTier::Floor][usize::from(floor)];
 }
 
 /// Writes what the test has handed out into the books.
@@ -128,7 +132,7 @@ fn after_waking(s: &ValleyState) -> ValleyState {
 fn keeps_stock(p: &Forager) -> bool {
     !p.store.is_empty()
         || p.larder.racks > 0
-        || p.larder.floor
+        || p.larder.tier != StoreTier::Heap
         || p.wood > p.trip_wood
         || p.stacked > Kg::ZERO
 }
@@ -167,7 +171,12 @@ fn a_couple_at_one_hearth_has_one_stock() {
     assert_eq!(sum(&next, &couple, food), 100_000);
     assert_eq!(sum(&next, &couple, |p| i64::from(p.larder.racks)), 3);
     // The second floor has fallen in, and its sticks are left lying.
-    assert_eq!(sum(&next, &couple, |p| i64::from(p.larder.floor)), 1);
+    assert_eq!(
+        sum(&next, &couple, |p| i64::from(
+            p.larder.tier == StoreTier::Floor
+        )),
+        1
+    );
     let floor = i64::from(s.config.floor_wood.0);
     assert_eq!(next.totals.left_wood - s.totals.left_wood, floor);
     // Someone at another hearth has nothing to do with it.
@@ -295,7 +304,12 @@ fn the_household_of_someone_who_dies_keeps_the_stock() {
         assert_eq!(keepers(&next, &dead), [0; 0]);
         assert_eq!(sum(&next, &left, food), 60_000);
         assert_eq!(sum(&next, &left, |p| i64::from(p.larder.racks)), 1);
-        assert_eq!(sum(&next, &left, |p| i64::from(p.larder.floor)), 1);
+        assert_eq!(
+            sum(&next, &left, |p| i64::from(
+                p.larder.tier == StoreTier::Floor
+            )),
+            1
+        );
         // What they burned went on the camp fire.
         let burned: i64 = next.groups.iter().map(|g| i64::from(g.fire_wood.0)).sum();
         assert_eq!(sum(&next, &left, home_wood) + burned, 30);
@@ -346,7 +360,12 @@ fn a_grown_child_who_leaves_takes_their_share() {
     assert_eq!(sum(&next, &[0, 1], food) + went, 90_000);
     // What is built stays where it stands.
     assert_eq!(sum(&next, &[0, 1], |p| i64::from(p.larder.racks)), 2);
-    assert_eq!(sum(&next, &[0, 1], |p| i64::from(p.larder.floor)), 1);
+    assert_eq!(
+        sum(&next, &[0, 1], |p| i64::from(
+            p.larder.tier == StoreTier::Floor
+        )),
+        1
+    );
     assert_eq!(keepers(&next, &[0, 1]).len(), 1);
     assert_eq!(keepers(&next, &[2, 3]).len(), 1);
 }
@@ -386,8 +405,8 @@ fn a_couple_that_parts_divides_the_stock() {
     assert!((food(goes) - 80_000 * b / (a + b)).abs() < 300);
     assert!(home_wood(goes) > 0 && home_wood(stays) > 0);
     assert!(home_wood(goes) + home_wood(stays) <= wood);
-    assert!(stays.larder.floor && stays.larder.racks == 1);
-    assert!(!goes.larder.floor && goes.larder.racks == 0);
+    assert!(stays.larder.tier == StoreTier::Floor && stays.larder.racks == 1);
+    assert!(goes.larder.tier == StoreTier::Heap && goes.larder.racks == 0);
 }
 
 #[test]
@@ -422,7 +441,9 @@ fn nobody_begins_a_floor_or_rack_their_partner_is_building() {
             s = step_valley(&s, Minute(MORNING + quarter * 15));
             at_it.push([0, 1].map(|id| builds(&s, id)));
         }
-        let floors = sum(&s, &[0, 1], |p| i64::from(p.larder.floor));
+        let floors = sum(&s, &[0, 1], |p| {
+            i64::from(p.larder.tier == StoreTier::Floor)
+        });
         (at_it, floors)
     };
     // Apart, each builds a floor under their own store.
@@ -448,7 +469,12 @@ fn a_floor_begun_before_the_other_stood_is_given_up() {
     open_the_books(&mut s);
     let next = after_waking(&s);
     assert!(next.foragers[1].building.is_none());
-    assert_eq!(sum(&next, &[0, 1], |p| i64::from(p.larder.floor)), 1);
+    assert_eq!(
+        sum(&next, &[0, 1], |p| i64::from(
+            p.larder.tier == StoreTier::Floor
+        )),
+        1
+    );
 }
 
 #[test]
@@ -478,7 +504,11 @@ fn a_grown_child_who_moves_away_leaves_the_rest_to_their_parents() {
     assert!(took > 0 && took < nuts.into());
     assert_eq!(sum(&next, &[0, 1], food), i64::from(nuts) - took);
     assert_eq!(next.totals.spoiled_kcal, s.totals.spoiled_kcal);
-    assert!(sum(&next, &[0, 1], |p| i64::from(p.larder.floor)) == 1);
+    assert!(
+        sum(&next, &[0, 1], |p| i64::from(
+            p.larder.tier == StoreTier::Floor
+        )) == 1
+    );
 }
 
 #[test]

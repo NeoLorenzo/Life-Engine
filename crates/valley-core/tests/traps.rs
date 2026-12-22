@@ -266,6 +266,9 @@ fn trapper() -> (ValleyState, Sign) {
     s.foragers[0].trapping.knows = true;
     s.foragers[0].trapping.signs = vec![sign];
     // Enough food that there are hours with nothing to do.
+    // Whatever they have fits, on the ground as well.
+    let c = &mut s.config;
+    (c.heap_litres, c.floor_litres, c.crib_litres) = (1_000, 1_000, 1_000);
     let nuts = FoodLot::new(FoodKind::Nuts, Kcal(400_000), s.minute);
     s.foragers[0].store = vec![nuts];
     s.totals.initial_kcal += 400_000;

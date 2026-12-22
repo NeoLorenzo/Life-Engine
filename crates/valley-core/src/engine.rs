@@ -43,6 +43,7 @@ use crate::skills::{
     DerivedSkills, IdeaEvent, SkillState, SkillsEvent, TaskSeconds, founder_skills,
 };
 use crate::social::{DissolveEvent, FoundEvent, Group, JoinEvent, SocialMember, starting_groups};
+use crate::store_tiers::Storing;
 use crate::stores::{StoredEvent, store_kcal};
 use crate::tasks::{ActionReason, RoutePath, TaskActor, TaskKind, TaskRecord, Warmth};
 use crate::tidy::mess_seen;
@@ -693,6 +694,8 @@ pub struct Forager {
     /// Their racks, and the floor under their store.
     pub larder: Larder,
     pub trapping: Trapping,
+    /// What they know of building stores.
+    pub storing: Storing,
     pub skins: Skins,
     /// Leaves they are carrying.
     pub leaves: Kg,
@@ -1471,8 +1474,10 @@ impl ValleyState {
         .with_household(
             crate::household::day_need_kcal(self, id),
             crate::household::wood_target(self, id),
-            [Structure::Floor, Structure::Rack]
-                .map(|what| crate::household::others_build(self, id, what)),
+            [&[Structure::Floor, Structure::Crib][..], &[Structure::Rack]].map(|kinds| {
+                let theirs = |&what: &Structure| crate::household::others_build(self, id, what);
+                kinds.iter().any(theirs)
+            }),
         )
         .with_children_first(children_first)
         .with_firelight(firelight)
@@ -2812,7 +2817,9 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i64(store_kcal(&p.store));
         combined_h.write_i32(p.larder.racks);
         combined_h.write_i64(p.larder.hanging_kcal());
-        combined_h.write_bool(p.larder.floor);
+        combined_h.write_i32(p.larder.tier as i32);
+        combined_h.write_bool(p.storing.floor);
+        combined_h.write_bool(p.storing.crib);
         combined_h.write_i32(p.leaves.0);
         combined_h.write_i32(p.bed.leaves.0);
         combined_h.write_i32(p.stacked.0);

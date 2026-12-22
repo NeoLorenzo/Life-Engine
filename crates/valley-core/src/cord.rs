@@ -99,6 +99,10 @@ impl Job {
                 ties: config.floor_ties_cm,
                 ..none
             },
+            Self::Build(Structure::Crib) => Needs {
+                ties: config.crib_ties_cm,
+                ..none
+            },
             Self::Build(Structure::Rack) => Needs {
                 ties: config.rack_ties_cm,
                 ..none
@@ -800,7 +804,7 @@ pub fn tied_cm(state: &ValleyState) -> i64 {
         .iter()
         .map(|p| {
             i64::from(p.larder.racks) * tied(Structure::Rack)
-                + i64::from(p.larder.floor) * tied(Structure::Floor)
+                + p.larder.tier.parts().map(tied).sum::<i64>()
                 + i64::from(p.gear.tray.is_some()) * tied(Structure::Tray)
                 + i64::from(p.gear.strap.is_some()) * tied(Structure::Strap)
                 + p.building.map_or(0, |b| tied(b.what))

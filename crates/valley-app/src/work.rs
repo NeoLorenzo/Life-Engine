@@ -146,7 +146,10 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         leaves_kg: load.leaves.0 as f32,
         stone: p.stone > 0,
         spit: goods.cooking.is_some_and(|c| c.on_spit),
-        low: matches!(goods.building, Some((Structure::Floor, _))),
+        low: matches!(
+            goods.building,
+            Some((Structure::Floor | Structure::Crib, _))
+        ),
         high: false,
         fallen: false,
         axe: p.axe.is_some(),

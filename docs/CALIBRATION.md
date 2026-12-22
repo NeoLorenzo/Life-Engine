@@ -584,3 +584,49 @@ Ten 90-day years, one run each, as alive / born / died, with deaths by hunger in
 | All five | 133 / 200 / 267 (166) | 117 / 202 / 285 (176) |
 
 The difference is nearly all in seed 1. One run a valley is too few to tell chance from a real cost, and there may be one: families no longer put by for their children twice, which was an accidental reserve. Nothing was tuned in answer.
+
+## Step 19.9: a store that people build bigger, 2026-12-22
+
+[Specification](DELTA_SPEC_STORE_TIERS.md).
+
+| Value | Setting | Why | Kind |
+|---|---|---|---|
+| `nut_kg_per_m3` | 450 | Hazelnuts in the shell: 410 to 491 in one study, 305 to 383 in another [78] | Measured, upper study |
+| `dried_kg_per_m3` | 300 | Pressed dried cod is given as about 600 [79], a lead not checked at its source; loose split pieces lie more open | Estimate |
+| `heap_litres` | 25, about 11 kg of nuts | A cone 72 cm across. Pinyon nuts lie at 27 to 28° [80]; none found for hazelnuts | Estimate |
+| `floor_litres` | 100, about 45 kg | The same nuts heaped on the floor of 0.9 by 1.3 m | Estimate |
+| `crib_litres` | 250, about 112 kg | That floor with walls about 20 cm high | Estimate |
+| `crib_wood`, `crib_build_minutes`, `crib_ties_cm` | 25 kg, 40 minutes and 8 m of strip on top of the floor | Sticks laid on each other round the edge between stakes, as log pens and corn cribs are [81] | Estimate |
+| `store_idea_per_mille` | 20 a night of need, times openness | Nobody can measure it | Estimate |
+
+A heap loses 5‰ a day. A floor and a crib lose 1‰, as the floor did; a crib is open and mice climb it, so it is not better. No source was found for an open stick-walled store of nuts as such.
+
+Measured with `cargo run --release -p valley-cli --example households -- <seed> 90`, before → after, on day 90:
+
+| Valley | Food stored a family, kcal | Floors / cribs a family | Hours gathering nuts | Hours fishing to dry | Food spoiled, kcal | Alive |
+|---|---|---|---|---|---|---|
+| Default (20260813) | 89,588 → 84,054 | 1.00 / 0 → 0.21 / 0.79 | 7,243 → 4,968 | 13,649 → 16,394 | 1,693,442 → 1,115,531 | 41 of 41 → 41 of 41 |
+| Seed 1 | 96,429 → 85,768 | 0.82 / 0 → 0.45 / 0.55 | 7,408 → 3,707 | 14,674 → 18,892 | 1,540,173 → 1,240,346 | 40 of 40 → 43 of 44 |
+| Seed 3 | 135,096 → 84,795 | 1.00 / 0 → 0.08 / 0.83 | 7,688 → 5,515 | 8,720 → 14,749 | 1,326,641 → 1,748,469 | 39 of 40 → 41 of 42 |
+
+By day 90, 34 to 39 of about 40 grown-ups know floors and 28 to 32 know cribs. People gather fewer nuts, because there is not always room for them, and fish more instead.
+
+Ten 90-day years, one run each, as alive / born / died, with deaths by hunger in brackets:
+
+| Valley | A store without a size | A store that is built bigger |
+|---|---|---|
+| Default (20260813) | 15 / 44 / 69 (42) | 9 / 40 / 71 (48) |
+| Seed 1 | 11 / 36 / 65 (47) | 25 / 41 / 56 (35) |
+| Seed 2 | 22 / 39 / 57 (37) | 20 / 36 / 56 (38) |
+| Seed 3 | 57 / 51 / 34 (5) | 50 / 48 / 38 (8) |
+| Seed 4 | 12 / 32 / 60 (45) | 8 / 32 / 64 (49) |
+| All five | 117 / 202 / 285 (176) | 112 / 197 / 285 (178) |
+
+Four of the five valleys end with fewer people and one with more; one run each is too few to tell a small cost from chance. Nothing was tuned in answer.
+
+The first 90 days take 8 to 18% longer on the clock. A wake-up costs no more than before, but there are 16 to 37% more of them, as people fish side by side more and whoever wakes wakes those beside them.
+
+78. Physical properties of hazelnuts: https://distantreader.org/stacks/journals/ijfs/ijfs-1666.pdf and https://www.degruyterbrill.com/document/doi/10.1515/ijfe-2012-0162/pdf
+79. FAO, stowage rates of fish products. https://www.fao.org/4/x5898e/x5898e01.htm
+80. Physical properties of pinyon nuts, table 1. https://pmc.ncbi.nlm.nih.gov/articles/PMC6400730/table/Tab1
+81. National Park Service, Preservation Brief 26: log buildings. https://www.nps.gov/orgs/1739/upload/preservation-brief-26-log-buildings.pdf; corn cribs: https://en.wikipedia.org/wiki/Corn_crib

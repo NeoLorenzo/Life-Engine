@@ -1,5 +1,4 @@
-//! Fish and hare dried on racks by the fire, and the floor of sticks that keeps a store off the damp
-//! ground.
+//! Fish and hare dried on racks by the fire, and what damp and mice take of a store.
 
 use crate::config::ValleyConfig;
 use crate::cooking::{Structure, burns_for};
@@ -7,6 +6,7 @@ use crate::cord::lose_ties;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal, take_oldest};
 use crate::forager::at_hearth;
+use crate::store_tiers::{StoreTier, room_kcal};
 use crate::stores::{put_into_store, store_kcal};
 use crate::units::{Kcal, Minute, PointCm};
 
@@ -25,8 +25,8 @@ pub struct Larder {
     pub racks: i32,
     /// Fish on the racks, the first hung first.
     pub hanging: Vec<Hanging>,
-    /// Whether the store lies on a floor of sticks.
-    pub floor: bool,
+    /// What the store lies in.
+    pub tier: StoreTier,
 }
 
 impl Larder {
@@ -35,7 +35,7 @@ impl Larder {
             at,
             racks: 0,
             hanging: Vec::new(),
-            floor: false,
+            tier: StoreTier::Heap,
         }
     }
 
@@ -48,22 +48,27 @@ impl Larder {
         (i64::from(self.racks) * rack_kcal(config) - self.hanging_kcal()).max(0)
     }
 
+    /// What a store at `hearth` lies in: what they built somewhere else is no use there.
+    pub fn tier_at(&self, hearth: PointCm) -> StoreTier {
+        if self.at == hearth {
+            self.tier
+        } else {
+            StoreTier::Heap
+        }
+    }
+
     /// Whether there is nothing in it at all.
     pub fn is_bare(&self) -> bool {
-        self.racks == 0 && !self.floor && self.hanging.is_empty()
+        self.racks == 0 && self.tier == StoreTier::Heap && self.hanging.is_empty()
     }
 
-    /// Sticks in the racks and the floor.
+    /// Sticks in the racks and under and round the store.
     pub fn wood(&self, config: &ValleyConfig) -> i64 {
-        i64::from(self.racks) * i64::from(config.rack_wood.0)
-            + if self.floor {
-                i64::from(config.floor_wood.0)
-            } else {
-                0
-            }
+        let store = self.tier.parts().map(|what| i64::from(what.wood(config).0));
+        i64::from(self.racks) * i64::from(config.rack_wood.0) + store.sum::<i64>()
     }
 
-    /// Minutes of work and wood gathering to build the racks and the floor again, given the minutes
+    /// Minutes of work and wood gathering to build the racks and the store again, given the minutes
     /// it takes to get the `ties` for one.
     pub fn rebuild_minutes(
         &self,
@@ -72,8 +77,8 @@ impl Larder {
         ties: impl Fn(Structure) -> i64,
     ) -> i64 {
         let cost = |what| cost_milli_hours(config, what, wood_per_hour, ties(what));
-        let (racks, floor) = (cost(Structure::Rack), cost(Structure::Floor));
-        (i64::from(self.racks) * racks + i64::from(self.floor) * floor) * 60 / 1_000
+        let store: i64 = self.tier.parts().map(cost).sum();
+        (i64::from(self.racks) * cost(Structure::Rack) + store) * 60 / 1_000
     }
 }
 
@@ -133,19 +138,25 @@ pub fn rack_pays(
         > cost_milli_hours(config, Structure::Rack, wood_per_hour, ties) * i64::from(catch)
 }
 
-/// Whether a floor saves more of a store of `stored` kcal than its builder would find in the time it
-/// takes them. A store used up over `days` holds half of it on average.
-pub fn floor_pays(
+/// Whether building a store up to `tier` saves its builder more than they would find in the time it
+/// takes them: of the `stored` kcal in it, what damp and mice would take, and the `extra` food they
+/// want to keep and have no room for. A store used up over `days` holds half of it on average.
+#[allow(clippy::too_many_arguments)]
+pub fn store_pays(
     config: &ValleyConfig,
+    tier: (StoreTier, Structure),
     stored: i64,
+    extra: i64,
     days: i64,
     food_per_hour: i32,
     wood_per_hour: i32,
     ties: i64,
 ) -> bool {
-    let saved = i64::from(config.ground_loss_per_mille.0 - config.floor_loss_per_mille.0);
-    stored * saved * days / 2
-        > cost_milli_hours(config, Structure::Floor, wood_per_hour, ties) * i64::from(food_per_hour)
+    let (now, step) = tier;
+    let better = StoreTier::of(step).unwrap_or(now);
+    let saved = i64::from(now.loss(config).0 - better.loss(config).0);
+    stored * saved * days / 2 + extra * 1_000
+        > cost_milli_hours(config, step, wood_per_hour, ties) * i64::from(food_per_hour)
 }
 
 /// Dries the fish on every rack for the hour from `minute`.
@@ -164,11 +175,7 @@ pub(crate) fn dry_racks(state: &mut ValleyState, minute: Minute) {
 /// Stored food lost in a night to damp and mice, the oldest first.
 pub(crate) fn lose_to_the_ground(state: &mut ValleyState, id: usize) -> i64 {
     let person = &mut state.foragers[id];
-    let loss = if person.larder.floor && person.larder.at == person.hearth {
-        state.config.floor_loss_per_mille
-    } else {
-        state.config.ground_loss_per_mille
-    };
+    let loss = person.larder.tier_at(person.hearth).loss(&state.config);
     let lost = store_kcal(&person.store) * i64::from(loss.0) / 1_000;
     if lost > 0 {
         person.store = take_oldest(&person.store, lost).rest;
@@ -176,7 +183,8 @@ pub(crate) fn lose_to_the_ground(state: &mut ValleyState, id: usize) -> i64 {
     lost
 }
 
-/// Puts by what `id` has at home that keeps: dry fish off the racks, and what they carried back.
+/// Puts by what `id` has at home that keeps, as far as there is room: what they carried back, and dry
+/// fish off the racks. The rest stays in their hands and on the racks.
 pub(crate) fn put_by(
     state: &mut ValleyState,
     id: usize,
@@ -189,25 +197,38 @@ pub(crate) fn put_by(
         person.carried = add_lots(&person.carried, &fish);
     }
     let enough = dry_enough(&state.config);
+    let config = &state.config;
     let person = &mut state.foragers[id];
-    let done = |h: &&Hanging| h.dried >= enough;
+    let tier = person.larder.tier;
     let mut dry = 0;
-    for food in [FoodKind::Fish, FoodKind::Hare] {
-        let hung = person.larder.hanging.iter().filter(done);
-        let kcal: i32 = hung.filter(|h| h.food == food).map(|h| h.kcal.0).sum();
-        if kcal > 0 {
-            let lot = FoodLot::new(food.dried(), Kcal(kcal), minute);
-            person.carried.push(lot);
-            dry += i64::from(kcal);
+    if person.larder.hanging.iter().any(|h| h.dried >= enough) {
+        // What they brought goes in first, as the racks can hold the fish a while longer.
+        let mut kept = person.store.clone();
+        kept.extend(person.carried.iter().filter(|lot| lot.food.keeps()));
+        for food in [FoodKind::Fish, FoodKind::Hare] {
+            let mut room = room_kcal(config, tier, &kept, food.dried());
+            let mut lot = FoodLot::new(food.dried(), Kcal(0), minute);
+            for h in &mut person.larder.hanging {
+                if h.food == food && h.dried >= enough {
+                    let part = room.min(i64::from(h.kcal.0));
+                    room -= part;
+                    h.kcal.0 -= part as i32;
+                    lot.kcal.0 += part as i32;
+                }
+            }
+            if lot.kcal.0 > 0 {
+                kept.push(lot);
+                person.carried.push(lot);
+                dry += i64::from(lot.kcal.0);
+            }
         }
+        person.larder.hanging.retain(|h| h.kcal.0 > 0);
     }
-    if dry > 0 {
-        person.larder.hanging.retain(|h| h.dried < enough);
-        state.totals.dried_kcal += dry;
-        state.today.dried_kcal += dry;
-    }
+    state.totals.dried_kcal += dry;
+    state.today.dried_kcal += dry;
     let at = person.position;
-    if let Some(stored) = put_into_store(id, at, &mut person.carried, &mut person.store, minute) {
+    let (carried, store) = (&mut person.carried, &mut person.store);
+    if let Some(stored) = put_into_store(config, tier, id, at, carried, store, minute) {
         events.push(ValleyEvent::Stored(stored));
     }
 }
@@ -232,8 +253,8 @@ pub(crate) fn hang_carried(state: &mut ValleyState, id: usize, kcal: i64) -> i64
     hung
 }
 
-/// Gives up the racks and floor `id` has wherever they stand, and returns the fish that hung there.
-/// It has not dried yet, but it is as good as fresh.
+/// Gives up the racks and store `id` has built wherever they stand, and returns the fish that hung
+/// there. What has not dried yet is as good as fresh.
 pub(crate) fn take_down(state: &mut ValleyState, id: usize, minute: Minute) -> Vec<FoodLot> {
     let person = &mut state.foragers[id];
     let old = std::mem::replace(&mut person.larder, Larder::none(person.hearth));
@@ -241,14 +262,21 @@ pub(crate) fn take_down(state: &mut ValleyState, id: usize, minute: Minute) -> V
     for _ in 0..old.racks {
         lose_ties(state, Structure::Rack);
     }
-    if old.floor {
-        lose_ties(state, Structure::Floor);
+    for part in old.tier.parts() {
+        lose_ties(state, part);
     }
+    let enough = dry_enough(&state.config);
     let mut lots: Vec<FoodLot> = Vec::new();
     for hung in old.hanging {
-        match lots.iter_mut().find(|lot| lot.food == hung.food) {
+        let mut food = hung.food;
+        if hung.dried >= enough {
+            food = food.dried();
+            state.totals.dried_kcal += i64::from(hung.kcal.0);
+            state.today.dried_kcal += i64::from(hung.kcal.0);
+        }
+        match lots.iter_mut().find(|lot| lot.food == food) {
             Some(lot) => lot.kcal.0 += hung.kcal.0,
-            None => lots.push(FoodLot::new(hung.food, hung.kcal, minute)),
+            None => lots.push(FoodLot::new(food, hung.kcal, minute)),
         }
     }
     lots
@@ -273,7 +301,7 @@ pub(crate) fn pass_on(state: &mut ValleyState, id: usize, heir: Option<usize>, m
 }
 
 /// Puts `more` with the racks and floor `id` has. Of two that stand apart, the one away from their
-/// hearth is taken down, and of two floors at one hearth the second falls in.
+/// hearth is taken down, and of two stores at one hearth the smaller falls in.
 pub(crate) fn add_larder(state: &mut ValleyState, id: usize, more: Larder, minute: Minute) {
     if more.is_bare() {
         return;
@@ -300,11 +328,11 @@ pub(crate) fn add_larder(state: &mut ValleyState, id: usize, more: Larder, minut
     let held = &mut person.larder;
     held.racks += more.racks;
     held.hanging.extend(more.hanging);
-    let two_floors = held.floor && more.floor;
-    held.floor |= more.floor;
-    if two_floors {
-        state.totals.left_wood += i64::from(state.config.floor_wood.0);
-        lose_ties(state, Structure::Floor);
+    let smaller = held.tier.min(more.tier);
+    held.tier = held.tier.max(more.tier);
+    for part in smaller.parts() {
+        state.totals.left_wood += i64::from(part.wood(&state.config).0);
+        lose_ties(state, part);
     }
 }
 
@@ -339,8 +367,9 @@ mod tests {
     #[test]
     fn a_floor_pays_for_a_winter_store_only() {
         let c = ValleyConfig::flat_land();
-        assert!(!floor_pays(&c, 2_000, 40, 500, 10, 0));
-        assert!(floor_pays(&c, 40_000, 40, 500, 10, 0));
+        let laid = (StoreTier::Heap, Structure::Floor);
+        assert!(!store_pays(&c, laid, 2_000, 0, 40, 500, 10, 0));
+        assert!(store_pays(&c, laid, 40_000, 0, 40, 500, 10, 0));
     }
 
     #[test]
@@ -352,7 +381,7 @@ mod tests {
         // 15 kg of sticks at 10 kg an hour, and an hour of building, for each.
         assert_eq!(larder.rebuild_minutes(&c, 10, |_| 0), 2 * (90 + 60));
         assert_eq!(larder.rebuild_minutes(&c, 10, |_| 6), 2 * (90 + 60 + 6));
-        larder.floor = true;
+        larder.tier = StoreTier::Floor;
         assert!(larder.rebuild_minutes(&c, 10, |_| 0) > 2 * (90 + 60));
     }
 }

@@ -10,6 +10,7 @@ use valley_core::engine::{
     Forager, ValleyEvent, ValleyWorkspace, advance_valley_with_cache, create_valley,
 };
 use valley_core::invariants::check_valley_invariants;
+use valley_core::store_tiers::{StoreTier, is_full, knows_crib, knows_floor};
 use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::units::Minute;
@@ -29,7 +30,7 @@ fn main() {
     state.record_events = days <= 366;
     let mut workspace = ValleyWorkspace::for_valley(&state);
     let begun = std::time::Instant::now();
-    // Minutes gathering nuts, catching fish to dry, hanging it, and building floors and racks.
+    // Minutes gathering nuts, catching fish to dry, hanging it, and building stores and racks.
     let mut minutes = [0i64; 4];
     let mut dark = 0;
     for hour in 1..=days * 24 {
@@ -42,7 +43,10 @@ fn main() {
                 (TaskKind::Store, _) => 0,
                 (TaskKind::Fish, ActionReason::FishingToDry) => 1,
                 (TaskKind::Hang, _) => 2,
-                (_, ActionReason::Building(Structure::Floor | Structure::Rack)) => 3,
+                (
+                    _,
+                    ActionReason::Building(Structure::Floor | Structure::Crib | Structure::Rack),
+                ) => 3,
                 _ => continue,
             };
             minutes[slot] += e.minute.0 - e.task.start_minute.0;
@@ -100,21 +104,36 @@ fn main() {
         ("families", families.clone()),
     ] {
         println!(
-            "  {name}: {:.0} kcal stored, {:.0} kcal hanging, {:.1} kg wood, {:.2} floors, {:.2} racks each; {:.2} separate stores",
+            "  {name}: {:.0} kcal stored, {:.0} kcal hanging, {:.1} kg wood, {:.2} floors, {:.2} cribs, {:.2} racks each; {:.2} separate stores",
             of(&set, &|p| store_kcal(&p.store)),
             of(&set, &|p| p.larder.hanging_kcal()),
             of(&set, &|p| i64::from(p.wood.0)),
-            of(&set, &|p| i64::from(p.larder.floor)),
+            of(&set, &|p| i64::from(p.larder.tier == StoreTier::Floor)),
+            of(&set, &|p| i64::from(p.larder.tier == StoreTier::Crib)),
             of(&set, &|p| i64::from(p.larder.racks)),
             of(&set, &|p| i64::from(store_kcal(&p.store) > 0)),
         );
     }
     println!(
-        "  hours: {:.0} nuts, {:.0} fish to dry, {:.0} hanging, {:.0} building floors and racks",
+        "  hours: {:.0} nuts, {:.0} fish to dry, {:.0} hanging, {:.0} building stores and racks",
         minutes[0] as f64 / 60.0,
         minutes[1] as f64 / 60.0,
         minutes[2] as f64 / 60.0,
         minutes[3] as f64 / 60.0,
+    );
+    let grown: Vec<_> = living
+        .iter()
+        .filter(|p| p.nature.work_per_mille.0 >= 1_000)
+        .collect();
+    let full = |p: &&&Forager| {
+        !p.store.is_empty() && is_full(&state.config, p.larder.tier_at(p.hearth), &p.store)
+    };
+    println!(
+        "  of {} grown-ups {} know floors and {} cribs; {} stores are full",
+        grown.len(),
+        grown.iter().filter(|p| knows_floor(p)).count(),
+        grown.iter().filter(|p| knows_crib(p)).count(),
+        living.iter().filter(full).count(),
     );
     let t = &state.totals;
     println!(

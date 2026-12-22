@@ -2,6 +2,7 @@
 
 use glam::{Vec2, Vec3};
 use valley_core::food::FoodKind;
+use valley_core::store_tiers::StoreTier;
 
 use crate::camera::Camera;
 use crate::camp::{Camps, Goods, Item, Plot, household_goods, plan};
@@ -143,11 +144,11 @@ impl Scene<'_> {
             Found::Store(id) => {
                 let store = self.camps.place(Item::Store(id))?;
                 let g = self.goods(id)?;
-                let any = g.floor
+                let any = g.tier > StoreTier::Heap
                     || g.food_kg.iter().any(|&kg| kg > 0.0)
                     || g.axes + g.stones + g.logs + g.flakes + g.trays > 0
                     || g.tied_m > 0.0
-                    || g.floor_begun.is_some();
+                    || g.store_begun.is_some();
                 any.then_some(())?;
                 (part(store, 0.40, Vec2::new(0.45, 0.68)), 0.35)
             }
@@ -380,12 +381,19 @@ impl Scene<'_> {
                     line("Beside it", much.clone());
                     short.push(much);
                 }
-                let floor = match g.floor_begun {
-                    Some(share) => format!("being laid, {:.0}% done", share * 100.0),
-                    _ if g.floor => "raised, of sticks".to_string(),
-                    _ => "bare ground".to_string(),
+                let kept = match g.tier {
+                    StoreTier::Heap => "a heap on the ground",
+                    StoreTier::Floor => "a floor of sticks",
+                    StoreTier::Crib => "a floor with walls of sticks",
                 };
-                line("Floor", floor);
+                line("Kept on", format!("{kept}, {:.0}% full", g.taken * 100.0));
+                if let Some((tier, share)) = g.store_begun {
+                    let what = match tier {
+                        StoreTier::Heap | StoreTier::Floor => "a floor of sticks",
+                        StoreTier::Crib => "walls round the floor",
+                    };
+                    line("Building", format!("{what}, {:.0}% done", share * 100.0));
+                }
                 line("Belongs to", self.household(id));
                 if short.is_empty() {
                     short.push("empty".to_string());

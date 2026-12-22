@@ -312,7 +312,7 @@ const fn structure_icon(what: Structure) -> Icon {
     match what {
         Structure::Spit => Icon::Cook,
         Structure::Rack => Icon::Rack,
-        Structure::Floor => Icon::Store,
+        Structure::Floor | Structure::Crib => Icon::Store,
         Structure::Hut => Icon::Hut,
         Structure::Tray => Icon::Food,
         Structure::Strap => Icon::Wood,
@@ -453,6 +453,7 @@ fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
                     Structure::Spit => " built a cooking spit",
                     Structure::Rack => " built a drying rack",
                     Structure::Floor => " laid a floor for their store",
+                    Structure::Crib => " put walls round their store",
                     Structure::Hut => " tied their hut together",
                     Structure::Tray => " folded a bark tray to carry food in",
                     Structure::Strap => " knotted a strap to carry sticks with",

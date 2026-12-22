@@ -40,6 +40,7 @@ pub mod routes;
 pub mod skills;
 pub mod sleep;
 pub mod social;
+pub mod store_tiers;
 pub mod stores;
 pub mod tasks;
 pub mod terrain;

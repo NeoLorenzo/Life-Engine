@@ -13,6 +13,7 @@ use crate::engine::{Forager, ValleyState};
 use crate::food::FoodLot;
 use crate::forager::at_hearth;
 use crate::growth::{age_milli, day_need};
+use crate::store_tiers::{StoreTier, spill, take_excess};
 use crate::stores::{DependentChild, day_kcal, family_day_kcal, store_kcal, store_target};
 use crate::tasks::ActionReason;
 use crate::units::{Kcal, Kg, Minute, PerMille};
@@ -52,8 +53,13 @@ fn lift(person: &mut Forager) -> Stock {
     }
 }
 
-/// Puts `stock` with what `id` has.
+/// Puts `stock` with what `id` has. What there is no room for is carried or lost.
 fn give(state: &mut ValleyState, id: usize, stock: Stock, minute: Minute) {
+    add_stock(state, id, stock, minute);
+    spill(state, id);
+}
+
+fn add_stock(state: &mut ValleyState, id: usize, stock: Stock, minute: Minute) {
     if stock.is_empty() {
         return;
     }
@@ -161,18 +167,25 @@ pub(crate) fn settle(state: &mut ValleyState, minute: Minute) {
             sides.entry(wanted[p.id]).or_default().push(p.id);
         }
         let stock = lift(&mut state.foragers[home]);
-        shares.extend(divide(state, stock, sides));
+        shares.push(divide(state, stock, sides));
     }
     for p in state.foragers.iter_mut().filter(|p| p.alive) {
         p.household = wanted[p.id];
     }
-    for (to, stock) in shares {
-        give(state, to, stock, minute);
+    for mut sides in shares {
+        let (stays, mut stock) = sides.pop().expect("somebody lived there");
+        for (to, share) in sides {
+            add_stock(state, to, share, minute);
+            // Nobody takes what they have no room for from those who have.
+            stock.store.extend(take_excess(state, to));
+        }
+        stock.store.sort_by_key(|lot| lot.harvest_tick);
+        give(state, stays, stock, minute);
     }
 }
 
 /// Shares `stock` out by what each side eats in a day. Racks and floor go with the side that lives
-/// where they stand, or with the eldest.
+/// where they stand, or with the eldest. That side comes last.
 fn divide(
     state: &ValleyState,
     mut stock: Stock,
@@ -228,6 +241,7 @@ fn divide(
         ));
         before = upto;
     }
+    out.sort_by_key(|&(side, _)| Some(side) == stays);
     out
 }
 
@@ -401,11 +415,11 @@ pub(crate) fn others_build(state: &ValleyState, id: usize, what: Structure) -> b
     })
 }
 
-/// Gives up a floor `id` has begun once their household has one.
-pub(crate) fn drop_second_floor(state: &mut ValleyState, id: usize) {
+/// Gives up what `id` has begun of a store once it no longer goes on top of the one there is.
+pub(crate) fn drop_second_store(state: &mut ValleyState, id: usize) {
     let p = &state.foragers[id];
-    let begun = p.building.is_some_and(|b| b.what == Structure::Floor);
-    if begun && p.larder.floor && p.larder.at == p.hearth {
+    let begun = p.building.and_then(|b| StoreTier::of(b.what));
+    if begun.is_some() && begun != p.larder.tier_at(p.hearth).next() {
         state.totals.left_wood += drop_building(state, id);
     }
 }
