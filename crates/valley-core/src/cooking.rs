@@ -8,7 +8,7 @@ use crate::fire::{FireEvent, campfire_burn};
 use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal, take_raw};
 use crate::forager::at_hearth;
 use crate::kin::{can_walk, parents_at_hearth};
-use crate::nature::{Personality, trait_factor};
+use crate::nature::{PersonNature, Personality, trait_factor};
 use crate::tasks::TaskKind;
 use crate::trade::wood_matters;
 use crate::units::{Kcal, Kg, Minute, PointCm};
@@ -89,8 +89,8 @@ pub struct HomeFire {
     pub spits: i32,
     /// A spit nobody else is cooking on.
     pub spit_free: bool,
-    /// Others of the camp who are up and by the fire.
-    pub company: i32,
+    /// Others of the camp who are up and by the fire, for someone there to see them.
+    pub company: Option<i32>,
 }
 
 /// Share of the usual liking for company from which people wait for others to eat with.
@@ -122,6 +122,22 @@ pub const fn on_spit_per_hour(config: &ValleyConfig) -> i32 {
 pub fn with_cooking(catch: i32, cook: i32) -> i32 {
     let (catch, cook) = (i64::from(catch.max(0)), i64::from(cook.max(1)));
     (catch * cook).div_euclid(catch + cook) as i32
+}
+
+/// What someone burns, in kcal, walking home for `walk` minutes with `raw` kcal of fish and cooking
+/// it, before they can eat any.
+pub fn spent_before_eating(
+    config: &ValleyConfig,
+    nature: &PersonNature,
+    raw: i64,
+    walk: i64,
+) -> i64 {
+    let cook = (raw * 60).div_euclid(i64::from(by_hand_per_hour(config).max(1)));
+    let rates = &nature.rates;
+    (walk * i64::from(rates.steep_walk_kcal_per_hour.0)
+        + cook * i64::from(rates.make_kcal_per_hour.0))
+    .div_euclid(60)
+        + 1
 }
 
 /// Whether cooking `raw` kcal on a new spit is done sooner than by hand, counting the time to
@@ -191,13 +207,14 @@ fn company_at_fire(state: &ValleyState, id: usize) -> i32 {
 }
 
 /// Whether someone who is not hungry leaves the cooking for later in the day: the outgoing want
-/// company at the fire, and the quiet wait until the crowd has gone.
-pub fn cooks_later(config: &ValleyConfig, traits: &Personality, company: i32) -> bool {
+/// company at the fire, and the quiet wait until the crowd has gone. Both get on with their day while
+/// they are away and cannot see who is there.
+pub fn cooks_later(config: &ValleyConfig, traits: &Personality, company: Option<i32>) -> bool {
     let outgoing = trait_factor(config.extraversion_rule, traits.extraversion);
     if outgoing >= OUTGOING {
-        company == 0
+        company.is_none_or(|n| n == 0)
     } else {
-        outgoing <= QUIET && company >= CROWD
+        outgoing <= QUIET && company.is_none_or(|n| n >= CROWD)
     }
 }
 
@@ -235,7 +252,7 @@ pub fn home_fire(state: &ValleyState, id: usize, minute: Minute) -> HomeFire {
             wood,
             spits: group.spits,
             spit_free: group.spits > 0 && home && used() < group.spits,
-            company: if home { company_at_fire(state, id) } else { 0 },
+            company: home.then(|| company_at_fire(state, id)),
         };
     }
     let keepers = fire_keepers(state, id);
@@ -258,7 +275,7 @@ pub fn home_fire(state: &ValleyState, id: usize, minute: Minute) -> HomeFire {
         wood: person.wood,
         spits,
         spit_free: spits > 0 && home && used() < spits,
-        company: 0,
+        company: None,
     }
 }
 

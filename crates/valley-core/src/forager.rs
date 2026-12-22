@@ -1510,12 +1510,42 @@ fn store_work(
         if !racks_have_room(view) {
             return build_at_home(view, Structure::Rack, speed, kcache, shared, first_tri);
         }
-        let carry =
-            i64::from(person.nature.load_capacity_kg.0) * i64::from(config.fish_kcal_per_kg.0);
-        choice.desired_carried_kcal =
-            Some(fish_to_dry(view).min(larder.room_kcal(config)).min(carry));
+        let bundle = bundle_kcal(view);
+        if raw_kcal(&person.carried) >= bundle {
+            return None;
+        }
+        choice.desired_carried_kcal = Some(bundle);
     }
     Some(choice)
+}
+
+/// Raw fish to bring home at a time for drying.
+fn bundle_kcal(view: &ForagerView<'_>) -> i64 {
+    let (config, person) = (view.config, view.person);
+    let carry = i64::from(person.nature.load_capacity_kg.0) * i64::from(config.fish_kcal_per_kg.0);
+    fish_to_dry(view)
+        .min(person.larder.room_kcal(config))
+        .min(carry)
+}
+
+/// Fishing on from the bank where a fed person stands until there is a bundle to hang.
+fn fill_the_bundle(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let bundle = bundle_kcal(view);
+    if view.person.hungry || raw_kcal(&view.person.carried) >= bundle {
+        return None;
+    }
+    food_goal_inner(view, true, false, speed, kcache, shared, first_tri)
+        .filter(|c| c.kind == TaskKind::Fish && c.reason == ActionReason::FishingToDry)
+        .map(|c| TaskChoice {
+            desired_carried_kcal: Some(bundle),
+            ..c
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2424,7 +2454,8 @@ pub fn decide_task_with_workspace(
     let enough = i64::from(person.energy_kcal.0) + carried_kcal(&person.carried)
         >= i64::from(person.nature.satiation_kcal.0);
     if raw_afield && enough && family == 0 && !puts_off_cooking(view) {
-        return take_catch_home();
+        return fill_the_bundle(view, speed, kcache, shared, &mut first_tri)
+            .unwrap_or_else(take_catch_home);
     }
     if !person.hungry
         && person.trip_wood.0 > 0
@@ -2721,11 +2752,15 @@ pub fn decide_task_with_workspace(
         return choice;
     }
 
-    if raw_afield {
-        return take_catch_home();
+    if raw_afield && !puts_off_cooking(view) {
+        return fill_the_bundle(view, speed, kcache, shared, &mut first_tri)
+            .unwrap_or_else(take_catch_home);
     }
     if let Some(choice) = store_choice {
         return choice;
+    }
+    if raw_afield {
+        return take_catch_home();
     }
 
     TaskChoice::rest(ActionReason::Satiated)

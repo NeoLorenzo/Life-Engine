@@ -131,9 +131,11 @@ mod tests {
     #[test]
     fn the_outgoing_wait_for_company_and_the_quiet_for_the_crowd_to_go() {
         let c = ValleyConfig::default();
-        let later = |z: i32| [0, 1, 4].map(|company| cooks_later(&c, &with(0, z), company));
-        assert_eq!(later(1_500), [true, false, false]);
-        assert_eq!(later(0), [false, false, false]);
-        assert_eq!(later(-1_500), [false, false, true]);
+        let later = |z: i32| {
+            [None, Some(0), Some(1), Some(4)].map(|company| cooks_later(&c, &with(0, z), company))
+        };
+        assert_eq!(later(1_500), [true, true, false, false]);
+        assert_eq!(later(0), [false, false, false, false]);
+        assert_eq!(later(-1_500), [true, false, false, true]);
     }
 }

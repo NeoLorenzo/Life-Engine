@@ -9,7 +9,7 @@ use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::cooking::{
     COOK_MINUTES, CookedEvent, begin_building, by_hand_per_hour, cook_carried, inherit_spits,
-    light_fire, wood_seen, work_on_building,
+    light_fire, spent_before_eating, wood_seen, work_on_building,
 };
 use crate::drying::{HungEvent, hang_carried, pass_on, put_by};
 use crate::engine::{
@@ -314,6 +314,18 @@ fn schedule_task(
         let person = &state.foragers[id];
         let rate = i128::from(choice.production_per_hour);
         let stock = i128::from(choice.expected_stock);
+        let home = if at_hearth(person) {
+            0
+        } else {
+            estimate_minutes(
+                &state.config,
+                person.position,
+                person.hearth,
+                walk_speed(&state.config, person) * 60,
+                0,
+            )
+            .0
+        };
         let room = match choice.kind {
             // Enough to cook a catch, not a whole load.
             TaskKind::Gather if choice.reason == ActionReason::FetchingWoodToCook => i128::from(
@@ -334,13 +346,18 @@ fn schedule_task(
             _ if state.family_need(id, minute).1 => i128::from(
                 (choice.desired_carried_kcal.unwrap_or(0) - carried_kcal(&person.carried)).max(0),
             ),
-            _ => i128::from(
-                (i64::from(person.nature.reserve_max_kcal.0)
+            _ => {
+                let room = (i64::from(person.nature.reserve_max_kcal.0)
                     - i64::from(person.energy_kcal.0)
                     - carried_kcal(&person.carried)
                     + choice.desired_carried_kcal.unwrap_or(0))
-                .max(0),
-            ),
+                .max(0);
+                i128::from(if choice.kind == TaskKind::Fish {
+                    room + spent_before_eating(&state.config, &person.nature, room, home)
+                } else {
+                    room
+                })
+            }
         };
         let net = match choice.kind {
             TaskKind::Gather | TaskKind::Leaves | TaskKind::Store => rate,
@@ -348,18 +365,6 @@ fn schedule_task(
             _ => rate - i128::from(person.nature.rates.pick_kcal_per_hour.0),
         };
         let duration = ceil_div(stock * 60, rate.max(1)).min(ceil_div(room * 60, net.max(1)));
-        let home = if at_hearth(person) {
-            0
-        } else {
-            estimate_minutes(
-                &state.config,
-                person.position,
-                person.hearth,
-                walk_speed(&state.config, person) * 60,
-                0,
-            )
-            .0
-        };
         let left = dusk_min - person.dusk_margin(&state.config).0 - mod_min - home;
         end = minute.0 + duration.min(left).max(1);
     }

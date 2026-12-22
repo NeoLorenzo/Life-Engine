@@ -6,6 +6,7 @@ use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyEvent, ValleyState, create_valley, step_valley};
 use valley_core::food::{FoodKind, FoodLot, carried_by_food, carried_kcal};
 use valley_core::invariants::check_valley_invariants;
+use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::units::{Kcal, Kg, Minute};
 
 const NOON: i64 = 1_440 + 720;
@@ -122,4 +123,37 @@ fn people_by_a_lake_put_up_racks_and_dry_fish() {
     assert!(end.foragers.iter().any(|p| p.larder.racks > 0));
     assert!(end.totals.dried_kcal > 0);
     books_balance(&end);
+}
+
+#[test]
+fn nobody_goes_to_and_fro_with_the_same_fish() {
+    let mut s = create_valley(ValleyConfig::default()).expect("create valley");
+    // Since they last set out for home with fish, whether they went back to the water and fished.
+    let mut out = vec![false; s.foragers.len()];
+    let mut fished = vec![false; s.foragers.len()];
+    for day in 0..6 {
+        let mut idle_trips = vec![0; s.foragers.len()];
+        for hour in 1..=24 {
+            s = step_valley(&s, Minute((day * 24 + hour) * 60));
+            for e in &s.last_interval {
+                let ValleyEvent::TaskStart(t) = e else {
+                    continue;
+                };
+                let id = t.forager_id;
+                if t.task.kind == TaskKind::Fish {
+                    fished[id] = true;
+                } else if t.task.reason == ActionReason::FishingToDry {
+                    out[id] = true;
+                } else if t.task.reason == ActionReason::TakingFishHomeToCook {
+                    idle_trips[id] += i32::from(out[id] && !fished[id]);
+                    (out[id], fished[id]) = (false, false);
+                }
+            }
+        }
+        let most = idle_trips.iter().max();
+        assert!(
+            most <= Some(&3),
+            "day {day}: {most:?} trips to the water and back by one person with nothing caught"
+        );
+    }
 }
