@@ -1,0 +1,456 @@
+//! Cooking at the fire. Raw fish is no food: someone has to cook it over burning wood, a few at a
+//! time on a stick in the hand or many at once on a spit.
+
+use crate::config::ValleyConfig;
+use crate::engine::{FireTendEvent, Forager, ValleyEvent, ValleyState};
+use crate::fire::{FireEvent, campfire_burn};
+use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal};
+use crate::forager::at_hearth;
+use crate::kin::parents_at_hearth;
+use crate::tasks::TaskKind;
+use crate::trade::wood_matters;
+use crate::units::{Kcal, Kg, Minute, PointCm};
+use crate::work::tend_fire;
+
+/// Longest someone sits cooking before they look at what else there is to do.
+pub const COOK_MINUTES: i64 = 60;
+
+/// Spits that fit round one fire and still leave a side to tend it from.
+pub const SPITS_ROUND_A_FIRE: i32 = 3;
+
+/// Something people build at home out of gathered wood.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Structure {
+    /// Two forked sticks and a crossbar over the fire.
+    Spit,
+}
+
+impl Structure {
+    /// Sticks that go into it.
+    #[inline]
+    pub const fn wood(self, config: &ValleyConfig) -> Kg {
+        match self {
+            Self::Spit => config.spit_wood,
+        }
+    }
+
+    /// Minutes of work it takes.
+    #[inline]
+    pub const fn minutes(self, config: &ValleyConfig) -> i64 {
+        match self {
+            Self::Spit => config.spit_build_minutes.0,
+        }
+    }
+}
+
+/// A structure someone is at work on. Its wood is already in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Building {
+    pub what: Structure,
+    pub at: PointCm,
+    pub worked_minutes: i64,
+}
+
+/// Someone cooked fish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CookedEvent {
+    pub minute: Minute,
+    pub forager_id: usize,
+    pub kcal: i64,
+    pub on_spit: bool,
+}
+
+/// Someone finished building something at home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltEvent {
+    pub minute: Minute,
+    pub forager_id: usize,
+    pub what: Structure,
+    pub position: PointCm,
+}
+
+/// What someone knows of the fire at their home. Away from it, they go by what they last saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HomeFire {
+    /// It burns, or there is wood to light it.
+    pub ready: bool,
+    /// Wood of their own and in the pile by the fire.
+    pub wood: Kg,
+    pub spits: i32,
+    /// A spit nobody else is cooking on.
+    pub spit_free: bool,
+}
+
+/// Fish cooked in an hour, in kcal, in batches of `kg`.
+const fn per_hour(config: &ValleyConfig, kg: Kg) -> i32 {
+    kg.0 * config.fish_kcal_per_kg.0 * 60 / config.cook_minutes.0 as i32
+}
+
+/// Fish one person cooks in an hour with a stick in the hand, in kcal.
+#[inline]
+pub const fn by_hand_per_hour(config: &ValleyConfig) -> i32 {
+    per_hour(config, config.cook_hand_kg)
+}
+
+/// Fish one person cooks in an hour on a spit, in kcal.
+#[inline]
+pub const fn on_spit_per_hour(config: &ValleyConfig) -> i32 {
+    per_hour(config, config.cook_spit_kg)
+}
+
+/// What an hour of fishing at `catch` brings once the time to cook the catch is counted.
+#[inline]
+pub fn with_cooking(catch: i32, cook: i32) -> i32 {
+    let (catch, cook) = (i64::from(catch.max(0)), i64::from(cook.max(1)));
+    (catch * cook).div_euclid(catch + cook) as i32
+}
+
+/// Whether cooking `raw` kcal on a new spit is done sooner than by hand, counting the time to
+/// gather its sticks and build it.
+pub fn spit_pays(config: &ValleyConfig, raw: i64, wood_per_hour: i32) -> bool {
+    let minutes = |rate: i32| (raw * 60).div_euclid(i64::from(rate.max(1)));
+    let sticks = i64::from(config.spit_wood.0) * 60 / i64::from(wood_per_hour.max(1));
+    minutes(by_hand_per_hour(config)) - minutes(on_spit_per_hour(config))
+        > config.spit_build_minutes.0 + sticks
+}
+
+/// Whether someone is cooking right after `minute`.
+#[inline]
+pub fn cooks_at(person: &Forager, minute: Minute) -> bool {
+    person.alive
+        && person
+            .task
+            .as_ref()
+            .is_some_and(|t| t.kind == TaskKind::Cook && t.end_minute > minute)
+}
+
+/// Spits an ungrouped person has standing at their present hearth.
+#[inline]
+fn own_spits(person: &Forager) -> i32 {
+    if person.spits_at == person.hearth {
+        person.spits
+    } else {
+        0
+    }
+}
+
+/// `id` and the parents they share a fire with when they belong to no camp.
+fn fire_keepers(state: &ValleyState, id: usize) -> Vec<usize> {
+    let mut keepers = vec![id];
+    keepers.extend(
+        parents_at_hearth(&state.foragers, &state.foragers[id])
+            .into_iter()
+            .filter(|&pid| state.foragers[pid].group_id.is_none()),
+    );
+    keepers
+}
+
+fn burns_now(person: &Forager, minute: Minute) -> bool {
+    person.warm && person.fire_hour == Some(minute.0.div_euclid(60))
+}
+
+/// The fire `id` would cook at, as far as they know it.
+pub fn home_fire(state: &ValleyState, id: usize, minute: Minute) -> HomeFire {
+    let config = &state.config;
+    let person = &state.foragers[id];
+    let home = at_hearth(person);
+    let free = !wood_matters(config);
+    let on_spit = |o: &Forager| {
+        o.id != id
+            && cooks_at(o, minute)
+            && o.task
+                .as_ref()
+                .is_some_and(|t| t.production_per_hour > by_hand_per_hour(config))
+    };
+    if let Some(gid) = person.group_id {
+        let group = &state.groups[gid];
+        let pile = if home {
+            group.fire_wood
+        } else {
+            person.fire_seen
+        };
+        let burn = campfire_burn(config).0;
+        let wood = Kg(pile.0 + person.wood.0);
+        let used = || {
+            state
+                .foragers
+                .iter()
+                .filter(|o| o.group_id == Some(gid) && on_spit(o))
+                .count() as i32
+        };
+        return HomeFire {
+            ready: free || (home && group.fire_lit) || wood.0 >= burn,
+            wood,
+            spits: group.spits,
+            spit_free: group.spits > 0 && home && used() < group.spits,
+        };
+    }
+    let keepers = fire_keepers(state, id);
+    let burn = config.fire_wood_per_hour.0;
+    let spits: i32 = keepers.iter().map(|&k| own_spits(&state.foragers[k])).sum();
+    let used = || {
+        state
+            .foragers
+            .iter()
+            .filter(|o| o.group_id.is_none() && o.hearth == person.hearth && on_spit(o))
+            .count() as i32
+    };
+    HomeFire {
+        ready: free
+            || keepers.iter().any(|&k| {
+                let keeper = &state.foragers[k];
+                (k == id || home) && (keeper.wood.0 >= burn || burns_now(keeper, minute))
+            })
+            || (!home && person.fire_seen.0 >= burn),
+        wood: person.wood,
+        spits,
+        spit_free: spits > 0 && home && used() < spits,
+    }
+}
+
+/// Lights the fire `id` cooks at if it is out, burning the wood of its first hour. Returns whether
+/// it burns.
+pub(crate) fn light_fire(
+    state: &mut ValleyState,
+    id: usize,
+    minute: Minute,
+    events: &mut Vec<ValleyEvent>,
+) -> bool {
+    if !wood_matters(&state.config) {
+        return true;
+    }
+    if let Some(gid) = state.foragers[id].group_id {
+        let burn = campfire_burn(&state.config);
+        let group = &mut state.groups[gid];
+        if group.fire_lit {
+            return true;
+        }
+        let person = &mut state.foragers[id];
+        let own = Kg((burn.0 - group.fire_wood.0).max(0));
+        if person.wood.0 < own.0 {
+            return false;
+        }
+        if own.0 > 0 {
+            person.wood = Kg(person.wood.0 - own.0);
+            person.fire_given += i64::from(own.0);
+            state.today.fire_given_by_id[id] += i64::from(own.0);
+            if let Some(slot) = group.members.iter().position(|&m| m == id) {
+                group.given[slot] += i64::from(own.0);
+            }
+        }
+        group.fire_wood = Kg(group.fire_wood.0 + own.0 - burn.0);
+        group.fire_burned += i64::from(burn.0);
+        group.fire_lit = true;
+        state.totals.burned_wood += i64::from(burn.0);
+        state.today.burned_wood += i64::from(burn.0);
+        events.push(ValleyEvent::Fire(FireEvent {
+            minute,
+            group_id: gid,
+            burned: burn,
+            lit: true,
+            fire_wood_after: group.fire_wood,
+        }));
+        return true;
+    }
+    let keepers = fire_keepers(state, id);
+    if keepers
+        .iter()
+        .any(|&k| burns_now(&state.foragers[k], minute))
+    {
+        return true;
+    }
+    let burn = state.config.fire_wood_per_hour.0;
+    let Some(keeper) = keepers
+        .into_iter()
+        .find(|&k| state.foragers[k].wood.0 >= burn)
+    else {
+        return false;
+    };
+    let person = &mut state.foragers[keeper];
+    // It may have gone out earlier in this same hour for want of wood.
+    person.fire_hour = None;
+    let burned = tend_fire(
+        &state.config,
+        &mut person.wood,
+        &mut person.fire_hour,
+        &mut person.warm,
+        minute,
+    );
+    state.totals.burned_wood += i64::from(burned.0);
+    state.today.burned_wood += i64::from(burned.0);
+    events.push(ValleyEvent::FireTend(FireTendEvent {
+        minute,
+        forager_id: keeper,
+        burned,
+        lit: true,
+    }));
+    true
+}
+
+/// What `id` sees at home of the wood others put by for the fire they share.
+pub(crate) fn wood_seen(state: &ValleyState, id: usize) -> Kg {
+    match state.foragers[id].group_id {
+        Some(gid) => state.groups[gid].fire_wood,
+        None => fire_keepers(state, id)
+            .into_iter()
+            .filter(|&k| k != id)
+            .map(|k| state.foragers[k].wood)
+            .max()
+            .unwrap_or(Kg::ZERO),
+    }
+}
+
+/// Whoever is left alone keeps the spits of the camp that was.
+pub(crate) fn inherit_spits(state: &mut ValleyState, gid: usize, survivor: Option<usize>) {
+    let Some(id) = survivor else { return };
+    let spits = std::mem::replace(&mut state.groups[gid].spits, 0);
+    if spits > 0 {
+        leave_old_spits(state, id);
+        state.foragers[id].spits += spits;
+    }
+}
+
+/// Gives up the spits `id` has at any hearth but their present one.
+fn leave_old_spits(state: &mut ValleyState, id: usize) {
+    let person = &mut state.foragers[id];
+    if person.spits_at != person.hearth {
+        state.totals.left_wood += i64::from(person.spits) * i64::from(state.config.spit_wood.0);
+        person.spits = 0;
+        person.spits_at = person.hearth;
+    }
+}
+
+/// Gives up what `id` has built or begun at home before moving away.
+pub(crate) fn abandon_building(state: &mut ValleyState, id: usize) {
+    let person = &mut state.foragers[id];
+    let begun = person
+        .building
+        .take()
+        .map_or(0, |b| i64::from(b.what.wood(&state.config).0));
+    let spits = i64::from(std::mem::replace(&mut person.spits, 0));
+    state.totals.left_wood += begun + spits * i64::from(state.config.spit_wood.0);
+}
+
+/// Turns up to `kcal` of the raw fish `id` holds, the oldest first, into cooked fish. Returns how
+/// much was cooked.
+pub(crate) fn cook_carried(state: &mut ValleyState, id: usize, kcal: i64, minute: Minute) -> i64 {
+    let person = &mut state.foragers[id];
+    let cooked = kcal.min(raw_kcal(&person.carried));
+    if cooked <= 0 {
+        return 0;
+    }
+    let mut left = cooked;
+    for lot in &mut person.carried {
+        if lot.food == FoodKind::Fish {
+            let part = left.min(i64::from(lot.kcal.0));
+            lot.kcal = Kcal(lot.kcal.0 - part as i32);
+            left -= part;
+        }
+    }
+    person.carried.retain(|lot| lot.kcal.0 > 0);
+    person.carried = add_lots(
+        &person.carried,
+        &[FoodLot::new(
+            FoodKind::CookedFish,
+            Kcal(cooked as i32),
+            minute,
+        )],
+    );
+    state.totals.cooked_kcal += cooked;
+    state.today.cooked_kcal += cooked;
+    cooked
+}
+
+/// Puts the wood for `what` together at the hearth of `id`, out of their own and the pile by the
+/// fire, unless they have already begun it.
+pub(crate) fn begin_building(state: &mut ValleyState, id: usize, what: Structure) {
+    let person = &mut state.foragers[id];
+    if let Some(begun) = person.building {
+        if begun.what == what && begun.at == person.hearth {
+            return;
+        }
+        // Sticks left where they no longer live.
+        state.totals.left_wood += i64::from(begun.what.wood(&state.config).0);
+        person.building = None;
+    }
+    let wood = what.wood(&state.config).0;
+    let own = person.wood.0.min(wood);
+    if let Some(gid) = person.group_id {
+        let pile = &mut state.groups[gid].fire_wood;
+        *pile = Kg(pile.0 - (wood - own));
+    }
+    person.wood = Kg(person.wood.0 - own);
+    person.building = Some(Building {
+        what,
+        at: person.hearth,
+        worked_minutes: 0,
+    });
+}
+
+/// Credits `minutes` of work on what `id` is building, and puts it up once that is enough.
+pub(crate) fn work_on_building(
+    state: &mut ValleyState,
+    id: usize,
+    minutes: i64,
+    minute: Minute,
+) -> Option<BuiltEvent> {
+    let person = &mut state.foragers[id];
+    let mut building = person.building?;
+    building.worked_minutes += minutes;
+    if building.worked_minutes < building.what.minutes(&state.config) {
+        person.building = Some(building);
+        return None;
+    }
+    person.building = None;
+    match (building.what, person.group_id) {
+        (Structure::Spit, Some(gid)) => state.groups[gid].spits += 1,
+        (Structure::Spit, None) => {
+            leave_old_spits(state, id);
+            state.foragers[id].spits += 1;
+        }
+    }
+    Some(BuiltEvent {
+        minute,
+        forager_id: id,
+        what: building.what,
+        position: building.at,
+    })
+}
+
+/// Sticks standing or lying in everything people have built or begun.
+pub fn built_wood(state: &ValleyState) -> i64 {
+    let spit = i64::from(state.config.spit_wood.0);
+    let camps: i64 = state.groups.iter().map(|g| i64::from(g.spits) * spit).sum();
+    let people: i64 = state
+        .foragers
+        .iter()
+        .map(|p| {
+            i64::from(p.spits) * spit
+                + p.building
+                    .map_or(0, |b| i64::from(b.what.wood(&state.config).0))
+        })
+        .sum();
+    camps + people
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cooking_time_counts_against_a_catch() {
+        let c = ValleyConfig::flat_land();
+        assert_eq!(by_hand_per_hour(&c), 1_200);
+        assert_eq!(on_spit_per_hour(&c), 6_000);
+        // An hour's catch of 600 kcal takes half an hour to cook by hand.
+        assert_eq!(with_cooking(600, by_hand_per_hour(&c)), 400);
+        assert_eq!(with_cooking(0, by_hand_per_hour(&c)), 0);
+    }
+
+    #[test]
+    fn a_spit_pays_for_a_big_catch_only() {
+        let c = ValleyConfig::flat_land();
+        assert!(!spit_pays(&c, 600, 15));
+        assert!(spit_pays(&c, 2_400, 15));
+    }
+}

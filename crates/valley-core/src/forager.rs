@@ -12,8 +12,13 @@ use crate::body::water_thresholds_ref;
 use crate::calendar::dusk_minute;
 pub use crate::calendar::{is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
+use crate::cooking::{
+    HomeFire, SPITS_ROUND_A_FIRE, Structure, by_hand_per_hour, on_spit_per_hour, spit_pays,
+    with_cooking,
+};
 use crate::engine::{Forager, TripGoal};
-use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of};
+use crate::fire::campfire_burn;
+use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kcal};
 use crate::geometry::{distance, distance_sq};
 use crate::nature::{person_config, trait_factor};
 use crate::perception::{Checked, CropSeen};
@@ -154,6 +159,7 @@ pub struct ForagerView<'a> {
     children_first: bool,
     child_errand: Option<(PointCm, bool)>,
     firelight: bool,
+    fire: HomeFire,
 }
 
 impl<'a> ForagerView<'a> {
@@ -196,7 +202,18 @@ impl<'a> ForagerView<'a> {
             children_first: false,
             child_errand: None,
             firelight: false,
+            fire: HomeFire {
+                ready: true,
+                ..HomeFire::default()
+            },
         }
+    }
+
+    /// What they know of the fire at home to cook at.
+    #[inline]
+    pub fn with_home_fire(mut self, fire: HomeFire) -> Self {
+        self.fire = fire;
+        self
     }
 
     /// Food in the stores of the partner or parents this person eats with.
@@ -264,7 +281,7 @@ pub fn load_of_forager(forager: &Forager) -> Load {
         wood: Kg(forager.trip_wood.0.min(forager.wood.0)),
         berries_kcal: Kcal(food.berries as i32),
         nuts_kcal: Kcal(food.nuts as i32),
-        fish_kcal: Kcal(food.fish as i32),
+        fish_kcal: Kcal((food.fish + food.cooked_fish) as i32),
         log: forager.log,
         child_kg: forager.child_kg,
     }
@@ -987,7 +1004,8 @@ pub fn food_sources(
         if rate > 0 {
             out.push(FoodSource {
                 at: bank.point,
-                rate,
+                // Where people live, they put up a spit to cook on.
+                rate: i64::from(with_cooking(rate as i32, on_spit_per_hour(config))),
                 stock_kcal,
                 body_id: Some(bank.body_id),
             });
@@ -1226,7 +1244,86 @@ fn food_goal_inner(
     shared: &mut SharedNavScratch,
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
-    food_goal_body(view, for_store, to_pay, speed, kcache, shared, first_tri)
+    let mut choice = food_goal_body(view, for_store, to_pay, speed, kcache, shared, first_tri)?;
+    if choice.reason != ActionReason::Fishing {
+        return Some(choice);
+    }
+    if !view.fire.ready
+        && let Some(wood) = wood_to_cook(view, speed, kcache, shared, first_tri)
+    {
+        return Some(wood);
+    }
+    // Fishing is weighed by what it brings once cooked; the catch itself is larger.
+    if let Some(bank) = choice
+        .place_id
+        .and_then(|id| view.person.memory.known_banks.get_in(view.nav, id))
+    {
+        choice.production_per_hour = catch_rate(view, bank.body_id);
+    }
+    Some(choice)
+}
+
+/// The hourly catch, raw, that a person expects from a water.
+fn catch_rate(view: &ForagerView<'_>, body_id: i32) -> i32 {
+    let person = view.person;
+    match person.fish_memory.get(&body_id) {
+        Some(mem) if mem.capacity > 0 => (i128::from(person.skills.fish_rate)
+            * i128::from(mem.stock))
+        .div_euclid(i128::from(mem.capacity)) as i32,
+        Some(_) => 0,
+        None if is_puddle(view.nav, view.config, body_id) => 0,
+        None => untried_fish_rate(view.config, person),
+    }
+}
+
+/// Firewood for the fire at home before there is a catch to cook on it.
+fn wood_to_cook(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    wood_goal(view, speed, kcache, shared, first_tri).map(|goal| TaskChoice {
+        reason: ActionReason::FetchingWoodToCook,
+        ..goal
+    })
+}
+
+/// Cooking the raw fish someone has at home, or first putting up a spit where that is quicker.
+fn cook_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    let person = view.person;
+    let raw = raw_kcal(&person.carried);
+    if raw == 0 || !at_hearth(person) || !view.fire.ready {
+        return None;
+    }
+    let config = view.config;
+    let spit = Structure::Spit;
+    let begun = person
+        .building
+        .is_some_and(|b| b.what == spit && b.at == person.hearth);
+    let wood = spit.wood(config).0 + campfire_burn(config).0;
+    let build = begun
+        || (!view.fire.spit_free
+            && view.fire.spits < SPITS_ROUND_A_FIRE
+            && view.fire.wood.0 >= wood
+            && spit_pays(config, raw, person.skills.wood_rate));
+    if build {
+        return Some(TaskChoice {
+            kind: TaskKind::Build,
+            ..TaskChoice::rest(ActionReason::Building(spit))
+        });
+    }
+    Some(TaskChoice {
+        kind: TaskKind::Cook,
+        production_per_hour: if view.fire.spit_free {
+            on_spit_per_hour(config)
+        } else {
+            by_hand_per_hour(config)
+        },
+        expected_stock: raw.min(i64::from(i32::MAX)) as i32,
+        ..TaskChoice::rest(ActionReason::Cooking)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1249,15 +1346,22 @@ fn food_goal_body(
         - minute_of_day(view.minute);
     let pick_cost = person.nature.rates.pick_kcal_per_hour.0;
 
+    // What fishing brings once the time to cook the catch is counted.
+    let cook_rate = if view.fire.spits > 0 {
+        on_spit_per_hour(view.config)
+    } else {
+        by_hand_per_hour(view.config)
+    };
+    let cooked = |catch: i32| with_cooking(catch, cook_rate);
+    let full_fish = cooked(person.skills.fish_rate);
+    // Doubt ranks untried water last, it does not rule it out.
+    let untried = cooked(untried_fish_rate(view.config, person)).max(full_fish.min(pick_cost + 1));
     let fish_rate_at = |body_id: i32| -> i32 {
-        match person.fish_memory.get(&body_id) {
-            Some(mem) if mem.capacity > 0 => {
-                (i128::from(person.skills.fish_rate) * i128::from(mem.stock))
-                    .div_euclid(i128::from(mem.capacity)) as i32
-            }
-            Some(_) => 0,
-            None if is_puddle(view.nav, view.config, body_id) => 0,
-            None => untried_fish_rate(view.config, person),
+        let catch = catch_rate(view, body_id);
+        if catch > 0 && !person.fish_memory.contains_key(&body_id) {
+            untried
+        } else {
+            cooked(catch)
         }
     };
 
@@ -1306,7 +1410,7 @@ fn food_goal_body(
                 shared,
             );
         }
-        if person.skills.fish_rate > pick_cost {
+        if full_fish > pick_cost {
             let nearest = nearest_banks_scratch(
                 view.nav,
                 view.config,
@@ -1459,13 +1563,10 @@ fn food_goal_body(
         );
     }
 
-    if person.skills.fish_rate > pick_cost
-        && daylight > 1
-        && Score::whole(i64::from(person.skills.fish_rate)).gt(best_score)
-    {
+    if full_fish > pick_cost && daylight > 1 && Score::whole(i64::from(full_fish)).gt(best_score) {
         let least = floor.max(best_score);
         let known_bodies = person.memory.known_banks.known_body_set();
-        let unfished = untried_fish_rate(view.config, person);
+        let unfished = untried;
         let mut top_rate = unfished;
         for &body_id in person.fish_memory.keys() {
             if known_bodies.contains(&body_id) {
@@ -1878,7 +1979,7 @@ fn children_first_goal(
             food_goal_inner(view, false, false, speed, kcache, shared, first_tri)
         {
             choice.desired_carried_kcal = Some(view.family_day_kcal);
-            if choice.kind != TaskKind::Walk {
+            if !matches!(choice.kind, TaskKind::Walk | TaskKind::Gather) {
                 choice.reason = ActionReason::GatheringFoodForTheFamily;
             }
             return Some(choice);
@@ -1930,6 +2031,9 @@ pub fn decide_task_with_workspace(
     if must_go_home(view, speed, &mut shared.height_cache) {
         return TaskChoice::walk_to(person.hearth, ActionReason::GoingHome);
     }
+    if let Some(cook) = cook_choice(view) {
+        return cook;
+    }
     if !is_daylight(view.config, view.minute) {
         return night_task(view);
     }
@@ -1978,8 +2082,27 @@ pub fn decide_task_with_workspace(
     {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingALoadHome);
     }
+    let raw = raw_kcal(&person.carried) > 0;
+    if raw
+        && !view.fire.ready
+        && let Some(wood) = wood_to_cook(view, speed, kcache, shared, &mut first_tri)
+    {
+        return wood;
+    }
     if let Some(choice) = children_first_goal(view, speed, kcache, shared, &mut first_tri) {
         return choice;
+    }
+    let family = if view.home_store_kcal() >= FAMILY_STORE_DAYS * view.family_day_kcal {
+        0
+    } else {
+        family_food_need(person, view.family_day_kcal)
+    };
+    let take_catch_home = || TaskChoice::walk_to(person.hearth, ActionReason::TakingFishHomeToCook);
+    let raw_afield = raw && !at_hearth(person);
+    let enough = i64::from(person.energy_kcal.0) + carried_kcal(&person.carried)
+        >= i64::from(person.nature.satiation_kcal.0);
+    if raw_afield && enough && family == 0 {
+        return take_catch_home();
     }
     if !person.hungry
         && person.trip_wood.0 > 0
@@ -2012,11 +2135,6 @@ pub fn decide_task_with_workspace(
         None
     };
 
-    let family = if view.home_store_kcal() >= FAMILY_STORE_DAYS * view.family_day_kcal {
-        0
-    } else {
-        family_food_need(person, view.family_day_kcal)
-    };
     if !person.hungry && !person.short_of_wood && store_choice.is_none() && family == 0 {
         let mut promote_spare_axe = false;
         if person.group_id.is_none() {
@@ -2107,7 +2225,7 @@ pub fn decide_task_with_workspace(
                             &mut first_tri,
                         )
                         .unwrap_or_else(|| TaskChoice::rest(ActionReason::WaitingToBuyAnAxe));
-                        if c.kind != TaskKind::Rest
+                        if !matches!(c.kind, TaskKind::Rest | TaskKind::Gather)
                             && let Some(ask) = person.heard_ask
                         {
                             let actor = person.axe_actor(view.parent_huts.clone());
@@ -2188,6 +2306,7 @@ pub fn decide_task_with_workspace(
     if person.hungry || person.short_of_wood {
         let work = choose_work(view.config, person, view.home_store_kcal(), view.minute);
         match work {
+            Work::Wait if raw_afield => return take_catch_home(),
             Work::Wait => return TaskChoice::rest(ActionReason::WaitingToSwap),
             Work::Do {
                 good,
@@ -2212,6 +2331,9 @@ pub fn decide_task_with_workspace(
                         &mut first_tri,
                     )
                     .unwrap_or_else(|| {
+                        if raw_afield {
+                            return take_catch_home();
+                        }
                         explore(
                             view,
                             ActionReason::SeekingFood,
@@ -2253,12 +2375,18 @@ pub fn decide_task_with_workspace(
             food_goal_inner(view, false, false, speed, kcache, shared, &mut first_tri)
     {
         choice.desired_carried_kcal = Some(family);
-        if !matches!(choice.kind, TaskKind::Walk | TaskKind::EatStore) {
+        if !matches!(
+            choice.kind,
+            TaskKind::Walk | TaskKind::EatStore | TaskKind::Gather
+        ) {
             choice.reason = ActionReason::GatheringFoodForTheFamily;
         }
         return choice;
     }
 
+    if raw_afield {
+        return take_catch_home();
+    }
     if let Some(mut choice) = store_choice {
         choice.set_store_trip = true;
         return choice;

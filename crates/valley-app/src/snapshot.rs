@@ -7,6 +7,7 @@ use std::sync::Arc;
 use glam::{Vec2, Vec3};
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
 use valley_core::config::ValleyConfig;
+use valley_core::cooking::Structure;
 use valley_core::engine::{DaySummary, DeathCause, ValleyState, plant_at_work};
 use valley_core::food::carried_by_food;
 use valley_core::growth::{age_milli, age_years};
@@ -1011,7 +1012,7 @@ fn extract_followed_detail(
     let mesh = &state.nav.mesh;
     let am = age_milli(&state.config, p.birth_minute, state.minute);
     let food = carried_by_food(&p.carried);
-    let carried_total = food.berries + food.nuts + food.fish;
+    let carried_total = food.berries + food.nuts + food.fish + food.cooked_fish;
     let actor = p.task_actor();
     let ld = load_of(&actor);
     let cur_load_kg = load_kg(&state.config, &ld).0;
@@ -1188,6 +1189,8 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Gather) => "Gathering wood",
         Some(TaskKind::Cut) => "Cutting logs",
         Some(TaskKind::Make) => "Making axe",
+        Some(TaskKind::Cook) => "Cooking",
+        Some(TaskKind::Build) => "Building",
         Some(TaskKind::Store) => "Storing nuts",
         Some(TaskKind::EatStore) => "Eating from store",
         Some(TaskKind::Carried) => "Being carried",
@@ -1248,6 +1251,10 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Carried) => "Being carried",
         Some(ActionReason::WaitingToSetOff) => "Packed, waiting to set off",
         Some(ActionReason::MovingCamp) => "Moving to a new camp",
+        Some(ActionReason::Cooking) => "Cooking fish",
+        Some(ActionReason::TakingFishHomeToCook) => "Taking fish home to cook",
+        Some(ActionReason::FetchingWoodToCook) => "Fetching wood to cook with",
+        Some(ActionReason::Building(Structure::Spit)) => "Building a cooking spit",
         None => "—",
     }
 }

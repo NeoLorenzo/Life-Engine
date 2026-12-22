@@ -290,6 +290,8 @@ pub struct Group {
     pub fire_burned: i64,
     pub lit_hours: i64,
     pub dark_hours: i64,
+    /// Cooking spits standing over the fire.
+    pub spits: i32,
 }
 
 /// Two ungrouped people met and founded a new group at their midpoint.
@@ -395,6 +397,7 @@ pub fn new_group(id: usize, flag: PointCm, minute: Minute) -> Group {
         fire_burned: 0,
         lit_hours: 0,
         dark_hours: 0,
+        spits: 0,
     }
 }
 

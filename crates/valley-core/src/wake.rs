@@ -7,13 +7,17 @@ use crate::axes::{
 use crate::body::{energy_at_map, first_threshold_minute_map, water_at_map, water_thresholds_ref};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
+use crate::cooking::{
+    COOK_MINUTES, CookedEvent, begin_building, by_hand_per_hour, cook_carried, inherit_spits,
+    light_fire, wood_seen, work_on_building,
+};
 use crate::engine::{
     AxeRequestEvent, CarriedEvent, DeathCause, DeathEvent, DeliveryEvent, DrinkEvent,
     ExchangeEvent, FireTendEvent, FishMemory, Forager, MeetEvent, Paid, Produced, TaskEndEvent,
     TaskStartEvent, ValleyEvent, ValleyState, ValleyWorkspace, Visit, WalkEvent, measure_task,
     release_route_if_unused,
 };
-use crate::fire::feed_fire;
+use crate::fire::{campfire_burn, feed_fire};
 use crate::food::{FoodKind, add_lots, carried_kcal, count_eaten, eat_carried, spoil};
 use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, next_hungry, nut_room_kcal,
@@ -122,6 +126,9 @@ fn schedule_task(
     let record = state.record_events;
     if !sleepy(&state.config, &state.foragers[id], minute) {
         state.foragers[id].short_of_sleep = false;
+    }
+    if at_hearth(&state.foragers[id]) {
+        state.foragers[id].fire_seen = wood_seen(state, id);
     }
     let mut choice = {
         let view = state.local_view_of(id, minute);
@@ -243,6 +250,12 @@ fn schedule_task(
         let rate = i128::from(choice.production_per_hour);
         let stock = i128::from(choice.expected_stock);
         let room = match choice.kind {
+            // Enough to cook a catch, not a whole load.
+            TaskKind::Gather if choice.reason == ActionReason::FetchingWoodToCook => i128::from(
+                (person.nature.load_capacity_kg.0 - person.trip_wood.0)
+                    .min(state.config.spit_wood.0 + 2 * campfire_burn(&state.config).0)
+                    .max(1),
+            ),
             TaskKind::Gather => {
                 i128::from((person.nature.load_capacity_kg.0 - person.trip_wood.0).max(0))
             }
@@ -294,6 +307,18 @@ fn schedule_task(
     }
 
     let mut before_events = Vec::new();
+    if choice.kind == TaskKind::Cook {
+        let burns = light_fire(state, id, minute, &mut before_events);
+        assert!(burns, "a cook has a fire or the wood for one");
+        let rate = i128::from(choice.production_per_hour.max(1));
+        end = minute.0
+            + ceil_div(i128::from(choice.expected_stock) * 60, rate).clamp(1, COOK_MINUTES);
+    }
+    if let ActionReason::Building(what) = choice.reason {
+        begin_building(state, id, what);
+        let worked = state.foragers[id].building.map_or(0, |b| b.worked_minutes);
+        end = minute.0 + (what.minutes(&state.config) - worked).max(1);
+    }
     if choice.kind == TaskKind::Make {
         if state.foragers[id].making.is_none() {
             let mut book = state.axe_book();
@@ -631,6 +656,35 @@ fn credit_task(
                 kcal: eaten,
             });
         }
+    }
+
+    if task.kind == TaskKind::Cook {
+        let rate = i64::from(task.production_per_hour);
+        let kcal = cook_carried(state, id, (rate * elapsed).div_euclid(60), minute);
+        if kcal > 0 {
+            events.push(ValleyEvent::Cooked(CookedEvent {
+                minute,
+                forager_id: id,
+                kcal,
+                on_spit: rate > i64::from(by_hand_per_hour(&state.config)),
+            }));
+            // Supper is ready.
+            for child in state.provided_children(id, minute) {
+                let child = &state.foragers[child];
+                let asleep = child
+                    .task
+                    .as_ref()
+                    .is_some_and(|t| t.kind == TaskKind::Sleep);
+                if child.hungry && !asleep && at_hearth(child) {
+                    address(state, child.id, minute);
+                }
+            }
+        }
+    }
+    if task.kind == TaskKind::Build
+        && let Some(built) = work_on_building(state, id, elapsed, minute)
+    {
+        events.push(ValleyEvent::Built(built));
     }
 
     if task.kind == TaskKind::Make && state.foragers[id].making.is_some() {
@@ -1176,6 +1230,7 @@ pub(crate) fn person_wake_with_workspace(
             let dissolved = dissolve_if_alone(&mut state.groups, &mut members, gid, minute);
             state.apply_social_members(members);
             if let Some(d) = dissolved {
+                inherit_spits(state, gid, d.survivor_id);
                 state.today.dissolutions += 1;
                 events.push(ValleyEvent::GroupDissolved(d));
                 if let Some(survivor) = d.survivor_id {

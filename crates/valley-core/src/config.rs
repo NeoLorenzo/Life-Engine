@@ -347,6 +347,12 @@ pub struct ValleyConfig {
     pub berry_kcal_per_kg: Kcal,
     pub nut_kcal_per_kg: Kcal,
     pub fish_kcal_per_kg: Kcal,
+    /// Fish one person cooks at a time on a stick in the hand.
+    pub cook_hand_kg: Kg,
+    /// Fish one person cooks at a time on a spit.
+    pub cook_spit_kg: Kg,
+    /// Sticks in a spit.
+    pub spit_wood: Kg,
 
     // Bodies & personality
     pub woman_height_cm: Cm,
@@ -426,6 +432,10 @@ pub struct ValleyConfig {
     pub berry_shelf_life_hours: i32,
     pub nut_shelf_life_hours: i32,
     pub fish_shelf_life_hours: i32,
+    pub cooked_fish_shelf_life_hours: i32,
+    /// Time to cook one batch of fish.
+    pub cook_minutes: Minute,
+    pub spit_build_minutes: Minute,
     pub terms_memory_hours: i32,
     pub hut_log_days: i32,
     pub leisure_walk_days: i32,
@@ -613,6 +623,9 @@ impl Default for ValleyConfig {
             berry_kcal_per_kg: Kcal(600),
             nut_kcal_per_kg: Kcal(2_500),
             fish_kcal_per_kg: Kcal(600),
+            cook_hand_kg: Kg(1),
+            cook_spit_kg: Kg(5),
+            spit_wood: Kg(3),
 
             woman_height_cm: Cm(154),
             man_height_cm: Cm(165),
@@ -797,6 +810,9 @@ impl Default for ValleyConfig {
             berry_shelf_life_hours: 48,
             nut_shelf_life_hours: 8_760,
             fish_shelf_life_hours: 24,
+            cooked_fish_shelf_life_hours: 48,
+            cook_minutes: Minute(30),
+            spit_build_minutes: Minute(20),
             terms_memory_hours: 24,
             hut_log_days: 60,
             leisure_walk_days: 7,
@@ -983,6 +999,33 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 720,
         default: 24,
         get: |c| i64::from(c.fish_shelf_life_hours),
+    },
+    TimingSpec {
+        name: "cooked_fish_shelf_life_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 720,
+        default: 48,
+        get: |c| i64::from(c.cooked_fish_shelf_life_hours),
+    },
+    TimingSpec {
+        name: "cook_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 240,
+        default: 30,
+        get: |c| c.cook_minutes.0,
+    },
+    TimingSpec {
+        name: "spit_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 20,
+        get: |c| c.spit_build_minutes.0,
     },
     TimingSpec {
         name: "terms_memory_hours",
@@ -1828,6 +1871,9 @@ impl ValleyConfig {
             || self.berry_kcal_per_kg <= Kcal(0)
             || self.nut_kcal_per_kg <= Kcal(0)
             || self.fish_kcal_per_kg <= Kcal(0)
+            || self.cook_hand_kg <= Kg(0)
+            || self.cook_spit_kg <= self.cook_hand_kg
+            || self.spit_wood <= Kg(0)
         {
             errors.push(
                 "positive physical sizes, stocks, speeds, and counts must be > 0".to_string(),

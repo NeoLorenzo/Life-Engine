@@ -7,7 +7,7 @@ use crate::body::{BodyRoute, energy_at, energy_at_map};
 use crate::calendar::day_of;
 use crate::config::ValleyConfig;
 use crate::food::{
-    EatenTotals, FoodLot, add_lots, carried_kcal, count_eaten, eat_carried, take_oldest,
+    EatenTotals, FoodLot, add_lots, carried_kcal, count_eaten, eat_carried, ready_kcal, take_oldest,
 };
 use crate::growth::age_milli;
 use crate::nature::Sex;
@@ -333,12 +333,14 @@ fn spare_of_ctx(
 ) -> i64 {
     match good {
         GiftGood::Wood => (i64::from(giver.wood.0) - i64::from(giver.wood_stock_target.0)).max(0),
-        GiftGood::Food if giver.asker_first => carried_kcal(&giver.carried),
+        GiftGood::Food if giver.asker_first => ready_kcal(&giver.carried),
         GiftGood::Food => {
             let need_self = (i64::from(giver.satiation_kcal.0)
                 - energy_now(giver, minute, routes, routes_map))
             .max(0);
-            (carried_kcal(&giver.carried) - need_self).max(0)
+            (carried_kcal(&giver.carried) - need_self)
+                .min(ready_kcal(&giver.carried))
+                .max(0)
         }
     }
 }
@@ -547,7 +549,7 @@ pub fn ask(
                 let held = tie_of(&people[asker_idx].ties, other_id);
                 let has_good = match good {
                     GiftGood::Food => {
-                        carried_kcal(&other.carried) > 0
+                        ready_kcal(&other.carried) > 0
                             || (people[asker_idx].store_ask_kcal > 0 && other.store_spare_kcal > 0)
                     }
                     GiftGood::Wood => other.wood.0 > 0,

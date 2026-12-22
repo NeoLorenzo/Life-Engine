@@ -4,6 +4,7 @@
 //! structural bounds in O(entities) integer operations — intentionally NOT a duplicate
 //! full behavioural replay engine.
 
+use crate::cooking::built_wood;
 use crate::engine::{DeathCause, ValleyEvent, ValleyState};
 use crate::food::carried_kcal;
 use crate::geometry::distance;
@@ -348,6 +349,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             - (place_wood
                 + person_wood
                 + fire_wood
+                + built_wood(state)
                 + state.totals.burned_wood
                 + state.totals.axe_wood
                 + state.totals.left_wood);

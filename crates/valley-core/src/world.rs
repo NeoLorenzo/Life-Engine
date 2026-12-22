@@ -5,6 +5,7 @@
 use crate::body::first_threshold_minute_map;
 use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
+use crate::cooking::{cooks_at, light_fire};
 use crate::engine::{
     FireTendEvent, FishRegrowthEvent, HarvestEvent, RateChangeEvent, RegrowthEvent,
     StoreSpoiledEvent, ValleyEvent, ValleyState, ValleyWorkspace,
@@ -173,9 +174,21 @@ pub(crate) fn world_wake_with_workspace(
         events.push(ValleyEvent::Fire(fire));
     }
 
-    // Personal fires and sleep rate updates.
     let daylight = is_daylight(&state.config, minute);
     let count = state.foragers.len();
+    // By day a fire burns only for whoever cooks at it.
+    if daylight {
+        for p in &mut state.foragers {
+            p.warm = false;
+        }
+    }
+    for id in 0..count {
+        if cooks_at(&state.foragers[id], minute) && !light_fire(state, id, minute, &mut events) {
+            address(state, id, minute);
+        }
+    }
+
+    // Personal fires and sleep rate updates.
     for id in 0..count {
         if !state.foragers[id].alive
             || state.foragers[id]

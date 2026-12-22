@@ -443,6 +443,8 @@ pub fn pose_for(task: Option<TaskKind>, moving: bool, t: f32, id: usize, with: C
         Some(TaskKind::Gather) => gathering_wood(t, who),
         Some(TaskKind::Cut) => chopping(t, who),
         Some(TaskKind::Make) => knapping(t, who),
+        Some(TaskKind::Cook) => resting(t, who * TAU, id),
+        Some(TaskKind::Build) => storing(t, who),
         Some(TaskKind::Store) => storing(t, who),
         Some(TaskKind::EatStore) => eating(t, who),
         Some(TaskKind::Carried) => carried(t, who),
@@ -906,7 +908,9 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
 mod tests {
     use super::*;
 
-    const TASKS: [Option<TaskKind>; 14] = [
+    const TASKS: [Option<TaskKind>; 16] = [
+        Some(TaskKind::Cook),
+        Some(TaskKind::Build),
         None,
         Some(TaskKind::Sleep),
         Some(TaskKind::Rest),

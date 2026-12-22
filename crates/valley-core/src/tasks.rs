@@ -3,6 +3,7 @@
 
 use crate::body::TIME_UNITS_PER_MINUTE;
 use crate::config::ValleyConfig;
+use crate::cooking::Structure;
 use crate::nature::{PersonNature, person_config};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 
@@ -19,6 +20,10 @@ pub enum TaskKind {
     Gather,
     Cut,
     Make,
+    /// Cooking raw fish over the fire at home.
+    Cook,
+    /// Putting up something out of sticks at home.
+    Build,
     Store,
     EatStore,
     Carried,
@@ -89,6 +94,10 @@ pub enum ActionReason {
     /// Up and packed, waiting for the others who are moving camp.
     WaitingToSetOff,
     MovingCamp,
+    Cooking,
+    TakingFishHomeToCook,
+    FetchingWoodToCook,
+    Building(Structure),
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -295,7 +304,7 @@ pub fn task_rates(
         }
         TaskKind::Gather => personal.gather_kcal_per_hour,
         TaskKind::Cut => personal.chop_kcal_per_hour,
-        TaskKind::Make => personal.make_kcal_per_hour,
+        TaskKind::Make | TaskKind::Cook | TaskKind::Build => personal.make_kcal_per_hour,
         TaskKind::Rest | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
             personal.rest_kcal_per_hour
         }

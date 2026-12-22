@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
+use crate::cooking::{abandon_building, inherit_spits};
 use crate::engine::{Forager, ValleyEvent, ValleyState, ValleyWorkspace};
 use crate::forager::{FoodSource, at_hearth, food_sources, route_for_scratch};
 use crate::geometry::{distance, distance_sq};
@@ -729,6 +730,7 @@ pub(crate) fn set_off(
             person.visiting = None;
             person.trip = None;
             person.store_trip = false;
+            person.fire_seen = Kg::ZERO;
             if !whole_camp {
                 enter(state, p, to, minute);
             }
@@ -737,7 +739,9 @@ pub(crate) fn set_off(
     if whole_camp && let Some(gid) = from {
         let group = &mut state.groups[gid];
         group.flag = plan.flag;
-        state.totals.left_wood += i64::from(group.fire_wood.0);
+        state.totals.left_wood += i64::from(group.fire_wood.0)
+            + i64::from(group.spits) * i64::from(state.config.spit_wood.0);
+        group.spits = 0;
         group.fire_wood = Kg::ZERO;
         group.fire_lit = false;
         // Whoever did not come along has yet to hear where they went.
@@ -752,6 +756,7 @@ pub(crate) fn set_off(
         let dissolved = dissolve_if_alone(&mut state.groups, &mut members, gid, minute);
         state.apply_social_members(members);
         if let Some(d) = dissolved {
+            inherit_spits(state, gid, d.survivor_id);
             state.today.dissolutions += 1;
             events.push(ValleyEvent::GroupDissolved(d));
         }
@@ -885,6 +890,7 @@ fn tell_of_water(state: &mut ValleyState, teller: usize, listener: usize, flag: 
 fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
     let mut lots = Vec::new();
     for id in home.people() {
+        abandon_building(state, id);
         lots.append(&mut state.foragers[id].store);
         let wood = std::mem::replace(&mut state.foragers[id].wood, Kg::ZERO);
         state.foragers[id].trip_wood = Kg::ZERO;

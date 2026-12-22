@@ -13,6 +13,7 @@ use crate::body::{BodyRoute, energy_at_map, water_at_map};
 use crate::calendar::{day_of, minute_of_day, year_of};
 use crate::clock::{WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
+use crate::cooking::{Building, BuiltEvent, CookedEvent, home_fire};
 use crate::fire::{FeedEvent, FireEvent};
 use crate::fish::{FishStock, fish_capacity};
 use crate::food::{EatenTotals, FoodLot, carried_by_food, carried_kcal};
@@ -255,6 +256,8 @@ pub enum ValleyEvent {
     Fire(FireEvent),
     FireTend(FireTendEvent),
     FeedFire(FeedEvent),
+    Cooked(CookedEvent),
+    Built(BuiltEvent),
     Together(TogetherEvent),
     Gift(GiftEvent),
     Refusal(RefusalEvent),
@@ -307,6 +310,8 @@ impl ValleyEvent {
             Self::Moved(e) => Some(e.proposer),
             Self::FireTend(e) => Some(e.forager_id),
             Self::FeedFire(e) => Some(e.forager_id),
+            Self::Cooked(e) => Some(e.forager_id),
+            Self::Built(e) => Some(e.forager_id),
             Self::Together(e) => Some(e.forager_id),
             Self::Gift(e) => Some(e.giver_id),
             Self::Refusal(e) => Some(e.forager_id),
@@ -344,6 +349,8 @@ pub struct DaySeconds {
     pub gather: i64,
     pub cut: i64,
     pub make: i64,
+    /// Cooking and building at home.
+    pub chores: i64,
 }
 
 /// Cumulative world totals across the whole simulation run.
@@ -378,6 +385,7 @@ pub struct ValleyTotals {
     pub axes_worn_out: i64,
     pub axe_sales: i64,
     pub axe_sales_kcal: i64,
+    pub cooked_kcal: i64,
 }
 
 /// Per-day summary counters matching TypeScript `DaySummary`.
@@ -416,6 +424,7 @@ pub struct DaySummary {
     pub gathered_berries_kcal: i64,
     pub gathered_nuts_kcal: i64,
     pub gathered_fish_kcal: i64,
+    pub cooked_kcal: i64,
     pub wood_stock: i64,
     pub end_energy_kcal: Vec<i64>,
     pub spoiled_kcal: i64,
@@ -640,6 +649,13 @@ pub struct Forager {
     pub gather_remainder: i64,
     pub fire_hour: Option<i64>,
     pub warm: bool,
+    /// Wood in the pile by their camp's fire when they were last at home.
+    pub fire_seen: Kg,
+    /// Spits a person of no camp has standing at `spits_at`.
+    pub spits: i32,
+    pub spits_at: PointCm,
+    /// What they are putting up at home, if they have begun something.
+    pub building: Option<Building>,
     pub fire_given: i64,
     pub warm_by_fire_minutes: i64,
     pub swap_totals: SwapTotals,
@@ -706,7 +722,7 @@ impl Forager {
             trip_wood: self.trip_wood,
             berries_kcal: Kcal(food.berries as i32),
             nuts_kcal: Kcal(food.nuts as i32),
-            fish_kcal: Kcal(food.fish as i32),
+            fish_kcal: Kcal((food.fish + food.cooked_fish) as i32),
             log: self.log,
             child_kg: self.child_kg,
         }
@@ -1352,6 +1368,7 @@ impl ValleyState {
         .with_children_first(children_first)
         .with_firelight(crate::kin::fire_warms(&self.foragers, &self.groups, person))
         .with_child_errand(self.child_errand(id, minute))
+        .with_home_fire(home_fire(self, id, minute))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -1500,6 +1517,7 @@ fn empty_day(
         gathered_berries_kcal: 0,
         gathered_nuts_kcal: 0,
         gathered_fish_kcal: 0,
+        cooked_kcal: 0,
         wood_stock: sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len()),
         end_energy_kcal: foragers
             .iter()
@@ -1632,6 +1650,9 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
         TaskKind::Make => {
             state.today.seconds.make += seconds;
             state.today.make_seconds_by_id[id] += seconds;
+        }
+        TaskKind::Cook | TaskKind::Build => {
+            state.today.seconds.chores += seconds;
         }
         TaskKind::Sleep => {
             state.today.seconds.sleep += seconds;
@@ -2447,6 +2468,7 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.seconds.gather);
     h.write_i64(d.seconds.cut);
     h.write_i64(d.seconds.make);
+    h.write_i64(d.seconds.chores);
     h.write_i64(d.gathered_kcal);
     h.write_i64(d.spent_kcal);
     h.write_i64(d.alive);
@@ -2457,6 +2479,7 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.gathered_berries_kcal);
     h.write_i64(d.gathered_nuts_kcal);
     h.write_i64(d.gathered_fish_kcal);
+    h.write_i64(d.cooked_kcal);
     h.write_i64(d.wood_stock);
     h.write_slice_i64(&d.end_energy_kcal);
     h.write_i64(d.spoiled_kcal);
@@ -2567,6 +2590,7 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     h.write_i64(t.axes_worn_out);
     h.write_i64(t.axe_sales);
     h.write_i64(t.axe_sales_kcal);
+    h.write_i64(t.cooked_kcal);
 }
 
 /// Computes deterministic FNV-1a digests for `state.days`, `state.totals`, and the combined end state.
