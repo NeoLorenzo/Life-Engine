@@ -2,7 +2,7 @@
 //! past the valley edge, and the grass near the camera.
 
 use glam::{Vec2, Vec3};
-use valley_core::mesh::{GROUND_AREA, GroundMesh, mesh_height, triangle_at};
+use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, mesh_height, triangle_at};
 use valley_core::routes::NavMap;
 use valley_core::terrain::{DIRT, STONE};
 
@@ -61,11 +61,127 @@ fn height_anywhere(mesh: &GroundMesh, half_cm: f32, mean: f32, p: Vec2) -> f32 {
     inside + (hills - inside) * smoothstep(0.0, 700.0, out)
 }
 
+/// The land and water as the graphics card gets them, once per run.
+pub struct Land {
+    /// Triangles of ground and water, `TERRAIN_FLOATS_PER_VERT` floats a corner.
+    pub verts: Vec<f32>,
+    pub shore: ShoreMap,
+}
+
+pub fn build_land(nav: &NavMap, half_cm: f32, mean: f32) -> Land {
+    Land {
+        verts: build_terrain(nav, half_cm, mean),
+        shore: ShoreMap::new(&nav.mesh, half_cm),
+    }
+}
+
+/// How far each spot is from the water's edge, so that the shader can soften and move the edge
+/// without finer triangles. Square, from the north-west corner, two signed bytes a spot: metres into
+/// the water (land is negative) with 127 for [`SHORE_REACH_M`], and how strongly the water laps at
+/// the nearest shore, with 127 for a wide lake.
+pub struct ShoreMap {
+    pub side: u32,
+    pub spots: Vec<[i8; 2]>,
+}
+
+/// `shore_at` in the shader knows this number too.
+const SHORE_REACH_M: f32 = 6.0;
+const SHORE_SPOT_M: f32 = 2.0;
+/// Rounding off the corners of the mesh may move the water's edge by at most this much.
+const SHORE_ROUNDING_M: f32 = 0.3;
+
+impl ShoreMap {
+    pub fn new(mesh: &GroundMesh, half_cm: f32) -> Self {
+        let side = (half_cm * 0.02 / SHORE_SPOT_M).round().max(1.0) as usize;
+        let spot_m = half_cm * 0.02 / side as f32;
+        // Corners in spots, where whole numbers are the middles of spots.
+        let at = |t: usize, k: usize| {
+            let v = mesh.tv[3 * t + k % 3] as usize;
+            Vec2::new(mesh.vx[v] as f32, mesh.vy[v] as f32) * 0.01 / spot_m - Vec2::splat(0.5)
+        };
+        let span = |lo: f32, hi: f32| {
+            let last = side as f32 - 1.0;
+            lo.ceil().clamp(0.0, last) as usize..=hi.floor().clamp(0.0, last) as usize
+        };
+
+        let mut lake_m2 = vec![0.0_f64; mesh.body.iter().max().map_or(0, |&b| b + 1) as usize];
+        for t in (0..mesh.triangles).filter(|&t| mesh.area[t] == LAKE_AREA) {
+            lake_m2[mesh.body[t] as usize] += mesh.area2[t] as f64 / 20_000.0;
+        }
+
+        let mut wet = vec![false; side * side];
+        let mut near = vec![(SHORE_REACH_M, 0.0_f32); side * side];
+        for t in (0..mesh.triangles).filter(|&t| mesh.area[t] != GROUND_AREA) {
+            let [a, b, c] = [0, 1, 2].map(|k| at(t, k));
+            for y in span(a.y.min(b.y).min(c.y), a.y.max(b.y).max(c.y)) {
+                // Where this row crosses the sides of the triangle.
+                let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+                for (p, q) in [(a, b), (b, c), (c, a)] {
+                    let f = (y as f32 - p.y) / (q.y - p.y);
+                    if (0.0..=1.0).contains(&f) {
+                        let x = p.x + (q.x - p.x) * f;
+                        (lo, hi) = (lo.min(x), hi.max(x));
+                    }
+                }
+                if lo <= hi && hi >= 0.0 && lo <= side as f32 - 1.0 && lo.ceil() <= hi.floor() {
+                    wet[y * side..][span(lo, hi)].fill(true);
+                }
+            }
+
+            let laps = if mesh.area[t] == LAKE_AREA {
+                (lake_m2[mesh.body[t] as usize] / 100_000.0).powf(0.4) as f32
+            } else {
+                0.25
+            };
+            let reach = SHORE_REACH_M / spot_m;
+            for (p, q) in (0..3)
+                .filter(|&e| mesh.shore[3 * t + e] != 0)
+                .map(|e| (at(t, e), at(t, e + 1)))
+            {
+                let along = q - p;
+                for y in span(p.y.min(q.y) - reach, p.y.max(q.y) + reach) {
+                    for x in span(p.x.min(q.x) - reach, p.x.max(q.x) + reach) {
+                        let to = Vec2::new(x as f32, y as f32) - p;
+                        let f = (to.dot(along) / along.length_squared()).clamp(0.0, 1.0);
+                        let far = (to - along * f).length() * spot_m;
+                        let best = &mut near[y * side + x];
+                        if far < best.0 {
+                            *best = (far, laps.min(1.0));
+                        }
+                    }
+                }
+            }
+        }
+
+        let signed = |i: usize| if wet[i] { near[i].0 } else { -near[i].0 };
+        let spots = (0..side * side)
+            .map(|i| {
+                let exact = signed(i);
+                let (x, y) = (i % side, i / side);
+                let inside = x > 0 && y > 0 && x + 1 < side && y + 1 < side;
+                let depth = if exact.abs() < SHORE_REACH_M && inside {
+                    let row = |i: usize| signed(i - 1) + 2.0 * signed(i) + signed(i + 1);
+                    let round = (row(i - side) + 2.0 * row(i) + row(i + side)) / 16.0;
+                    round.clamp(exact - SHORE_ROUNDING_M, exact + SHORE_ROUNDING_M)
+                } else {
+                    exact
+                };
+                let byte = |v: f32| (v * 127.0).round() as i8;
+                [byte(depth / SHORE_REACH_M), byte(near[i].1)]
+            })
+            .collect();
+        Self {
+            side: side as u32,
+            spots,
+        }
+    }
+}
+
 /// Ground and water triangles with shared, averaged normals, plus the hills outside.
 ///
 /// Colour carries what the shader needs to paint the surface: on land the shares of bare soil and
 /// stone at that vertex; on water the depth in metres.
-pub fn build_terrain(nav: &NavMap, half_cm: f32, mean: f32) -> Vec<f32> {
+fn build_terrain(nav: &NavMap, half_cm: f32, mean: f32) -> Vec<f32> {
     let mesh = &nav.mesh;
     let at = |v: usize| Camera::cm_to_world(mesh.vx[v], mesh.vh[v], mesh.vy[v], half_cm);
     let mut normals = vec![Vec3::ZERO; mesh.vertices];
@@ -252,4 +368,66 @@ pub fn ground_cover(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::RunSettings;
+    use valley_core::engine::create_valley_with_shore;
+
+    #[test]
+    fn the_drawn_edge_of_the_water_is_where_the_simulation_has_it() {
+        let settings = RunSettings {
+            world_km: 2,
+            founders: 4,
+            ..RunSettings::default()
+        };
+        let cfg = settings.to_valley_config().expect("valid");
+        let state = create_valley_with_shore(cfg, false).expect("valley");
+        let (mesh, half_cm) = (&state.nav.mesh, 100_000.0);
+        let map = ShoreMap::new(mesh, half_cm);
+        let side = map.side as usize;
+        // As the graphics card reads it: metres into the water, smooth between spots.
+        let into = |p: Vec2| {
+            let q = p / SHORE_SPOT_M - Vec2::splat(0.5);
+            let (c, f) = (q.floor(), q - q.floor());
+            let at = |dx: f32, dy: f32| {
+                let [x, y] = [c.x + dx, c.y + dy].map(|v| v.clamp(0.0, side as f32 - 1.0) as usize);
+                f32::from(map.spots[y * side + x][0]) / 127.0 * SHORE_REACH_M
+            };
+            let row = |dy: f32| at(0.0, dy) + (at(1.0, dy) - at(0.0, dy)) * f.x;
+            row(0.0) + (row(1.0) - row(0.0)) * f.y
+        };
+        let at = |v: i32| Vec2::new(mesh.vx[v as usize] as f32, mesh.vy[v as usize] as f32) * 0.01;
+
+        let mut off: Vec<f32> = mesh
+            .shore_edges
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|&[a, b]| [0.1, 0.3, 0.5, 0.7, 0.9].map(|f| at(a).lerp(at(b), f)))
+            .filter(|p| p.min_element() > 4.0 && p.max_element() < 1_996.0)
+            .map(|p| into(p).abs())
+            .collect();
+        off.sort_by(f32::total_cmp);
+        let share = |f: f32| off[(off.len() as f32 * f) as usize];
+        println!(
+            "edge off by {} m, {} m, {} m (half, 90%, 99%)",
+            share(0.5),
+            share(0.9),
+            share(0.99)
+        );
+        assert!(off.len() > 1_000);
+        assert!(share(0.5) < 0.1 && share(0.9) < 0.4 && share(0.99) < 0.8);
+
+        // Away from the edge, wet is wet and dry is dry.
+        for t in 0..mesh.triangles {
+            let p = Vec2::new(mesh.cx[t] as f32, mesh.cy[t] as f32) * 0.01;
+            let d = into(p);
+            if d.abs() > 1.0 {
+                assert_eq!(d > 0.0, mesh.area[t] != GROUND_AREA, "at {p}: {d} m");
+            }
+        }
+    }
 }

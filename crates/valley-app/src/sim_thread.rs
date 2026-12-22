@@ -404,7 +404,7 @@ mod tests {
             if let Ok(msg) = handle.rx.recv_timeout(Duration::from_millis(100)) {
                 match msg {
                     SimMessage::WorldReady { world, snapshot } => {
-                        assert!(!world.terrain.is_empty());
+                        assert!(!world.terrain.verts.is_empty());
                         assert_eq!(snapshot.living, 6);
                         got_world = true;
                         break;
