@@ -386,8 +386,8 @@ impl Path {
     /// Which way a deer faces at the end of it.
     fn last_way(&self) -> (i32, i32) {
         let pairs = self.points[..self.corners].windows(2).rev();
-        let ways = pairs.map(|p| towards(p[0], p[1], (0, 0)));
-        ways.filter(|w| *w != (0, 0)).next().unwrap_or((1, 0))
+        let mut ways = pairs.map(|p| towards(p[0], p[1], (0, 0)));
+        ways.find(|w| *w != (0, 0)).unwrap_or((1, 0))
     }
 
     fn at(&self, land: &DeerLand, second: i64) -> Pose {
@@ -588,7 +588,9 @@ impl Herd {
         let doing = match what {
             What::Feed if mood == 0 || deer.rutting && mood < 7 => Doing::Standing,
             What::Feed => Doing::Feeding,
-            What::Lie if hash(deer.id, second.div_euclid(700), 17) % 3 == 0 => Doing::Lying,
+            What::Lie if hash(deer.id, second.div_euclid(700), 17).is_multiple_of(3) => {
+                Doing::Lying
+            }
             What::Lie => Doing::Chewing,
             What::Drink | What::Stand => Doing::Standing,
         };
@@ -1077,13 +1079,12 @@ impl Deers {
             let ground = land.ways(herd.species, here).next().unwrap_or(here);
             return (ground, What::Feed, feeds);
         }
-        while let Some(to) = herd.going.pop_front() {
-            if !land.ways(herd.species, here).any(|w| w == to) || self.shut.way(here, to) {
-                herd.going.clear();
-                break;
+        if let Some(to) = herd.going.pop_front() {
+            if land.ways(herd.species, here).any(|w| w == to) && !self.shut.way(here, to) {
+                // It feeds a little as it goes.
+                return (to, What::Feed, 300 + draw(3) % 600);
             }
-            // It feeds a little as it goes.
-            return (to, What::Feed, 300 + draw(3) % 600);
+            herd.going.clear();
         }
         // They are thirsty again after most of a day, or in the cold after nearly two.
         let dry = if warm { 14 } else { 36 } * 3_600;

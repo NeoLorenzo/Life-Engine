@@ -559,3 +559,63 @@ In the joined valley 0.23 to 0.41 hares are caught per 100 trap nights, hares fa
 75. Cordage and basketry at La Draga, about 5300 BC: lime bast and nettle were both twisted into cord. https://ddd.uab.cat/pub/artpub/2023/7df72699be6e/1-s2.0-S2352409X23002675-main.pdf
 76. Review of Pointer and Harward on harvesting lime bast, EXARC Journal (2026). https://www.exarc.net/sites/default/files/2026-08/Book%20Review_%20Lime%20Bast%20Harvest%2C%20Preparation%20%26%20Use%20by%20Sally%20Pointer%20and%20Chiz%20Harward%20_%20The%20EXARC%20Journal.pdf
 77. Making cordage by hand. https://primitiveways.com/cordage.html
+
+## Step 19.7: deer, 2026-12-22
+
+[Specification](DELTA_SPEC_DEER.md). Two amounts of food were fitted to the density of deer in Białowieża, and the fat of calves to the share that live to two years on Rum. Nothing was tuned to help people. Several papers could not be opened. Where a figure was read only in a search summary, the table says so.
+
+| Setting | Value | Reason | Quality |
+|---|---|---|---|
+| `red_deer_per_km2`, `roe_deer_per_km2` | 3 and 3 at the start only | Red deer in Białowieża 2 to 3.5 a km² [101]; over a century 0 to 5.4 red and 0.6 to 4.8 roe [102] | Measured, read as a summary |
+| `red_deer_food_kg_per_hectare`, `roe_deer_food_kg_per_hectare` | 20 and 8 kg of dry food at the end of summer | Fitted, so that numbers settle near those densities. They stand for grass, herbs and browse, which are not plants in the valley yet | Fitted |
+| Food eaten in a day, dry | Red hind 2.6 kg, stag 3.6 kg; roe 0.65 and 0.7 kg | About 2 to 3% of body weight | Estimate |
+| Red deer births, rut | Late May to mid June; mid September to early November | Calves late May to June, rut mid September to mid November [103] | Measured |
+| Roe deer births, rut | Late May to mid June; mid July to late August | Fawns in June, usually two; rut July and August [104] | Tertiary, read as a summary |
+| Antlers, red | Cast around 1 April, clean in late August | Cast in March and April, velvet cleaned in August and September [103] | Measured |
+| Antlers, roe | Cast in late November, clean in April | Cast in November and December, clean by April or May [105] | Secondary, read as a summary |
+| Calves lie hidden | Red 10 days, roe 22 days | Red calves follow from 7 to 10 days [106]; roe estimated | Secondary; estimate |
+| Newborns lost early | Red 16%, roe 28% in the first month | Cold, illness and foxes | Estimate |
+| Accidents and illness, grown | Red 4%, roe 7% a year | | Estimate |
+| Worn teeth | From 9.5 years (red) and 7 years (roe) | Red deer on Rum that lived past youth died just under 9 (stags) and just over 10 years old (hinds) [103]; roe live 7 to 8 years [104] | Measured; tertiary, read as a summary |
+| Calves' fat | 74% of a grown deer's share | Fitted so that about as many red calves see their second birthday as on Rum | Fitted |
+| Largest winter group | Red 12, stags 5, roe 6 | Red groups of 2.7 on average in spring and summer and 6.9 in autumn and winter [107] | Measured, read as a summary; the limits are estimates |
+| Home range radius | Red 1.5 km, roe 500 m | Roe does use about 60 ha in winter [108]; red ranges run from 26 ha to over 5,000 ha | Read as a summary, then estimate |
+| Distance at which a walker makes them run | Roe 55 m, red 100 m in the open | Roe and fallow deer fled a walker at 42 to 65 m, sooner in open land than in cover [109]. No figure in metres was found for red deer | Roe measured; red estimate |
+| Cover | Trunks and bushes on the line of sight shorten it: twelve trunks halve it | Shorter in dense cover [109], amount not given | Estimate |
+| Watching, shunning | They stand and look from up to twice that distance; they keep off the place for 5 days | | Estimate |
+| Feeding and chewing | Bouts of about two hours, day and night | Several bouts in 24 hours, more of them by day in winter [110] | Measured, read as a summary; bout length estimate |
+| Drinking | After 14 to 21 hours in the warm half of the year, 36 to 54 in the cold half | Fresh plants hold much of their water | Estimate |
+| Walk, trot, gallop | 1.25, 4 and 11 m/s; a gallop of 250 m at most | | Estimate |
+| Water they walk through | Up to 80 cm (red) and 40 cm (roe) | About the length of their legs | Estimate |
+| Shoulder height, drawn | Red hind 113 cm, stag 124 cm; roe 65 and 67 cm | Red 95 to 130 cm [111]; roe 63 to 67 cm [104] | Tertiary |
+
+Predators: wolves were the main killer of red deer in Białowieża and took 9 to 13% of the spring and summer number a year, and 3 to 4% of the roe [101]. The valley has none. Hunger at the end of winter, worn teeth, accidents and the early loss of calves take their place. On Rum, when culling stopped, numbers rose and then levelled because fewer calves were born and fewer lived [112]; the same happens here.
+
+Pattern check over ten years, with no people:
+
+| | Seed 20260813 | Seed 3 | Compared with |
+|---|---|---|---|
+| Red deer a km², lowest and highest year | 2.8 to 4.1 | 1.8 to 4.0 | 2 to 3.5 [101] |
+| Roe deer a km² | 2.7 to 3.4 | 2.8 to 3.9 | 0.6 to 4.8 [102] |
+| Red group, summer / winter | 1.6 / 6.1 | 1.5 / 6.2 | 2.7 / 6.9 [107] |
+| Red calves that reached two years, female / male | 50% / 50% | 40% / 40% | 50% / 45% [103] |
+| Age of grown red deer at death, female / male | 8.5 / 8.2 | 8.6 / 8.7 | just over 10 / just under 9 [103] |
+
+Red deer therefore stand a little above the forest's figures in good years, hinds die about a year and a half too young, and summer groups are too small. In seed 3 one hard winter took red deer from 4.0 to 2.5 a km².
+
+Speed, 90 days with people: the deer's own work, timed inside the run, is 5.2% (seed 20260813) and 5.6% (seed 3) of the rest. Whole runs side by side differ by 5 to 7%.
+
+Sources added for step 19.7. Numbers start at 101 because other branches of the same day use those from 78:
+
+101. Survival and cause-specific mortality of red deer in Białowieża, Wildlife Biology 13(1), 2007; read as a search summary.
+102. Jędrzejewska and others, ungulates of Białowieża over a century; read as a search summary. https://rcin.org.pl/dlibra/publication/edition/12705/content
+103. Isle of Rum red deer project: the deer year. https://biology.ed.ac.uk/rumdeer/deer-year
+104. Roe deer, a tertiary source. https://en.wikipedia.org/wiki/Roe_deer
+105. British Deer Society: antler cycles; read as a search summary. https://bds.org.uk/index.php/advice-education/species/deer-antler-cycles
+106. Wildlife Online: red deer breeding biology; read as a search summary. https://www.wildlifeonline.me.uk/animals/article/red-deer-breeding-biology
+107. Red deer group sizes in Białowieża; read as a search summary, and the paper is not certain. https://link.springer.com/doi/10.1007/BF00317805
+108. Winter ranges of roe deer, Wildlife Biology 2(3), 1996; read as a search summary.
+109. de Boer and others, 2004: flight distance of roe and fallow deer; abstract. https://agris.fao.org/search/en/records/65def2bb0f3e94b9e5d32977
+110. Kamler and others, 2007: activity of red deer in Białowieża; read as a search summary.
+111. Red deer, a tertiary source. https://en.wikipedia.org/wiki/Red_deer
+112. Isle of Rum red deer project: population ecology. https://biology.ed.ac.uk/rumdeer/current-research/population-ecology

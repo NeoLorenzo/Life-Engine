@@ -11,7 +11,7 @@ use crate::layout::{ValleyLayout, on_main_land};
 use crate::mesh::{
     GROUND_AREA, GroundMesh, circle_walkable, plane_height, triangle_at, walkable_at,
 };
-use crate::places::PATCH_CM;
+use crate::places::{PATCH_CM, PlaceTable};
 use crate::rng::{RngStream, StreamKind};
 use crate::routes::{BankMemory, NavMap};
 use crate::units::{Cm, PointCm};
@@ -93,7 +93,7 @@ struct Way {
 
 #[derive(Debug, Clone)]
 pub struct DeerLand {
-    layout: Arc<ValleyLayout>,
+    places: Arc<PlaceTable>,
     /// The middles of the feeding grounds, and after them those of the drinking places.
     pub nodes: Vec<PointCm>,
     /// How many of the nodes are feeding grounds.
@@ -111,7 +111,7 @@ pub struct DeerLand {
 }
 
 impl DeerLand {
-    pub(crate) fn new(config: &ValleyConfig, nav: &NavMap, layout: &Arc<ValleyLayout>) -> Self {
+    pub(crate) fn new(config: &ValleyConfig, nav: &NavMap, layout: &ValleyLayout) -> Self {
         let mesh = &nav.mesh;
         let across = (config.valley_size_cm.0 / SIDE_CM).max(1);
         let mut rng = RngStream::for_substream(config.seed, StreamKind::DeerLand);
@@ -228,7 +228,7 @@ impl DeerLand {
         let hectares = land_cm2 / 100_000_000;
         let room = |kg: i32| (hectares * i128::from(kg) * 1_000 / grounds.max(1) as i128) as i32;
         Self {
-            layout: Arc::clone(layout),
+            places: Arc::clone(&layout.places),
             grounds,
             most_cover: cover.iter().copied().max().unwrap_or(0).max(1),
             cover,
@@ -377,7 +377,7 @@ impl DeerLand {
         least: i64,
     ) -> i64 {
         let noticed = |hidden: i64| species.flight_cm() * 12 / (12 + hidden);
-        let places = &self.layout.places;
+        let places = &self.places;
         let middle = crate::hares::between(deer, person, 1, 2);
         let whole = i64::from(distance(deer, person).0);
         // Twice the area between the line and a point is its distance from the line times `whole`.
@@ -427,7 +427,7 @@ impl DeerLand {
 
     /// Visits the plants and stones near `p`, with how far a deer keeps from each.
     fn plants_near(&self, p: PointCm, reach: i32, mut visit: impl FnMut(PointCm, i32)) {
-        let places = &self.layout.places;
+        let places = &self.places;
         let mut seen = [usize::MAX; 4];
         let corners = [
             (-reach, -reach),
@@ -485,7 +485,7 @@ impl DeerLand {
             );
         }
         // In thick growth it takes the nearest gap.
-        let places = &self.layout.places;
+        let places = &self.places;
         let ring = [
             (5, 0),
             (4, 4),
