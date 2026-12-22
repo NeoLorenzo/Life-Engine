@@ -4,7 +4,6 @@
 use std::collections::BTreeSet;
 
 use crate::config::ValleyConfig;
-use crate::geometry::distance;
 use crate::nature::{PersonNature, person_config};
 use crate::routes::{
     Knowledge, KnowledgeCache, NavMap, Route, SharedNavScratch, WalkEnergyRates,
@@ -181,7 +180,6 @@ pub fn find_walk_scratch(
     if label < 0 || label != components.component_of(last) {
         return None;
     }
-    let dry = |corridor: &[usize]| corridor.iter().skip(1).all(|&t| nav.wade[t] == LAND);
     let planned = |corridor: Vec<usize>, plan: WalkPlan, shared: &mut SharedNavScratch| {
         make(Some(corridor), plan, None, drop_id, rechecked, shared)
     };
@@ -190,38 +188,18 @@ pub fn find_walk_scratch(
     });
     let mut wet = None;
     if let Some(corridor) = straight {
-        let straight_on = dry(&corridor);
         let walk = planned(corridor, WalkPlan::Straight, shared);
-        if straight_on || barely_wet(config, &walk.route) {
+        if barely_wet(config, &walk.route) {
             return Some(walk);
         }
         wet = Some(walk);
     }
-    let round = (nav.wade[first] == LAND)
-        .then(|| dry_corridor_scratch(nav, knowledge, first, last, from, target, kcache, shared))
-        .flatten()
-        .map(|corridor| planned(corridor, WalkPlan::Steered, shared));
+    // Children who stay out of the water know only the ways round.
     if wade == LAND {
-        return round;
+        return dry_corridor_scratch(nav, knowledge, first, last, from, target, kcache, shared)
+            .map(|corridor| planned(corridor, WalkPlan::Steered, shared));
     }
-    if let Some(walk) = &round {
-        let length: i64 = walk
-            .route
-            .segments
-            .iter()
-            .map(|s| i64::from(s.length_cm.0))
-            .sum();
-        if length * 20 <= i64::from(distance(from, target).0) * 21 {
-            return round;
-        }
-    }
-    // Ties go to the way round, then to the straight line.
-    let quicker = |a: Option<WalkFound>, b: Option<WalkFound>| match (a, b) {
-        (Some(a), Some(b)) if b.route.time_units < a.route.time_units => Some(b),
-        (a, b) => a.or(b),
-    };
-    let best = quicker(round, wet);
-    let ford = wading_corridor(
+    let quickest = wading_corridor(
         nav,
         config,
         knowledge,
@@ -230,12 +208,13 @@ pub fn find_walk_scratch(
         last,
         from,
         target,
-        best.as_ref().map(|walk| &walk.route),
         &mut shared.search_buffers,
     )
-    .filter(|corridor| best.is_none() || !dry(corridor))
     .map(|corridor| planned(corridor, WalkPlan::Steered, shared));
-    quicker(best, ford)
+    match (wet, quickest) {
+        (Some(wet), Some(other)) if other.route.time_units < wet.route.time_units => Some(other),
+        (wet, other) => wet.or(other),
+    }
 }
 
 /// True when the water on a walk adds no more than a twentieth to its time, so no other way could

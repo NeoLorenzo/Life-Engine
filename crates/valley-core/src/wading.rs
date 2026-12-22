@@ -6,12 +6,12 @@
 use std::collections::BTreeSet;
 
 use crate::config::ValleyConfig;
-use crate::geometry::distance_sq;
+use crate::geometry::{distance, distance_sq};
 use crate::mesh::{GROUND_AREA, GroundMesh, plane_height, triangle_at};
 use crate::nature::PersonNature;
 use crate::routes::{
-    Knowledge, NavMap, Route, SearchBuffers, knows, on_walkable_ground, scaled_dist_ceil,
-    scaled_dist_floor,
+    Knowledge, NavMap, SearchBuffers, knows, on_walkable_ground, scaled_dist_ceil,
+    scaled_dist_floor, triangle_distance_zero, triangle_point,
 };
 use crate::terrain::{DEEPER, GRASS, SHALLOWS, Terrain, height_at, terrain_percent_of};
 use crate::units::{Cm, PointCm};
@@ -28,7 +28,9 @@ pub const CLOSED: u8 = 3;
 /// Height times weight, in cm·kg, from which a child keeps their footing, and a grown-up theirs.
 const CHILD_CM_KG: i32 = 2_500;
 const GROWN_CM_KG: i32 = 5_000;
-/// Depth is looked at every metre.
+/// How far onto the land someone leaving the water goes.
+const STEP_ASHORE_CM: i64 = 30;
+/// Depth is looked at every two metres.
 const DEPTH_STEP_CM: i32 = 200;
 
 /// Deepest class of water someone with this body wades.
@@ -70,7 +72,8 @@ pub fn nearest_shore(nav: &NavMap, knowledge: &Knowledge, wade: u8, p: PointCm) 
                     half(mesh.vx[v], mesh.vy[v])
                 };
                 let (x2, y2) = crossing(corner(e), corner(e + 1), from, from);
-                shores.push(PointCm::new(Cm((x2 / 2) as i32), Cm((y2 / 2) as i32)));
+                let edge = PointCm::new(Cm((x2 / 2) as i32), Cm((y2 / 2) as i32));
+                shores.push(step_onto(mesh, next, edge));
             } else if seen.insert(next) {
                 todo.push(next);
             }
@@ -79,6 +82,22 @@ pub fn nearest_shore(nav: &NavMap, knowledge: &Knowledge, wade: u8, p: PointCm) 
     shores
         .into_iter()
         .min_by_key(|&shore| (distance_sq(shore, p), shore.x, shore.y))
+}
+
+/// A point a step inland of `edge` on the triangle `t`, or its middle where it is too thin for one.
+fn step_onto(mesh: &GroundMesh, t: usize, edge: PointCm) -> PointCm {
+    let middle = triangle_point(mesh, t);
+    let far = i64::from(distance(edge, middle).0).max(1);
+    let part = |d: i32| (i64::from(d) * STEP_ASHORE_CM.min(far) / far) as i32;
+    let inland = PointCm::new(
+        Cm(edge.x.0 + part(middle.x.0 - edge.x.0)),
+        Cm(edge.y.0 + part(middle.y.0 - edge.y.0)),
+    );
+    if triangle_distance_zero(mesh, t, inland.x.0, inland.y.0) {
+        inland
+    } else {
+        middle
+    }
 }
 
 /// How deep the water on each triangle is at its deepest.
@@ -154,8 +173,7 @@ fn crossing(a: (i64, i64), b: (i64, i64), p: (i64, i64), goal: (i64, i64)) -> (i
 }
 
 /// Triangles of the quickest way over known land and water no deeper than `wade`, with a metre of
-/// water counted as the land it takes as long to walk. Looks no further than ways that could beat
-/// `best`.
+/// water counted as the land it takes as long to walk.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wading_corridor(
     nav: &NavMap,
@@ -166,7 +184,6 @@ pub(crate) fn wading_corridor(
     last: usize,
     from: PointCm,
     to: PointCm,
-    best: Option<&Route>,
     buffers: &mut SearchBuffers,
 ) -> Option<Vec<usize>> {
     let mesh = &nav.mesh;
@@ -175,17 +192,6 @@ pub(crate) fn wading_corridor(
         .map(|ground| i64::from(terrain_percent_of(config, ground)) * 1_000 / grass);
     let half = |p: PointCm| (i64::from(p.x.0) * 2, i64::from(p.y.0) * 2);
     let ((from_x2, from_y2), (to_x2, to_y2)) = (half(from), half(to));
-    // The search bends at every edge it crosses, a little more than the way walked in the end, so
-    // this finds what is clearly quicker.
-    let limit = best.map_or(i64::MAX, |route| {
-        let length: i64 = route
-            .segments
-            .iter()
-            .map(|s| i64::from(s.length_cm.0) * weight[usize::from(nav.wade[s.triangle])])
-            .sum();
-        scaled_dist_ceil(0, 0, 2 * length / 1_000, 0)
-    });
-
     let stamp = buffers.prepare(mesh.triangles);
     buffers.points.resize(mesh.triangles, (0, 0));
     buffers.points[first] = (from_x2, from_y2);
@@ -222,9 +228,6 @@ pub(crate) fn wading_corridor(
             let step = scaled_dist_ceil(px, py, x2, y2);
             let cost = buffers.costs[t] + step * weight[usize::from(nav.wade[t])] / 1_000;
             let least = cost + scaled_dist_floor(x2, y2, to_x2, to_y2);
-            if least > limit {
-                continue;
-            }
             if buffers.seen[next] != stamp
                 || cost < buffers.costs[next]
                 || (cost == buffers.costs[next] && (t as i32) < buffers.parents[next])
@@ -448,6 +451,28 @@ mod tests {
         assert!(land.metres(&walk, true) <= 4);
         // Nobody walks to a place in the water.
         assert!(land.walk(30, at(303, 250), at(303, 202)).is_none());
+    }
+
+    #[test]
+    fn the_way_ashore_ends_on_land_from_every_ford_in_the_valley() {
+        let config = ValleyConfig {
+            seed: 3,
+            ..ValleyConfig::default()
+        };
+        let terrain = generate_terrain(&config).expect("terrain");
+        let nav = build_nav(&config, &terrain, &terrain.ground);
+        let mesh = &nav.mesh;
+        let mut knowledge = Knowledge::new_empty(mesh.triangles);
+        knowledge.fill_all();
+        let mut tried = 0;
+        for t in (0..mesh.triangles).filter(|&t| nav.wade[t] == SHALLOW) {
+            let ford = PointCm::new(Cm(mesh.cx[t]), Cm(mesh.cy[t]));
+            if let Some(shore) = nearest_shore(&nav, &knowledge, SHALLOW, ford) {
+                assert!(!in_water(&nav, shore), "{ford:?} to {shore:?}");
+                tried += 1;
+            }
+        }
+        assert!(tried > 1_000, "{tried}");
     }
 
     #[test]

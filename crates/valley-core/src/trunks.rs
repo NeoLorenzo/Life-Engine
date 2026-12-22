@@ -6,7 +6,7 @@ use crate::nature::{PersonNature, person_config};
 use crate::places::{PATCH_CM, PlaceStocks, PlaceTable};
 use crate::routes::{
     CutPiece, Knowledge, NavMap, Route, RouteSegment, WalkEnergyRates, cut_path, knows,
-    line_triangles, loaded_speed, portals_of, segment_on,
+    line_triangles, loaded_speed, portals_of, segment_on, triangle_distance_zero,
 };
 use crate::units::{Cm, Kg, PointCm};
 
@@ -91,6 +91,16 @@ fn leg(
     out: &mut Vec<CutPiece>,
 ) -> Option<usize> {
     let mesh = &nav.mesh;
+    if triangle_distance_zero(mesh, first, b.x.0, b.y.0) {
+        out.push(CutPiece {
+            x0: a.x.0,
+            y0: a.y.0,
+            x1: b.x.0,
+            y1: b.y.0,
+            triangle: first,
+        });
+        return Some(first);
+    }
     let corridor = line_triangles(mesh, first, a, b, open)?;
     let portals = portals_of(mesh, &corridor);
     out.extend(cut_path(mesh, &corridor, &portals, &[a, b]));
@@ -261,8 +271,9 @@ pub fn round_trunks(
     };
     // The old walk between two lengths along it.
     let pieces_of = |from: i64, to: i64| -> Vec<CutPiece> {
-        (0..old.len())
-            .filter(|&i| begins[i + 1] > from && begins[i] < to)
+        let begin = begins[1..].partition_point(|&over| over <= from);
+        let end = begins[..old.len()].partition_point(|&begin| begin < to);
+        (begin..end)
             .map(|i| {
                 let (a, b) = ends(&old[i]);
                 let a = if begins[i] < from { point_at(from) } else { a };
@@ -278,7 +289,22 @@ pub fn round_trunks(
             .collect()
     };
 
-    let mut pieces: Vec<CutPiece> = Vec::with_capacity(old.len() + 6 * joined.len());
+    let personal = person_config(config, nature);
+    let rates = WalkEnergyRates::from_nature(nature);
+    let speed = loaded_speed(&personal, load_kg);
+    let timed = |piece: CutPiece| segment_on(nav, &personal, rates, speed, piece);
+    let mut segments: Vec<RouteSegment> = Vec::with_capacity(old.len() + 6 * joined.len());
+    let keep = |segments: &mut Vec<RouteSegment>, from: i64, to: i64| {
+        let begin = begins[1..].partition_point(|&over| over <= from);
+        let end = begins[..old.len()].partition_point(|&begin| begin < to);
+        for (i, piece) in (begin..end).zip(pieces_of(from, to)) {
+            if begins[i] >= from && begins[i + 1] <= to {
+                segments.push(old[i]);
+            } else {
+                segments.extend(timed(piece));
+            }
+        }
+    };
     let mut done = 0;
     for (from, to) in joined {
         let within = pieces_of(from, to);
@@ -290,20 +316,11 @@ pub fn round_trunks(
             .flat_map(|turns| [0, 1, -1].map(|side| (turns, side)))
             .find_map(|(turns, side)| past(nav, &within, &trunks, turns, side, &open));
         if let Some(bent) = bent {
-            pieces.extend(pieces_of(done, from));
-            pieces.extend(bent);
+            keep(&mut segments, done, from);
+            segments.extend(bent.into_iter().filter_map(timed));
             done = to;
         }
     }
-    pieces.extend(pieces_of(done, stop));
-
-    let personal = person_config(config, nature);
-    let rates = WalkEnergyRates::from_nature(nature);
-    let speed = loaded_speed(&personal, load_kg);
-    Some(Route::of(
-        pieces
-            .into_iter()
-            .filter_map(|piece| segment_on(nav, &personal, rates, speed, piece))
-            .collect(),
-    ))
+    keep(&mut segments, done, stop);
+    Some(Route::of(segments))
 }
