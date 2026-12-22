@@ -31,7 +31,7 @@ use crate::routes::{
 };
 use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
-use crate::stores::store_kcal;
+use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, speed_for_load};
 use crate::tidy::{Mess, mess_bearable};
 use crate::trade::{buying_pays, known_terms, night_wood, selling_pays, spare_wood, wanted_wood};
@@ -1332,12 +1332,29 @@ fn wood_to_cook(
     })
 }
 
+/// Dried fish in someone's store that goes off uneaten unless they start on it now, at the rate they
+/// and their children eat.
+fn dried_fish_due(view: &ForagerView<'_>) -> i64 {
+    let (config, person) = (view.config, view.person);
+    let a_day = day_kcal(config, person.nature.weight_kg) + view.family_day_kcal;
+    let keeps = i64::from(shelf_life_of(config, FoodKind::DriedFish)) * 60;
+    let (mut due, mut older) = (0, 0);
+    for lot in &person.store {
+        if lot.food == FoodKind::DriedFish {
+            older += i64::from(lot.kcal.0);
+            let left = (lot.harvest_tick.0 + keeps - view.minute.0).max(0);
+            due = due.max(older - a_day * left / MINUTES_PER_DAY);
+        }
+    }
+    due
+}
+
 /// Raw fish someone has at home that nobody will eat today and that they can hang up.
 fn fish_to_hang(view: &ForagerView<'_>, raw: i64) -> i64 {
     let person = view.person;
     let ready = carried_kcal(&person.carried) - raw;
     let hungry_for = i64::from(person.nature.reserve_max_kcal.0) - i64::from(person.energy_kcal.0);
-    let today = (hungry_for + view.family_day_kcal - ready).max(0);
+    let today = (hungry_for + view.family_day_kcal - ready - dried_fish_due(view)).max(0);
     (raw - today)
         .min(person.larder.room_kcal(view.config))
         .min(fish_to_dry(view))
@@ -1369,6 +1386,9 @@ fn cook_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
         return None;
     }
     let spare = fish_to_hang(view, raw);
+    if spare > 0 && person.hungry && dried_fish_due(view) > 0 {
+        return meal_at_home(view);
+    }
     let raw = raw - spare;
     // The hungry cook first.
     if raw == 0 || !view.fire.ready || (spare > 0 && !person.hungry) {

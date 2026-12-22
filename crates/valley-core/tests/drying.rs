@@ -95,6 +95,39 @@ fn dry_fish_goes_into_the_store() {
     books_balance(&end);
 }
 
+/// A hungry person at home with a catch of 6,000 kcal and 20,000 kcal of dried fish `age_days` old.
+fn hungry_with_dried_fish(age_days: i64) -> ValleyState {
+    let mut s = at_home(raw_fish(6_000));
+    let hunger = 4_000;
+    let p = &mut s.foragers[0];
+    p.energy_kcal = Kcal(p.nature.reserve_max_kcal.0 - hunger);
+    p.hungry = true;
+    let dried_at = Minute(NOON - age_days * 1_440);
+    p.store = vec![FoodLot::new(FoodKind::DriedFish, Kcal(20_000), dried_at)];
+    s.totals.initial_kcal += 20_000 - i64::from(hunger);
+    let end = step_valley(&s, Minute(NOON + 150));
+    books_balance(&end);
+    end
+}
+
+#[test]
+fn dried_fish_about_to_go_off_is_eaten_before_the_new_catch() {
+    let end = hungry_with_dried_fish(40);
+    let p = &end.foragers[0];
+    assert_eq!(end.totals.cooked_kcal, 0);
+    assert!(p.larder.hanging_kcal() > 5_000, "{:?}", p.larder);
+    let stored = carried_by_food(&p.store).dried_fish;
+    assert!((12_000..17_500).contains(&stored), "{stored}");
+}
+
+#[test]
+fn a_fresh_catch_is_cooked_while_the_dried_fish_still_keeps() {
+    let end = hungry_with_dried_fish(5);
+    assert!(end.totals.cooked_kcal > 2_000);
+    let stored = carried_by_food(&end.foragers[0].store).dried_fish;
+    assert!(stored > 19_000, "{stored}");
+}
+
 #[test]
 fn a_store_loses_less_on_a_floor() {
     // Too little food for its owner to lay a floor for it.

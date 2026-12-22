@@ -373,7 +373,7 @@ fn schedule_task(
         let rate = i128::from(state.config.store_kcal_per_hour.0);
         let room = (i64::from(person.nature.reserve_max_kcal.0)
             - i64::from(person.energy_kcal.0)
-            - carried_kcal(&person.carried))
+            - ready_kcal(&person.carried))
         .max(0) as i128;
         let stored = i128::from(store_kcal(&person.store) + state.shared_store_kcal(id));
         let net = (rate - i128::from(person.nature.rates.rest_kcal_per_hour.0)).max(1);
