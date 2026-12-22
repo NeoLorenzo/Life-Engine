@@ -1237,11 +1237,23 @@ pub fn estimate_minutes(
     speed_cm_per_minute: i32,
     climb_cm: i32,
 ) -> Minute {
-    let dist = i64::from(distance(from, to).0);
+    Minute((estimate_milli_minutes(config, from, to, speed_cm_per_minute, climb_cm) + 999) / 1_000)
+}
+
+/// The same estimate in thousandths of a minute. Whole minutes make everything within 75 m equally
+/// near, so choosing between places needs the finer figure.
+#[inline]
+pub fn estimate_milli_minutes(
+    config: &ValleyConfig,
+    from: PointCm,
+    to: PointCm,
+    speed_cm_per_minute: i32,
+    climb_cm: i32,
+) -> i64 {
+    let dist = i64::from(distance(from, to).0) * 1_000;
     let speed = i64::from(speed_cm_per_minute.max(1));
-    let horiz = (dist + speed - 1) / speed;
-    let climb = config.climb_minutes_per_metre.0 * i64::from(climb_cm.max(0));
-    Minute(horiz + (climb + 99) / 100)
+    let climb = config.climb_minutes_per_metre.0 * i64::from(climb_cm.max(0)) * 10;
+    (dist + speed - 1) / speed + climb
 }
 
 /// Walking speed in cm/s under `load_kg`, delegating to [`crate::tasks::speed_for_load`].

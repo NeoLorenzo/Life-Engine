@@ -389,7 +389,10 @@ pub struct ValleyConfig {
     /// Fallen wood lying under each tree of untouched woodland.
     pub tree_wood_kg: Kg,
     pub fell_wood: Kg,
+    /// All that someone of average strength can carry far, however it is held.
     pub wood_load: Kg,
+    /// Loose sticks that fit in their arms.
+    pub wood_armful: Kg,
     pub logs_per_tree: i32,
     pub log_kg: Kg,
     pub hut_logs: i32,
@@ -418,7 +421,7 @@ pub struct ValleyConfig {
     pub bed_leaves: Kg,
     /// Leaves over a whole hut.
     pub hut_leaves: Kg,
-    /// Leaves someone can hold in one bundle.
+    /// Leafy twigs someone can hold in their arms.
     pub leaf_load: Kg,
 
     // Bodies & personality
@@ -492,6 +495,10 @@ pub struct ValleyConfig {
     pub berry_season: SeasonWindow,
     /// When the trees are in leaf.
     pub leaf_season: SeasonWindow,
+    /// When the sap rises and bark peels off trees.
+    pub bark_season: SeasonWindow,
+    /// When this year's nettles are tall enough for their fibre.
+    pub nettle_season: SeasonWindow,
     pub nut_season: SeasonWindow,
     pub poor_year_per_mille: PerMille,
     pub good_year_per_mille: PerMille,
@@ -513,6 +520,54 @@ pub struct ValleyConfig {
     pub spit_build_minutes: Minute,
     pub rack_build_minutes: Minute,
     pub floor_build_minutes: Minute,
+    /// Time to strike one flake off a stone.
+    pub flake_minutes: Minute,
+    /// Minutes of cutting that blunt a flake.
+    pub flake_cut_minutes: Minute,
+    /// Time to cut one nettle and strip its fibre out.
+    pub nettle_minutes: Minute,
+    /// Time to fold a sheet of bark into a tray and tie its corners.
+    pub tray_build_minutes: Minute,
+    /// Time to knot cord into a strap for carrying.
+    pub strap_build_minutes: Minute,
+    /// Time to tie the logs of a hut together once they are all there.
+    pub hut_tie_minutes: Minute,
+    /// Days until strips of bark are too dry to tie.
+    pub strip_days: i32,
+    /// Days a bark tray lasts.
+    pub tray_days: i32,
+    /// Days twisted cord lasts in use, as in a strap.
+    pub strap_days: i32,
+    /// Strip cut and peeled off a tree in a minute.
+    pub strip_cm_per_minute: Cm,
+    /// Two-ply cord twisted by hand in an hour.
+    pub cord_cm_per_hour: Cm,
+    /// Strip one broad-leaved tree gives in a year and lives.
+    pub bark_cm_per_year: Cm,
+    /// Flakes one axe stone gives.
+    pub flakes_per_stone: i32,
+    /// Stems of nettle that stand round one clump of berries.
+    pub nettles_per_bush: i32,
+    /// Cord the fibre of one nettle makes.
+    pub nettle_cord_cm: Cm,
+    /// Strip that ties a store floor together.
+    pub floor_ties_cm: Cm,
+    /// Strip that ties a drying rack together.
+    pub rack_ties_cm: Cm,
+    /// Strip that ties the ridge and rafters of a hut.
+    pub hut_ties_cm: Cm,
+    /// Cord that binds the head of an axe.
+    pub axe_cord_cm: Cm,
+    /// Cord that ties the corners of a bark tray.
+    pub tray_cord_cm: Cm,
+    /// Bark in the sheet of a tray, as the strip it would have made.
+    pub tray_bark_cm: Cm,
+    /// Cord in a carrying strap.
+    pub strap_cord_cm: Cm,
+    /// Food someone carries with nothing to put it in.
+    pub hands_food_kg: Kg,
+    /// Food someone carries in a bark tray.
+    pub tray_kg: Kg,
     /// Days fish takes to dry in the half of the year with the longer days, in the other half, and
     /// in the smoke of a burning fire.
     pub dry_days_warm: i32,
@@ -740,6 +795,7 @@ impl Default for ValleyConfig {
             tree_wood_kg: Kg(16),
             fell_wood: Kg(10),
             wood_load: Kg(30),
+            wood_armful: Kg(12),
             logs_per_tree: 3,
             log_kg: Kg(35),
             hut_logs: 23,
@@ -753,12 +809,12 @@ impl Default for ValleyConfig {
             spit_wood: Kg(3),
             rack_wood: Kg(15),
             rack_kg: Kg(20),
-            hang_kg_per_hour: Kg(10),
+            hang_kg_per_hour: Kg(20),
             dried_weight_per_mille: PerMille(250),
             floor_wood: Kg(15),
             bed_leaves: Kg(10),
             hut_leaves: Kg(40),
-            leaf_load: Kg(10),
+            leaf_load: Kg(5),
 
             woman_height_cm: Cm(154),
             man_height_cm: Cm(165),
@@ -943,6 +999,14 @@ impl Default for ValleyConfig {
                 start_per_mille: PerMille(100),
                 end_per_mille: PerMille(720),
             },
+            bark_season: SeasonWindow {
+                start_per_mille: PerMille(96),
+                end_per_mille: PerMille(438),
+            },
+            nettle_season: SeasonWindow {
+                start_per_mille: PerMille(330),
+                end_per_mille: PerMille(1_000),
+            },
             nut_season: SeasonWindow {
                 start_per_mille: PerMille(450),
                 end_per_mille: PerMille(580),
@@ -962,9 +1026,33 @@ impl Default for ValleyConfig {
             fish_shelf_life_hours: 24,
             cooked_fish_shelf_life_hours: 48,
             cook_minutes: Minute(30),
-            spit_build_minutes: Minute(20),
-            rack_build_minutes: Minute(120),
-            floor_build_minutes: Minute(60),
+            spit_build_minutes: Minute(10),
+            rack_build_minutes: Minute(60),
+            floor_build_minutes: Minute(20),
+            flake_minutes: Minute(1),
+            flake_cut_minutes: Minute(60),
+            nettle_minutes: Minute(4),
+            tray_build_minutes: Minute(30),
+            strap_build_minutes: Minute(30),
+            hut_tie_minutes: Minute(30),
+            strip_days: 20,
+            tray_days: 60,
+            strap_days: 90,
+            strip_cm_per_minute: Cm(200),
+            cord_cm_per_hour: Cm(300),
+            bark_cm_per_year: Cm(2_000),
+            flakes_per_stone: 8,
+            nettles_per_bush: 40,
+            nettle_cord_cm: Cm(16),
+            floor_ties_cm: Cm(400),
+            rack_ties_cm: Cm(1_200),
+            hut_ties_cm: Cm(2_000),
+            axe_cord_cm: Cm(200),
+            tray_cord_cm: Cm(100),
+            tray_bark_cm: Cm(400),
+            strap_cord_cm: Cm(400),
+            hands_food_kg: Kg(2),
+            tray_kg: Kg(8),
             dry_days_warm: 3,
             dry_days_cold: 10,
             dry_days_fire: 1,
@@ -1011,10 +1099,10 @@ impl Default for ValleyConfig {
             store_kcal_per_hour: Kcal(6_000),
             store_kcal_per_day: Kcal(2_500),
             pregnancy_kcal_per_day: Kcal(300),
-            wood_per_hour: Kg(15),
-            leaf_kg_per_hour: Kg(20),
-            leaf_lay_kg_per_hour: Kg(60),
-            stack_kg_per_hour: Kg(60),
+            wood_per_hour: Kg(600),
+            leaf_kg_per_hour: Kg(120),
+            leaf_lay_kg_per_hour: Kg(300),
+            stack_kg_per_hour: Kg(900),
             fire_wood_per_hour: Kg(1),
             campfire_wood_per_hour: Kg(1),
             water_base_ml_per_day: Ml(2_000),
@@ -1190,7 +1278,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedMinutes,
         min: 1,
         max: 1_440,
-        default: 20,
+        default: 10,
         get: |c| c.spit_build_minutes.0,
     },
     TimingSpec {
@@ -1199,7 +1287,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedMinutes,
         min: 1,
         max: 1_440,
-        default: 120,
+        default: 60,
         get: |c| c.rack_build_minutes.0,
     },
     TimingSpec {
@@ -1208,7 +1296,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedMinutes,
         min: 1,
         max: 1_440,
-        default: 60,
+        default: 20,
         get: |c| c.floor_build_minutes.0,
     },
     TimingSpec {
@@ -1217,7 +1305,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedRate,
         min: 1,
         max: 100,
-        default: 10,
+        default: 20,
         get: |c| i64::from(c.hang_kg_per_hour.0),
     },
     TimingSpec {
@@ -1262,7 +1350,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedRate,
         min: 1,
         max: 1_000,
-        default: 60,
+        default: 900,
         get: |c| i64::from(c.stack_kg_per_hour.0),
     },
     TimingSpec {
@@ -1612,8 +1700,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         anchor: Anchor::Day,
         scale: TimingScale::FixedRate,
         min: 1,
-        max: 500,
-        default: 15,
+        max: 1_000,
+        default: 600,
         get: |c| i64::from(c.wood_per_hour.0),
     },
     TimingSpec {
@@ -1703,7 +1791,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedRate,
         min: 1,
         max: 1000,
-        default: 20,
+        default: 120,
         get: |c| i64::from(c.leaf_kg_per_hour.0),
     },
     TimingSpec {
@@ -1712,8 +1800,116 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedRate,
         min: 1,
         max: 1000,
-        default: 60,
+        default: 300,
         get: |c| i64::from(c.leaf_lay_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "flake_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 10,
+        default: 1,
+        get: |c| c.flake_minutes.0,
+    },
+    TimingSpec {
+        name: "flake_cut_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 5,
+        max: 600,
+        default: 60,
+        get: |c| c.flake_cut_minutes.0,
+    },
+    TimingSpec {
+        name: "nettle_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 60,
+        default: 4,
+        get: |c| c.nettle_minutes.0,
+    },
+    TimingSpec {
+        name: "tray_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 30,
+        get: |c| c.tray_build_minutes.0,
+    },
+    TimingSpec {
+        name: "strap_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 30,
+        get: |c| c.strap_build_minutes.0,
+    },
+    TimingSpec {
+        name: "hut_tie_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 30,
+        get: |c| c.hut_tie_minutes.0,
+    },
+    TimingSpec {
+        name: "strip_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 20,
+        get: |c| i64::from(c.strip_days),
+    },
+    TimingSpec {
+        name: "tray_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 1_000,
+        default: 60,
+        get: |c| i64::from(c.tray_days),
+    },
+    TimingSpec {
+        name: "strap_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 10,
+        max: 1_000,
+        default: 90,
+        get: |c| i64::from(c.strap_days),
+    },
+    TimingSpec {
+        name: "strip_cm_per_minute",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 20,
+        max: 1_000,
+        default: 200,
+        get: |c| i64::from(c.strip_cm_per_minute.0),
+    },
+    TimingSpec {
+        name: "cord_cm_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 50,
+        max: 3_000,
+        default: 300,
+        get: |c| i64::from(c.cord_cm_per_hour.0),
+    },
+    TimingSpec {
+        name: "bark_cm_per_year",
+        anchor: Anchor::Year,
+        scale: TimingScale::AnnualRate,
+        min: 100,
+        max: 20_000,
+        default: 2_000,
+        get: |c| i64::from(c.bark_cm_per_year.0),
     },
     TimingSpec {
         name: "bed_kg_days",
@@ -2019,6 +2215,8 @@ impl ValleyConfig {
         for (name, window) in [
             ("berry_season", self.berry_season),
             ("leaf_season", self.leaf_season),
+            ("bark_season", self.bark_season),
+            ("nettle_season", self.nettle_season),
             ("nut_season", self.nut_season),
         ] {
             if window.start_per_mille.0 < 0
@@ -2352,6 +2550,19 @@ impl ValleyConfig {
             || self.bed_leaves <= Kg(0)
             || self.hut_leaves <= Kg(0)
             || self.leaf_load <= Kg(0)
+            || self.wood_armful <= Kg(0)
+            || self.flakes_per_stone <= 0
+            || self.nettles_per_bush <= 0
+            || self.nettle_cord_cm <= Cm(0)
+            || self.floor_ties_cm <= Cm(0)
+            || self.rack_ties_cm <= Cm(0)
+            || self.hut_ties_cm <= Cm(0)
+            || self.axe_cord_cm <= Cm(0)
+            || self.tray_cord_cm <= Cm(0)
+            || self.tray_bark_cm <= Cm(0)
+            || self.strap_cord_cm <= Cm(0)
+            || self.hands_food_kg <= Kg(0)
+            || self.tray_kg <= Kg(0)
             || self.dried_weight_per_mille <= PerMille(0)
         {
             errors.push(

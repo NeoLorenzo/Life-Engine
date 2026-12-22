@@ -13,12 +13,14 @@ use eframe::egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use eframe::wgpu;
 use eframe::wgpu::util::DeviceExt;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
+use valley_core::cooking::Structure;
 use valley_core::mesh::{GROUND_AREA, GroundMesh, mesh_height, plane_height, triangle_at};
 use valley_core::tasks::TaskKind;
 use valley_core::terrain::{Terrain, height_at};
 
 use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
+use crate::fibre::draw_fibre;
 use crate::flora;
 use crate::geometry::{
     INSTANCE_FLOATS, LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, ModelMeshData, SharedMesh,
@@ -35,8 +37,9 @@ use crate::people::{
 };
 use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, plant_meshes};
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01, year_fraction};
-use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
+use crate::snapshot::{HutSnap, LiveSnapshot, PersonSnap, StaticWorld};
 use crate::traps::{self, draw_traps};
+use crate::work::{Doing, Works};
 
 const MSAA_SAMPLES: u32 = 4;
 /// Layout in `SceneUniforms`: 248 floats up to the end of the camps, then the leaves of hazel and bilberry.
@@ -151,7 +154,9 @@ pub struct FrameScratch {
     waterside: BTreeMap<usize, (BankKey, Vec3, Vec3)>,
     cover_key: (u64, i32, i32, i32, usize),
     cover: Vec<(MeshSlot, Vec<f32>)>,
-    camps: Camps,
+    pub camps: Camps,
+    /// Tasks on their way, and what they have changed so far.
+    pub works: Works,
     /// The things of the camps near `goods_at`, one list per [`Thing::slot`].
     goods: Vec<Vec<f32>>,
     goods_at: Option<(i32, i32)>,
@@ -179,7 +184,14 @@ impl FrameScratch {
             self.seats.clear();
             self.waterside.clear();
         }
-        if self.camps.update(world, snap) {
+        let new = self.camps.update(world, snap);
+        let pace = if allow_smooth {
+            tick.pace
+        } else {
+            f32::INFINITY
+        };
+        let camps = &self.camps;
+        if self.works.update(world, snap, camps, display_minute, pace) || new {
             self.goods_at = None;
         }
         let max_id = snap.persons.iter().map(|p| p.id).max().unwrap_or(0);
@@ -267,17 +279,24 @@ impl FrameScratch {
         let wet = shown.map_or(0.0, |f| {
             Shallows::of(world).depth_m(f.pos.x, f.pos.z).unwrap_or(0.0)
         });
+        let doing = self.works.of(person.id).copied().unwrap_or(Doing {
+            with: person.carrying,
+            plant: person.plant,
+            ..Doing::default()
+        });
         let mut goal = Goal {
             pos: base,
             facing,
             walking: false,
             task: person.task,
-            with: person.carrying,
+            with: doing.with,
             carried_by: person.carried_by,
             height: height / 1.7,
             // Wading is slow going.
             ease: 1.0 - (wet / height * 1.6).min(0.6),
             hut: None,
+            beat: doing.beat,
+            trunk: doing.trunk.map(|t| Vec3::new(t.x, 0.0, t.y)),
         };
         if person.carried_by.is_some() {
             return goal;
@@ -289,13 +308,18 @@ impl FrameScratch {
             goal.walking = person.walking;
             return goal;
         }
-        if let Some(plant) = person.plant.and_then(|p| world.plants.get(p)) {
+        if let Some((at, face)) = doing.stand {
+            goal.pos = Vec3::new(at.x, base.y, at.y);
+            goal.facing = Vec3::new(face.x, 0.0, face.y);
+            return goal;
+        }
+        if let Some(plant) = doing.plant.and_then(|p| world.plants.get(p)) {
             let size = plant.size.max(0.9);
             let reach = match plant.kind {
                 PlantKind::Berry => 0.80 * size,
                 PlantKind::Hazel => 1.15 * size,
                 PlantKind::Tree if person.task == Some(TaskKind::Gather) => 1.5 * size,
-                PlantKind::Tree if person.task == Some(TaskKind::Leaves) => 1.1 * size,
+                PlantKind::Tree if person.task == Some(TaskKind::Leaves) => 1.35 * size,
                 PlantKind::Tree => chop_reach_m(plant.size),
                 PlantKind::WoodPile | PlantKind::Stone => 0.6 * size,
             };
@@ -470,6 +494,7 @@ impl Default for FrameScratch {
             cached_ring_key: Vec::new(),
             cached_ring_verts: Vec::new(),
             camps: Camps::default(),
+            works: Works::default(),
             goods: vec![Vec::new(); THINGS],
             goods_at: None,
             person_pos: Vec::new(),
@@ -790,6 +815,11 @@ impl ValleyGpuState {
                     format: wgpu::VertexFormat::Uint32x4,
                     offset: 32,
                     shader_location: 7,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Uint32,
+                    offset: 48,
+                    shader_location: 8,
                 },
             ],
         };
@@ -1742,7 +1772,7 @@ pub fn build_frame_data(
         }
     }
 
-    scratch.refresh_goods(snap, world.hut_logs_max, eye, &mut ground);
+    scratch.refresh_goods(world, snap, eye, &mut ground);
     for (slot, floats) in scratch.goods.iter().enumerate() {
         scratch.buckets[MeshSlot::Things as usize + slot].extend_from_slice(floats);
     }
@@ -1848,7 +1878,7 @@ pub fn build_frame_data(
             &figure.pose,
             root,
             figure.task,
-            (moving, figure.motion.cycle),
+            figure.motion,
             with,
             head,
             |part, m| {
@@ -2005,16 +2035,17 @@ fn frustum_planes(vp: Mat4) -> [Vec4; 5] {
 }
 
 fn push_thing(lists: &mut [Vec<f32>], thing: Thing, at: Mat4, color: [f32; 3]) {
-    // Not foliage, however it is tinted.
-    push_instance(&mut lists[thing.slot()], at, color, -1.0);
+    // Not foliage, however it is tinted. Below -1.5 it is left out of the picture with its tree.
+    let flags = if thing == Thing::Scar { -2.0 } else { -1.0 };
+    push_instance(&mut lists[thing.slot()], at, color, flags);
 }
 
 impl FrameScratch {
     /// Lays out the things of the camps again when the simulation or the camera has moved on.
     fn refresh_goods(
         &mut self,
+        world: &StaticWorld,
         snap: &LiveSnapshot,
-        logs_max: i32,
         eye: Vec3,
         ground: &mut Ground<'_>,
     ) {
@@ -2026,10 +2057,30 @@ impl FrameScratch {
         let goods = &mut self.goods;
         goods.iter_mut().for_each(Vec::clear);
         let mut put = |thing: Thing, m: Mat4, c: [f32; 3]| push_thing(goods, thing, m, c);
-        draw_camps(&self.camps, snap, ground, eye, &mut put);
-        for hut in snap.huts.iter().filter(|h| h.logs > 0 && !h.abandoned) {
-            draw_hut(ground, hut, logs_max, &mut put);
+        draw_camps(&self.camps, snap, &self.works.goods, ground, eye, &mut put);
+        for (i, hut) in snap.huts.iter().enumerate() {
+            if hut.logs <= 0 || hut.abandoned {
+                continue;
+            }
+            let covered = self.works.covers.get(&i).copied().unwrap_or(hut.covered);
+            let at = plan(Vec3::from_array(hut.world_pos));
+            let tying = snap.persons.iter().find_map(|p| match p.goods.building {
+                Some((Structure::Hut, share)) => {
+                    let near = plan(Vec3::from_array(p.hearth_pos)).distance(at) < 1.0;
+                    near.then_some(share)
+                }
+                _ => None,
+            });
+            let hut = HutSnap { covered, ..*hut };
+            draw_hut(
+                ground,
+                &hut,
+                world.hut_logs_max,
+                tying.unwrap_or(0.0),
+                &mut put,
+            );
         }
+        draw_fibre(world, &snap.fibre, &self.works.fibre, ground, eye, &mut put);
     }
 
     /// Regrows the small plants round the camera's target when it has moved or the season turned.
@@ -2302,6 +2353,8 @@ mod tests {
         resources: CallbackResources,
         scenery: Option<Scenery>,
         scratch: FrameScratch,
+        /// Seconds since everyone was put in place.
+        passed: f64,
     }
 
     impl Studio {
@@ -2322,6 +2375,7 @@ mod tests {
                     plants: std::mem::take(&mut world.plant_instances),
                 }),
                 scratch: FrameScratch::default(),
+                passed: 0.0,
             }
         }
 
@@ -2333,14 +2387,20 @@ mod tests {
             camera: &Camera,
             dt: f32,
         ) {
-            let writes = world.plants.take_writes();
             let tick = Tick {
                 dt,
                 pace: 1.0,
                 place: dt == 0.0,
             };
-            let minute = snap.minute as f64;
+            self.passed = if dt == 0.0 {
+                0.0
+            } else {
+                self.passed + f64::from(dt)
+            };
+            let minute = snap.minute as f64 + self.passed / 60.0;
             self.scratch.move_people(world, snap, minute, true, tick);
+            world.plants.show_midway(&self.scratch.works.plants);
+            let writes = world.plants.take_writes();
             let data = build_frame_data(
                 world,
                 self.scenery.take(),
@@ -2466,9 +2526,9 @@ mod tests {
     #[ignore = "pictures to look at; needs a graphics card"]
     fn camp_pictures() {
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 38] = [
+        let wishes: [(&str, i64, Wish); 47] = [
             ("hare-home", 3, |_, s| {
-                walking(s, |p| p.carrying.hare && p.carrying.skins)
+                walking(s, |p| p.carrying.hares > 0 && p.carrying.skins)
             }),
             ("hare-spit", 3, |c, s| {
                 let mut people = s.persons.iter();
@@ -2526,6 +2586,15 @@ mod tests {
                 let plot = c.place(Item::Rack(p.id, 0))?;
                 let from = right_of(plot.way) * 0.5 - plot.way;
                 view(plot.mid, 0.9, from, 2.6, 0.35)
+            }),
+            ("gather", 0, |c, s| {
+                let v = at_plant(c, s, TaskKind::Gather)?;
+                Some(View {
+                    distance: 6.0,
+                    pitch: 0.35,
+                    up: 0.5,
+                    ..v
+                })
             }),
             ("heap", 2, |c, s| {
                 let p = s.persons.iter().find(|p| {
@@ -2655,9 +2724,67 @@ mod tests {
             ("night", 47, |c, s| {
                 (s.minute % 1440 > 21 * 60).then(|| a_camp(c, s, 11.0, 0.35))?
             }),
-            ("leaves", 5, |_, s| walking(s, |p| p.carrying.leaves)),
-            ("fish", 5, |_, s| walking(s, |p| p.carrying.fish)),
+            ("leaves", 5, |_, s| {
+                walking(s, |p| p.carrying.leaves_kg > 0.0)
+            }),
+            ("fish", 5, |_, s| walking(s, |p| p.carrying.fish > 0)),
+            ("peel", 0, |_, s| fibre(s, true)),
+            ("nettles", 0, |_, s| fibre(s, false)),
+            ("knap", 0, |_, s| {
+                let is = |p: &&PersonSnap| by_day(s) && p.task == Some(TaskKind::Knap);
+                let p = s.persons.iter().find(is)?;
+                let at = plan(Vec3::from_array(p.world_pos));
+                let who = Some(p.id);
+                view(at, 0.5, Vec2::new(1.0, 0.4), 4.0, 0.3).map(|v| View { who, ..v })
+            }),
+            ("twist", 0, |_, s| {
+                let is = |p: &&PersonSnap| {
+                    let w = p.work.as_ref();
+                    p.task == Some(TaskKind::Twist) && w.is_some_and(|w| w.kg > 1.5) && by_day(s)
+                };
+                let p = s.persons.iter().find(is)?;
+                let at = plan(Vec3::from_array(p.world_pos));
+                let who = Some(p.id);
+                view(at, 0.5, Vec2::new(1.0, 0.4), 4.0, 0.3).map(|v| View { who, ..v })
+            }),
+            ("tie-hut", 5, |c, s| {
+                // From outside the hut, over their shoulder.
+                let ties = |p: &&PersonSnap| {
+                    matches!(p.goods.building, Some((Structure::Hut, 0.2..0.9)))
+                        && p.task == Some(TaskKind::Build)
+                };
+                let p = s.persons.iter().filter(|_| by_day(s)).find(ties)?;
+                let home = c.home_at(plan(Vec3::from_array(p.world_pos)))?;
+                let (at, way) = c.work_place(p, home)?;
+                view(at + way * 0.4, 1.0, right_of(way) - way * 0.9, 4.2, 0.25)
+            }),
+            ("tray", 1, |_, s| {
+                walking(s, |p| {
+                    p.carrying.tray && p.carrying.nuts_kg + p.carrying.berries_kg > 1.0
+                })
+            }),
+            ("strap", 1, |_, s| walking(s, |p| p.carrying.on_back > 8)),
+            ("cord-at-home", 1, |c, s| {
+                let p = s.persons.iter().find(|p| {
+                    by_day(s) && p.goods.tied_m > 1.0 && p.goods.flakes > 0 && p.goods.tray
+                })?;
+                a_store(c, p.id)
+            }),
         ];
+        fn fibre(s: &LiveSnapshot, tree: bool) -> Option<View> {
+            // A tree has metres of strip on it, a clump some tens of nettles.
+            let is = |p: &&PersonSnap| {
+                let w = p.work.as_ref();
+                p.task == Some(TaskKind::Strip)
+                    && !p.walking
+                    && w.is_some_and(|w| (w.full > 100) == tree)
+            };
+            let p = s.persons.iter().find(|p| by_day(s) && is(p))?;
+            let (at, who) = (plan(Vec3::from_array(p.world_pos)), Some(p.id));
+            let way = Vec2::from_array(p.facing_xz);
+            let from = right_of(way) - way * 0.6;
+            view(at, 0.9, from, 3.8, 0.2).map(|v| View { who, ..v })
+        }
         fn a_hut(s: &LiveSnapshot, covered: std::ops::Range<f32>) -> Option<View> {
             let fits = |h: &&crate::snapshot::HutSnap| {
                 by_day(s) && !h.abandoned && h.logs > 18 && covered.contains(&h.covered)
@@ -2699,25 +2826,34 @@ mod tests {
                 0.2,
             )
         }
-        const STRIPS: [&str; 18] = [
-            "hare-home",
-            "hare-spit",
-            "spit",
-            "cook-by-hand",
-            "hang",
-            "tidy",
-            "nuts-to-store",
-            "pick-leaves",
-            "lay",
-            "build-rack",
-            "build-floor",
-            "build-spit",
-            "leaves",
-            "fish",
-            "trap-build",
-            "skinning",
-            "scrape",
-            "soften",
+        /// Pictures in the strip, and frames of a fortieth of a second between them.
+        const STRIPS: [(&str, usize, usize); 26] = [
+            ("peel", 6, 300),
+            ("nettles", 6, 300),
+            ("knap", 3, 30),
+            ("twist", 4, 30),
+            ("tie-hut", 4, 30),
+            ("tray", 4, 8),
+            ("strap", 4, 8),
+            ("gather", 8, 60),
+            ("spit", 4, 30),
+            ("cook-by-hand", 4, 30),
+            ("hang", 6, 200),
+            ("tidy", 8, 90),
+            ("nuts-to-store", 4, 30),
+            ("pick-leaves", 5, 380),
+            ("lay", 5, 380),
+            ("build-rack", 4, 30),
+            ("build-floor", 4, 30),
+            ("build-spit", 4, 30),
+            ("leaves", 4, 30),
+            ("fish", 4, 30),
+            ("hare-home", 4, 30),
+            ("hare-spit", 4, 30),
+            ("trap-build", 4, 30),
+            ("skinning", 4, 30),
+            ("scrape", 4, 30),
+            ("soften", 4, 30),
         ];
 
         let only = std::env::var("SHOTS").unwrap_or_default();
@@ -2786,25 +2922,31 @@ mod tests {
                 camera.yaw = yaw + turn.unwrap_or(0.0);
                 studio.frame(&mut world, &snap, &camera, 0.0);
                 let path = dir.join(format!("camp-{name}.png"));
-                println!("{name}: day {day}, minute {}", snap.minute % 1440);
-                if STRIPS.contains(&name) {
+                let who = v
+                    .who
+                    .and_then(|id| snap.persons.iter().find(|p| p.id == id));
+                println!(
+                    "{name}: day {day}, minute {}, {:?}",
+                    snap.minute % 1440,
+                    who.map(|p| &p.work)
+                );
+                if let Some(&(_, n, frames)) = STRIPS.iter().find(|s| s.0 == name) {
                     const W: usize = 460;
                     const H: usize = 640;
-                    const N: usize = 4;
-                    let mut sheet = vec![0u8; W * N * H * 4];
-                    for k in 0..N {
-                        for _ in 0..30 {
+                    let mut sheet = vec![0u8; W * n * H * 4];
+                    for k in 0..n {
+                        for _ in 0..frames {
                             studio.frame(&mut world, &snap, &camera, 1.0 / 40.0);
                         }
                         let all = studio.picture();
                         for row in 0..H {
                             let from =
                                 ((row + 130) * WIDTH as usize + (WIDTH as usize - W) / 2) * 4;
-                            let to = (row * W * N + k * W) * 4;
+                            let to = (row * W * n + k * W) * 4;
                             sheet[to..to + W * 4].copy_from_slice(&all[from..from + W * 4]);
                         }
                     }
-                    let size = ((W * N) as u32, H as u32);
+                    let size = ((W * n) as u32, H as u32);
                     image::save_buffer(&path, &sheet, size.0, size.1, image::ColorType::Rgba8)
                         .expect("saved");
                 } else {
@@ -3155,6 +3297,7 @@ mod tests {
             normal: normal(hut_at),
             door_dir: (-side).to_array(),
             logs: world.hut_logs_max,
+            tied: true,
             abandoned: false,
             covered: 0.6,
         });

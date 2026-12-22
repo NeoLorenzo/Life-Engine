@@ -205,6 +205,8 @@ pub fn new_person(
         spits: 0,
         spits_at: p.hearth,
         building: None,
+        gear: crate::cord::Gear::default(),
+        job: None,
         larder: crate::drying::Larder::none(p.hearth),
         trapping: crate::traps::Trapping::default(),
         skins: crate::hides::Skins::default(),

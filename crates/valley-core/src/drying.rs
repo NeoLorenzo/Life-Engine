@@ -3,6 +3,7 @@
 
 use crate::config::ValleyConfig;
 use crate::cooking::{Structure, burns_for};
+use crate::cord::lose_ties;
 use crate::engine::{ValleyEvent, ValleyState};
 use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal, take_oldest};
 use crate::forager::at_hearth;
@@ -57,10 +58,16 @@ impl Larder {
             }
     }
 
-    /// Minutes of work and wood gathering to build the racks and the floor again.
-    pub fn rebuild_minutes(&self, config: &ValleyConfig, wood_per_hour: i32) -> i64 {
-        let racks = cost_milli_hours(config, Structure::Rack, wood_per_hour);
-        let floor = cost_milli_hours(config, Structure::Floor, wood_per_hour);
+    /// Minutes of work and wood gathering to build the racks and the floor again, given the minutes
+    /// it takes to get the `ties` for one.
+    pub fn rebuild_minutes(
+        &self,
+        config: &ValleyConfig,
+        wood_per_hour: i32,
+        ties: impl Fn(Structure) -> i64,
+    ) -> i64 {
+        let cost = |what| cost_milli_hours(config, what, wood_per_hour, ties(what));
+        let (racks, floor) = (cost(Structure::Rack), cost(Structure::Floor));
         (i64::from(self.racks) * racks + i64::from(self.floor) * floor) * 60 / 1_000
     }
 }
@@ -102,16 +109,23 @@ fn dries_in_an_hour(config: &ValleyConfig, minute: Minute, fire: bool) -> i64 {
     dry_enough(config) / (24 * i64::from(days))
 }
 
-/// Hours of work and wood gathering that go into `what`, in thousandths.
-fn cost_milli_hours(config: &ValleyConfig, what: Structure, wood_per_hour: i32) -> i64 {
-    what.minutes(config) * 1_000 / 60
+/// Hours of work and wood gathering that go into `what`, in thousandths, with `ties` minutes spent
+/// on what holds it together.
+fn cost_milli_hours(config: &ValleyConfig, what: Structure, wood_per_hour: i32, ties: i64) -> i64 {
+    (what.minutes(config) + ties) * 1_000 / 60
         + i64::from(what.wood(config).0) * 1_000 / i64::from(wood_per_hour.max(1))
 }
 
 /// Whether a new rack saves more food than its builder would catch in the time it takes them.
-pub fn rack_pays(config: &ValleyConfig, kcal: i64, catch: i32, wood_per_hour: i32) -> bool {
+pub fn rack_pays(
+    config: &ValleyConfig,
+    kcal: i64,
+    catch: i32,
+    wood_per_hour: i32,
+    ties: i64,
+) -> bool {
     kcal.min(rack_kcal(config)) * 1_000
-        > cost_milli_hours(config, Structure::Rack, wood_per_hour) * i64::from(catch)
+        > cost_milli_hours(config, Structure::Rack, wood_per_hour, ties) * i64::from(catch)
 }
 
 /// Whether a floor saves more of a store of `stored` kcal than its builder would find in the time it
@@ -122,10 +136,11 @@ pub fn floor_pays(
     days: i64,
     food_per_hour: i32,
     wood_per_hour: i32,
+    ties: i64,
 ) -> bool {
     let saved = i64::from(config.ground_loss_per_mille.0 - config.floor_loss_per_mille.0);
     stored * saved * days / 2
-        > cost_milli_hours(config, Structure::Floor, wood_per_hour) * i64::from(food_per_hour)
+        > cost_milli_hours(config, Structure::Floor, wood_per_hour, ties) * i64::from(food_per_hour)
 }
 
 /// Dries the fish on every rack for the hour from `minute`.
@@ -218,6 +233,12 @@ pub(crate) fn take_down(state: &mut ValleyState, id: usize, minute: Minute) -> V
     let person = &mut state.foragers[id];
     let old = std::mem::replace(&mut person.larder, Larder::none(person.hearth));
     state.totals.left_wood += old.wood(&state.config);
+    for _ in 0..old.racks {
+        lose_ties(state, Structure::Rack);
+    }
+    if old.floor {
+        lose_ties(state, Structure::Floor);
+    }
     let mut lots: Vec<FoodLot> = Vec::new();
     for hung in old.hanging {
         match lots.iter_mut().find(|lot| lot.food == hung.food) {
@@ -251,10 +272,12 @@ pub(crate) fn pass_on(state: &mut ValleyState, id: usize, heir: Option<usize>, m
     let held = &mut state.foragers[heir].larder;
     held.racks += old.racks;
     held.hanging.extend(old.hanging);
-    if held.floor && old.floor {
-        state.totals.left_wood += i64::from(state.config.floor_wood.0);
-    }
+    let two_floors = held.floor && old.floor;
     held.floor |= old.floor;
+    if two_floors {
+        state.totals.left_wood += i64::from(state.config.floor_wood.0);
+        lose_ties(state, Structure::Floor);
+    }
 }
 
 #[cfg(test)]
@@ -279,26 +302,29 @@ mod tests {
     #[test]
     fn a_rack_pays_for_a_good_catch_only() {
         let c = ValleyConfig::flat_land();
-        assert!(!rack_pays(&c, 600, 500, 10));
-        assert!(rack_pays(&c, 6_000, 500, 10));
+        assert!(!rack_pays(&c, 600, 500, 10, 0));
+        assert!(rack_pays(&c, 6_000, 500, 10, 0));
+        // Nor does it when the ties for it take a winter's day to make.
+        assert!(!rack_pays(&c, 6_000, 500, 10, 10 * 60));
     }
 
     #[test]
     fn a_floor_pays_for_a_winter_store_only() {
         let c = ValleyConfig::flat_land();
-        assert!(!floor_pays(&c, 2_000, 40, 500, 10));
-        assert!(floor_pays(&c, 40_000, 40, 500, 10));
+        assert!(!floor_pays(&c, 2_000, 40, 500, 10, 0));
+        assert!(floor_pays(&c, 40_000, 40, 500, 10, 0));
     }
 
     #[test]
     fn racks_and_a_floor_take_work_to_build_again() {
         let c = ValleyConfig::flat_land();
         let mut larder = Larder::none(PointCm::new(Cm(0), Cm(0)));
-        assert_eq!(larder.rebuild_minutes(&c, 10), 0);
+        assert_eq!(larder.rebuild_minutes(&c, 10, |_| 5), 0);
         larder.racks = 2;
-        // 15 kg of sticks at 10 kg an hour, and two hours of building, for each.
-        assert_eq!(larder.rebuild_minutes(&c, 10), 2 * (90 + 120));
+        // 15 kg of sticks at 10 kg an hour, and an hour of building, for each.
+        assert_eq!(larder.rebuild_minutes(&c, 10, |_| 0), 2 * (90 + 60));
+        assert_eq!(larder.rebuild_minutes(&c, 10, |_| 6), 2 * (90 + 60 + 6));
         larder.floor = true;
-        assert!(larder.rebuild_minutes(&c, 10) > 2 * (90 + 120));
+        assert!(larder.rebuild_minutes(&c, 10, |_| 0) > 2 * (90 + 60));
     }
 }

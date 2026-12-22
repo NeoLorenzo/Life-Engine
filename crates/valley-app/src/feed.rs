@@ -7,6 +7,7 @@ use valley_core::calendar::{season_of, year_of};
 use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
 use valley_core::hides::SkinWork;
+use valley_core::huts::Hut;
 use valley_core::mesh::mesh_height;
 use valley_core::nature::Sex;
 use valley_core::tasks::ActionReason;
@@ -312,6 +313,9 @@ const fn structure_icon(what: Structure) -> Icon {
         Structure::Spit => Icon::Cook,
         Structure::Rack => Icon::Rack,
         Structure::Floor => Icon::Store,
+        Structure::Hut => Icon::Hut,
+        Structure::Tray => Icon::Food,
+        Structure::Strap => Icon::Wood,
     }
 }
 
@@ -350,7 +354,13 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::MakingAnAxe | R::GoingHomeToMakeAnAxe | R::Practising | R::GoingHomeToPractise => {
             Icon::Axe
         }
-        R::FetchingAStone | R::PickingUpAStone | R::FetchingAStoneToPractise => Icon::Stone,
+        R::FetchingAStone
+        | R::PickingUpAStone
+        | R::FetchingAStoneToPractise
+        | R::FetchingAStoneForFlakes
+        | R::StrikingAFlake => Icon::Stone,
+        R::PeelingBark => Icon::Wood,
+        R::CuttingNettles | R::TwistingCord | R::GoingHomeToTwistCord => Icon::Leaf,
         R::EatingFromTheStore | R::GoingHomeToEatFromTheStore => Icon::Store,
         R::FetchingAChild | R::WaitingToBeCarried | R::Carried => Icon::Baby,
         R::WaitingToSetOff | R::MovingCamp => Icon::TentMoved,
@@ -443,6 +453,9 @@ fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
                     Structure::Spit => " built a cooking spit",
                     Structure::Rack => " built a drying rack",
                     Structure::Floor => " laid a floor for their store",
+                    Structure::Hut => " tied their hut together",
+                    Structure::Tray => " folded a bark tray to carry food in",
+                    Structure::Strap => " knotted a strap to carry sticks with",
                 }),
             ],
         ),
@@ -579,7 +592,7 @@ impl Reporter {
                 self.news.push(item);
             }
         }
-        for hut in state.huts.iter().filter(|h| is_whole(state, h.logs)) {
+        for hut in state.huts.iter().filter(|h| is_whole(state, h)) {
             if self.whole_huts.insert(hut.id) {
                 let told = Told {
                     icon: Icon::Hut,
@@ -599,15 +612,15 @@ impl Reporter {
     }
 }
 
-fn is_whole(state: &ValleyState, logs: i32) -> bool {
-    logs >= state.config.hut_logs
+fn is_whole(state: &ValleyState, hut: &Hut) -> bool {
+    hut.logs >= state.config.hut_logs && hut.tied
 }
 
 fn whole_huts(state: &ValleyState) -> impl Iterator<Item = usize> {
     state
         .huts
         .iter()
-        .filter(|h| is_whole(state, h.logs))
+        .filter(|h| is_whole(state, h))
         .map(|h| h.id)
 }
 

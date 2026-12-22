@@ -13,7 +13,7 @@ The owner asked for a small prey animal that is drawn and moves about, caught on
      - A trap works all night by itself. In winter, when daylight is too short to fish enough, this is food that costs few daylight hours.
      - Traps have to be visited. A catch left too long goes bad, and a tripped trap has to be set again.
      - Nobody is told to trap. People weigh it against fishing and gathering, by what traps have brought them so far. The curious try it first, others learn by seeing it, and the conscientious check their traps on time.
-  3. **A caught hare is skinned, cooked or dried.** Skinning needs a sharp stone edge. Meat is cooked over the fire or dried on the racks that exist, and goes in the family's store.
+  3. **A caught hare is skinned, cooked or dried.** Skinning needs a sharp stone edge: since step 19.6 a flake, which trappers strike before they go round their traps. Without a stone they leave the hare. Nobody goes round with their hands full. Meat is cooked over the fire or dried on the racks that exist, and goes in the family's store.
   4. **Hides are kept.** A fresh skin rots in days. Scraped and dried it keeps, but is stiff. Rubbed with the animal's brain and smoked over the fire it turns soft and lasts for years.
      - People do this only if a hide is worth something to them. Until clothes exist, its use is **bedding**: soft skins keep a sleeper off the cold ground and are not crushed like leaves. Clothes can then use the same skins.
 

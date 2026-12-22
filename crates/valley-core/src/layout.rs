@@ -10,7 +10,7 @@ use crate::mesh::{
     circle_walkable, footprint_slope_and_spread, on_walkable_ground, walkable_triangle,
 };
 use crate::nature::{NatureDraws, PersonNature, body_factor, draw_nature, personality_factor};
-use crate::places::{PATCH_CM, PlaceTable, build_places, patches_across};
+use crate::places::{PATCH_CM, PlaceTable, TreeKind, build_places, patches_across};
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::terrain::{DIRT, GRASS, STONE, Terrain, cell_of, generate_terrain};
 use crate::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
@@ -391,7 +391,7 @@ fn grow_plants(
         }
     }
     let (split, banks) = patch_banks(mesh, config.valley_size_cm);
-    build_places(
+    let mut places = build_places(
         config.valley_size_cm,
         [&plants[0], &plants[1], &plants[2], &plants[3]],
         split,
@@ -402,7 +402,19 @@ fn grow_plants(
             let t = walkable_triangle(mesh, p).filter(|&t| mesh.region[t] == mesh.main_region)?;
             banks.get(&t).copied().or(Some(t as i32))
         },
-    )
+    );
+    // Drawn last, so that where things stand does not depend on what sort of tree each one is.
+    let soil = patchy_ground(draws, cells, 26);
+    let scatter: Vec<i32> = (0..cells * cells).map(|_| draws.int(1_001)).collect();
+    places.set_tree_kinds(|p| {
+        let cell = (p.y.0 / PLANT_CELL_CM) as usize * cells + (p.x.0 / PLANT_CELL_CM) as usize;
+        match (soil[cell] * 6 + scatter[cell] * 4) / 10 {
+            ..460 => TreeKind::Pine,
+            460..540 => TreeKind::Birch,
+            _ => TreeKind::Broadleaf,
+        }
+    });
+    places
 }
 
 /// Which patches water divides, and for those and any that touch land off the mainland, the bank

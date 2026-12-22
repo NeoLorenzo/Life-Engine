@@ -302,7 +302,7 @@ fn summarize_state(
     let huts_whole = state
         .huts
         .iter()
-        .filter(|h| h.abandoned_minute.is_none() && h.logs >= state.config.hut_logs)
+        .filter(|h| h.abandoned_minute.is_none() && h.logs >= state.config.hut_logs && h.tied)
         .count();
     let digest = valley_digest(state);
 

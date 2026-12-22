@@ -1,6 +1,6 @@
 //! Stage F generation tests ported from `archive/ts-browser-life19:src/valley/generations.test.ts`.
 
-use valley_core::calendar::day_of;
+use valley_core::calendar::{day_of, run_day_of};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
@@ -21,7 +21,7 @@ use valley_core::nursing::{feed_children, milk_only, wants_feed};
 use valley_core::stores::DependentChild;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::ties::{NO_TIE, Tie, put_tie};
-use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
+use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
 use valley_core::view::PlaceKind;
 
 fn no_deaths_config(founders: i32) -> ValleyConfig {
@@ -515,6 +515,52 @@ fn partners_in_one_camp_share_a_hearth_and_build_one_hut() {
 }
 
 #[test]
+fn partners_tie_their_hut_together_before_it_is_whole() {
+    let mut config = no_deaths_config(2);
+    // There is no water on this land, so nobody gets thirsty for a day.
+    config.thirst_body_per_mille = PerMille(80);
+    config.urgent_thirst_body_per_mille = PerMille(90);
+    let spring = run_day_of(&config, 1, i64::from(config.days_per_year) / 4);
+    let mut s = family_in(config, spring * MINUTES_PER_DAY + 420);
+    let home = s.foragers[0].hearth;
+    s.huts.push(Hut {
+        id: 0,
+        builder_id: 1,
+        position: home,
+        logs: s.config.hut_logs,
+        tied: false,
+        leaves: s.config.hut_leaves,
+        begun_minute: Minute(0),
+        abandoned_minute: None,
+    });
+    s.totals.initial_logs += i64::from(s.config.hut_logs);
+    s.totals.gathered_leaves = i64::from(s.config.hut_leaves.0);
+    s.totals.regrown_leaves = s.totals.gathered_leaves;
+    for person in &mut s.foragers {
+        person.hut_id = Some(0);
+        person.wood = Kg(40);
+    }
+    s.totals.initial_wood += 80;
+    s.record_events = true;
+    let mut peeled = false;
+    for _ in 0..11 * 60 {
+        s = step_valley(&s, Minute(s.minute.0 + 1));
+        if s.huts[0].tied {
+            break;
+        }
+        peeled |= s.totals.cord.bark_cut >= i64::from(s.config.hut_ties_cm.0);
+        assert_eq!(
+            s.totals.cord.strips_tied == 0,
+            s.foragers.iter().all(|p| p.building.is_none())
+        );
+    }
+    assert!(peeled && s.huts[0].tied);
+    // One of them does it, once.
+    let ties = i64::from(s.config.hut_ties_cm.0);
+    assert_eq!(s.totals.cord.strips_tied + s.totals.cord.cord_tied, ties);
+}
+
+#[test]
 fn family_keeps_the_hut_and_store_of_someone_who_dies() {
     let mut s = family(2, 10 * MINUTES_PER_DAY + 600);
     let home = s.foragers[0].hearth;
@@ -523,6 +569,7 @@ fn family_keeps_the_hut_and_store_of_someone_who_dies() {
         builder_id: 1,
         position: home,
         logs: s.config.hut_logs,
+        tied: true,
         leaves: s.config.hut_leaves,
         begun_minute: Minute(0),
         abandoned_minute: None,
@@ -530,6 +577,9 @@ fn family_keeps_the_hut_and_store_of_someone_who_dies() {
     s.totals.initial_logs += i64::from(s.config.hut_logs);
     s.totals.gathered_leaves = i64::from(s.config.hut_leaves.0);
     s.totals.regrown_leaves = s.totals.gathered_leaves;
+    s.totals.cord.bark_cut = i64::from(s.config.hut_ties_cm.0);
+    s.totals.cord.bark_regrown = s.totals.cord.bark_cut;
+    s.totals.cord.strips_tied = s.totals.cord.bark_cut;
     s.foragers[1].hut_id = Some(0);
     s.foragers[1].store = nuts(9_000);
     s.foragers[1].energy_kcal = Kcal(0);

@@ -9,7 +9,7 @@ use crate::geometry::{distance, distance_sq};
 use crate::mesh::GroundMesh;
 use crate::routes::{
     BankMemory, Knowledge, KnowledgeCache, NavMap, SharedNavScratch, cached_height,
-    estimate_minutes, known_components_ref,
+    estimate_milli_minutes, estimate_minutes, known_components_ref,
 };
 use crate::units::{Cm, Minute, PointCm};
 
@@ -453,6 +453,8 @@ impl BankMemorySet {
 pub struct BankCandidate {
     pub bank: BankMemory,
     pub minutes: Minute,
+    /// The same in thousandths, which is what banks are ranked by.
+    pub milli_minutes: i64,
 }
 
 /// Per-person memoization cache for [`nearest_banks`], invalidated on position, knowledge, or bank changes.
@@ -476,6 +478,12 @@ impl BankQueryCache {
     }
 }
 
+/// Thousandths of a minute, rounded up to whole ones.
+#[inline]
+fn whole_minutes(milli: i64) -> Minute {
+    Minute((milli + 999).div_euclid(1_000))
+}
+
 #[inline]
 fn clamped_point(tree: &BankTree, from: PointCm) -> PointCm {
     PointCm::new(
@@ -491,8 +499,8 @@ fn tree_bound(
     from: PointCm,
     from_height: i32,
     speed_cm_per_minute: i32,
-) -> Minute {
-    estimate_minutes(
+) -> i64 {
+    estimate_milli_minutes(
         config,
         from,
         clamped_point(tree, from),
@@ -700,7 +708,7 @@ fn visit_tree(
 ) {
     if results.len() == count
         && let Some(last) = results.last()
-        && tree_bound(config, tree, from, from_height, speed_cm_per_minute) > last.minutes
+        && tree_bound(config, tree, from, from_height, speed_cm_per_minute) > last.milli_minutes
     {
         return;
     }
@@ -726,7 +734,7 @@ fn visit_tree(
             if components.component_of(bank.triangle) != home {
                 continue;
             }
-            let minutes = estimate_minutes(
+            let milli = estimate_milli_minutes(
                 config,
                 from,
                 bank.point,
@@ -735,15 +743,16 @@ fn visit_tree(
             );
             if results.len() == count
                 && let Some(last) = results.last()
-                && (minutes > last.minutes || (minutes == last.minutes && bank.id > last.bank.id))
+                && (milli, bank.id) > (last.milli_minutes, last.bank.id)
             {
                 continue;
             }
             let cand = BankCandidate {
                 bank: memory,
-                minutes,
+                minutes: whole_minutes(milli),
+                milli_minutes: milli,
             };
-            let pos = results.partition_point(|e| (e.minutes, e.bank.id) <= (minutes, bank.id));
+            let pos = results.partition_point(|e| (e.milli_minutes, e.bank.id) <= (milli, bank.id));
             results.insert(pos, cand);
             if results.len() > count {
                 results.pop();
@@ -937,13 +946,13 @@ pub fn body_minutes_bound_scratch(
 ) -> Option<Minute> {
     let tree = nav.bank_index.bodies.get(&body_id)?;
     let from_height = cached_height(&nav.mesh, from, &mut shared.height_cache);
-    Some(tree_bound(
+    Some(whole_minutes(tree_bound(
         config,
         tree,
         from,
         from_height,
         speed_cm_per_minute,
-    ))
+    )))
 }
 
 /// Lower bound in minutes from `from` to any bank of `body_id`, or `None` if it has no banks.
@@ -957,13 +966,13 @@ pub fn body_minutes_bound(
     let tree = nav.bank_index.bodies.get(&body_id)?;
     let mut height_cache = BTreeMap::new();
     let from_height = cached_height(&nav.mesh, from, &mut height_cache);
-    Some(tree_bound(
+    Some(whole_minutes(tree_bound(
         config,
         tree,
         from,
         from_height,
         speed_cm_per_minute,
-    ))
+    )))
 }
 
 #[cfg(test)]
@@ -1029,10 +1038,17 @@ mod tests {
                 BankCandidate {
                     bank,
                     minutes: estimate_minutes(&config, person_pos, bank.point, 7_500, h - from_h),
+                    milli_minutes: estimate_milli_minutes(
+                        &config,
+                        person_pos,
+                        bank.point,
+                        7_500,
+                        h - from_h,
+                    ),
                 }
             })
             .collect();
-        expected.sort_by_key(|entry| (entry.minutes, entry.bank.id));
+        expected.sort_by_key(|entry| (entry.milli_minutes, entry.bank.id));
         expected.truncate(3);
 
         assert_eq!(expected.len(), 3);

@@ -11,6 +11,8 @@ pub struct Hut {
     pub builder_id: usize,
     pub position: PointCm,
     pub logs: i32,
+    /// Whether its ridge and rafters are tied together.
+    pub tied: bool,
     /// Leaves laid over the logs.
     pub leaves: Kg,
     pub begun_minute: Minute,
@@ -49,7 +51,26 @@ pub fn own_hut_whole(
     hut_id: Option<usize>,
     hearth: PointCm,
 ) -> bool {
-    hut_of(huts, hut_id).is_some_and(|hut| hut.logs >= config.hut_logs && hut.position == hearth)
+    hut_of(huts, hut_id).is_some_and(|hut| hut.tied && raised(config, hut, hearth))
+}
+
+/// Whether all the logs of `hut` are up at `hearth`, tied or not.
+fn raised(config: &ValleyConfig, hut: &Hut, hearth: PointCm) -> bool {
+    hut.logs >= config.hut_logs && hut.position == hearth
+}
+
+/// A hut of theirs, or of their household, that has all its logs at `hearth`.
+pub fn raised_hut<'a>(
+    config: &ValleyConfig,
+    huts: &'a [Hut],
+    hut_id: Option<usize>,
+    hearth: PointCm,
+    parent_huts: &[(Option<usize>, PointCm)],
+) -> Option<&'a Hut> {
+    std::iter::once(hut_id)
+        .chain(parent_huts.iter().map(|&(hut, _)| hut))
+        .filter_map(|hut| hut_of(huts, hut))
+        .find(|hut| raised(config, hut, hearth))
 }
 
 /// Whether a person has a whole hut at `hearth` — their own, or a living parent's or partner's sharing `hearth`.
@@ -98,7 +119,7 @@ pub fn sheltered_at(
     position == hearth && hut_whole(config, huts, hut_id, hearth, parent_huts)
 }
 
-/// Shelter drive: a group member without a whole hut (own or parent's) wants logs.
+/// Shelter drive: a group member with no hut (own or parent's) that has all its logs wants more.
 #[inline]
 pub fn wants_logs(
     config: &ValleyConfig,
@@ -108,7 +129,7 @@ pub fn wants_logs(
     hearth: PointCm,
     parent_huts: &[(Option<usize>, PointCm)],
 ) -> bool {
-    group_id.is_some() && !hut_whole(config, huts, hut_id, hearth, parent_huts)
+    group_id.is_some() && raised_hut(config, huts, hut_id, hearth, parent_huts).is_none()
 }
 
 /// Abandons `hut_id` if the builder's hearth has moved away from where the hut was begun.
@@ -163,6 +184,7 @@ pub fn lay_log(
                 builder_id: forager_id,
                 position: hearth,
                 logs: 0,
+                tied: false,
                 leaves: Kg::ZERO,
                 begun_minute: minute,
                 abandoned_minute: None,
@@ -260,6 +282,10 @@ mod tests {
             Minute(600)
         ));
         huts[0].logs = c.hut_logs;
+        // Nobody wants more logs for it, but it shelters no one until it is tied together.
+        assert!(!wants_logs(&c, &huts, Some(0), hut_a, h0, &[]));
+        assert!(!sheltered_at(&c, &huts, h0, h0, hut_a, &[]));
+        huts[0].tied = true;
         assert!(wants_logs(&c, &huts, Some(0), None, h0, &[]));
         // Living parent sharing hearth shelters child.
         assert!(!wants_logs(&c, &huts, Some(0), None, h0, &[(hut_a, h0)]));

@@ -11,6 +11,7 @@ use valley_core::engine::{
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::forager::{Good, Work, choose_work, decide_task};
 use valley_core::invariants::check_valley_invariants;
+use valley_core::leaves::Bed;
 use valley_core::perception::Checked;
 use valley_core::places::{PlaceStocks, PlaceTable};
 use valley_core::stores::store_kcal;
@@ -37,6 +38,7 @@ fn knows_bare_bushes(p: &mut Forager, places: &PlaceTable, minute: i64) {
                 stock: 0,
                 logs: 0,
                 leaves_gone: 0,
+                fibre_gone: 0,
             };
             p.memory.checked[kind as usize].insert(id as u32, bare);
         }
@@ -357,6 +359,11 @@ fn stores_gather_eat_and_spoil_in_full_engine_loop() {
     p.hungry = false;
     p.wood = Kg(20);
     p.short_of_wood = false;
+    // Picking leaves for a bed would come first.
+    p.bed = Bed {
+        at: p.hearth,
+        leaves: s.config.bed_leaves,
+    };
     p.memory
         .learn_patch(&places, places.patch[hazel_id] as usize);
 
@@ -450,7 +457,12 @@ fn fires_groups_and_swaps_integrate_cleanly_in_engine_loop() {
     let dissolved = step_valley(&d, Minute(601));
     assert!(!dissolved.foragers[0].alive);
     assert!(dissolved.groups[0].dissolved_minute.is_some());
-    assert_eq!(dissolved.foragers[1].wood.0, survivor_wood_before.0 + 7);
+    // They may also have picked up sticks of their own in that minute.
+    let picked_up = (dissolved.totals.gathered_wood - d.totals.gathered_wood) as i32;
+    assert_eq!(
+        dissolved.foragers[1].wood.0,
+        survivor_wood_before.0 + 7 + picked_up
+    );
 
     // Swap conserves wood and timestamped food and wakes counterparty same minute.
     let mut sw = flat_at(600, 2, false);

@@ -233,7 +233,7 @@ pub fn raw_kcal(lots: &[FoodLot]) -> i64 {
 
 /// Takes `kcal` of the raw food in `lots` out of them, the oldest first. Returns how much of each
 /// kind that was.
-pub(crate) fn take_raw(lots: &mut Vec<FoodLot>, kcal: i64) -> Vec<(FoodKind, Kcal)> {
+pub fn take_raw(lots: &mut Vec<FoodLot>, kcal: i64) -> Vec<(FoodKind, Kcal)> {
     let mut left = kcal;
     let mut taken: Vec<(FoodKind, Kcal)> = Vec::new();
     for lot in lots.iter_mut().filter(|lot| !lot.food.is_ready()) {

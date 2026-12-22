@@ -11,19 +11,18 @@ use glam::{Vec2, Vec3, Vec4};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::mesh::mesh_height;
-use valley_core::places::{TreeState, capacity_of, whole_tree};
+use valley_core::places::{TreeKind, TreeState, capacity_of, whole_tree};
 use valley_core::view::PlaceKind;
 
 use crate::camera::Camera;
 use crate::flora::{self, FELLED_LOGS};
 use crate::geometry::ModelMeshData;
 use crate::ground::Ground;
-use crate::landscape::value_noise;
 use crate::season::visual_hash01;
 
 /// Floats per instance: foot and yaw, then width, height, state and look plus tint, then the ground
 /// round it as in [`ground_words`].
-pub const PLANT_FLOATS: usize = 16;
+pub const PLANT_FLOATS: usize = 17;
 /// The [`shape_of`] the plant among them, which its state is part of.
 pub const SHAPE: Range<usize> = 4..8;
 /// Unchanged plants between two changed ones that are quicker to send along than to leave out.
@@ -55,6 +54,8 @@ pub struct DrawnPlant {
     /// Foot of the plant in world metres.
     pub pos: Vec3,
     pub kind: PlantKind,
+    /// The sort of tree it is, or that a pile lies under.
+    pub tree: TreeKind,
     /// Size against an average one of its kind.
     pub size: f32,
     pub state: PlantState,
@@ -71,6 +72,10 @@ pub fn drawn_plants(state: &ValleyState, half_cm: f32) -> impl Iterator<Item = D
         DrawnPlant {
             pos: Camera::cm_to_world(x, mesh_height(mesh, x, y), y, half_cm),
             kind,
+            tree: match kind {
+                PlantKind::Tree | PlantKind::WoodPile => places.tree_kind(plant),
+                _ => TreeKind::Broadleaf,
+            },
             size: 0.82 + 0.36 * visual_hash01((plant as u32).wrapping_mul(16_645) ^ seed),
             state: PlantState::Standing,
         }
@@ -110,19 +115,23 @@ fn tree_states(state: &ValleyState) -> impl Iterator<Item = TreeState> {
     })
 }
 
-/// How much of `full` is left, in percent.
-fn stock(left: i32, full: i32) -> PlantState {
-    let percent = (left.max(0) as u64 * 100).div_ceil(full.max(1) as u64);
-    PlantState::Stock(percent.min(100) as u8)
+/// A plant, pile or stone with `left` of the `full` it can have.
+pub fn stock(left: i32, full: i32) -> PlantState {
+    let percent = left.max(0) as u64 * 100 / full.max(1) as u64;
+    PlantState::Stock(percent.clamp(u64::from(left > 0), 100) as u8)
+}
+
+/// A standing tree with `taken` of the `full` leaves within reach picked.
+pub fn picked(taken: i32, full: i32) -> PlantState {
+    if taken <= 0 {
+        return PlantState::Standing;
+    }
+    PlantState::Picked((i64::from(taken) * 100 / i64::from(full.max(1))).clamp(1, 99) as u8)
 }
 
 fn standing_state(config: &ValleyConfig, tree: &TreeState) -> PlantState {
     match tree.felled {
-        None if tree.leaves_taken > 0 => {
-            let leaves = config.leaf_kg_per_year.0.max(1);
-            PlantState::Picked((tree.leaves_taken * 100 / leaves).clamp(1, 99) as u8)
-        }
-        None => PlantState::Standing,
+        None => picked(tree.leaves_taken, config.leaf_kg_per_year.0),
         Some(_) => PlantState::Felled {
             logs_left: tree.logs.clamp(0, 255) as u8,
         },
@@ -336,19 +345,19 @@ pub struct PlantScene {
     /// Which plant sits at each slot of the instance buffer.
     order: Vec<u32>,
     changed: Vec<usize>,
+    /// The first tree and the first pile, both in the order of the trees.
+    first: [usize; 2],
+    /// Plants shown as they are in the middle of a task that the simulation settles at its end.
+    midway: BTreeMap<usize, PlantState>,
 }
 
 fn look_of(plant: &DrawnPlant) -> usize {
     match plant.kind {
-        PlantKind::Tree => {
-            let p = Vec2::new(plant.pos.x, plant.pos.z);
-            let mix = value_noise(p / 130.0, 13) * 0.6 + value_noise(p * 3.7, 14) * 0.4;
-            match mix {
-                m if m < 0.42 => 0,
-                m if m < 0.60 => 1,
-                _ => 2,
-            }
-        }
+        PlantKind::Tree => match plant.tree {
+            TreeKind::Pine => 0,
+            TreeKind::Birch => 1,
+            TreeKind::Broadleaf => 2,
+        },
         PlantKind::Hazel => HAZEL,
         PlantKind::Berry => BERRY,
         PlantKind::WoodPile => WOOD_PILE,
@@ -408,13 +417,13 @@ fn ground_words(
     look: usize,
     points: &[Vec2],
     ground: &mut Ground<'_>,
-) -> [f32; 8] {
+) -> [f32; 9] {
     let (s, c) = yaw.sin_cos();
     let spot = |p: Vec2| {
         let p = p * size;
         (x + c * p.x + s * p.y, z + c * p.y - s * p.x)
     };
-    let mut rises = [0.0_f32; 28];
+    let mut rises = [0.0_f32; 2 * flora::STICKS];
     for (rise, p) in rises.iter_mut().zip(points) {
         let (px, pz) = spot(*p);
         *rise = ground.height(px, pz) - y;
@@ -438,7 +447,7 @@ fn ground_words(
         }
     }
     let most = rises.iter().fold(0.0_f32, |m, r| m.max(r.abs()));
-    let mut words = [most; 8];
+    let mut words = [most; 9];
     if most > 0.0 {
         for (word, four) in words[1..].iter_mut().zip(rises.as_chunks::<4>().0) {
             let bytes = [0, 1, 2, 3].map(|i| (four[i] / most * 127.0).round() as i8 as u8);
@@ -489,6 +498,12 @@ fn yaw_of(plant: &DrawnPlant) -> f32 {
     roll_of(plant, 1) * std::f32::consts::TAU
 }
 
+/// Where a point of the plant's mesh, on the plan, is in the world.
+pub fn on_plan(plant: &DrawnPlant, p: Vec2) -> Vec2 {
+    let foot = Vec2::new(plant.pos.x, plant.pos.z);
+    foot + Vec2::from_angle(-yaw_of(plant)).rotate(p) * plant.size
+}
+
 /// Points of the plan along the logs still lying by a felled tree.
 pub fn log_points(plant: &DrawnPlant) -> Vec<Vec2> {
     let PlantState::Felled { logs_left } = plant.state else {
@@ -520,7 +535,7 @@ fn shape_of(plant: &DrawnPlant, look: usize) -> [f32; 4] {
     ]
 }
 
-fn is_felled(state: PlantState) -> bool {
+pub fn is_felled(state: PlantState) -> bool {
     matches!(state, PlantState::Felled { .. })
 }
 
@@ -575,17 +590,21 @@ impl PlantScene {
                 chunk.felled[look] += 1;
             }
             instances.extend_from_slice(&instance(plant, look));
-            instances.extend_from_slice(&[0.0; 8]);
+            instances.extend_from_slice(&[0.0; PLANT_FLOATS - 8]);
         }
         if let Some(ground) = ground {
             fit_to_ground(&mut instances, ground);
         }
+        let first = [PlantKind::Tree, PlantKind::WoodPile]
+            .map(|kind| plants.iter().position(|p| p.kind == kind).unwrap_or(0));
         let scene = Self {
             plants,
             seats,
             chunks,
             order,
             changed: Vec::new(),
+            first,
+            midway: BTreeMap::new(),
         };
         (scene, instances)
     }
@@ -594,16 +613,37 @@ impl PlantScene {
         self.plants.get(index)
     }
 
+    /// The fallen wood under a tree.
+    pub fn pile_of(&self, tree: usize) -> usize {
+        self.first[1] + tree - self.first[0]
+    }
+
+    /// Shows these plants as given until the next call, whatever the simulation last said of them.
+    pub fn show_midway(&mut self, now: &BTreeMap<usize, PlantState>) {
+        if self.midway == *now {
+            return;
+        }
+        let was = std::mem::replace(&mut self.midway, now.clone());
+        let differs = |i: &&usize| was.get(i) != now.get(i);
+        self.changed.extend(was.keys().filter(differs));
+        self.changed.extend(now.keys().filter(differs));
+    }
+
     /// Every plant within `reach` metres of a point.
     pub fn near(&self, at: Vec2, reach: f32) -> impl Iterator<Item = &DrawnPlant> {
+        self.near_index(at, reach).map(|i| &self.plants[i])
+    }
+
+    /// The same by index.
+    pub fn near_index(&self, at: Vec2, reach: f32) -> impl Iterator<Item = usize> {
         let flat = |p: Vec3| Vec2::new(p.x, p.z);
         self.chunks
             .iter()
             .filter(move |c| flat(c.center).distance(at) < c.radius + reach)
             .flat_map(|c| c.ranges)
             .flat_map(|(first, count)| first as usize..(first + count) as usize)
-            .map(|slot| &self.plants[self.order[slot] as usize])
-            .filter(move |p| flat(p.pos).distance_squared(at) < reach * reach)
+            .map(|slot| self.order[slot] as usize)
+            .filter(move |&i| flat(self.plants[i].pos).distance_squared(at) < reach * reach)
     }
 
     pub fn set_state(&mut self, index: usize, state: PlantState) {
@@ -627,7 +667,10 @@ impl PlantScene {
             .map(|run| {
                 let shapes = (run[0]..=run[run.len() - 1]).map(|slot| {
                     let i = self.order[slot as usize] as usize;
-                    shape_of(&self.plants[i], self.seats[i].look as usize)
+                    let plant = &self.plants[i];
+                    let state = self.midway.get(&i).copied().unwrap_or(plant.state);
+                    let shown = DrawnPlant { state, ..*plant };
+                    shape_of(&shown, self.seats[i].look as usize)
                 });
                 (run[0], shapes.collect())
             })
@@ -721,6 +764,11 @@ pub fn synthetic_forest(valley_m: f32, per_ha: f32) -> Vec<DrawnPlant> {
             DrawnPlant {
                 pos: Vec3::new(p.x, 0.0, p.y),
                 kind,
+                tree: match i % 5 {
+                    0 | 1 => TreeKind::Pine,
+                    2 => TreeKind::Birch,
+                    _ => TreeKind::Broadleaf,
+                },
                 size: 0.8 + 0.4 * hash_cell(x, y, 3),
                 state,
             }
@@ -789,6 +837,9 @@ mod tests {
             for i in places.plants(id) {
                 let foot = (places.plant_x[i], places.plant_y[i]);
                 assert_eq!(plants[i].kind, expected);
+                if expected == PlantKind::Tree {
+                    assert_eq!(plants[i].tree, places.tree_kind(i));
+                }
                 assert_eq!((cm(plants[i].pos.x), cm(plants[i].pos.z)), foot);
                 if expected == PlantKind::Tree {
                     let pile = piles.next().expect("wood under each tree");
@@ -992,7 +1043,10 @@ mod tests {
             };
             match kind.fract() {
                 stump if stump < 0.002 => 0.0,
-                nth => point(2 * (nth * pieces as f32) as usize + usize::from(kind >= 8.0)),
+                nth => {
+                    let piece = (nth * pieces as f32) as usize;
+                    point(2 * piece + usize::from(kind >= 8.0))
+                }
             }
         } else if look == BERRY || look == STONE {
             let side = |v: f32, i: usize| point(i + usize::from(v <= 0.0)) * v.abs() / SIDE_M;

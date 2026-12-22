@@ -7,12 +7,14 @@ mod camera;
 mod camp;
 mod charts;
 mod feed;
+mod fibre;
 mod flora;
 mod geometry;
 mod goods;
 mod ground;
 mod hares;
 mod icons;
+mod inspect;
 mod landscape;
 mod metrics;
 mod people;
@@ -24,6 +26,7 @@ mod sim_thread;
 mod snapshot;
 mod traps;
 mod ui;
+mod work;
 
 use std::path::PathBuf;
 

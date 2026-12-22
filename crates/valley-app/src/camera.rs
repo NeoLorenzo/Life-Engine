@@ -139,6 +139,18 @@ impl Camera {
         Some((Vec2::new(sx, sy), clip.w))
     }
 
+    /// Where the eye is and which way it looks through a point of the view.
+    pub fn ray(&self, px: Vec2, viewport_size: Vec2) -> (Vec3, Vec3) {
+        let ndc = Vec2::new(
+            px.x / viewport_size.x.max(1.0) * 2.0 - 1.0,
+            1.0 - px.y / viewport_size.y.max(1.0) * 2.0,
+        );
+        let aspect = viewport_size.x / viewport_size.y.max(1.0);
+        let far = self.view_proj(aspect).inverse() * Vec4::new(ndc.x, ndc.y, 0.5, 1.0);
+        let eye = self.eye();
+        (eye, (far.truncate() / far.w - eye).normalize())
+    }
+
     /// Pick the closest entity in screen space within `max_radius_px`.
     pub fn pick_nearest_screen<I>(
         &self,

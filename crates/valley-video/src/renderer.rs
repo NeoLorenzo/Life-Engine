@@ -637,7 +637,7 @@ impl ValleyRenderer {
                 let mut pb = PathBuilder::new();
                 pb.push_rect(rect);
                 if let Some(path) = pb.finish() {
-                    if h.logs >= state.config.hut_logs {
+                    if h.logs >= state.config.hut_logs && h.tied {
                         huts_whole += 1;
                         pixmap.fill_path(
                             &path,

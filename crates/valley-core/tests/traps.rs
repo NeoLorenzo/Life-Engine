@@ -4,12 +4,14 @@
 use valley_core::calendar::dusk_minute;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
-use valley_core::engine::{ValleyState, advance_valley, create_valley};
+use valley_core::cord::food_room_kcal;
+use valley_core::engine::{ValleyEvent, ValleyState, advance_valley, create_valley};
 use valley_core::food::{FoodKind, FoodLot};
 use valley_core::geometry::distance;
 use valley_core::hares::{Doing, HEARTH_CLEARANCE_CM};
 use valley_core::invariants::check_valley_invariants;
-use valley_core::traps::{Sign, Trap, notice_signs};
+use valley_core::tasks::ActionReason;
+use valley_core::traps::{Caught, Sign, Trap, notice_signs};
 use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use valley_core::view::PlaceKind;
 
@@ -274,11 +276,13 @@ fn trapper() -> (ValleyState, Sign) {
 fn someone_who_knows_a_run_builds_a_trap_there() {
     let (mut s, sign) = trapper();
     let until = s.minute.0 + 3 * MINUTES_PER_DAY;
-    while s.minute.0 < until && s.traps.list.is_empty() {
+    let there = |t: &&Trap| t.run == sign.run;
+    // On the way they may notice another run and put one there first.
+    while s.minute.0 < until && !s.traps.list.iter().any(|t| there(&t)) {
         next_hour(&mut s);
         assert_eq!(broken(&s), Vec::<String>::new());
     }
-    let trap = s.traps.list.first().expect("a trap");
+    let trap = s.traps.list.iter().find(there).expect("a trap");
     assert_eq!((trap.at, trap.run, trap.owner), (sign.at, sign.run, 0));
     assert!(trap.set);
     let signs = &s.foragers[0].trapping.signs;
@@ -305,4 +309,114 @@ fn a_trapper_brings_the_catch_home_and_cooks_it() {
     assert!(s.totals.cooked_kcal > 0);
     // They expect more of a trap now that one has worked.
     assert!(s.foragers[0].trapping.caught > 0);
+}
+
+/// A trapper with a hare lying in their trap since yesterday, and what they then did.
+fn with_a_hare_to_fetch(set_up: impl Fn(&mut ValleyState, Sign), hours: i64) -> Fetched {
+    let (mut s, sign) = trapper();
+    put_trap(&mut s, 0, sign.run, false);
+    s.foragers[0].trapping.signs.clear();
+    s.hares.list.pop();
+    s.traps.trapped += 1;
+    let trap = &mut s.traps.list[0];
+    trap.checked = Minute(s.minute.0 - MINUTES_PER_DAY);
+    trap.holds = Some(Caught {
+        second: (s.minute.0 - 60) * 60,
+        killed: true,
+        grams: s.config.hare_grams,
+    });
+    // A trap that has worked is worth going to.
+    s.foragers[0].trapping.nights = 200;
+    s.foragers[0].trapping.caught = 200;
+    s.record_events = true;
+    set_up(&mut s, sign);
+    let mut done = Vec::new();
+    for _ in 0..hours {
+        next_hour(&mut s);
+        assert_eq!(broken(&s), Vec::<String>::new());
+        done.extend(s.last_interval.iter().filter_map(|e| match e {
+            ValleyEvent::TaskEnd(e) if e.forager_id == 0 => Some(e.task.reason),
+            _ => None,
+        }));
+    }
+    (s, done)
+}
+
+type Fetched = (ValleyState, Vec<ActionReason>);
+
+#[test]
+fn a_hare_is_skinned_with_a_flake() {
+    let (s, done) = with_a_hare_to_fetch(
+        |s, _| {
+            s.foragers[0].stone = 1;
+            s.totals.initial_stones += 1;
+        },
+        6,
+    );
+    let first = |what: ActionReason| done.iter().position(|&r| r == what);
+    let (strike, go, skin) = (
+        first(ActionReason::StrikingAFlake).expect("no flake"),
+        first(ActionReason::CheckingTraps).expect("no round"),
+        first(ActionReason::SkinningAHare).expect("no skinning"),
+    );
+    // They made sure of an edge before they set out.
+    assert!(strike < go && go < skin, "{done:?}");
+    let t = &s.totals.cord;
+    let gear = &s.foragers[0].gear;
+    let cut = gear.cut_minutes + t.flakes_blunt * s.config.flake_cut_minutes.0;
+    assert!(cut >= s.config.skin_hare_minutes.0, "cut for {cut} minutes");
+}
+
+#[test]
+fn without_a_stone_a_hare_stays_in_its_trap() {
+    let (s, done) = with_a_hare_to_fetch(
+        |s, sign| {
+            let places = &s.layout.places;
+            for id in 0..places.kind.len() {
+                if places.kind[id] == PlaceKind::StoneOutcrop {
+                    s.totals.initial_stones -= i64::from(s.stocks.stone_stock[id]);
+                    s.stocks.stone_stock[id] = 0;
+                    let stones = places.plants(id).map(|stone| stone as u32);
+                    s.stocks.taken_stones.extend(stones);
+                }
+            }
+            s.foragers[0].position = sign.at;
+        },
+        4,
+    );
+    assert_eq!(s.traps.skinned, 0, "{done:?}");
+    assert!(s.traps.list[0].holds.is_some());
+}
+
+#[test]
+fn nobody_goes_round_their_traps_with_their_hands_full() {
+    let (s, done) = with_a_hare_to_fetch(
+        |s, sign| {
+            let p = &mut s.foragers[0];
+            p.gear.flakes = 1;
+            s.totals.cord.stones_flaked += 1;
+            p.gear.core = s.config.flakes_per_stone - 1;
+            s.totals.initial_stones += 1;
+            // Out beyond the trap with all the nuts they can hold.
+            let (h, t) = (p.hearth, sign.at);
+            p.position = PointCm::new(Cm(2 * t.x.0 - h.x.0), Cm(2 * t.y.0 - h.y.0));
+            let kcal = food_room_kcal(&s.config, p, FoodKind::Nuts);
+            p.carried = vec![FoodLot::new(FoodKind::Nuts, Kcal(kcal as i32), s.minute)];
+            s.totals.initial_kcal += kcal;
+        },
+        6,
+    );
+    let first = |what: ActionReason| done.iter().position(|&r| r == what);
+    let round = first(ActionReason::CheckingTraps).expect("no round");
+    let home = done[..round].iter().any(|r| {
+        matches!(
+            r,
+            ActionReason::GoingHome
+                | ActionReason::TakingALoadHome
+                | ActionReason::TakingLeavesHome
+                | ActionReason::TakingFoodHomeToTheFamily
+        )
+    });
+    assert!(home, "{done:?}");
+    assert!(s.traps.skinned > 0);
 }

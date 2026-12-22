@@ -432,6 +432,11 @@ fn vs_instanced(in: ModelIn, inst: InstanceIn) -> ModelOut {
     let model = mat4x4<f32>(inst.col0, inst.col1, inst.col2, inst.col3);
     let world_pos = instance_world(in, inst);
     var out: ModelOut;
+    // What is on a trunk is left out with its tree, whose size it is stretched to.
+    if (inst.inst_color.w < -1.5 && tree_in_the_way(inst.col3.xyz, length(inst.col2.xyz))) {
+        out.clip_pos = HIDDEN;
+        return out;
+    }
     out.clip_pos = u.view_proj * vec4<f32>(world_pos, 1.0);
     out.world_pos = world_pos;
     out.normal = normalize((model * vec4<f32>(in.normal, 0.0)).xyz);
@@ -454,7 +459,7 @@ fn lit_model(albedo: vec3<f32>, n: vec3<f32>, in: ModelOut) -> vec3<f32> {
     let sun_l = normalize(u.sun_dir.xyz);
     let sun = sun_visible(in.world_pos, n);
     // Leaves let some light through, so their shaded side is not black.
-    let wrap = min(in.foliage, 1.0) * 0.35;
+    let wrap = in.foliage * 0.35;
     let ndl = max((dot(n, sun_l) + wrap) / (1.0 + wrap), 0.0);
     return albedo * (ambient_at(n) + sun_light() * ndl * mix(sun, 1.0, wrap * 0.4)
         + campfire_glow(in.world_pos, n));
@@ -486,9 +491,7 @@ fn fs_instanced(in: ModelOut) -> @location(0) vec4<f32> {
             let view_v = normalize(u.eye_pos.xyz - in.world_pos);
             let rim = 1.0 - abs(dot(n, view_v));
             let cover = select(1.0, u.leaf.w, in.mat_kind < 3.5);
-            // Above 1 it says how bare people have picked it here.
-            let picked = max(in.foliage - 1.0, 0.0) * 0.72;
-            let gap = (0.07 + 0.75 * rim * rim * rim + 0.62 * (1.0 - cover) + picked) * near;
+            let gap = (0.07 + 0.75 * rim * rim * rim + 0.62 * (1.0 - cover)) * near;
             if (speck < gap) {
                 discard;
             }
@@ -509,10 +512,11 @@ struct PlantIn {
     // picked, else share of stock or logs left),
     // look (see plants.rs) plus 0.9 * tint.
     @location(5) shape: vec4<f32>,
-    // How far up to 28 points of the plant rise from its foot to lie on the ground (see
+    // How far up to 32 points of the plant rise from its foot to lie on the ground (see
     // `ground_words` in plants.rs): the largest in metres, then a signed byte each as a share of it.
     @location(6) ground_a: vec4<u32>,
     @location(7) ground_b: vec4<u32>,
+    @location(8) ground_c: u32,
 };
 
 // As in plants.rs and flora.rs.
@@ -522,7 +526,7 @@ const WOOD_PILE: f32 = 5.0;
 const STONE: f32 = 6.0;
 const SIDE_M: f32 = 0.4;
 const LOGS: f32 = 3.0;
-const STICKS: f32 = 14.0;
+const STICKS: f32 = 16.0;
 
 /// Whether this part of the mesh is there, given what the plant has left.
 fn part_shown(mat_kind: f32, plant: PlantIn) -> bool {
@@ -532,6 +536,12 @@ fn part_shown(mat_kind: f32, plant: PlantIn) -> bool {
         return left < 1.5 && left >= fract(mat_kind);
     }
     if (look < FIRST_BUSH) {
+        // Bunches of leaves within reach go one after another, picked or fallen.
+        let nth = fract(mat_kind);
+        if (nth > 0.002 && mat_kind > 2.5 && mat_kind < 5.5) {
+            let fallen = select(0.0, 1.0 - u.leaf.w, mat_kind < 3.5);
+            return left > 1.5 && (nth - 0.004) / 0.4 >= max(left - 2.0, fallen);
+        }
         return left > 1.5;
     }
     if (mat_kind > 3.5 && mat_kind < 4.5) {
@@ -544,10 +554,16 @@ fn part_shown(mat_kind: f32, plant: PlantIn) -> bool {
 /// Standing trees between the camera and what it looks at are left out of the picture, close up only.
 /// Their shadows stay.
 fn in_the_way(plant: PlantIn) -> bool {
-    if (u.target_pos.w > 160.0 || plant.shape.w >= FIRST_BUSH || plant.shape.z < 1.5) {
+    if (plant.shape.w >= FIRST_BUSH || plant.shape.z < 1.5) {
         return false;
     }
-    let foot = plant.place.xyz;
+    return tree_in_the_way(plant.place.xyz, plant.shape.y);
+}
+
+fn tree_in_the_way(foot: vec3<f32>, size: f32) -> bool {
+    if (u.target_pos.w > 160.0) {
+        return false;
+    }
     let along = u.eye_pos.xyz - u.target_pos.xyz;
     let flat_len = max(length(along.xz), 0.1);
     let t = dot(foot.xz - u.target_pos.xz, along.xz) / (flat_len * flat_len);
@@ -555,14 +571,15 @@ fn in_the_way(plant: PlantIn) -> bool {
         return false;
     }
     let nearest = u.target_pos.xyz + along * t;
-    let top = foot.y + 14.0 * plant.shape.y;
+    let top = foot.y + 14.0 * size;
     let reach = 4.0 + 0.22 * u.target_pos.w * (1.0 - 0.6 * t);
     return distance(foot.xz, nearest.xz) < reach && top > nearest.y - 2.0;
 }
 
 fn ground_point(plant: PlantIn, i: u32) -> f32 {
     let word = i / 4u + 1u;
-    let four = select(plant.ground_b, plant.ground_a, word < 4u)[word & 3u];
+    let first = select(plant.ground_b, plant.ground_a, word < 4u)[word & 3u];
+    let four = select(first, plant.ground_c, word == 8u);
     return bitcast<f32>(plant.ground_a.x) * unpack4x8snorm(four)[i & 3u];
 }
 
@@ -633,10 +650,7 @@ fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
         leaf = mix(leaf, vec3<f32>(0.62, 0.37, 0.17), autumn * smoothstep(0.65, 0.95, tint) * 0.8);
         let mottled = leaf * (vec3<f32>(0.84, 0.88, 0.84) + vec3<f32>(0.34, 0.22, 0.18) * tint);
         color = color * mottled;
-        // From the lowest branches. Those of a pine (the first look) are higher.
-        let up = select(0.0, 1.8, look < 0.5);
-        let low = 1.0 - smoothstep(5.0 + up, 8.0 + up, in.pos.y);
-        out.foliage = 1.0 + low * clamp(plant.shape.z - 2.0, 0.0, 1.0);
+        out.foliage = 1.0;
     } else if (in.mat_kind > 4.5 && in.mat_kind < 5.5) {
         color = color * (vec3<f32>(0.82, 0.86, 0.86) + vec3<f32>(0.36, 0.28, 0.22) * tint);
         out.foliage = 1.0;

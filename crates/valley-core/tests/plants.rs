@@ -6,7 +6,7 @@ use valley_core::geometry::distance_sq_xy;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::layout::generate_layout;
 use valley_core::mesh::walkable_triangle;
-use valley_core::places::{PATCH_CM, PlaceStocks, PlaceTable, TreeState, regrow_places};
+use valley_core::places::{PATCH_CM, PlaceStocks, PlaceTable, TreeKind, TreeState, regrow_places};
 use valley_core::tasks::TaskKind;
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 use valley_core::view::PlaceKind;
@@ -161,6 +161,7 @@ fn a_felled_tree_leaves_its_crown_is_cut_up_and_grows_back_whole() {
             wood: cfg.tree_wood_kg.0 + cfg.fell_wood.0,
             felled: Some(Minute(600)),
             leaves_taken: 0,
+            bark_taken: 0,
         }
     );
     for _ in 1..cfg.logs_per_tree {
@@ -245,6 +246,43 @@ fn people_work_at_real_plants_and_patch_totals_stay_the_sum_of_their_plants() {
     }
     assert!(seen > 20, "only {seen} sightings of people at work");
     assert!(state.minute.0 > 19 * MINUTES_PER_DAY);
+}
+
+#[test]
+fn trees_of_three_kinds_grow_mixed_and_are_the_same_every_time() {
+    let cfg = moraine();
+    let places = generate_layout(&cfg).expect("layout").places;
+    assert_eq!(places, generate_layout(&cfg).expect("layout").places);
+    let trees = plants_of(&places, PlaceKind::WoodStand);
+    let share = |kind: TreeKind| {
+        trees
+            .iter()
+            .filter(|&&t| places.tree_kind(t) == kind)
+            .count()
+            * 100
+            / trees.len()
+    };
+    assert!((30..=55).contains(&share(TreeKind::Pine)));
+    assert!((10..=30).contains(&share(TreeKind::Birch)));
+    assert!((25..=50).contains(&share(TreeKind::Broadleaf)));
+    let stands = (0..places.count).filter(|&id| places.kind[id] == PlaceKind::WoodStand);
+    let mut with_bark = 0;
+    let mut all = 0;
+    for id in stands {
+        let broad = |t: &usize| places.tree_kind(*t) == TreeKind::Broadleaf;
+        assert_eq!(
+            places.broadleaves(id) as usize,
+            places.plants(id).filter(broad).count()
+        );
+        with_bark += usize::from(places.broadleaves(id) > 0);
+        all += 1;
+    }
+    assert!(with_bark * 100 >= all * 70, "{with_bark} of {all} stands");
+    assert!(
+        (0..places.count)
+            .filter(|&id| places.kind[id] != PlaceKind::WoodStand)
+            .all(|id| places.broadleaves(id) == 0)
+    );
 }
 
 #[test]

@@ -492,6 +492,13 @@ pub fn person_config(c: &ValleyConfig, p: &PersonNature) -> ValleyConfig {
     out
 }
 
+/// Loose sticks someone can carry in their arms: the stronger carry more, a child less.
+#[inline]
+pub fn wood_armful(config: &ValleyConfig, nature: &PersonNature) -> Kg {
+    let share = nature.load_capacity_kg.0 * config.wood_armful.0 / config.wood_load.0.max(1);
+    Kg(share.max(nature.load_capacity_kg.0.min(1)))
+}
+
 /// Verifies that a person's adult bounds, traits, and every derived field match `derive_nature`.
 pub fn nature_violations(c: &ValleyConfig, p: &PersonNature) -> Vec<String> {
     let mut errors = Vec::new();

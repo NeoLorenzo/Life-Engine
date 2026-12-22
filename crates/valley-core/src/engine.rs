@@ -13,13 +13,14 @@ use crate::body::{BodyRoute, energy_at_map, water_at_map};
 use crate::calendar::{day_of, minute_of_day, year_of};
 use crate::clock::{WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
-use crate::cooking::{Building, BuiltEvent, CookedEvent, home_fire};
+use crate::cooking::{Building, BuiltEvent, CookedEvent, Structure, home_fire};
+use crate::cord::Job;
 use crate::drying::{HungEvent, Larder};
 use crate::fire::{FeedEvent, FireEvent};
 use crate::fish::{FishStock, fish_capacity};
 use crate::food::{EatenTotals, FoodLot, carried_by_food, carried_kcal};
 use crate::forager::{ForagerView, build_place_heights, walk_speed};
-use crate::geometry::distance_sq;
+use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, age_years, day_need};
 use crate::hares::{HareLand, Hares};
 use crate::hides::{SkinEvent, Skins, skin_work};
@@ -31,7 +32,7 @@ use crate::layout::{
     LayoutError, Talents, ValleyLayout, draw_birth_minutes, draw_natures, draw_talents,
     generate_layout,
 };
-use crate::leaves::{Bed, bedding_of};
+use crate::leaves::{Bed, bedding_of, leaf_load, leaves_of_a_tree};
 use crate::lifecycle::{BornEvent, ConceivedEvent, NewPersonParams, new_person, person_skills};
 use crate::nature::{PersonNature, SexMetrics, founder_metrics, trait_factor};
 use crate::nursing::{FedEvent, milk_only};
@@ -45,7 +46,7 @@ use crate::skills::{
 };
 use crate::social::{DissolveEvent, FoundEvent, Group, JoinEvent, SocialMember, starting_groups};
 use crate::stores::{StoredEvent, day_kcal, family_day_kcal, family_store_target, store_kcal};
-use crate::tasks::{RoutePath, TaskActor, TaskKind, TaskRecord, Warmth};
+use crate::tasks::{ActionReason, RoutePath, TaskActor, TaskKind, TaskRecord, Warmth};
 use crate::tidy::mess_seen;
 use crate::ties::{
     GiftEvent, PairedEvent, RefusalEvent, TieDayTotals, TieMap, TiePerson, TogetherEvent,
@@ -53,7 +54,7 @@ use crate::ties::{
 };
 use crate::trade::{HeardTerms, QuoteEvent, SwapEvent, SwapTotals, TraderState};
 use crate::traps::{TrapEvent, Trapping, Traps, own_traps};
-use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
+use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::wake::{arrival, dependent_children_of, person_wake_with_workspace};
 use crate::ways::{WalkPlan, WayMemory};
@@ -267,6 +268,7 @@ pub enum ValleyEvent {
     Hung(HungEvent),
     Trap(TrapEvent),
     Skin(SkinEvent),
+    Gear(crate::cord::GearEvent),
     Together(TogetherEvent),
     Gift(GiftEvent),
     Refusal(RefusalEvent),
@@ -324,6 +326,7 @@ impl ValleyEvent {
             Self::Hung(e) => Some(e.forager_id),
             Self::Trap(e) => Some(e.forager_id),
             Self::Skin(e) => Some(e.forager_id),
+            Self::Gear(e) => Some(e.giver_id),
             Self::Together(e) => Some(e.forager_id),
             Self::Gift(e) => Some(e.giver_id),
             Self::Refusal(e) => Some(e.forager_id),
@@ -406,6 +409,8 @@ pub struct ValleyTotals {
     pub regrown_leaves: i64,
     /// Leaves crushed in beds, rotted on huts, or dropped.
     pub rotted_leaves: i64,
+    /// Flakes, bark, strips, nettles and cord.
+    pub cord: crate::cord::CordTotals,
 }
 
 /// Per-day summary counters matching TypeScript `DaySummary`.
@@ -681,6 +686,10 @@ pub struct Forager {
     pub spits_at: PointCm,
     /// What they are putting up at home, if they have begun something.
     pub building: Option<Building>,
+    /// What they have for cutting and tying, and to carry things in.
+    pub gear: crate::cord::Gear,
+    /// The work they were last short of a flake, strips or cord for today.
+    pub job: Option<Job>,
     /// Their racks, and the floor under their store.
     pub larder: Larder,
     pub trapping: Trapping,
@@ -1175,6 +1184,32 @@ impl ValleyState {
         )
     }
 
+    /// The hut of `id` or their household that has all its logs and is not tied yet.
+    pub(crate) fn untied_hut(&self, id: usize) -> Option<usize> {
+        let p = &self.foragers[id];
+        let parents = self.parent_huts(id);
+        crate::huts::raised_hut(&self.config, &self.huts, p.hut_id, p.hearth, &parents)
+            .filter(|hut| !hut.tied)
+            .map(|hut| hut.id)
+    }
+
+    /// Whether `id` can see that their hut still has to be tied together, and nobody they live with is
+    /// getting what that takes or is at it.
+    fn hut_to_tie(&self, id: usize) -> bool {
+        let p = &self.foragers[id];
+        p.group_id.is_some()
+            && p.nature.work_per_mille.0 >= 1_000
+            && self.untied_hut(id).is_some()
+            && !self.hut_whole(id)
+            && !self.foragers.iter().any(|o| {
+                o.id != id
+                    && o.alive
+                    && o.hearth == p.hearth
+                    && (o.job == Some(Job::Build(Structure::Hut))
+                        || o.building.is_some_and(|b| b.what == Structure::Hut))
+            })
+    }
+
     pub(crate) fn hut_whole(&self, id: usize) -> bool {
         let p = &self.foragers[id];
         let parents = self.parent_huts(id);
@@ -1334,7 +1369,7 @@ impl ValleyState {
                         position: person.position,
                         hearth: person.hearth,
                         group_id: person.group_id,
-                        hut_id: if !is_whole { None } else { person.hut_id },
+                        hut_id: person.hut_id,
                         parent_huts: &parent_huts,
                         nature: &person.nature,
                         known: person.known,
@@ -1416,6 +1451,16 @@ impl ValleyState {
             Vec::new()
         };
 
+        let company_comes = seen_company.iter().any(|&(oid, _)| {
+            let task = self.foragers[oid].task.as_ref();
+            task.filter(|t| t.reason == ActionReason::SeekingCompany)
+                .and_then(|t| self.routes.get(&t.route_id?)?.segments.last())
+                .is_some_and(|end| {
+                    let end = PointCm::new(Cm(end.x1), Cm(end.y1));
+                    distance(end, person.position).0 <= self.config.talk_radius_cm.0
+                })
+        });
+
         ForagerView::new(
             &self.config,
             minute,
@@ -1441,8 +1486,10 @@ impl ValleyState {
         .with_home_fire(home_fire(self, id, minute))
         .with_bedding(bedding_of(self, id))
         .with_mess(mess_seen(self, id))
+        .with_company_coming(company_comes)
         .with_traps(own_traps(self, id, minute))
         .with_skin_work(skin_work(self, id, firelight))
+        .with_hut_to_tie(self.hut_to_tie(id))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -1734,7 +1781,10 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
         | TaskKind::Lay
         | TaskKind::Tidy
         | TaskKind::Trap
-        | TaskKind::Skins => {
+        | TaskKind::Skins
+        | TaskKind::Knap
+        | TaskKind::Strip
+        | TaskKind::Twist => {
             state.today.seconds.chores += seconds;
         }
         TaskKind::Sleep => {
@@ -2027,6 +2077,75 @@ pub fn plant_at_work(state: &ValleyState, id: usize, minute: Minute) -> Option<u
         }
     }
     last.or_else(|| places.plants(place).next())
+}
+
+/// What a task takes from one plant, or the one stone it picks up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlantShare {
+    pub plant: usize,
+    /// What it had when the task began: kilograms of sticks or leaves, food in kcal, bark in cm,
+    /// stems of nettle, or 1 stone.
+    pub holds: i32,
+    pub takes: i32,
+}
+
+/// Everything the task under way will have taken by its end, plant after plant in the order it is
+/// taken. The engine settles a task when it ends; this lets a viewer show each stick on its way.
+pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
+    let person = &state.foragers[id];
+    let Some(task) = &person.task else {
+        return Vec::new();
+    };
+    let Some(place) = task.place_id else {
+        return Vec::new();
+    };
+    let (config, places, stocks) = (&state.config, &state.layout.places, &state.stocks);
+    let made = |left_over: i64| {
+        let minutes = task.end_minute.0 - task.start_minute.0;
+        (left_over + i64::from(task.production_per_hour) * minutes).div_euclid(60)
+    };
+    let kind = places.kind.get(place);
+    let stone = kind == Some(&PlaceKind::StoneOutcrop);
+    let per_tree = leaves_of_a_tree(config, task.end_minute);
+    let wanted = match task.kind {
+        TaskKind::Gather if stone => 1,
+        TaskKind::Gather => made(person.gather_remainder).min(i64::from(
+            crate::cord::stick_load(config, person).0 - person.trip_wood.0,
+        )),
+        TaskKind::Leaves => made(0).min(i64::from(
+            leaf_load(config, &person.nature).0 - person.leaves.0,
+        )),
+        TaskKind::Strip => made(0),
+        TaskKind::Pick | TaskKind::Nuts => made(person.pick_remainder),
+        TaskKind::Store => {
+            made(person.pick_remainder).min(task.room_kcal.map_or(0, |k| i64::from(k.0)))
+        }
+        _ => return Vec::new(),
+    };
+    let mut left = wanted.max(0);
+    let mut out = Vec::new();
+    for plant in places.plants_from(place, person.position) {
+        if left == 0 {
+            break;
+        }
+        let holds = match task.kind {
+            TaskKind::Gather if stone => i32::from(!stocks.taken_stones.contains(&(plant as u32))),
+            TaskKind::Gather => stocks.tree(config, plant).wood,
+            TaskKind::Leaves => stocks.tree(config, plant).leaves_left(per_tree),
+            TaskKind::Strip => stocks.fibre_left(config, places, plant),
+            _ => stocks.food[plant],
+        };
+        let takes = left.min(i64::from(holds)) as i32;
+        if takes > 0 {
+            left -= i64::from(takes);
+            out.push(PlantShare {
+                plant,
+                holds,
+                takes,
+            });
+        }
+    }
+    out
 }
 
 /// Deep-clones mutable state while sharing immutable layout, nav, and finished event days.
@@ -2682,6 +2801,9 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     h.write_i64(t.gathered_leaves);
     h.write_i64(t.regrown_leaves);
     h.write_i64(t.rotted_leaves);
+    for n in t.cord.all() {
+        h.write_i64(n);
+    }
 }
 
 /// Computes deterministic FNV-1a digests for `state.days`, `state.totals`, and the combined end state.
@@ -2718,9 +2840,19 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(p.leaves.0);
         combined_h.write_i32(p.bed.leaves.0);
         combined_h.write_i32(p.stacked.0);
+        let gear = &p.gear;
+        combined_h.write_i32(gear.flakes);
+        combined_h.write_i32(gear.core);
+        combined_h.write_i64(gear.cut_minutes);
+        combined_h.write_i32(gear.strips_cm().0);
+        combined_h.write_i32(gear.fibre.0);
+        combined_h.write_i32(gear.cord.0);
+        combined_h.write_opt_i64(gear.tray.map(|m| m.0));
+        combined_h.write_opt_i64(gear.strap.map(|m| m.0));
     }
     for hut in &state.huts {
         combined_h.write_i32(hut.leaves.0);
+        combined_h.write_bool(hut.tied);
     }
     state.hares.digest(&mut |v| combined_h.write_i64(v));
     state.traps.digest(&mut |v| combined_h.write_i64(v));

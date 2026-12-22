@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::calendar::day_of;
 use crate::config::ValleyConfig;
+use crate::cord::cut;
 use crate::engine::{Produced, ValleyEvent, ValleyState};
 use crate::food::{FoodKind, FoodLot, add_lots, spoiled_by};
 use crate::forager::at_hearth;
@@ -530,6 +531,7 @@ pub(crate) fn work_on_trap(
         return produced;
     }
     state.traps.skinned += 1;
+    cut(state, id, state.config.skin_hare_minutes.0);
     produced.kcal = i64::from(meat.kcal.0);
     let person = &mut state.foragers[id];
     person.carried = add_lots(&person.carried, &[meat]);
@@ -553,6 +555,7 @@ fn build_trap(state: &mut ValleyState, id: usize, minute: Minute) -> bool {
         return false;
     };
     let run = signs.remove(i).run;
+    signs.retain(|s| s.at != at);
     let wanted = state.config.trap_wood.0;
     let places = &state.layout.places;
     let mut stands = Vec::new();

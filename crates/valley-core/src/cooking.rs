@@ -3,6 +3,7 @@
 //! thicker pieces, so a kcal of either takes as long.
 
 use crate::config::ValleyConfig;
+use crate::cord::{Job, lose_ties, tie_up};
 use crate::drying::take_down;
 use crate::engine::{FireTendEvent, Forager, ValleyEvent, ValleyState};
 use crate::fire::{FireEvent, campfire_burn};
@@ -21,7 +22,7 @@ pub const COOK_MINUTES: i64 = 60;
 /// Spits that fit round one fire and still leave a side to tend it from.
 pub const SPITS_ROUND_A_FIRE: i32 = 3;
 
-/// Something people build at home out of gathered wood.
+/// Something people build at home out of wood, bark and cord.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Structure {
     /// Two forked sticks and a crossbar over the fire.
@@ -30,6 +31,12 @@ pub enum Structure {
     Rack,
     /// Sticks laid side by side to keep a store off the ground.
     Floor,
+    /// The ridge and rafters of a hut whose logs are all there, tied together.
+    Hut,
+    /// A sheet of bark folded and tied at the corners to carry food in.
+    Tray,
+    /// Cord knotted into a sling to carry sticks on the back.
+    Strap,
 }
 
 impl Structure {
@@ -40,6 +47,7 @@ impl Structure {
             Self::Spit => config.spit_wood,
             Self::Rack => config.rack_wood,
             Self::Floor => config.floor_wood,
+            Self::Hut | Self::Tray | Self::Strap => Kg::ZERO,
         }
     }
 
@@ -50,6 +58,9 @@ impl Structure {
             Self::Spit => config.spit_build_minutes.0,
             Self::Rack => config.rack_build_minutes.0,
             Self::Floor => config.floor_build_minutes.0,
+            Self::Hut => config.hut_tie_minutes.0,
+            Self::Tray => config.tray_build_minutes.0,
+            Self::Strap => config.strap_build_minutes.0,
         }
     }
 }
@@ -392,15 +403,20 @@ fn leave_old_spits(state: &mut ValleyState, id: usize) {
     }
 }
 
+/// Gives up what `id` has begun to build. Returns the wood in it.
+fn drop_building(state: &mut ValleyState, id: usize) -> i64 {
+    let Some(begun) = state.foragers[id].building.take() else {
+        return 0;
+    };
+    lose_ties(state, begun.what);
+    i64::from(begun.what.wood(&state.config).0)
+}
+
 /// Gives up what `id` has built or begun at home before moving away, and returns the fish that hung
 /// there.
 pub(crate) fn abandon_building(state: &mut ValleyState, id: usize, minute: Minute) -> Vec<FoodLot> {
-    let person = &mut state.foragers[id];
-    let begun = person
-        .building
-        .take()
-        .map_or(0, |b| i64::from(b.what.wood(&state.config).0));
-    let spits = i64::from(std::mem::replace(&mut person.spits, 0));
+    let begun = drop_building(state, id);
+    let spits = i64::from(std::mem::replace(&mut state.foragers[id].spits, 0));
     state.totals.left_wood += begun + spits * i64::from(state.config.spit_wood.0);
     take_down(state, id, minute)
 }
@@ -424,17 +440,19 @@ pub(crate) fn cook_carried(state: &mut ValleyState, id: usize, kcal: i64, minute
 }
 
 /// Puts the wood for `what` together at the hearth of `id`, out of their own and the pile by the
-/// fire, unless they have already begun it.
+/// fire, and cuts and ties what holds it, unless they have already begun it.
 pub(crate) fn begin_building(state: &mut ValleyState, id: usize, what: Structure) {
-    let person = &mut state.foragers[id];
-    if let Some(begun) = person.building {
-        if begun.what == what && begun.at == person.hearth {
-            return;
-        }
-        // Sticks left where they no longer live.
-        state.totals.left_wood += i64::from(begun.what.wood(&state.config).0);
-        person.building = None;
+    let person = &state.foragers[id];
+    if person
+        .building
+        .is_some_and(|begun| begun.what == what && begun.at == person.hearth)
+    {
+        return;
     }
+    // Sticks left where they no longer live.
+    state.totals.left_wood += drop_building(state, id);
+    tie_up(state, id, Job::Build(what));
+    let person = &mut state.foragers[id];
     let wood = what.wood(&state.config).0;
     let own = person.wood.0.min(wood);
     if let Some(gid) = person.group_id {
@@ -472,6 +490,20 @@ pub(crate) fn work_on_building(
         }
         (Structure::Rack, _) => person.larder.racks += 1,
         (Structure::Floor, _) => person.larder.floor = true,
+        (Structure::Hut, _) => match state.untied_hut(id) {
+            Some(hut) => state.huts[hut].tied = true,
+            None => lose_ties(state, Structure::Hut),
+        },
+        (Structure::Tray, _) => {
+            if person.gear.tray.replace(minute).is_some() {
+                lose_ties(state, Structure::Tray);
+            }
+        }
+        (Structure::Strap, _) => {
+            if person.gear.strap.replace(minute).is_some() {
+                lose_ties(state, Structure::Strap);
+            }
+        }
     }
     Some(BuiltEvent {
         minute,
@@ -516,7 +548,11 @@ mod tests {
     #[test]
     fn a_spit_pays_for_a_big_catch_only() {
         let c = ValleyConfig::flat_land();
-        assert!(!spit_pays(&c, 600, 15));
-        assert!(spit_pays(&c, 2_400, 15));
+        let wood = c.wood_per_hour.0;
+        // A third of a kilogram cooks in ten minutes by hand, as long as the spit takes to build.
+        assert!(!spit_pays(&c, 200, wood));
+        assert!(spit_pays(&c, 2_400, wood));
+        // Where sticks are hard to find it takes a bigger catch.
+        assert!(!spit_pays(&c, 300, 15));
     }
 }

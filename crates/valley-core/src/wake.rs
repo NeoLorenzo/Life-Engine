@@ -7,9 +7,14 @@ use crate::axes::{
 use crate::body::{energy_at_map, first_threshold_minute_map, water_at_map, water_thresholds};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
+use crate::config::ValleyConfig;
 use crate::cooking::{
     COOK_MINUTES, CookedEvent, begin_building, by_hand_per_hour, cook_carried, inherit_spits,
     light_fire, spent_before_eating, wood_seen, work_on_building,
+};
+use crate::cord::{
+    ask_for_gear, bind_axe, cut, food_room_kcal, knap, pass_on_gear, stick_load, strip, twist,
+    unbind_axe,
 };
 use crate::drying::{HungEvent, hang_carried, pass_on, put_by};
 use crate::engine::{
@@ -186,6 +191,19 @@ fn offer_food(
     }
 }
 
+/// Minutes someone at home can work on for: until dusk, or by firelight until they are sleepy or
+/// the day begins.
+fn light_left(config: &ValleyConfig, person: &Forager, minute: Minute) -> i64 {
+    if is_daylight(config, minute) {
+        dusk_minute(config, minute) - person.dusk_margin(config).0 - minute_of_day(minute)
+    } else {
+        next_change(config, person, minute, false)
+            .min(next_dawn(config, minute))
+            .0
+            - minute.0
+    }
+}
+
 fn schedule_task(
     state: &mut ValleyState,
     id: usize,
@@ -214,6 +232,9 @@ fn schedule_task(
     }
     if choice.set_store_trip {
         state.foragers[id].store_trip = true;
+    }
+    if choice.job.is_some() {
+        state.foragers[id].job = choice.job;
     }
 
     let mut route_id: Option<usize> = None;
@@ -354,12 +375,12 @@ fn schedule_task(
         let room = match choice.kind {
             // Enough to cook a catch, not a whole load.
             TaskKind::Gather if choice.reason == ActionReason::FetchingWoodToCook => i128::from(
-                (person.nature.load_capacity_kg.0 - person.trip_wood.0)
+                (stick_load(&state.config, person).0 - person.trip_wood.0)
                     .min(state.config.spit_wood.0 + 2 * campfire_burn(&state.config).0)
                     .max(1),
             ),
             TaskKind::Gather => {
-                i128::from((person.nature.load_capacity_kg.0 - person.trip_wood.0).max(0))
+                i128::from((stick_load(&state.config, person).0 - person.trip_wood.0).max(0))
             }
             TaskKind::Leaves => {
                 i128::from((leaf_load(&state.config, &person.nature).0 - person.leaves.0).max(0))
@@ -383,6 +404,20 @@ fn schedule_task(
                     room
                 })
             }
+        };
+        // Nobody picks or catches more than they eat there and then and can carry away. Fish has to
+        // be cooked first.
+        let carry = |food| i128::from(food_room_kcal(&state.config, person, food));
+        let eats = i128::from(if state.family_need(id, minute).1 {
+            0
+        } else {
+            (person.nature.reserve_max_kcal.0 - person.energy_kcal.0).max(0)
+        });
+        let room = match choice.kind {
+            TaskKind::Pick => room.min(eats + carry(FoodKind::Berries)),
+            TaskKind::Nuts => room.min(eats + carry(FoodKind::Nuts)),
+            TaskKind::Fish => room.min(carry(FoodKind::Fish)),
+            _ => room,
         };
         let net = match choice.kind {
             TaskKind::Gather | TaskKind::Leaves | TaskKind::Store => rate,
@@ -424,6 +459,33 @@ fn schedule_task(
     if matches!(choice.kind, TaskKind::Hang | TaskKind::Lay | TaskKind::Tidy) {
         let rate = i128::from(choice.production_per_hour.max(1));
         end = minute.0 + ceil_div(i128::from(choice.expected_stock) * 60, rate).max(1);
+        if choice.kind == TaskKind::Hang {
+            // Until the last flake is blunt.
+            let edge = state.foragers[id].gear.edge_minutes(&state.config);
+            end = end.min(minute.0 + edge.max(1));
+        }
+    }
+    if choice.kind == TaskKind::Knap {
+        end = minute.0 + state.config.flake_minutes.0;
+    }
+    if choice.kind == TaskKind::Strip {
+        let person = &state.foragers[id];
+        let rate = i128::from(choice.production_per_hour.max(1));
+        let speed = walk_speed(&state.config, person) * 60;
+        let home = estimate_minutes(&state.config, person.position, person.hearth, speed, 0).0;
+        let left = dusk_min - person.dusk_margin(&state.config).0 - mod_min - home;
+        end = minute.0
+            + ceil_div(i128::from(choice.expected_stock) * 60, rate)
+                .min(person.gear.edge_minutes(&state.config))
+                .min(left)
+                .max(1);
+    }
+    if choice.kind == TaskKind::Twist {
+        let rate = i128::from(choice.production_per_hour.max(1));
+        end = minute.0
+            + ceil_div(i128::from(choice.expected_stock) * 60, rate)
+                .min(light_left(&state.config, &state.foragers[id], minute))
+                .max(1);
     }
     if let ActionReason::Building(what) = choice.reason {
         begin_building(state, id, what);
@@ -432,6 +494,7 @@ fn schedule_task(
     }
     if choice.kind == TaskKind::Make {
         if state.foragers[id].making.is_none() {
+            bind_axe(state, id);
             let mut book = state.axe_book();
             let mut actor = state.foragers[id].axe_actor(state.parent_huts(id));
             actor.nearest_stone_cm = nearest_known(
@@ -466,15 +529,7 @@ fn schedule_task(
             making.needed
         };
         let left_secs = (target_secs - making.worked).max(0);
-        let dusk_left = if light {
-            dusk_min - state.foragers[id].dusk_margin(&state.config).0 - mod_min
-        } else {
-            // By firelight, until they are sleepy or the day begins.
-            next_change(&state.config, &state.foragers[id], minute, false)
-                .min(next_dawn(&state.config, minute))
-                .0
-                - minute.0
-        };
+        let light_left = light_left(&state.config, &state.foragers[id], minute);
         let practice_left = if choice.practice {
             practice_budget(
                 &state.config,
@@ -485,7 +540,7 @@ fn schedule_task(
         };
         end = minute.0
             + ceil_div(i128::from(left_secs), 60)
-                .min(dusk_left)
+                .min(light_left)
                 .min(practice_left)
                 .max(1);
     }
@@ -799,6 +854,7 @@ fn credit_task(
     if task.kind == TaskKind::Hang {
         let rate = i64::from(task.production_per_hour);
         let kcal = hang_carried(state, id, (rate * elapsed).div_euclid(60));
+        cut(state, id, elapsed);
         if kcal > 0 {
             events.push(ValleyEvent::Hung(HungEvent {
                 minute,
@@ -845,6 +901,19 @@ fn credit_task(
             work,
         }));
     }
+    if task.kind == TaskKind::Knap && elapsed > 0 {
+        knap(state, id);
+    }
+    if task.kind == TaskKind::Strip
+        && let Some(pid) = task.place_id
+    {
+        let wanted = (i64::from(task.production_per_hour) * elapsed).div_euclid(60) as i32;
+        worked_at = strip(state, id, pid, wanted, elapsed, minute);
+    }
+    if task.kind == TaskKind::Twist {
+        let made = (i64::from(task.production_per_hour) * elapsed).div_euclid(60) as i32;
+        twist(state, id, Cm(made));
+    }
     if task.kind == TaskKind::Build
         && let Some(built) = work_on_building(state, id, elapsed, minute)
     {
@@ -868,6 +937,9 @@ fn credit_task(
             }
             state.today.axes_made_by_id[id] += 1;
             state.today.axes_made_by_technique[made.axe.technique] += 1;
+        }
+        if result.broke.is_some() || result.dismantled.is_some() {
+            unbind_axe(state, id);
         }
         if let Some(broke) = result.broke {
             events.push(ValleyEvent::Broke(broke));
@@ -940,8 +1012,8 @@ fn credit_task(
         }
         let owed =
             state.foragers[id].gather_remainder + i64::from(task.production_per_hour) * elapsed;
-        let room =
-            (state.foragers[id].nature.load_capacity_kg.0 - state.foragers[id].trip_wood.0).max(0);
+        let load = stick_load(&state.config, &state.foragers[id]).0;
+        let room = (load - state.foragers[id].trip_wood.0).max(0);
         let gathered = state.stocks.take_wood(
             &state.config,
             &state.layout.places,
@@ -1159,6 +1231,13 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
         owner.axe_totals = axe_actors[idx].axe_totals;
     }
 
+    let near: Vec<usize> = participants.iter().map(|&(oid, _)| oid).collect();
+    let mut given = Vec::new();
+    ask_for_gear(state, id, &near, minute, &mut given);
+    if state.record_events {
+        events.append(&mut given);
+    }
+
     for other_id in to_address {
         address(state, other_id, minute);
     }
@@ -1216,6 +1295,7 @@ fn leave_home_to_family(
                 .min_by_key(|&cid| (state.foragers[cid].birth_minute, cid))
         });
     pass_on(state, id, heir, minute);
+    pass_on_gear(state, id, heir);
     drop_leaves(state, id);
     let Some(heir) = heir else { return };
     let store = std::mem::take(&mut state.foragers[id].store);
@@ -1470,7 +1550,7 @@ pub(crate) fn person_wake_with_workspace(
 
     let was_hungry = state.foragers[id].hungry;
     let was_thirsty = state.foragers[id].thirsty;
-    let set_flags = |p: &mut Forager, config: &crate::config::ValleyConfig| {
+    let set_flags = |p: &mut Forager, config: &ValleyConfig| {
         p.hungry = next_hungry(&p.nature, p.energy_kcal, was_hungry);
         let mut t = was_thirsty;
         if p.water_deficit_ml >= water_thresholds(config, p.nature.weight_kg).thirsty {

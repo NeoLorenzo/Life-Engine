@@ -90,6 +90,8 @@ pub struct Checked {
     pub logs: i32,
     /// Leaves missing from what its trees would hold untouched.
     pub leaves_gone: i32,
+    /// Bark peeled off its trees this year, or stems cut from its nettles.
+    pub fibre_gone: i32,
 }
 
 /// Mutable spatial memory fields updated by [`observe_at`], using `Arc` copy-on-write for
@@ -451,6 +453,7 @@ pub fn observe_at_scratch(
             }
             _ => 0,
         };
+        let fibre_gone = ctx.stocks.fibre_gone(ctx.config, ctx.places, place_id);
         let season = match kind {
             PlaceKind::BerryThicket => Some((&mut memory.berry_crop, ctx.config.berry_season)),
             PlaceKind::HazelThicket => Some((&mut memory.nut_crop, ctx.config.nut_season)),
@@ -482,6 +485,7 @@ pub fn observe_at_scratch(
                 stock,
                 logs,
                 leaves_gone,
+                fibre_gone,
             },
         );
         if record_events {
