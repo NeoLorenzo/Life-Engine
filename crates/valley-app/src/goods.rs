@@ -1,0 +1,1070 @@
+//! What the things of a camp look like: huts, beds, stores, racks, spits and firewood.
+//!
+//! Everything made of sticks is a list of poles, so that a thing half built, or a hut with half its
+//! logs, shows exactly the sticks that are in it. Food is drawn by weight.
+
+use std::f32::consts::{PI, TAU};
+
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
+use valley_core::cooking::Structure;
+use valley_core::food::FoodKind;
+
+use crate::camp::{Camps, Fire, Goods, Item, Plot, right_of, spit_line};
+use crate::geometry::{ModelMeshData, terrain_basis};
+use crate::ground::Ground;
+use crate::people::{Part, part_mesh};
+use crate::season::{ROCK_GREY, visual_hash01};
+use crate::snapshot::{HutSnap, LiveSnapshot};
+
+/// Fresh weight of one drawn fish. Dried, it weighs `DRIED_FISH_KG` and is still one fish.
+pub const FISH_KG: f32 = 1.0;
+const DRIED_FISH_KG: f32 = 0.25;
+/// Length of a drawn fish.
+const FISH_M: f32 = 0.40;
+/// A stick of firewood weighs a kilogram: 80 cm long and 5 cm thick.
+const FIREWOOD_M: f32 = 0.80;
+const FIREWOOD_R: f32 = 0.025;
+/// Sticks this far off are too thin to see.
+const DRAW_M: f32 = 260.0;
+/// Single nuts can be told apart up to here.
+const NUTS_M: f32 = 45.0;
+
+/// Weights of the heaps of nuts there is a mesh for. One in between is one of these made a little
+/// larger or smaller, so the nuts themselves stay nut-sized.
+const NUT_HEAP_KG: [f32; 14] = [
+    0.4, 0.6, 0.9, 1.4, 2.1, 3.2, 4.8, 7.2, 11.0, 16.0, 24.0, 36.0, 55.0, 85.0,
+];
+const NUTS_KG_M3: f32 = 550.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Thing {
+    /// A unit pole, from the origin to +y.
+    Pole,
+    Firewood,
+    /// Hangs down from its tail.
+    Fish,
+    Bed,
+    /// A bunch of leaves on a hut.
+    Tuft,
+    Axe,
+    Stone,
+    /// A heap of nuts from afar.
+    Dome,
+    Nuts(usize),
+}
+
+pub const THINGS: usize = 8 + NUT_HEAP_KG.len();
+
+impl Thing {
+    pub fn slot(self) -> usize {
+        match self {
+            Self::Pole => 0,
+            Self::Firewood => 1,
+            Self::Fish => 2,
+            Self::Bed => 3,
+            Self::Tuft => 4,
+            Self::Axe => 5,
+            Self::Stone => 6,
+            Self::Dome => 7,
+            Self::Nuts(size) => 8 + size,
+        }
+    }
+}
+
+/// The mesh of every thing, by [`Thing::slot`].
+pub fn thing_meshes() -> Vec<ModelMeshData> {
+    let mut out = vec![
+        pole_mesh(),
+        firewood_mesh(),
+        fish_mesh(),
+        bed_mesh(),
+        tuft_mesh(),
+        part_mesh(Part::Axe),
+        stone_mesh(),
+        dome_mesh(),
+    ];
+    out.extend(NUT_HEAP_KG.map(nut_heap_mesh));
+    out
+}
+
+const TINTED: f32 = 3.0;
+const WHITE: [f32; 3] = [1.0; 3];
+const CUT_WOOD: [f32; 3] = [0.74, 0.60, 0.40];
+const BARK: [f32; 3] = [0.44, 0.33, 0.23];
+/// Peeled sticks for building with.
+const PEELED: [f32; 3] = [0.58, 0.45, 0.29];
+const LOG_BARK: [f32; 3] = [0.47, 0.35, 0.24];
+const NUT: [f32; 3] = [0.62, 0.41, 0.20];
+const FRESH_FISH: [f32; 3] = [0.62, 0.68, 0.68];
+const DRY_FISH: [f32; 3] = [0.70, 0.46, 0.22];
+const ROAST_FISH: [f32; 3] = [0.66, 0.44, 0.24];
+const LEAVES: [f32; 3] = [0.43, 0.41, 0.20];
+
+fn shade(c: [f32; 3], k: f32) -> [f32; 3] {
+    c.map(|v| v * k)
+}
+
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+fn hash(seed: usize, k: usize) -> f32 {
+    visual_hash01((seed as u32).wrapping_mul(7_919) ^ (k as u32).wrapping_mul(104_729))
+}
+
+fn pole_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    m.push_pole(Vec3::ZERO, Vec3::Y, 1.0, 0.86, 7, WHITE, TINTED);
+    // Pale where it was cut.
+    for (y, r) in [(-0.004, 0.93), (1.004, 0.80)] {
+        m.push_pole(
+            Vec3::Y * y,
+            Vec3::Y * (y * 0.99 + 0.005),
+            r,
+            r,
+            7,
+            CUT_WOOD,
+            0.0,
+        );
+    }
+    m
+}
+
+/// A stick along x, not quite straight, with the stub of a twig.
+fn firewood_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let (h, r) = (FIREWOOD_M * 0.5, FIREWOOD_R);
+    let v = Vec3::new;
+    let bend = v(-0.05, 0.004, 0.012);
+    m.push_pole(v(-h, 0.0, 0.0), bend, r, r * 0.97, 6, WHITE, TINTED);
+    m.push_pole(bend, v(h, 0.0, 0.0), r * 0.97, r * 0.84, 6, WHITE, TINTED);
+    m.push_pole(
+        v(0.13, 0.0, 0.006),
+        v(0.17, 0.016, 0.036),
+        r * 0.4,
+        r * 0.3,
+        5,
+        WHITE,
+        TINTED,
+    );
+    for (x, r) in [(-h, r * 0.9), (h, r * 0.75)] {
+        let out = v(x.signum() * 0.003, 0.0, 0.0);
+        m.push_pole(
+            v(x, 0.0, 0.0) - out,
+            v(x, 0.0, 0.0) + out,
+            r,
+            r,
+            6,
+            CUT_WOOD,
+            0.0,
+        );
+    }
+    m
+}
+
+/// Hung by the tail: the head is at the bottom, the deep side of the body lies along x.
+fn fish_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    // Distance down from the tail, half depth and half thickness.
+    let rings = [
+        (0.055, 0.010, 0.007),
+        (0.12, 0.028, 0.014),
+        (0.21, 0.052, 0.024),
+        (0.30, 0.053, 0.026),
+        (0.36, 0.034, 0.020),
+        (FISH_M, 0.008, 0.008),
+    ];
+    const SIDES: usize = 8;
+    let at = |(y, x, z): (f32, f32, f32), k: usize| {
+        let a = k as f32 / SIDES as f32 * TAU;
+        Vec3::new(a.cos() * x, -y, a.sin() * z)
+    };
+    for pair in rings.windows(2) {
+        for k in 0..SIDES {
+            // Dark along the back, pale along the belly.
+            let belly = ((k as f32 + 0.5) / SIDES as f32 * TAU).cos();
+            let c = shade(WHITE, 0.86 - 0.26 * belly);
+            let (a, b) = (at(pair[0], k), at(pair[0], k + 1));
+            let (c2, d) = (at(pair[1], k + 1), at(pair[1], k));
+            m.push_quad(a, b, c2, d, c, TINTED);
+        }
+    }
+    let v = Vec3::new;
+    // Tail and back fin, seen from both sides.
+    let dark = shade(WHITE, 0.62);
+    for z in [0.004, -0.004] {
+        let mut fin = |a: Vec3, b: Vec3, c: Vec3| {
+            if z > 0.0 {
+                m.push_tri(a, b, c, dark, TINTED);
+            } else {
+                m.push_tri(a, c, b, dark, TINTED);
+            }
+        };
+        fin(v(0.0, -0.075, z), v(0.048, 0.008, z), v(0.0, -0.03, z));
+        fin(v(0.0, -0.075, z), v(0.0, -0.03, z), v(-0.048, 0.008, z));
+        fin(v(0.047, -0.17, z), v(0.052, -0.29, z), v(0.074, -0.19, z));
+    }
+    for z in [0.017, -0.017] {
+        m.push_blob(
+            v(0.012, -0.365, z),
+            0.006,
+            0.006,
+            0.005,
+            5,
+            3,
+            [0.08; 3],
+            0.0,
+        );
+    }
+    m
+}
+
+/// One leaf from its stalk along `way`, seen from the side `up` points to.
+fn push_leaf(
+    m: &mut ModelMeshData,
+    stalk: Vec3,
+    way: Vec3,
+    up: Vec3,
+    size: f32,
+    color: [f32; 3],
+    kind: f32,
+) {
+    let side = up.cross(way).normalize_or(Vec3::X) * size * 0.34;
+    let middle = stalk + way * size * 0.45;
+    let tip = stalk + way * size;
+    let rise = up * size * 0.10;
+    m.push_tri(stalk, middle + side + rise, tip, color, kind);
+    m.push_tri(stalk, tip, middle - side + rise, shade(color, 0.88), kind);
+}
+
+/// Half length, half width and height of a full bed.
+const BED_M: Vec3 = Vec3::new(0.42, 0.17, 0.86);
+
+/// A flattened oval heap of leaves, hollowed a little where people lie.
+fn bed_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let height = |p: Vec2| {
+        let r = p.length();
+        let lumps = 0.10 * (p.x * 7.0 + 1.0).sin() * (p.y * 9.0).cos();
+        BED_M.y * (1.0 - r.powf(3.5)) * (0.86 + 0.14 * p.x.abs() + lumps)
+    };
+    let point = |p: Vec2| Vec3::new(p.x * BED_M.x, height(p) - 0.01, p.y * BED_M.z);
+    const RINGS: usize = 6;
+    const SIDES: usize = 18;
+    let at = |r: usize, k: usize| {
+        let edge = 1.0 + 0.07 * (hash(k % SIDES, 41) - 0.5);
+        point(
+            Vec2::from_angle(k as f32 / SIDES as f32 * TAU)
+                * (r as f32 / RINGS as f32).sqrt()
+                * edge.min(1.0),
+        )
+    };
+    let under = [0.27, 0.22, 0.12];
+    for r in 0..RINGS {
+        for k in 0..SIDES {
+            m.push_quad(
+                at(r, k),
+                at(r, k + 1),
+                at(r + 1, k + 1),
+                at(r + 1, k),
+                under,
+                0.0,
+            );
+        }
+    }
+    let colors = [
+        [0.47, 0.41, 0.18],
+        [0.55, 0.41, 0.19],
+        [0.40, 0.40, 0.19],
+        [0.50, 0.34, 0.16],
+        [0.60, 0.49, 0.25],
+    ];
+    const COUNT: usize = 620;
+    for i in 0..COUNT {
+        // A few have strayed over the edge.
+        let r = ((i as f32 + 0.5) / COUNT as f32).sqrt() * 1.06;
+        let p = Vec2::from_angle(i as f32 * 2.399_963) * r;
+        let foot = if r < 0.98 {
+            point(p)
+        } else {
+            Vec3::new(p.x * BED_M.x, 0.004, p.y * BED_M.z)
+        };
+        let up = Vec3::new(hash(i, 1) - 0.5, 1.4, hash(i, 2) - 0.5).normalize();
+        let a = hash(i, 3) * TAU;
+        let way = up.cross(Vec3::new(a.cos(), 0.0, a.sin())).normalize();
+        let color = shade(colors[i % colors.len()], 0.78 + 0.42 * hash(i, 4));
+        push_leaf(
+            &mut m,
+            foot + Vec3::Y * 0.012 - way * 0.04,
+            way,
+            up,
+            0.075 + 0.045 * hash(i, 5),
+            color,
+            0.0,
+        );
+    }
+    m
+}
+
+/// Width of one bunch of leaves on a hut, and how far up the roof it reaches.
+const TUFT_M: Vec2 = Vec2::new(0.40, 0.44);
+
+/// Leafy twigs hanging down a roof: x along it, y up the slope from the lower edge, z out of it.
+fn tuft_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    m.push_box(
+        Vec3::new(0.0, TUFT_M.y * 0.55, 0.012),
+        Vec3::new(TUFT_M.x * 0.52, TUFT_M.y * 0.45, 0.018),
+        shade(WHITE, 0.52),
+        TINTED,
+    );
+    const COUNT: usize = 44;
+    for i in 0..COUNT {
+        let row = i as f32 / COUNT as f32;
+        let x = (hash(i, 6) - 0.5) * TUFT_M.x * 1.05;
+        let stalk = Vec3::new(
+            x,
+            TUFT_M.y * (0.18 + 0.86 * row),
+            0.034 + 0.030 * hash(i, 7),
+        );
+        let way = Vec3::new((hash(i, 8) - 0.5) * 0.9, -1.0, 0.10 + 0.22 * hash(i, 9)).normalize();
+        let color = shade(WHITE, 0.72 + 0.48 * hash(i, 10));
+        push_leaf(
+            &mut m,
+            stalk,
+            way,
+            Vec3::Z,
+            0.11 + 0.06 * hash(i, 11),
+            color,
+            TINTED,
+        );
+    }
+    m
+}
+
+/// A stone fit for an axe.
+fn stone_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    m.push_blob(Vec3::Y * 0.045, 0.085, 0.055, 0.065, 7, 5, ROCK_GREY, 0.0);
+    m
+}
+
+/// Half widths and height of a heap of nuts, and how full its sides are. It spreads as it grows until
+/// it reaches the edge of its part of the floor, and then gets higher.
+fn nut_heap_shape(kg: f32) -> (Vec3, f32) {
+    let full = 1.7 + 1.5 * ((kg - 8.0) / 25.0).clamp(0.0, 1.0);
+    let filled = PI * (1.0 - 2.0 / (full + 2.0));
+    let volume = kg / NUTS_KG_M3;
+    let r = (volume / (filled * 0.52)).cbrt();
+    let (x, z) = (r.min(0.36), r.min(0.33));
+    (Vec3::new(x, volume / (filled * x * z), z), full)
+}
+
+fn nut_heap_mesh(kg: f32) -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let (half, full) = nut_heap_shape(kg);
+    let point = |p: Vec2| {
+        let y = half.y * (1.0 - p.length().min(1.0).powf(full));
+        Vec3::new(p.x * half.x, y, p.y * half.z)
+    };
+    const SIDES: usize = 14;
+    const RINGS: usize = 5;
+    let at = |r: usize, k: usize| {
+        let a = k as f32 / SIDES as f32 * TAU;
+        point(Vec2::from_angle(a) * (r as f32 / RINGS as f32).sqrt()) - Vec3::Y * 0.004
+    };
+    for r in 0..RINGS {
+        for k in 0..SIDES {
+            m.push_quad(
+                at(r, k),
+                at(r, k + 1),
+                at(r + 1, k + 1),
+                at(r + 1, k),
+                shade(NUT, 0.42),
+                0.0,
+            );
+        }
+    }
+    const NUT_R: f32 = 0.0135;
+    let slant = 1.0 + 0.9 * half.y / half.x;
+    let count = (PI * half.x * half.z * slant / (NUT_R * NUT_R * 3.3)) as usize;
+    for i in 0..count {
+        let r = ((i as f32 + 0.5) / count as f32).sqrt() * 1.04;
+        let p = Vec2::from_angle(i as f32 * 2.399_963 + hash(i, 12) * 0.2) * r;
+        let foot = point(p);
+        let step = Vec2::new(p.x, p.y) * 0.96;
+        let fall = (foot - point(step)).normalize_or(Vec3::X);
+        let around = Vec3::new(-p.y * half.x, 0.0, p.x * half.z).normalize_or(Vec3::Z);
+        let mut up = fall.cross(around);
+        if up.y < 0.0 {
+            up = -up;
+        }
+        push_nut(&mut m, foot, up, NUT_R * (0.86 + 0.28 * hash(i, 13)), i);
+    }
+    m
+}
+
+fn push_nut(m: &mut ModelMeshData, at: Vec3, up: Vec3, r: f32, i: usize) {
+    const SIDES: usize = 6;
+    let color = shade(
+        mix(NUT, [0.74, 0.55, 0.32], hash(i, 14) * 0.6),
+        0.70 + 0.45 * hash(i, 15),
+    );
+    let u = up.any_orthonormal_vector();
+    let v = up.cross(u);
+    let ring = |k: usize, r: f32, y: f32| {
+        let a = (k as f32 + hash(i, 16)) / SIDES as f32 * TAU;
+        at + (u * a.cos() - v * a.sin()) * r + up * y
+    };
+    for k in 0..SIDES {
+        let (a, b) = (ring(k, r, 0.0), ring(k + 1, r, 0.0));
+        let (c, d) = (ring(k + 1, r * 0.62, r * 0.8), ring(k, r * 0.62, r * 0.8));
+        m.push_quad(a, d, c, b, color, 0.0);
+        m.push_tri(d, at + up * r * 1.02, c, shade(color, 1.12), 0.0);
+    }
+}
+
+fn dome_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    m.push_blob(Vec3::ZERO, 1.0, 0.92, 1.0, 9, 6, NUT, 0.0);
+    m
+}
+
+/// A pole from `a` to `b`, `r` thick from its middle.
+fn pole(a: Vec3, b: Vec3, r: f32) -> Mat4 {
+    let along = b - a;
+    let turn = Quat::from_rotation_arc(Vec3::Y, along.normalize_or(Vec3::Y));
+    Mat4::from_scale_rotation_translation(Vec3::new(r, along.length(), r), turn, a)
+}
+
+type Pole = (Vec3, Vec3, f32);
+
+/// Turns something with its own +z along a plot to lie on the ground there.
+fn lie(ground: &mut Ground<'_>, at: Vec2, way: Vec2, reach: f32) -> Mat4 {
+    ground.lay(at.x, at.y, reach) * Mat4::from_rotation_y(way.x.atan2(way.y))
+}
+
+/// Ends of the 23 logs of a whole hut in the order they go up: two crossed pairs, the ridge on them,
+/// the rafters from the back, a rail along each side, and two uprights in the back wall. Its doorway
+/// is at +z.
+fn hut_logs() -> Vec<Pole> {
+    let v = Vec3::new;
+    let mut out = Vec::new();
+    for z in [-1.28, 1.28] {
+        out.push((v(-1.12, -0.55, z), v(0.18, 1.94, z), 0.062));
+        out.push((v(1.12, -0.55, z), v(-0.18, 1.94, z), 0.062));
+    }
+    out.push((v(0.0, 1.68, -1.50), v(0.0, 1.68, 1.54), 0.060));
+    for i in 0..7 {
+        let z = -0.96 + 0.32 * i as f32;
+        for side in [-1.0, 1.0] {
+            out.push((v(side * 1.16, -0.55, z), v(side * 0.02, 1.76, z), 0.046));
+        }
+    }
+    for side in [-1.0, 1.0] {
+        out.push((
+            v(side * 0.62, 0.66, -1.36),
+            v(side * 0.62, 0.66, 1.36),
+            0.036,
+        ));
+    }
+    for side in [-1.0, 1.0] {
+        out.push((
+            v(side * 0.42, -0.45, -1.33),
+            v(side * 0.42, 1.02, -1.30),
+            0.044,
+        ));
+    }
+    out
+}
+
+/// Where each bunch of leaves of a whole cover goes, from the ground up and from the back forward.
+fn hut_leaves() -> Vec<Mat4> {
+    let mut out = Vec::new();
+    // Up the slope of a roof, just outside the rafters.
+    let (foot, top) = (Vec2::new(1.02, -0.13), Vec2::new(0.07, 1.80));
+    let up = (top - foot).normalize();
+    const ROWS: usize = 7;
+    const ALONG: usize = 8;
+    for row in 0..ROWS {
+        let t = row as f32 / ROWS as f32;
+        let p = foot.lerp(top, t);
+        for i in 0..ALONG {
+            let shift = 0.05 * (hash(row * ALONG + i, 21) - 0.5);
+            let z = -1.30 + 0.373 * i as f32 + shift;
+            for side in [1.0, -1.0] {
+                let y = Vec3::new(up.x * side, up.y, 0.0);
+                let x = Vec3::new(0.0, 0.0, -side);
+                out.push(Mat4::from_cols(
+                    x.extend(0.0),
+                    y.extend(0.0),
+                    x.cross(y).extend(0.0),
+                    Vec4::new(p.x * side, p.y, z, 1.0),
+                ));
+            }
+        }
+        // The back wall, narrower with each row.
+        let half = (1.02 - (p.y + 0.13) * 0.52).max(0.12);
+        let n = (half * 2.0 / 0.36).ceil() as usize;
+        let short = (1.80 - p.y).min(TUFT_M.y) / TUFT_M.y;
+        for i in 0..n {
+            let x = half * ((i as f32 + 0.5) / n as f32 * 2.0 - 1.0) * 0.95;
+            out.push(
+                Mat4::from_translation(Vec3::new(x, p.y, -1.36))
+                    * Mat4::from_rotation_y(PI)
+                    * Mat4::from_scale(Vec3::new(1.0, short, 1.0)),
+            );
+        }
+    }
+    // Over the ridge.
+    for i in 0..ALONG {
+        let z = -1.30 + 0.373 * i as f32;
+        for side in [1.0_f32, -1.0] {
+            let y = Vec3::new(-0.94 * side, 0.34, 0.0).normalize();
+            let x = Vec3::new(0.0, 0.0, -side);
+            out.push(Mat4::from_cols(
+                x.extend(0.0),
+                (y * 0.55).extend(0.0),
+                x.cross(y).extend(0.0),
+                Vec4::new(0.21 * side, 1.70, z, 1.0),
+            ));
+        }
+    }
+    out
+}
+
+/// How many of `all` pieces are there at a share of the whole.
+fn part_of(all: usize, share: f32) -> usize {
+    let n = (all as f32 * share.clamp(0.0, 1.0)).round() as usize;
+    if share > 0.0 { n.max(1) } else { 0 }
+}
+
+/// Sticks of a floor in the order they are laid: two along the ground, the deck across them, and thin
+/// ones round the edge and between the piles.
+fn floor_sticks() -> Vec<Pole> {
+    let v = Vec3::new;
+    let (back, front) = (FLOOR_Z[0], FLOOR_Z[1]);
+    let mut out = Vec::new();
+    for x in [-0.27, 0.27] {
+        out.push((v(x, 0.032, back - 0.02), v(x, 0.032, front + 0.02), 0.034));
+    }
+    const DECK: usize = 18;
+    for i in 0..DECK {
+        let z = back + 0.022 + (front - back - 0.044) * i as f32 / (DECK - 1) as f32;
+        let (a, b) = (0.43 + 0.012 * hash(i, 31), 0.43 + 0.012 * hash(i, 32));
+        let flip = if i % 2 == 0 { 1.0 } else { -1.0 };
+        out.push((v(-a * flip, 0.086, z), v(b * flip, 0.086, z), 0.022));
+    }
+    for z in [back + 0.02, PARTING_Z, front - 0.02] {
+        out.push((v(-0.42, 0.122, z), v(0.42, 0.122, z), 0.015));
+    }
+    for x in [-0.405, 0.405] {
+        out.push((v(x, 0.145, back), v(x, 0.145, front), 0.015));
+    }
+    out
+}
+
+/// The floor lies in the front part of a store, from here to here.
+const FLOOR_Z: [f32; 2] = [-0.25, 1.05];
+/// The stick between the nuts and the fish.
+const PARTING_Z: f32 = 0.50;
+const FLOOR_TOP: f32 = 0.108;
+const NUTS_Z: f32 = 0.125;
+const FISH_Z: f32 = 0.775;
+const WOOD_Z: f32 = -0.70;
+
+/// The sticks of a rack from its middle, in the order they go up: two crossed pairs of legs, the pole
+/// over them, a rail along each side, and a tie at each end. `ground` is the height at a point.
+fn rack_sticks(plot: &Plot, mut ground: impl FnMut(Vec2) -> f32) -> Vec<Pole> {
+    let top = ground(plot.mid) + RACK_TOP;
+    let mut at = |x: f32, z: f32, y: Option<f32>| {
+        let p = plot.at(x, z);
+        Vec3::new(p.x, y.unwrap_or_else(|| ground(p) - 0.12), p.y)
+    };
+    let mut out = Vec::new();
+    for x in [-0.70, 0.70] {
+        for z in [-0.42, 0.42] {
+            out.push((at(x, z, None), at(x, z * -0.10, Some(top + 0.13)), 0.027));
+        }
+    }
+    out.push((at(-0.84, 0.0, Some(top)), at(0.84, 0.0, Some(top)), 0.023));
+    let rail = top - RACK_TOP + RAIL_Y;
+    for z in [-RAIL_Z, RAIL_Z] {
+        out.push((at(-0.80, z, Some(rail)), at(0.80, z, Some(rail)), 0.019));
+    }
+    for x in [-0.725, 0.725] {
+        let y = Some(rail - 0.035);
+        out.push((at(x, -0.24, y), at(x, 0.24, y), 0.017));
+    }
+    out
+}
+
+const RACK_TOP: f32 = 1.48;
+const RAIL_Y: f32 = 0.92;
+const RAIL_Z: f32 = 0.195;
+/// Fish on the top pole and on each rail.
+const HUNG: [(f32, f32, usize); 3] = [
+    (0.0, RACK_TOP, 8),
+    (RAIL_Z, RAIL_Y, 6),
+    (-RAIL_Z, RAIL_Y, 6),
+];
+const FISH_ON_A_RACK: usize = 20;
+
+/// Fish shown for each lot on the racks, one for each kilogram, and how dry each is.
+fn fish_hanging(goods: &Goods) -> Vec<f32> {
+    let mut out = Vec::new();
+    let mut kg = 0.0;
+    for &(lot, dry) in &goods.hanging {
+        kg += lot;
+        let n = ((kg / FISH_KG).round() as usize).max(usize::from(kg > 0.0));
+        out.resize(n.max(out.len()), dry);
+    }
+    out
+}
+
+/// Where the sticks of a stack lie: how far to the side and how high, row on row. Rows get shorter
+/// upwards until the stack is `widest` wide, and then it goes straight up.
+fn stack(kg: i32, widest: usize) -> Vec<Vec2> {
+    let n = kg.max(0) as usize;
+    let base = ((1.5 * (n as f32).sqrt()).ceil() as usize).clamp(3, widest);
+    let mut out = Vec::with_capacity(n);
+    let (mut row, mut width) = (0, base);
+    while out.len() < n {
+        for i in 0..width.min(n - out.len()) {
+            out.push(Vec2::new(
+                (i as f32 - (width - 1) as f32 * 0.5) * (FIREWOOD_R * 2.08),
+                FIREWOOD_R + row as f32 * FIREWOOD_R * 1.78,
+            ));
+        }
+        row += 1;
+        // Each row lies in the hollows of the one below.
+        width = if width > (base * 3).div_ceil(5) {
+            width - 1
+        } else {
+            width + 1
+        };
+    }
+    out
+}
+
+/// A fish lying flat with its tail at `at`, its head along `way`.
+fn lying_fish(at: Vec3, way: Vec3, flat: f32) -> Mat4 {
+    let side = (-way).cross(Vec3::Y);
+    Mat4::from_cols(
+        (side * 0.86).extend(0.0),
+        (-way).extend(0.0),
+        (Vec3::Y * flat).extend(0.0),
+        at.extend(1.0),
+    )
+}
+
+/// Dried fish on the floor: two square stacks of layers of five, each layer across the last.
+fn fish_stack(n: usize) -> Vec<Mat4> {
+    const LAYER: usize = 5;
+    // The second stack is begun when the first is knee-high to a child, then both grow.
+    let first = if n <= 50 { n } else { n.div_ceil(2).max(50) };
+    (0..n)
+        .map(|i| {
+            let (stack, i) = if i < first { (0, i) } else { (1, i - first) };
+            let (layer, k) = (i / LAYER, i % LAYER);
+            let x = if n <= 50 {
+                0.0
+            } else {
+                stack as f32 * 0.41 - 0.205
+            };
+            let turn = if (i / LAYER).is_multiple_of(2) {
+                0.0
+            } else {
+                PI * 0.5
+            };
+            let head = if (k + layer).is_multiple_of(2) {
+                PI
+            } else {
+                0.0
+            };
+            let wobble = 0.10 * (hash(i, 33) - 0.5);
+            let way = Quat::from_rotation_y(turn + head + wobble) * Vec3::Z;
+            let across = Quat::from_rotation_y(turn) * Vec3::X;
+            let mid =
+                Vec3::new(x, 0.014 + layer as f32 * 0.025, 0.0) + across * (k as f32 - 2.0) * 0.079;
+            lying_fish(mid - way * FISH_M * 0.5, way, 0.52)
+        })
+        .collect()
+}
+
+/// Calls `put` with everything at the hearths near `eye`.
+pub fn draw_camps(
+    camps: &Camps,
+    snap: &LiveSnapshot,
+    ground: &mut Ground<'_>,
+    eye: Vec3,
+    mut put: impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    let near = |p: Vec2| Vec2::new(eye.x, eye.z).distance(p);
+    for (i, fire) in camps.fires.iter().enumerate() {
+        if near(fire.at) < DRAW_M {
+            draw_spits(ground, fire, i, &mut put);
+        }
+        if let Some(plot) = fire.camp.and_then(|id| camps.place(Item::CampWood(id)))
+            && near(fire.at) < DRAW_M
+        {
+            let seat = lie(ground, plot.mid, plot.way, 0.5) * Mat4::from_rotation_y(PI * 0.5);
+            draw_stack(seat, fire.wood_kg, 27, i, &mut put);
+        }
+    }
+    for p in &snap.persons {
+        let Some(home) = camps.home(p.id) else {
+            continue;
+        };
+        let away = near(home.at);
+        if away > DRAW_M {
+            continue;
+        }
+        let goods = &p.goods;
+        if goods.bed_kg > 0
+            && let Some(bed) = camps.bed(p)
+        {
+            put(Thing::Bed, bed_at(ground, &bed, goods.bed_share), WHITE);
+        }
+        if let Some(plot) = camps.place(Item::Store(p.id)) {
+            draw_store(ground, plot, goods, p.id, away < NUTS_M, &mut put);
+        }
+        if let Some(plot) = camps.place(Item::Loose(p.id)) {
+            draw_loose(ground, plot, goods.loose_kg, p.id, &mut put);
+        }
+        draw_racks(camps, ground, goods, p.id, &mut put);
+    }
+}
+
+/// How wide and thick a bed is against a full one. Together they give its share of the leaves.
+fn bed_scale(share: f32) -> Vec2 {
+    let wide = 0.72 + 0.28 * share.clamp(0.0, 1.0);
+    Vec2::new(wide, share / (wide * wide))
+}
+
+fn bed_at(ground: &mut Ground<'_>, bed: &Plot, share: f32) -> Mat4 {
+    let s = bed_scale(share);
+    lie(ground, bed.mid, bed.way, 0.6)
+        * Mat4::from_scale(Vec3::new(
+            s.x * bed.half.x / BED_M.x,
+            s.y,
+            s.x * bed.half.y / BED_M.z,
+        ))
+}
+
+/// How far someone lying on a bed is off the ground: the leaves give under them.
+pub fn bed_lift(share: f32) -> f32 {
+    BED_M.y * bed_scale(share).y * 0.62
+}
+
+fn draw_stack(
+    seat: Mat4,
+    kg: i32,
+    widest: usize,
+    seed: usize,
+    put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    for (i, p) in stack(kg, widest).into_iter().enumerate() {
+        let h = |k: usize| hash(seed * 977 + i, k);
+        // Ends not quite in line, some turned end for end.
+        let at = Vec3::new((h(51) - 0.5) * 0.05, p.y, p.x);
+        let turn = if h(52) < 0.5 { 0.0 } else { PI };
+        let m = seat
+            * Mat4::from_translation(at)
+            * Mat4::from_rotation_y(turn + (h(53) - 0.5) * 0.03)
+            * Mat4::from_rotation_x(h(54) * TAU);
+        put(Thing::Firewood, m, shade(BARK, 0.75 + 0.55 * h(55)));
+    }
+}
+
+/// Dropped sticks, at any angle, over and under one another.
+fn draw_loose(
+    ground: &mut Ground<'_>,
+    plot: &Plot,
+    kg: i32,
+    seed: usize,
+    put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    // They were thrown down more or less in one spot, and rolled.
+    let n = kg.max(0) as usize;
+    let spread = (0.35 + 0.65 * (n as f32 / 30.0).sqrt()).min(1.0);
+    for i in 0..n {
+        let h = |k: usize| hash(seed * 1_031 + i, k);
+        let out = Vec2::from_angle(h(56) * TAU) * h(57).sqrt() * spread;
+        let mid = plot.at(out.x * (plot.half.x - 0.35), out.y * (plot.half.y - 0.2));
+        let along =
+            Vec2::from_angle((h(58) - 0.5) * 2.6).rotate(right_of(plot.way)) * FIREWOOD_M * 0.5;
+        let up = FIREWOOD_R * (0.9 + 1.5 * (i / 7) as f32);
+        let mut end = |p: Vec2, up: f32| Vec3::new(p.x, ground.height(p.x, p.y) + up, p.y);
+        let a = end(
+            mid - along,
+            up + FIREWOOD_R * 1.6 * h(59) * (i % 7 > 2) as u8 as f32,
+        );
+        let b = end(mid + along, up);
+        let turn = Quat::from_rotation_arc(Vec3::X, (b - a).normalize_or(Vec3::X));
+        let m = Mat4::from_rotation_translation(turn, (a + b) * 0.5)
+            * Mat4::from_rotation_x(h(60) * TAU);
+        put(Thing::Firewood, m, shade(BARK, 0.75 + 0.55 * h(61)));
+    }
+}
+
+/// Sticks not yet built in lie side by side at the edge of the plot.
+fn draw_waiting(
+    seat: Mat4,
+    sticks: &[Pole],
+    edge: Vec3,
+    put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    for (i, &(a, b, r)) in sticks.iter().enumerate() {
+        let half = Vec3::X * a.distance(b) * 0.5;
+        let mid = edge + Vec3::new(0.0, r + (i / 6) as f32 * 0.05, (i % 6) as f32 * 0.06);
+        put(
+            Thing::Pole,
+            seat * pole(mid - half, mid + half, r),
+            shade(PEELED, 0.8 + 0.4 * hash(i, 62)),
+        );
+    }
+}
+
+fn draw_store(
+    ground: &mut Ground<'_>,
+    plot: &Plot,
+    goods: &Goods,
+    id: usize,
+    close: bool,
+    put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    // Each lies on the ground under it.
+    let mut seat = |z: f32, reach: f32| {
+        let p = plot.at(0.0, z);
+        lie(ground, p, plot.way, reach)
+    };
+    let (middle, wood) = (0.5 * (FLOOR_Z[0] + FLOOR_Z[1]), seat(WOOD_Z, 0.35));
+    let floor = seat(middle, 0.6) * Mat4::from_translation(Vec3::Z * -middle);
+    let built = match goods.building {
+        _ if goods.floor => 1.0,
+        Some((Structure::Floor, share)) => share,
+        _ => 0.0,
+    };
+    if built > 0.0 {
+        let sticks = floor_sticks();
+        let n = part_of(sticks.len(), built);
+        for (i, &(a, b, r)) in sticks[..n].iter().enumerate() {
+            let c = shade(PEELED, 0.78 + 0.40 * hash(id * 37 + i, 63));
+            put(Thing::Pole, floor * pole(a, b, r), c);
+        }
+        draw_waiting(floor, &sticks[n..], Vec3::new(0.0, 0.11, 0.62), put);
+    }
+    let top = if goods.floor { FLOOR_TOP } else { 0.0 };
+
+    // Only nuts and dried fish keep, so nothing else is ever put by.
+    let nuts = goods.food_kg[FoodKind::Nuts.index()];
+    if nuts > 0.0 {
+        let size = (0..NUT_HEAP_KG.len())
+            .min_by(|&a, &b| {
+                let off = |i: usize| (nuts / NUT_HEAP_KG[i]).ln().abs();
+                off(a).total_cmp(&off(b))
+            })
+            .unwrap_or(0);
+        let mut s = Vec3::splat((nuts / NUT_HEAP_KG[size]).cbrt());
+        if !goods.floor {
+            // Nothing holds them together on the ground.
+            s *= Vec3::new(1.12, 0.80, 1.12);
+        }
+        let at = floor * Mat4::from_translation(Vec3::new(0.0, top, NUTS_Z));
+        if close {
+            put(Thing::Nuts(size), at * Mat4::from_scale(s), WHITE);
+        } else {
+            let half = nut_heap_shape(NUT_HEAP_KG[size]).0;
+            put(Thing::Dome, at * Mat4::from_scale(half * s), WHITE);
+        }
+    }
+    let dried = goods.food_kg[FoodKind::DriedFish.index()];
+    if dried > 0.0 {
+        let n = ((dried / DRIED_FISH_KG).round() as usize).max(1);
+        let at = floor * Mat4::from_translation(Vec3::new(0.0, top, FISH_Z));
+        for (i, m) in fish_stack(n).into_iter().enumerate() {
+            let h = |k: usize| hash(id * 53 + i, k);
+            let m = if goods.floor {
+                m
+            } else {
+                // Thrown down in a heap.
+                let way = Quat::from_rotation_y(h(64) * TAU) * Vec3::Z;
+                let out = Vec2::from_angle(h(65) * TAU) * h(66).sqrt() * 0.17;
+                let mid = Vec3::new(out.x, 0.016 + 0.022 * (i / 4) as f32, out.y);
+                lying_fish(mid - way * FISH_M * 0.5, way, 0.52)
+            };
+            put(Thing::Fish, at * m, shade(DRY_FISH, 0.80 + 0.38 * h(67)));
+        }
+    }
+
+    draw_stack(wood, goods.stacked_kg, 14, id, put);
+    let height = stack(goods.stacked_kg, 14)
+        .last()
+        .map_or(0.0, |p| p.y + FIREWOOD_R);
+    for i in 0..goods.axes.max(0) {
+        let at = Vec3::new(0.22, height + 0.035, 0.09 * i as f32 - 0.03);
+        let m = wood * Mat4::from_translation(at) * Mat4::from_rotation_y(-PI * 0.5 + 0.12);
+        put(Thing::Axe, m, WHITE);
+    }
+    for i in 0..goods.stones.max(0) {
+        let at = Vec3::new(0.50, 0.0, 0.85 - 0.18 * i as f32);
+        put(Thing::Stone, floor * Mat4::from_translation(at), WHITE);
+    }
+    for i in 0..goods.logs.max(0) {
+        let at = Vec3::new(-0.56, 0.07 + 0.13 * i as f32, 0.0);
+        let half = Vec3::Z * 1.1;
+        put(
+            Thing::Pole,
+            floor * pole(at - half, at + half, 0.075),
+            LOG_BARK,
+        );
+    }
+}
+
+fn draw_racks(
+    camps: &Camps,
+    ground: &mut Ground<'_>,
+    goods: &Goods,
+    id: usize,
+    put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    let fish = fish_hanging(goods);
+    let racks = goods.racks.max(0) as usize;
+    for rack in 0.. {
+        let Some(plot) = camps.place(Item::Rack(id, rack)) else {
+            break;
+        };
+        let share = match goods.building {
+            _ if rack < racks => 1.0,
+            Some((Structure::Rack, share)) => share,
+            _ => break,
+        };
+        let sticks = rack_sticks(plot, |p| ground.height(p.x, p.y));
+        let n = part_of(sticks.len(), share);
+        for (i, &(a, b, r)) in sticks[..n].iter().enumerate() {
+            let c = shade(PEELED, 0.72 + 0.36 * hash(id * 41 + i, 68));
+            put(Thing::Pole, pole(a, b, r), c);
+        }
+        let seat = lie(ground, plot.mid, plot.way, 0.5);
+        draw_waiting(seat, &sticks[n..], Vec3::new(0.0, 0.0, -0.1), put);
+
+        let foot = ground.height(plot.mid.x, plot.mid.y);
+        let turn = Mat4::from_rotation_y(plot.way.x.atan2(plot.way.y));
+        let spots = HUNG.iter().flat_map(|&(z, y, n)| {
+            (0..n).map(move |i| {
+                let x = 1.24 * (i as f32 / (n - 1) as f32 - 0.5);
+                Vec3::new(x, y - 0.012, z)
+            })
+        });
+        // Racks fill up one after another; more than they were built for hangs between.
+        for (i, &dry) in fish.iter().enumerate() {
+            let whose = (i / FISH_ON_A_RACK) % racks.max(1);
+            if whose != rack {
+                continue;
+            }
+            let Some(at) = spots.clone().nth(i % FISH_ON_A_RACK) else {
+                continue;
+            };
+            let extra = (i / (FISH_ON_A_RACK * racks.max(1))) as f32;
+            let at = at + Vec3::X * 0.085 * extra;
+            let h = |k: usize| hash(id * 59 + i, k);
+            let p = plot.at(at.x, at.z);
+            // Three quarters of a fish is water: it dries thin and brown.
+            let thin = Vec3::new(1.0 - 0.18 * dry, 1.0 - 0.06 * dry, 1.0 - 0.50 * dry);
+            let size = 0.92 + 0.16 * h(69);
+            let m = Mat4::from_translation(Vec3::new(p.x, foot + at.y, p.y))
+                * turn
+                * Mat4::from_rotation_y((h(70) - 0.5) * 0.7)
+                * Mat4::from_scale(thin * size);
+            let c = mix(FRESH_FISH, DRY_FISH, dry);
+            put(Thing::Fish, m, shade(c, 0.88 + 0.22 * h(71)));
+        }
+    }
+}
+
+/// Two forked sticks and one across for each spit.
+fn draw_spits(
+    ground: &mut Ground<'_>,
+    fire: &Fire,
+    seed: usize,
+    put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    let foot = ground.height(fire.at.x, fire.at.y);
+    for k in 0..fire.spits {
+        for (i, (a, b, r)) in spit_sticks(fire.at, k, foot).into_iter().enumerate() {
+            let c = shade(BARK, 0.80 + 0.35 * hash(seed * 7 + k * 11 + i, 72));
+            put(Thing::Pole, pole(a, b, r), c);
+        }
+    }
+}
+
+fn spit_sticks(fire: Vec2, k: usize, foot: f32) -> Vec<Pole> {
+    let ([far, near], up) = spit_line(fire, k);
+    let at = |p: Vec2, y: f32| Vec3::new(p.x, foot + y, p.y);
+    let along = (near - far).normalize();
+    let mid = far + along * 0.86;
+    let mut out = vec![(at(far, up), at(near, up), 0.014)];
+    for x in [-0.70, 0.70] {
+        let p = mid + along * x;
+        let fork = up - 0.075;
+        out.push((at(p, -0.25), at(p, fork + 0.01), 0.022));
+        for side in [-1.0, 1.0] {
+            let tip = p + right_of(along) * side * 0.055;
+            out.push((at(p, fork - 0.01), at(tip, up + 0.07), 0.014));
+        }
+    }
+    out
+}
+
+/// The fish of someone at a spit, turned by `turn`: one for each kilogram, side by side on the stick.
+pub fn draw_roast(
+    ground: &mut Ground<'_>,
+    (fire, k): (Vec2, usize),
+    kg: f32,
+    turn: f32,
+    mut put: impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    let ([far, near], up) = spit_line(fire, k);
+    let foot = ground.height(fire.x, fire.y);
+    let along = (near - far).normalize();
+    let mid = far + along * 0.86;
+    let n = ((kg / FISH_KG).ceil() as usize).min(5);
+    let axis = Vec3::new(along.x, 0.0, along.y);
+    for i in 0..n {
+        let x = (i as f32 - (n - 1) as f32 * 0.5) * 0.165;
+        let p = mid + along * x;
+        let spin = Quat::from_axis_angle(axis, turn + 0.25 * (hash(i, 73) - 0.5));
+        // Broad side along the stick, which goes through the thick of the back.
+        let lay = Quat::from_mat3(&glam::Mat3::from_cols(axis, Vec3::Y, axis.cross(Vec3::Y)));
+        let m = Mat4::from_rotation_translation(spin * lay, Vec3::new(p.x, foot + up, p.y))
+            * Mat4::from_translation(Vec3::Y * FISH_M * 0.60);
+        put(Thing::Fish, m, shade(ROAST_FISH, 0.85 + 0.3 * hash(i, 74)));
+    }
+}
+
+/// The logs of a hut and the leaves on it, both by how many there really are.
+pub fn draw_hut(
+    ground: &mut Ground<'_>,
+    hut: &HutSnap,
+    logs_max: i32,
+    mut put: impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    let at = Vec3::from_array(hut.world_pos);
+    let basis = terrain_basis(Vec3::from_array(hut.normal), Vec3::from_array(hut.door_dir));
+    let foot = Vec3::new(at.x, ground.height(at.x, at.z), at.z);
+    let seat = Mat4::from_rotation_translation(Quat::from_mat3(&basis), foot);
+    let logs = hut_logs();
+    let n = part_of(logs.len(), hut.logs as f32 / logs_max.max(1) as f32);
+    for (i, &(a, b, r)) in logs[..n].iter().enumerate() {
+        let c = shade(LOG_BARK, 0.82 + 0.34 * hash(hut.builder_id * 43 + i, 75));
+        put(Thing::Pole, seat * pole(a, b, r), c);
+    }
+    let leaves = hut_leaves();
+    let n = part_of(leaves.len(), hut.covered);
+    for (i, m) in leaves[..n].iter().enumerate() {
+        let h = |k: usize| hash(hut.builder_id * 47 + i, k);
+        let c = mix(LEAVES, [0.50, 0.38, 0.19], h(76));
+        put(Thing::Tuft, seat * *m, shade(c, 0.80 + 0.36 * h(77)));
+    }
+}

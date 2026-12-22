@@ -144,7 +144,10 @@ impl Pose {
 pub struct Carrying {
     pub wood: bool,
     pub log: bool,
+    /// Berries or nuts.
     pub food: bool,
+    pub fish: bool,
+    pub leaves: bool,
     pub axe: bool,
 }
 
@@ -514,6 +517,11 @@ fn building(c: f32) -> Pose {
         elbow: [0.70 - 0.30 * set, 0.85 - 0.45 * set - 0.18 * round],
         ..STANDING
     }
+}
+
+/// How far round the fish on a spit are: half a turn at a time.
+pub fn roast_turn(c: f32) -> f32 {
+    (c.floor() + ease((c.fract() - 0.55) / 0.30)) * PI
 }
 
 fn eating(c: f32) -> Pose {

@@ -18,18 +18,19 @@ use valley_core::tasks::TaskKind;
 use valley_core::terrain::{Terrain, height_at};
 
 use crate::camera::Camera;
+use crate::camp::{Camps, YARD_M, plan, right_of};
 use crate::flora;
 use crate::geometry::{
     INSTANCE_FLOATS, LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, ModelMeshData,
-    TERRAIN_FLOATS_PER_VERT, append_draped_ring, mesh_flame, mesh_hearth, mesh_hut_stage1,
-    mesh_hut_stage2, mesh_hut_stage3, mesh_hut_stage4, mesh_nut_store, push_instance,
+    TERRAIN_FLOATS_PER_VERT, append_draped_ring, mesh_flame, mesh_hearth, push_instance,
     push_line_segment, terrain_basis,
 };
+use crate::goods::{THINGS, Thing, bed_lift, draw_camps, draw_hut, draw_roast, thing_meshes};
 use crate::ground::Ground;
 use crate::landscape::{COVER_RADIUS_M, Cover, ground_cover};
 use crate::people::{
-    Animator, Goal, PARTS, Tick, chop_reach_m, ease, lie_down, part_mesh, place_parts, spell,
-    work_spot,
+    Animator, Goal, PARTS, Tick, chop_reach_m, ease, lie_down, part_mesh, place_parts, roast_turn,
+    spell, work_spot,
 };
 use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, STATE_FLOAT, plant_meshes};
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01};
@@ -40,22 +41,19 @@ const MSAA_SAMPLES: u32 = 4;
 const UNIFORM_FLOATS: usize = 256;
 const MAX_CAMPS: usize = 32;
 const SHADOW_MAP_PX: u32 = 4096;
-const MESH_COUNT: usize = 9 + PARTS.len();
+const MESH_COUNT: usize = 4 + PARTS.len() + THINGS;
 
 #[repr(usize)]
 #[derive(Clone, Copy)]
 enum MeshSlot {
-    HutStage1 = 0,
-    HutStage2 = 1,
-    HutStage3 = 2,
-    HutStage4 = 3,
-    Hearth = 4,
-    Flame = 5,
-    NutStore = 6,
-    Grass = 7,
-    Fern = 8,
+    Hearth = 0,
+    Flame = 1,
+    Grass = 2,
+    Fern = 3,
     /// First of the body parts, in the order of [`PARTS`].
-    Person = 9,
+    Person = 4,
+    /// First of the things of a camp, by [`Thing::slot`].
+    Things = 4 + PARTS.len(),
 }
 
 struct GpuMesh {
@@ -124,8 +122,12 @@ pub struct FrameScratch {
     seats: BTreeMap<usize, (Spot, usize)>,
     /// Where each person at the water stands, for a bank, seat and spell.
     waterside: BTreeMap<usize, (BankKey, Vec3, Vec3)>,
-    cover_key: (u64, i32, i32, i32),
+    cover_key: (u64, i32, i32, i32, usize),
     cover: Vec<(MeshSlot, Vec<f32>)>,
+    camps: Camps,
+    /// The things of the camps near `goods_at`, one list per [`Thing::slot`].
+    goods: Vec<Vec<f32>>,
+    goods_at: Option<(i32, i32)>,
 }
 
 impl FrameScratch {
@@ -150,6 +152,9 @@ impl FrameScratch {
             self.seats.clear();
             self.waterside.clear();
         }
+        if self.camps.update(world, snap) {
+            self.goods_at = None;
+        }
         let max_id = snap.persons.iter().map(|p| p.id).max().unwrap_or(0);
         self.person_slot_by_id.clear();
         self.person_slot_by_id.resize(max_id + 1, usize::MAX);
@@ -161,10 +166,11 @@ impl FrameScratch {
             .keep(|id| slots.get(id).is_some_and(|&s| s != usize::MAX));
 
         self.take_seats(world, snap);
-        let fires: Vec<Vec3> = snap
-            .groups
+        let fires: Vec<Vec3> = self
+            .camps
+            .fires
             .iter()
-            .map(|g| Vec3::from_array(g.flag_pos))
+            .map(|f| Vec3::new(f.at.x, 0.0, f.at.y))
             .collect();
         let tick = self.animator.begin(tick);
         for person in &snap.persons {
@@ -275,14 +281,23 @@ impl FrameScratch {
         let side = (k.div_ceil(2) as f32) * if k % 2 == 1 { 1.0 } else { -1.0 };
         let across = |way: Vec3| Vec3::Y.cross(way).normalize_or(Vec3::X);
         let asleep = person.task == Some(TaskKind::Sleep);
-        if let Some(door) = person.shelter_door_dir {
-            let door = Vec3::from_array(door);
+        let at_water = matches!(person.task, Some(TaskKind::Fish | TaskKind::Drink));
+        let home = self.camps.home_at(plan(base)).filter(|_| !at_water);
+        if let Some(home) = home {
+            let flat = |p: Vec2| Vec3::new(p.x, base.y, p.y);
+            let way = flat(home.way) - Vec3::Y * base.y;
+            goal.facing = way;
             if asleep {
-                goal.pos = base + across(door) * side * 0.48;
-                goal.facing = door;
-                goal.hut = Some((base, Vec3::new(door.x, 0.0, door.z).normalize_or(Vec3::Z)));
+                let own = self.camps.home(person.id) == Some(home);
+                let bed = if own { self.camps.bed(person) } else { None };
+                goal.pos = flat(bed.unwrap_or_else(|| home.bed(k)).mid);
+                goal.hut = home.hut.then_some((flat(home.at), way));
+            } else if let Some((at, face)) = self.camps.work_place(person, home) {
+                goal.pos = flat(at);
+                goal.facing = flat(face) - Vec3::Y * base.y;
             } else {
-                goal.pos = base + door * 2.3 + across(door) * side * 0.95;
+                let seat = home.at + home.way * YARD_M + right_of(home.way) * side * 0.85;
+                goal.pos = flat(seat);
             }
             return goal;
         }
@@ -418,13 +433,16 @@ impl Default for FrameScratch {
             cached_ring_run_id: 0,
             cached_ring_key: Vec::new(),
             cached_ring_verts: Vec::new(),
+            camps: Camps::default(),
+            goods: vec![Vec::new(); THINGS],
+            goods_at: None,
             person_pos: Vec::new(),
             person_slot_by_id: Vec::new(),
             people_run_id: 0,
             animator: Animator::default(),
             seats: BTreeMap::new(),
             waterside: BTreeMap::new(),
-            cover_key: (0, 0, 0, 0),
+            cover_key: (0, 0, 0, 0, 0),
             cover: Vec::new(),
         }
     }
@@ -962,17 +980,13 @@ impl ValleyGpuState {
         };
 
         let mut models = vec![
-            ("mesh-hut-stage1", mesh_hut_stage1()),
-            ("mesh-hut-stage2", mesh_hut_stage2()),
-            ("mesh-hut-stage3", mesh_hut_stage3()),
-            ("mesh-hut-stage4", mesh_hut_stage4()),
             ("mesh-hearth", mesh_hearth()),
             ("mesh-flame", mesh_flame()),
-            ("mesh-nut-store", mesh_nut_store()),
             ("mesh-grass", flora::grass_tuft()),
             ("mesh-fern", flora::fern()),
         ];
         models.extend(PARTS.map(|p| ("mesh-body-part", part_mesh(p))));
+        models.extend(thing_meshes().into_iter().map(|m| ("mesh-thing", m)));
         let meshes: Vec<GpuMesh> = models.into_iter().map(|(l, d)| upload(l, d)).collect();
         assert_eq!(meshes.len(), MESH_COUNT);
         let plant_meshes = plant_meshes()
@@ -1427,13 +1441,15 @@ pub fn build_frame_data(
     let sun_dir = atmo.sun.direction_world();
 
     // Collect up to 8 closest lit campfires for warm local night glow.
-    let mut fires: Vec<(f32, Vec3, f32)> = snap
-        .groups
+    let mut ground = Ground::new(&world.nav.mesh, world.half_cm);
+    let mut fires: Vec<(f32, Vec3, f32)> = scratch
+        .camps
+        .fires
         .iter()
-        .filter(|g| g.fire_lit)
-        .map(|g| {
-            let p = Vec3::from_array(g.flag_pos) + Vec3::new(0.0, 0.55, 0.0);
-            let flicker = 0.92 + 0.16 * (scene_sec * 6.0 + g.id as f32 * 1.7).sin();
+        .filter(|f| f.lit)
+        .map(|f| {
+            let p = Vec3::new(f.at.x, ground.height(f.at.x, f.at.y) + 0.55, f.at.y);
+            let flicker = 0.92 + 0.16 * (scene_sec * 6.0 + f.at.x * 1.7).sin();
             (p.distance_squared(eye), p, flicker)
         })
         .collect();
@@ -1535,7 +1551,6 @@ pub fn build_frame_data(
 
     // Group campfires (real-metre ~0.84 m stone ring + ~0.55 m flame) and cached draped rings.
     let mesh = &world.nav.mesh;
-    let mut ground = Ground::new(mesh, world.half_cm);
     let ring_width_m = (0.14 + camera.distance * 0.0018).clamp(0.14, 2.2);
     let ring_width_q = (ring_width_m * 20.0).round() as i32;
     let mut ring_key_matches = scratch.cached_ring_run_id == world.run_id
@@ -1578,58 +1593,31 @@ pub fn build_frame_data(
         .overlay_verts
         .extend_from_slice(&scratch.cached_ring_verts);
 
-    for g in &snap.groups {
-        let p = Vec3::from_array(g.flag_pos);
-        let col = group_rgb_f32(Some(g.id));
+    for f in &scratch.camps.fires {
         push_instance(
             &mut scratch.buckets[MeshSlot::Hearth as usize],
-            ground.lay(p.x, p.z, 0.45),
-            col,
+            ground.lay(f.at.x, f.at.y, 0.45),
+            [1.0; 3],
             0.0,
         );
-        if g.fire_lit {
-            let flame_s = 0.85 + (g.fire_wood_kg.clamp(0, 60) as f32 / 60.0) * 0.50;
-            let f_m =
-                Mat4::from_scale_rotation_translation(Vec3::splat(flame_s), Quat::IDENTITY, p);
+        if f.lit {
+            let flame_s = 0.85 + (f.wood_kg.clamp(0, 60) as f32 / 60.0) * 0.50;
+            let p = Vec3::new(f.at.x, ground.height(f.at.x, f.at.y), f.at.y);
             push_instance(
                 &mut scratch.buckets[MeshSlot::Flame as usize],
-                f_m,
+                Mat4::from_scale_rotation_translation(Vec3::splat(flame_s), Quat::IDENTITY, p),
                 [1.0, 1.0, 1.0],
                 0.0,
             );
         }
     }
 
-    // Progressive Mesolithic A-frame bough shelters aligned flush to terrain polygon normal
-    // with open doorway facing the central campfire.
-    let max_logs = world.hut_logs_max.max(1);
-    for h in &snap.huts {
-        if h.logs <= 0 || h.abandoned {
-            continue;
-        }
-        let p = Vec3::from_array(h.world_pos);
-        let basis = terrain_basis(Vec3::from_array(h.normal), Vec3::from_array(h.door_dir));
-        let rot = Quat::from_mat3(&basis);
-        let hm = Mat4::from_rotation_translation(rot, p);
-        let frac = h.logs as f32 / max_logs as f32;
-        let slot = if h.logs >= max_logs || frac >= 0.78 {
-            MeshSlot::HutStage4
-        } else if frac >= 0.50 {
-            MeshSlot::HutStage3
-        } else if frac >= 0.24 {
-            MeshSlot::HutStage2
-        } else {
-            MeshSlot::HutStage1
-        };
-        push_instance(
-            &mut scratch.buckets[slot as usize],
-            hm,
-            [1.0, 1.0, 1.0],
-            0.0,
-        );
+    scratch.refresh_goods(snap, world.hut_logs_max, eye, &mut ground);
+    for (slot, floats) in scratch.goods.iter().enumerate() {
+        scratch.buckets[MeshSlot::Things as usize + slot].extend_from_slice(floats);
     }
 
-    // People + hearth nut stores. NEVER swap characters to Sims diamonds at 1 day/s!
+    // People. NEVER swap characters to Sims diamonds at 1 day/s!
     // Exact 1:1 real-metre scale up close (<= 80 m), gentle boost only at wide valley overview.
     let person_visual_boost = if camera.distance <= 80.0 {
         1.0
@@ -1673,29 +1661,6 @@ pub fn build_frame_data(
             );
         }
 
-        // Nut store mound neatly beside doorway of builder's shelter (sampled on terrain!).
-        if person.store_kcal > 500 {
-            let s = ((person.store_kcal as f32 / 80_000.0).cbrt()).clamp(0.55, 1.65);
-            let (sx, sz) = if let Some(h) = snap
-                .huts
-                .iter()
-                .find(|h| !h.abandoned && h.logs > 0 && h.builder_id == person.id)
-            {
-                let dd = Vec3::from_array(h.door_dir);
-                let right = Vec3::Y.cross(dd).normalize_or(Vec3::X);
-                let pos = Vec3::from_array(h.world_pos) + right * 1.45 + dd * 0.85;
-                (pos.x, pos.z)
-            } else {
-                (person.hearth_pos[0] + 1.55, person.hearth_pos[2] + 0.95)
-            };
-            push_instance(
-                &mut scratch.buckets[MeshSlot::NutStore as usize],
-                ground.lay(sx, sz, 0.42 * s) * Mat4::from_scale(Vec3::splat(s)),
-                [1.0, 1.0, 1.0],
-                0.0,
-            );
-        }
-
         let h_scale = (person.height_cm as f32 / 170.0).clamp(0.30, 1.16) * person_visual_boost;
         // Weight for height: someone starving is thinner, not shorter.
         let build =
@@ -1708,12 +1673,26 @@ pub fn build_frame_data(
             let n = ground.normal(draw_pos.x, draw_pos.z, 0.8);
             let lying = lie_down(Quat::from_mat3(&terrain_basis(n, facing)));
             let k = ease(figure.lying);
-            let down = draw_pos + n * (0.21 * w_scale) - lying * (Vec3::Y * 0.95 * h_scale);
+            let own = person.goods.in_bed_of.unwrap_or(person.id);
+            let bed = snap.persons.iter().find(|p| p.id == own);
+            let soft = bed.map_or(0.0, |p| bed_lift(p.goods.bed_share));
+            let down = draw_pos + n * (0.21 * w_scale + soft) - lying * (Vec3::Y * 0.95 * h_scale);
             root = Mat4::from_rotation_translation(yaw.slerp(lying, k), draw_pos.lerp(down, k))
                 * scale;
         }
         let with = figure.with;
         let moving = figure.motion.moving;
+        if let Some(cooking) = person.goods.cooking
+            && figure.task == Some(TaskKind::Cook)
+            && !moving
+            && let Some(spit) = scratch.camps.spit_of(person.id)
+        {
+            let turn = roast_turn(figure.motion.cycle);
+            let buckets = &mut scratch.buckets;
+            draw_roast(&mut ground, spit, cooking.kg, turn, |thing, m, c| {
+                push_thing(&mut buckets[MeshSlot::Things as usize..], thing, m, c);
+            });
+        }
         // Children have larger heads for their height.
         let head = 1.0 + 0.55 * (1.0 - person.height_cm as f32 / 160.0).clamp(0.0, 0.6);
         let buckets = &mut scratch.buckets;
@@ -1878,7 +1857,34 @@ fn frustum_planes(vp: Mat4) -> [Vec4; 5] {
     [w + x, w - x, w + y, w - y, z].map(|p| p / p.truncate().length())
 }
 
+fn push_thing(lists: &mut [Vec<f32>], thing: Thing, at: Mat4, color: [f32; 3]) {
+    // Not foliage, however it is tinted.
+    push_instance(&mut lists[thing.slot()], at, color, -1.0);
+}
+
 impl FrameScratch {
+    /// Lays out the things of the camps again when the simulation or the camera has moved on.
+    fn refresh_goods(
+        &mut self,
+        snap: &LiveSnapshot,
+        logs_max: i32,
+        eye: Vec3,
+        ground: &mut Ground<'_>,
+    ) {
+        let cell = [eye.x, eye.z].map(|v| (v / 10.0).round() as i32);
+        if self.goods_at == Some(cell.into()) {
+            return;
+        }
+        self.goods_at = Some(cell.into());
+        let goods = &mut self.goods;
+        goods.iter_mut().for_each(Vec::clear);
+        let mut put = |thing: Thing, m: Mat4, c: [f32; 3]| push_thing(goods, thing, m, c);
+        draw_camps(&self.camps, snap, ground, eye, &mut put);
+        for hut in snap.huts.iter().filter(|h| h.logs > 0 && !h.abandoned) {
+            draw_hut(ground, hut, logs_max, &mut put);
+        }
+    }
+
     /// Regrows the small plants round the camera's target when it has moved or the season turned.
     fn refresh_cover(
         &mut self,
@@ -1893,6 +1899,7 @@ impl FrameScratch {
             (target.x / 10.0).round() as i32,
             (target.z / 10.0).round() as i32,
             (leaf * 16.0) as i32,
+            self.camps.homes.len(),
         );
         if self.cover_key == key {
             return;
@@ -1903,7 +1910,7 @@ impl FrameScratch {
             .groups
             .iter()
             .map(|g| flat(g.flag_pos))
-            .chain(snap.huts.iter().map(|h| flat(h.world_pos)))
+            .chain(self.camps.homes.iter().map(|h| h.at))
             .collect();
         let mix = |a: Vec3, b: Vec3, t: f32| a + (b - a) * t;
         let tint = Vec3::from_array(atmo.grass_tint);

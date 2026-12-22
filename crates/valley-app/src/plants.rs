@@ -257,6 +257,8 @@ pub struct PlantScene {
     seats: Vec<Seat>,
     /// In the order of the instance buffer, so that neighbours can share a draw.
     chunks: Vec<Chunk>,
+    /// Which plant sits at each slot of the instance buffer.
+    order: Vec<u32>,
     changed: Vec<usize>,
 }
 
@@ -478,6 +480,7 @@ impl PlantScene {
             plants,
             seats,
             chunks,
+            order,
             changed: Vec::new(),
         };
         (scene, instances)
@@ -485,6 +488,18 @@ impl PlantScene {
 
     pub fn get(&self, index: usize) -> Option<&DrawnPlant> {
         self.plants.get(index)
+    }
+
+    /// Every plant within `reach` metres of a point.
+    pub fn near(&self, at: Vec2, reach: f32) -> impl Iterator<Item = &DrawnPlant> {
+        let flat = |p: Vec3| Vec2::new(p.x, p.z);
+        self.chunks
+            .iter()
+            .filter(move |c| flat(c.center).distance(at) < c.radius + reach)
+            .flat_map(|c| c.ranges)
+            .flat_map(|(first, count)| first as usize..(first + count) as usize)
+            .map(|slot| &self.plants[self.order[slot] as usize])
+            .filter(move |p| flat(p.pos).distance_squared(at) < reach * reach)
     }
 
     pub fn set_state(&mut self, index: usize, state: PlantState) {
