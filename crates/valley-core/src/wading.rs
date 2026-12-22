@@ -29,7 +29,7 @@ pub const CLOSED: u8 = 3;
 const CHILD_CM_KG: i32 = 2_500;
 const GROWN_CM_KG: i32 = 5_000;
 /// Depth is looked at every metre.
-const DEPTH_STEP_CM: i32 = 100;
+const DEPTH_STEP_CM: i32 = 200;
 
 /// Deepest class of water someone with this body wades.
 pub const fn wades(nature: &PersonNature) -> u8 {
@@ -140,18 +140,16 @@ fn deepest_cm(config: &ValleyConfig, terrain: &Terrain, mesh: &GroundMesh, t: us
 /// little about where it is crossed.
 fn crossing(a: (i64, i64), b: (i64, i64), p: (i64, i64), goal: (i64, i64)) -> (i64, i64) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let square = (dx * dx + dy * dy).max(1);
     // How far along the edge a point lies, and how far off it, both times the edge's length.
-    let along = |q: (i64, i64)| i128::from((q.0 - a.0) * dx + (q.1 - a.1) * dy);
-    let off = |q: (i64, i64)| i128::from(((q.1 - a.1) * dx - (q.0 - a.0) * dy).abs());
+    let along = |q: (i64, i64)| (q.0 - a.0) * dx + (q.1 - a.1) * dy;
+    let off = |q: (i64, i64)| ((q.1 - a.1) * dx - (q.0 - a.0) * dy).abs();
     let (off_p, off_goal) = (off(p), off(goal));
-    let (num, den) = if off_p + off_goal == 0 {
-        (along(p), 1)
-    } else {
-        (along(p) * off_goal + along(goal) * off_p, off_p + off_goal)
-    };
-    let square = i128::from(dx * dx + dy * dy).max(1) * den;
-    let num = num.clamp(0, square);
-    let part = |d: i64| (i128::from(d) * num / square) as i64;
+    // Shares of a thousandth are fine enough to find the crossing by.
+    let share = off_p * 1_000 / (off_p + off_goal).max(1);
+    let (along_p, along_goal) = (along(p), along(goal));
+    let at = (along_p + (along_goal - along_p) / 1_000 * share).clamp(0, square);
+    let part = |d: i64| d * (at * 1_000 / square) / 1_000;
     (a.0 + part(dx), a.1 + part(dy))
 }
 
@@ -177,14 +175,15 @@ pub(crate) fn wading_corridor(
         .map(|ground| i64::from(terrain_percent_of(config, ground)) * 1_000 / grass);
     let half = |p: PointCm| (i64::from(p.x.0) * 2, i64::from(p.y.0) * 2);
     let ((from_x2, from_y2), (to_x2, to_y2)) = (half(from), half(to));
-    // The search bends at every edge it crosses, a little more than the way walked in the end.
+    // The search bends at every edge it crosses, a little more than the way walked in the end, so
+    // this finds what is clearly quicker.
     let limit = best.map_or(i64::MAX, |route| {
         let length: i64 = route
             .segments
             .iter()
             .map(|s| i64::from(s.length_cm.0) * weight[usize::from(nav.wade[s.triangle])])
             .sum();
-        scaled_dist_ceil(0, 0, 2 * length / 1_000, 0) * 21 / 20
+        scaled_dist_ceil(0, 0, 2 * length / 1_000, 0)
     });
 
     let stamp = buffers.prepare(mesh.triangles);

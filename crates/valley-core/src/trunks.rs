@@ -193,18 +193,22 @@ pub fn round_trunks(
             let patch = |v: i32| v.div_euclid(PATCH_CM).clamp(0, last);
             patch(a.min(b) - reach)..=patch(a.max(b) + reach)
         };
+        // Below the low edge wraps round to a large number, so one comparison tests both.
+        let low = (s.x0.min(s.x1) - reach, s.y0.min(s.y1) - reach);
+        let wide = (
+            s.x0.abs_diff(s.x1) + 2 * reach as u32,
+            s.y0.abs_diff(s.y1) + 2 * reach as u32,
+        );
         for row in span(s.y0, s.y1) {
             for col in span(s.x0, s.x1) {
-                for tree in places.trees_in(row as usize * places.patches + col as usize) {
-                    let at = places.plant_point(tree);
-                    let (x, y) = (at.x.0, at.y.0);
-                    if x < s.x0.min(s.x1) - reach
-                        || x > s.x0.max(s.x1) + reach
-                        || y < s.y0.min(s.y1) - reach
-                        || y > s.y0.max(s.y1) + reach
-                    {
+                let trees = places.trees_in(row as usize * places.patches + col as usize);
+                let xs = &places.plant_x[trees.clone()];
+                let ys = &places.plant_y[trees.clone()];
+                for ((tree, &x), &y) in trees.zip(xs).zip(ys) {
+                    if (x - low.0) as u32 > wide.0 || (y - low.1) as u32 > wide.1 {
                         continue;
                     }
+                    let at = PointCm::new(Cm(x), Cm(y));
                     let near = nearest_on(a, b, at);
                     if distance_sq(near, at) as i64 > run * run
                         || stocks.tree(config, tree).felled.is_some()
