@@ -557,6 +557,29 @@ With step 19.5 joined to it (hares, traps, and hares skinned with a flake), 900 
 
 In the joined valley 0.23 to 0.41 hares are caught per 100 trap nights, hares fall to between 104 and 290, and they are 1.4 to 2.9% of winter food.
 
+With step 19.7 on top (fish one by one, fruit off the bush as it is picked, bark that stays off), people alive after 900 days, one run each. The last two columns undo one rule at a time:
+
+| Valley | Before | Step 19.7 | 19.7 with fish of 100 g | 19.7 with bark back each year |
+|---|---|---|---|---|
+| Default (20260813) | 17 | 3 | 11 | 8 |
+| Seed 1 | 31 | 13 | 37 | 15 |
+| Seed 2 | 25 | 30 |  |  |
+| Seed 3 | 52 | 53 |  |  |
+| Seed 4 | 8 | 10 |  |  |
+| Seed 5 | 42 | 39 | 46 | 28 |
+| Seed 6 | 19 | 1 | 17 | 20 |
+| Seed 7 | 4 | 2 | 4 | 3 |
+| Seed 8 | 29 | 18 | 19 | 3 |
+| Seed 9 | 13 | 12 |  |  |
+| Seed 10 | 14 | 5 |  |  |
+| Seed 11 | 7 | 7 |  |  |
+| All twelve | 261 | 193 | | |
+| The six tried four ways | 142 | 76 | 134 | 77 |
+
+Fewer people live through the famines at the end: fewer in eight valleys, more in three, the same in one. Whole fish of 1 kg do it, not the bark. The catch an hour is the same on average, and so is the food gathered per person and day for eight years (2,389 before and 2,428 kcal after in years 5 and 6, 2,252 and 2,260 in years 7 and 8). But when lakes are fished down and nuts fail, someone now catches a whole fish or nothing, and a hungry person can have too many empty hours in a row; before, every hour brought its exact share. In years 9 and 10 food per person and day is 4% lower. The six valleys were picked mostly because they had lost people, so trust the comparison between the last columns more than its size. Nothing was tuned in answer. Real catches are of many sizes, and small fish would even out the luck.
+
+Ties do not run short. Over ten years in the twelve valleys people peeled 34,192 m of bark, against 33,436 m before, and used 53,532 m of ties, against 52,849 m (from 12% less to 23% more in a single valley). At the end 224 to 342 of about 313,000 to 344,000 broad-leaved trees in a valley stood peeled.
+
 74. Sally Pointer, a maker of prehistoric textiles. https://sallypointer.blogspot.com/2021
 75. Cordage and basketry at La Draga, about 5300 BC: lime bast and nettle were both twisted into cord. https://ddd.uab.cat/pub/artpub/2023/7df72699be6e/1-s2.0-S2352409X23002675-main.pdf
 76. Review of Pointer and Harward on harvesting lime bast, EXARC Journal (2026). https://www.exarc.net/sites/default/files/2026-08/Book%20Review_%20Lime%20Bast%20Harvest%2C%20Preparation%20%26%20Use%20by%20Sally%20Pointer%20and%20Chiz%20Harward%20_%20The%20EXARC%20Journal.pdf

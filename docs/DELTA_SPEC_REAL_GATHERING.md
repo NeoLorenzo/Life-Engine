@@ -30,6 +30,7 @@ Three things people did were settled only at the end of the job, or undone by th
 - **Conservation & Invariants:** fish leave the water in whole fish. Fruit in the hand and on the bush always adds up to what was there. Nobody settles on more than a bush holds. Bark cut equals bark on scars and bark regrown. All pinned fingerprints change.
 - **Pattern Checks (reported, never tuned to):** the average catch an hour, as before; people alive after ten years on at least two seeds; whether people run out of ties; computing time, within 5%.
 - **Explicitly Left Out:** fish of different sizes and kinds; fish that get away; eating berries straight from the bush minute by minute (what people eat is still counted when they stop); a scar that narrows from year to year (it is drawn whole until it closes); bark that rots or lets fungus in; peeling a tree that is about to be felled anyway.
+- **Results:** the average catch an hour is as before and ties do not run short, but fewer people live through the famines of years 9 and 10 (193 against 261 over twelve valleys), because fish come whole. Tables in [CALIBRATION](CALIBRATION.md#step-196-cord-flakes-and-something-to-carry-in-2026-12-22). Computing time is within 5%.
 
 Sources:
 
