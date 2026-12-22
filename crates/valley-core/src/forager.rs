@@ -1916,8 +1916,9 @@ fn food_goal_body(
             pending.sort_by_key(|&(id, mins)| (mins, id));
             let mut next = 0usize;
             loop {
-                let nearest_bound = ready.min_priority().unwrap_or(i64::MAX);
-                while next < pending.len() && pending[next].1 <= nearest_bound {
+                while next < pending.len()
+                    && pending[next].1 <= ready.min_priority().unwrap_or(i64::MAX)
+                {
                     offer(pending[next].0, best_score, &mut ready);
                     next += 1;
                 }
@@ -2027,8 +2028,9 @@ fn food_goal_body(
                 }
             };
             loop {
-                let nearest_bound = ready.min_priority().unwrap_or(i64::MAX);
-                while ring <= last_ring && ring_minutes(ring) <= nearest_bound {
+                while ring <= last_ring
+                    && ring_minutes(ring) <= ready.min_priority().unwrap_or(i64::MAX)
+                {
                     let rm = ring_minutes(ring);
                     if Score::of_rate(top_rate, rm).lt(least)
                         || top_rate <= pick_cost
