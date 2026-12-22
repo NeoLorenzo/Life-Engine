@@ -13,8 +13,9 @@ use eframe::egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use eframe::wgpu;
 use eframe::wgpu::util::DeviceExt;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
-use valley_core::mesh::{GroundMesh, mesh_height};
+use valley_core::mesh::{GROUND_AREA, GroundMesh, mesh_height, plane_height, triangle_at};
 use valley_core::tasks::TaskKind;
+use valley_core::terrain::{Terrain, height_at};
 
 use crate::camera::Camera;
 use crate::flora;
@@ -25,9 +26,12 @@ use crate::geometry::{
     push_line_segment, terrain_basis,
 };
 use crate::landscape::{COVER_RADIUS_M, Cover, ground_cover};
-use crate::people::{Animator, PARTS, lie_down, part_mesh, place_parts, work_spot};
+use crate::people::{
+    Animator, Goal, PARTS, Tick, chop_reach_m, ease, lie_down, part_mesh, place_parts, spell,
+    work_spot,
+};
 use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, plant_meshes};
-use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32};
+use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
 const MSAA_SAMPLES: u32 = 4;
@@ -113,7 +117,12 @@ pub struct FrameScratch {
     cached_ring_verts: Vec<f32>,
     person_pos: Vec<Vec3>,
     person_slot_by_id: Vec<usize>,
+    people_run_id: u64,
     animator: Animator,
+    /// Whose company each person is in, and their place in it, kept until they leave.
+    seats: BTreeMap<usize, (Spot, usize)>,
+    /// Where each person at the water stands, for a bank, seat and spell.
+    waterside: BTreeMap<usize, (BankKey, Vec3, Vec3)>,
     cover_key: (u64, i32, i32, i32),
     cover: Vec<(MeshSlot, Vec<f32>)>,
 }
@@ -124,6 +133,278 @@ impl FrameScratch {
         let slot = *self.person_slot_by_id.get(id)?;
         self.person_pos.get(slot).copied()
     }
+
+    /// Move everyone on to where the simulation has them. Call once before drawing each frame.
+    pub fn move_people(
+        &mut self,
+        world: &StaticWorld,
+        snap: &LiveSnapshot,
+        display_minute: f64,
+        allow_smooth: bool,
+        tick: Tick,
+    ) {
+        if self.people_run_id != world.run_id {
+            self.people_run_id = world.run_id;
+            self.animator.clear();
+            self.seats.clear();
+            self.waterside.clear();
+        }
+        let max_id = snap.persons.iter().map(|p| p.id).max().unwrap_or(0);
+        self.person_slot_by_id.clear();
+        self.person_slot_by_id.resize(max_id + 1, usize::MAX);
+        for (i, p) in snap.persons.iter().enumerate() {
+            self.person_slot_by_id[p.id] = i;
+        }
+        let slots = &self.person_slot_by_id;
+        self.animator
+            .keep(|id| slots.get(id).is_some_and(|&s| s != usize::MAX));
+
+        self.take_seats(world, snap);
+        let fires: Vec<Vec3> = snap
+            .groups
+            .iter()
+            .map(|g| Vec3::from_array(g.flag_pos))
+            .collect();
+        let tick = self.animator.begin(tick);
+        for person in &snap.persons {
+            let goal = self.goal(world, snap, person, display_minute, allow_smooth);
+            self.animator.step(person.id, &goal, tick, &fires);
+        }
+        for person in &snap.persons {
+            let carrier = self.animator.get(person.id).and_then(|f| f.carried_by);
+            if let Some(carrier) = carrier {
+                self.animator.ride(person.id, carrier);
+            }
+        }
+        self.person_pos.clear();
+        for person in &snap.persons {
+            let pos = self.animator.get(person.id).map_or(Vec3::ZERO, |f| f.pos);
+            let height = person.height_cm as f32 * 0.01;
+            let y = Shallows::of(world).foot_height_m(pos.x, pos.z, height);
+            self.person_pos.push(Vec3::new(pos.x, y, pos.z));
+        }
+    }
+
+    /// Everyone sharing a hut, fire or bank gets the lowest free place and keeps it until they go, so
+    /// nobody shuffles along when others come and leave.
+    fn take_seats(&mut self, world: &StaticWorld, snap: &LiveSnapshot) {
+        let mut taken: BTreeMap<Spot, Vec<usize>> = BTreeMap::new();
+        let mut new = Vec::new();
+        let mut kept = BTreeMap::new();
+        for p in &snap.persons {
+            let working = p.plant.is_some_and(|i| world.plants.get(i).is_some());
+            if p.route.is_some() || p.carried_by.is_some() || working {
+                continue;
+            }
+            let spot = spot_of(p);
+            match self.seats.get(&p.id) {
+                Some(&(old, seat)) if old == spot => {
+                    taken.entry(spot).or_default().push(seat);
+                    kept.insert(p.id, (spot, seat));
+                }
+                _ => new.push((p.id, spot)),
+            }
+        }
+        for (id, spot) in new {
+            let used = taken.entry(spot).or_default();
+            let seat = (0..).find(|s| !used.contains(s)).unwrap_or(0);
+            used.push(seat);
+            kept.insert(id, (spot, seat));
+        }
+        self.seats = kept;
+    }
+
+    /// The engine gives one point per place, hut or bank. This spreads people out around it: workers
+    /// beside the plant of their place, fishers in the water off their bank, everyone else side by
+    /// side.
+    fn goal(
+        &mut self,
+        world: &StaticWorld,
+        snap: &LiveSnapshot,
+        person: &PersonSnap,
+        display_minute: f64,
+        allow_smooth: bool,
+    ) -> Goal {
+        let base = Vec3::from_array(person.world_pos);
+        let facing = Vec3::new(person.facing_xz[0], 0.0, person.facing_xz[1]).normalize_or(Vec3::Z);
+        let height = person.height_cm as f32 * 0.01;
+        let shown = self.animator.get(person.id);
+        let cycle = shown.map_or(0.0, |f| f.motion.cycle);
+        let wet = shown.map_or(0.0, |f| {
+            Shallows::of(world).depth_m(f.pos.x, f.pos.z).unwrap_or(0.0)
+        });
+        let mut goal = Goal {
+            pos: base,
+            facing,
+            walking: false,
+            task: person.task,
+            with: person.carrying,
+            carried_by: person.carried_by,
+            height: height / 1.7,
+            // Wading is slow going.
+            ease: 1.0 - (wet / height * 1.6).min(0.6),
+            hut: None,
+        };
+        if person.carried_by.is_some() {
+            return goal;
+        }
+        if let Some(route) = &person.route {
+            let here = route.sample(display_minute).filter(|_| allow_smooth);
+            goal.pos = here.map_or(base, Vec3::from_array);
+            goal.facing = route.heading(display_minute).unwrap_or(facing);
+            goal.walking = person.walking;
+            return goal;
+        }
+        if let Some(plant) = person.plant.and_then(|p| world.plants.get(p)) {
+            let size = plant.size.max(0.9);
+            let reach = match plant.kind {
+                PlantKind::Berry => 0.80 * size,
+                PlantKind::Hazel => 1.15 * size,
+                PlantKind::Tree if person.task == Some(TaskKind::Gather) => 1.5 * size,
+                PlantKind::Tree => chop_reach_m(plant.size),
+                PlantKind::WoodPile | PlantKind::Stone => 0.6 * size,
+            };
+            let spell = spell(person.task, cycle);
+            (goal.pos, goal.facing) = work_spot(plant.pos, reach, person.id, spell);
+            return goal;
+        }
+
+        // 0, 1, -1, 2, -2 ... places to the side of whoever is already here.
+        let (spot, k) = self.seats.get(&person.id).copied().unwrap_or_default();
+        let side = (k.div_ceil(2) as f32) * if k % 2 == 1 { 1.0 } else { -1.0 };
+        let across = |way: Vec3| Vec3::Y.cross(way).normalize_or(Vec3::X);
+        let asleep = person.task == Some(TaskKind::Sleep);
+        if let Some(door) = person.shelter_door_dir {
+            let door = Vec3::from_array(door);
+            if asleep {
+                goal.pos = base + across(door) * side * 0.48;
+                goal.facing = door;
+                goal.hut = Some((base, Vec3::new(door.x, 0.0, door.z).normalize_or(Vec3::Z)));
+            } else {
+                goal.pos = base + door * 2.3 + across(door) * side * 0.95;
+            }
+            return goal;
+        }
+        if matches!(person.task, Some(TaskKind::Fish | TaskKind::Drink)) {
+            let fishing = person.task == Some(TaskKind::Fish);
+            let key = (spot, k, fishing, spell(person.task, cycle));
+            let (pos, face) = match self.waterside.get(&person.id) {
+                Some(&(old, pos, face)) if old == key => (pos, face),
+                _ => {
+                    let h = visual_hash01((person.id as u32 * 7_919) ^ (key.3 as u32 * 104_729));
+                    let depth = match fishing {
+                        true => wading_depth_m(height) * (0.85 + 0.25 * h),
+                        false => 0.02,
+                    };
+                    // Room for a spear on either side, and a step along now and then.
+                    let apart = if fishing { 1.6 } else { 0.95 };
+                    let bank = base + across(facing) * (side * apart + (h - 0.5) * 0.8);
+                    let at = wade(&Shallows::of(world), bank, facing, depth);
+                    self.waterside.insert(person.id, (key, at.0, at.1));
+                    at
+                }
+            };
+            (goal.pos, goal.facing) = (pos, face);
+            return goal;
+        }
+        let hearth = snap
+            .groups
+            .iter()
+            .map(|g| Vec3::from_array(g.flag_pos))
+            .find(|f| f.distance_squared(base) < 1.5 * 1.5);
+        if let Some(fire) = hearth {
+            let a = k as f32 * 2.4;
+            let out = Vec3::new(a.sin(), 0.0, a.cos());
+            goal.pos = fire + out * if asleep { 2.5 } else { 1.8 };
+            goal.facing = -out;
+            return goal;
+        }
+        goal.pos = base + across(facing) * side * 0.95;
+        goal
+    }
+}
+
+/// A place shared by the people at it, to half a metre.
+type Spot = (i32, i32);
+/// A bank, the place taken there, whether they fish or drink, and how many times they have moved.
+type BankKey = (Spot, usize, bool, usize);
+fn spot_of(p: &PersonSnap) -> Spot {
+    let at = |v: f32| (v * 2.0).round() as i32;
+    (at(p.world_pos[0]), at(p.world_pos[2]))
+}
+
+/// Just over the knee for a grown-up, below it for a child.
+fn wading_depth_m(height: f32) -> f32 {
+    height * if height > 1.45 { 0.30 } else { 0.20 }
+}
+
+/// The water people can wade in: its surface from the mesh, and the real ground under it, which the
+/// mesh flattens along many shores.
+struct Shallows<'a> {
+    mesh: &'a GroundMesh,
+    bed: &'a Terrain,
+    half_cm: f32,
+}
+
+impl Shallows<'_> {
+    fn of(world: &StaticWorld) -> Shallows<'_> {
+        Shallows {
+            mesh: &world.nav.mesh,
+            bed: &world.bed,
+            half_cm: world.half_cm,
+        }
+    }
+
+    /// Depth of the water at a point, or `None` on land.
+    fn depth_m(&self, wx: f32, wz: f32) -> Option<f32> {
+        let x = (wx * 100.0 + self.half_cm).round() as i32;
+        let y = (wz * 100.0 + self.half_cm).round() as i32;
+        let t = triangle_at(self.mesh, x, y).filter(|&t| self.mesh.area[t] != GROUND_AREA)?;
+        let depth = plane_height(self.mesh, t, x, y, false) - height_at(self.bed, x, y);
+        Some(depth.max(0) as f32 * 0.01)
+    }
+
+    /// Height of the ground or lake bed under someone's feet. Nobody goes in deeper than their
+    /// thighs.
+    fn foot_height_m(&self, wx: f32, wz: f32, height: f32) -> f32 {
+        let deep = self.depth_m(wx, wz).unwrap_or(0.0);
+        sample_ground_height_m(self.mesh, self.half_cm, wx, wz) - deep.min(height * 0.40)
+    }
+}
+
+/// Where someone going in from `bank` stops, and which way they went: the nearest water `want`
+/// metres deep, over a bed that is never deeper on the way. On a steep shore that is the edge, and
+/// where it stays shallow, the deepest water within reach.
+fn wade(water: &Shallows<'_>, bank: Vec3, toward: Vec3, want: f32) -> (Vec3, Vec3) {
+    const STEP_M: f32 = 0.1;
+    const FAR_M: f32 = 12.0;
+    let mut best = (f32::NEG_INFINITY, bank, toward);
+    for turn in [0.0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05] {
+        let way = Quat::from_rotation_y(turn) * toward;
+        let mut deepest = (f32::NEG_INFINITY, bank);
+        let mut out = 0.0;
+        while out < FAR_M {
+            let p = bank + way * out;
+            match water.depth_m(p.x, p.z) {
+                Some(d) if d > want => break,
+                Some(d) if d > deepest.0 => deepest = (d, p),
+                Some(_) => {}
+                // Land again on the far side of the water.
+                None if deepest.0 > f32::NEG_INFINITY => break,
+                None => deepest.1 = p,
+            }
+            if deepest.0 >= want - 0.03 {
+                break;
+            }
+            out += STEP_M;
+        }
+        // Reaching the depth counts most, then the shortest way there.
+        let score = deepest.0.min(want - 0.03) * 100.0 - (deepest.1 - bank).length();
+        if score > best.0 {
+            best = (score, deepest.1, way);
+        }
+    }
+    (best.1, best.2)
 }
 
 impl Default for FrameScratch {
@@ -138,7 +419,10 @@ impl Default for FrameScratch {
             cached_ring_verts: Vec::new(),
             person_pos: Vec::new(),
             person_slot_by_id: Vec::new(),
+            people_run_id: 0,
             animator: Animator::default(),
+            seats: BTreeMap::new(),
+            waterside: BTreeMap::new(),
             cover_key: (0, 0, 0, 0),
             cover: Vec::new(),
         }
@@ -1122,7 +1406,6 @@ pub fn build_frame_data(
     display_minute: f64,
     fast_mode: bool,
     followed_id: Option<usize>,
-    time_sec: f32,
     scene_sec: f32,
     target_is_srgb: bool,
     scratch: &mut FrameScratch,
@@ -1256,9 +1539,6 @@ pub fn build_frame_data(
         }
     }
     if !ring_key_matches {
-        if scratch.cached_ring_run_id != world.run_id {
-            scratch.animator.clear();
-        }
         scratch.cached_ring_run_id = world.run_id;
         scratch.cached_ring_key.clear();
         scratch.cached_ring_verts.clear();
@@ -1339,15 +1619,6 @@ pub fn build_frame_data(
         );
     }
 
-    // Pre-index living persons for O(1) carrier & tie lookups.
-    let max_id = snap.persons.iter().map(|p| p.id).max().unwrap_or(0);
-    scratch.person_slot_by_id.clear();
-    scratch.person_slot_by_id.resize(max_id + 1, usize::MAX);
-    for (i, p) in snap.persons.iter().enumerate() {
-        scratch.person_slot_by_id[p.id] = i;
-    }
-    let allow_smooth = !fast_mode;
-
     // People + hearth nut stores. NEVER swap characters to Sims diamonds at 1 day/s!
     // Exact 1:1 real-metre scale up close (<= 80 m), gentle boost only at wide valley overview.
     let person_visual_boost = if camera.distance <= 80.0 {
@@ -1357,40 +1628,20 @@ pub fn build_frame_data(
     };
     let mut followed_pos: Option<Vec3> = None;
 
-    let mut crowd = BTreeMap::new();
-    let stances: Vec<Stance> = snap
-        .persons
-        .iter()
-        .map(|p| {
-            stance(
-                world,
-                snap,
-                p,
-                display_minute,
-                allow_smooth,
-                time_sec,
-                &mut crowd,
-            )
-        })
-        .collect();
-    scratch.person_pos.clear();
-    scratch.person_pos.extend(stances.iter().map(|s| s.pos));
-
     for (i, person) in snap.persons.iter().enumerate() {
-        let Stance {
-            pos,
-            facing,
-            moving,
-        } = stances[i];
-        let mut draw_pos = pos;
-        let mut facing = facing;
-        if let Some(carrier) = person.carried_by
+        let Some(&figure) = scratch.animator.get(person.id) else {
+            continue;
+        };
+        let mut draw_pos = scratch.person_pos[i];
+        let facing = figure.facing();
+        if let Some(carrier) = figure.carried_by
             && let Some(&slot) = scratch.person_slot_by_id.get(carrier)
             && slot != usize::MAX
         {
             let up = snap.persons[slot].height_cm as f32 / 170.0 * person_visual_boost;
-            facing = stances[slot].facing;
-            draw_pos = stances[slot].pos + Vec3::Y * (0.98 * up) - facing * (0.21 * up);
+            let back = scratch.person_pos[slot] + Vec3::Y * (0.98 * up) - facing * (0.21 * up);
+            let left = Vec3::new(figure.left.x, draw_pos.y, figure.left.z);
+            draw_pos = left.lerp(back, ease(figure.riding));
             scratch.person_pos[i] = draw_pos;
         }
         let col = group_rgb_f32(person.group_id);
@@ -1448,27 +1699,33 @@ pub fn build_frame_data(
             (person.weight_kg as f32 / 64.0).sqrt() / (person.height_cm as f32 / 170.0).sqrt();
         let w_scale = h_scale * build.clamp(0.78, 1.20);
         let scale = Mat4::from_scale(Vec3::new(w_scale, h_scale, w_scale));
-        let root = if person.task == Some(TaskKind::Sleep) {
+        let yaw = Quat::from_rotation_y(facing.x.atan2(facing.z));
+        let mut root = Mat4::from_rotation_translation(yaw, draw_pos) * scale;
+        if figure.lying > 0.0 {
             let n = Vec3::from_array(person.ground_normal).normalize_or(Vec3::Y);
             let lying = lie_down(Quat::from_mat3(&terrain_basis(n, facing)));
-            Mat4::from_rotation_translation(lying, draw_pos + n * (0.21 * w_scale))
-                * scale
-                * Mat4::from_translation(Vec3::Y * -0.95)
-        } else {
-            let yaw = Quat::from_rotation_y(facing.x.atan2(facing.z));
-            Mat4::from_rotation_translation(yaw, draw_pos) * scale
-        };
-        let with = person.carrying;
-        let pose = scratch
-            .animator
-            .pose(person.id, person.task, moving, time_sec, with);
+            let k = ease(figure.lying);
+            let down = draw_pos + n * (0.21 * w_scale) - lying * (Vec3::Y * 0.95 * h_scale);
+            root = Mat4::from_rotation_translation(yaw.slerp(lying, k), draw_pos.lerp(down, k))
+                * scale;
+        }
+        let with = figure.with;
+        let moving = figure.motion.moving;
         // Children have larger heads for their height.
         let head = 1.0 + 0.55 * (1.0 - person.height_cm as f32 / 160.0).clamp(0.0, 0.6);
         let buckets = &mut scratch.buckets;
-        place_parts(&pose, root, person.task, moving, with, head, |part, m| {
-            let slot = MeshSlot::Person as usize + part as usize;
-            push_instance(&mut buckets[slot], m, col, -1.0);
-        });
+        place_parts(
+            &figure.pose,
+            root,
+            figure.task,
+            moving,
+            with,
+            head,
+            |part, m| {
+                let slot = MeshSlot::Person as usize + part as usize;
+                push_instance(&mut buckets[slot], m, col, -1.0);
+            },
+        );
     }
 
     // Flatten instance buckets into one contiguous GPU buffer.
@@ -1660,99 +1917,6 @@ impl FrameScratch {
     }
 }
 
-/// Where a figure stands, which way it faces and whether it is on the move.
-#[derive(Clone, Copy)]
-struct Stance {
-    pos: Vec3,
-    facing: Vec3,
-    moving: bool,
-}
-
-/// The engine gives one point per place, hut or bank. This spreads people out around it: workers
-/// beside the plant of their place, everyone else side by side.
-fn stance(
-    world: &StaticWorld,
-    snap: &LiveSnapshot,
-    person: &PersonSnap,
-    display_minute: f64,
-    allow_smooth: bool,
-    time_sec: f32,
-    crowd: &mut BTreeMap<(i32, i32), usize>,
-) -> Stance {
-    let on_ground = |p: Vec3| {
-        Vec3::new(
-            p.x,
-            sample_ground_height_m(&world.nav.mesh, world.half_cm, p.x, p.z),
-            p.z,
-        )
-    };
-    let base = Vec3::from_array(person.world_pos);
-    let facing = Vec3::new(person.facing_xz[0], 0.0, person.facing_xz[1]).normalize_or(Vec3::Z);
-    let still = |pos: Vec3, facing: Vec3| Stance {
-        pos: on_ground(pos),
-        facing,
-        moving: false,
-    };
-    if let Some(route) = &person.route {
-        let here = route.sample(display_minute).filter(|_| allow_smooth);
-        return Stance {
-            pos: on_ground(here.map_or(base, Vec3::from_array)),
-            facing: route.heading(display_minute).unwrap_or(facing),
-            moving: person.walking,
-        };
-    }
-    if let Some(plant) = person.plant.and_then(|p| world.plants.get(p)) {
-        let reach = match plant.kind {
-            PlantKind::Berry => 0.80,
-            PlantKind::Hazel => 1.15,
-            PlantKind::Tree => 0.95,
-            PlantKind::WoodPile | PlantKind::Stone => 0.6,
-        };
-        let reach = match person.task {
-            Some(TaskKind::Gather) if plant.kind == PlantKind::Tree => 1.5,
-            _ => reach,
-        };
-        let plants = [(plant.pos, reach * plant.size.max(0.9))];
-        if let Some((pos, face, moving)) = work_spot(&plants, person.id, time_sec) {
-            let facing = Vec3::new(face.x, 0.0, face.z).normalize_or(Vec3::Z);
-            return Stance {
-                pos: on_ground(pos),
-                facing,
-                moving,
-            };
-        }
-    }
-
-    // 0, 1, -1, 2, -2 ... places to the side of whoever is already here.
-    let spot = ((base.x * 2.0).round() as i32, (base.z * 2.0).round() as i32);
-    let rank = crowd.entry(spot).or_insert(0);
-    let k = *rank;
-    *rank += 1;
-    let side = (k.div_ceil(2) as f32) * if k % 2 == 1 { 1.0 } else { -1.0 };
-    let asleep = person.task == Some(TaskKind::Sleep);
-    let hearth = snap
-        .groups
-        .iter()
-        .map(|g| Vec3::from_array(g.flag_pos))
-        .find(|f| f.distance_squared(base) < 1.5 * 1.5);
-    if let Some(door) = person.shelter_door_dir {
-        let door = Vec3::from_array(door);
-        let across = Vec3::Y.cross(door).normalize_or(Vec3::X);
-        return if asleep {
-            still(base + across * side * 0.48, door)
-        } else {
-            still(base + door * 2.3 + across * side * 0.95, facing)
-        };
-    }
-    if let Some(fire) = hearth {
-        let a = k as f32 * 2.4;
-        let out = Vec3::new(a.sin(), 0.0, a.cos());
-        return still(fire + out * if asleep { 2.5 } else { 1.8 }, -out);
-    }
-    let across = Vec3::Y.cross(facing).normalize_or(Vec3::X);
-    still(base + across * side * 0.95, facing)
-}
-
 fn camp_ring_radius_m(g: &crate::snapshot::GroupSnap, snap: &LiveSnapshot) -> f32 {
     let mut max_d = (7.0 + g.living_members as f32 * 0.55).min(13.5);
     let fx = g.flag_pos[0];
@@ -1775,7 +1939,7 @@ mod tests {
     use super::*;
     use crate::plants::{PlantState, changed_states, plant_states};
     use crate::settings::RunSettings;
-    use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world};
+    use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
     use std::path::Path;
     use std::time::Instant;
     use valley_core::calendar::day_of;
@@ -1797,6 +1961,80 @@ mod tests {
                 return out;
             }
         }
+    }
+
+    #[test]
+    fn fishers_wade_in_from_every_bank_and_never_out_of_their_depth() {
+        let km = 2;
+        let settings = RunSettings {
+            world_km: km,
+            ..RunSettings::default()
+        };
+        let cfg = settings.to_valley_config().expect("valid");
+        let plain = create_valley_with_shore(cfg.clone(), false).expect("valley");
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        assert!(
+            format!("{state:?}") == format!("{plain:?}"),
+            "taking the bed changed the simulation"
+        );
+        let mesh = &state.nav.mesh;
+        let half_cm = km as f32 * 50_000.0;
+        let half_m = half_cm * 0.01;
+        let water = Shallows {
+            mesh,
+            bed: &bed,
+            half_cm,
+        };
+        let mut depths = [const { Vec::new() }; 2];
+        let mut steepest = 0.0_f32;
+        let holds_fish = |body| (state.fish.iter()).any(|f| f.body_id == body && f.capacity > 0);
+        for b in state.nav.access_banks.iter() {
+            if !holds_fish(b.body_id) {
+                continue;
+            }
+            let bank = Vec3::new(
+                b.point.x.0 as f32 * 0.01 - half_m,
+                0.0,
+                b.point.y.0 as f32 * 0.01 - half_m,
+            );
+            let depth = |p: Vec3| water.depth_m(p.x, p.z);
+            let (one, two) = (b.id, b.id / 3 * 3 + (b.id + 1) % 3);
+            let corner = |e: usize| mesh.tv[e] as usize;
+            let along = Vec3::new(
+                (mesh.vx[corner(two)] - mesh.vx[corner(one)]) as f32,
+                0.0,
+                (mesh.vy[corner(two)] - mesh.vy[corner(one)]) as f32,
+            );
+            let toward = Vec3::Y.cross(along).normalize_or(Vec3::X);
+            for (who, height) in [1.7_f32, 1.1].into_iter().enumerate() {
+                let want = wading_depth_m(height);
+                let (at, _) = wade(&water, bank, toward, want);
+                let far = at.distance(bank);
+                assert!(far <= 12.1);
+                let way = (at - bank).normalize_or_zero();
+                let mut before = 0.0;
+                for step in 0..=(far * 10.0) as usize {
+                    let deep = depth(bank + way * step as f32 * 0.1).unwrap_or(0.0);
+                    assert!(deep <= want, "{deep} m deep on the way in from {bank}");
+                    steepest = steepest.max((deep - before).abs());
+                    before = deep;
+                }
+                let deep = depth(at).expect("in the water");
+                depths[who].push((deep * 100.0) as i32);
+                let foot = water.foot_height_m(at.x, at.z, height);
+                let top = sample_ground_height_m(mesh, half_cm, at.x, at.z);
+                assert!((top - foot - deep).abs() < 0.02, "feet off the bed");
+            }
+        }
+        let [adult, child] = depths.map(|mut d| {
+            d.sort_unstable();
+            [5, 25, 50, 75, 95].map(|pct| d[d.len() * pct / 100])
+        });
+        println!("adult {adult:?} child {child:?} cm deep; steepest step {steepest:.2} m");
+        assert!(adult[2] >= 40, "most grown-ups fish knee deep: {adult:?}");
+        assert!(child[4] < 25, "children stay shallow: {child:?}");
+        assert!(steepest < 0.25, "a {steepest} m drop within 10 cm");
     }
 
     fn save_picture(gpu: &ValleyGpuState, device: &wgpu::Device, queue: &wgpu::Queue, path: &Path) {
@@ -1892,13 +2130,14 @@ mod tests {
         }
         .to_valley_config()
         .expect("valid");
-        let mut state = create_valley_with_shore(cfg, false).expect("valley");
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
         let mut workspace = ValleyWorkspace::for_valley(&state);
         advance_valley_with_cache(&mut state, Minute(12 * 60), &mut workspace);
         assert_eq!(day_of(state.minute), 0);
         let half_cm = KM as f32 * 50_000.0;
         let start = Instant::now();
-        let mut world = extract_static_world(1, &state);
+        let mut world = extract_static_world(1, &state, bed);
         println!("build once: {:.1?}", start.elapsed());
         let mut seen: Vec<PlantState> = plant_states(&state).collect();
         let history = &mut HistoryCache::default();
@@ -1948,6 +2187,13 @@ mod tests {
                 }
                 let start = Instant::now();
                 let writes = world.plants.take_writes();
+                let minute = state.minute.0 as f64;
+                let tick = Tick {
+                    dt: 1.0 / 60.0,
+                    pace: 1.0,
+                    place: false,
+                };
+                scratch.move_people(&world, &snap, minute, true, tick);
                 let data = build_frame_data(
                     &world,
                     scenery.take(),
@@ -1955,10 +2201,9 @@ mod tests {
                     &snap,
                     &camera,
                     WIDTH as f32 / HEIGHT as f32,
-                    state.minute.0 as f64,
+                    minute,
                     false,
                     None,
-                    frame as f32 / 60.0,
                     frame as f32 / 60.0,
                     false,
                     &mut scratch,

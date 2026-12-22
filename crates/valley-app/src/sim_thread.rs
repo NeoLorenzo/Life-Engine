@@ -16,7 +16,7 @@ use crate::feed::{News, Reporter};
 use crate::plants::{PlantState, plant_states};
 use crate::settings::RunSettings;
 use crate::snapshot::{
-    HistoryCache, LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world,
+    HistoryCache, LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world, take_bed,
 };
 
 /// Simulated minutes per second when the valley runs at the speed of life.
@@ -115,11 +115,12 @@ impl ActiveSim {
 
 fn build_sim(run_id: u64, settings: RunSettings) -> Result<(ActiveSim, StaticWorld), String> {
     let cfg = settings.to_valley_config()?;
-    let mut state = create_valley_with_shore(cfg, false)
+    let mut state = create_valley_with_shore(cfg, true)
         .map_err(|e| format!("Failed to generate valley: {}", e.0))?;
+    let bed = take_bed(&mut state);
     state.record_events = true;
     let workspace = ValleyWorkspace::for_valley(&state);
-    let world = extract_static_world(run_id, &state);
+    let world = extract_static_world(run_id, &state, bed);
     let half_cm = state.config.valley_size_cm.0.max(1) as f32 * 0.5;
     let plants_seen = plant_states(&state).collect();
     let reporter = Reporter::new(&state);
@@ -223,7 +224,7 @@ fn sim_worker_loop(
                         } else {
                             s.max(REAL_TIME)
                         };
-                        minute_accum = 0.0;
+                        minute_accum = minute_accum.fract();
                     }
                     SimCommand::SetFollowed(f) => {
                         followed_id = f;
@@ -245,7 +246,7 @@ fn sim_worker_loop(
                 SimCommand::Start(settings) => {
                     run_id += 1;
                     followed_id = None;
-                    minute_accum = 0.0;
+                    minute_accum = minute_accum.fract();
                     ewma_days_per_sec = 0.0;
                     load_run(&msg_tx, run_id, settings, followed_id, &mut sim);
                     last_tick = Instant::now();
