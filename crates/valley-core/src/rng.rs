@@ -21,6 +21,8 @@ const BIRTH_STREAM_SALT: u32 = 0x4249_5254;
 const FATE_STREAM_SALT: u32 = 0x4641_5445;
 const HARE_LAND_STREAM_SALT: u32 = 0x4841_4c41;
 const HARES_STREAM_SALT: u32 = 0x4841_5245;
+const DEER_LAND_STREAM_SALT: u32 = 0x4445_4c41;
+const DEER_STREAM_SALT: u32 = 0x4445_4552;
 const TRAPS_STREAM_SALT: u32 = 0x5452_4150;
 const TRAP_IDEA_STREAM_SALT: u32 = 0x5452_4944;
 
@@ -124,6 +126,8 @@ pub enum StreamKind {
     Fate { day: u32 },
     HareLand,
     Hares { day: u32 },
+    DeerLand,
+    Deer { day: u32 },
     Traps { minute: Minute },
     TrapIdea { minute: Minute, forager_id: u32 },
 }
@@ -172,6 +176,10 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         StreamKind::HareLand => mix_seed(root ^ HARE_LAND_STREAM_SALT),
         StreamKind::Hares { day } => {
             mix_seed(root ^ HARES_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
+        }
+        StreamKind::DeerLand => mix_seed(root ^ DEER_LAND_STREAM_SALT),
+        StreamKind::Deer { day } => {
+            mix_seed(root ^ DEER_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
         }
         StreamKind::Traps { minute } => {
             mix_seed(root ^ TRAPS_STREAM_SALT ^ mix_seed(minute_person_tag(minute, 0)))

@@ -16,6 +16,7 @@ use crate::cord::{
     ask_for_gear, bind_axe, cut, food_room_kcal, knap, pass_on_gear, stick_load, strip, twist,
     unbind_axe,
 };
+use crate::deer::walk_past;
 use crate::drying::{HungEvent, hang_carried, pass_on, put_by};
 use crate::engine::{
     AxeRequestEvent, CarriedEvent, DeathCause, DeathEvent, DeliveryEvent, DrinkEvent,
@@ -309,6 +310,7 @@ fn schedule_task(
                 ));
             }
             pass_through(state, minute, &way);
+            walk_past(state, minute, &way);
             if notice_signs(state, id, minute, &way) {
                 before_events.push(ValleyEvent::Trap(TrapEvent {
                     minute,

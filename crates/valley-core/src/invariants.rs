@@ -32,6 +32,7 @@ pub enum InvariantKind {
     LogStockConservation,
     StoneStockConservation,
     HareConservation,
+    DeerConservation,
     CordConservation,
     StructuralBounds,
     GenerationConsistency,
@@ -432,6 +433,12 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
                 "valley hare conservation discrepancy: {hare_diff}, {catch_diff} caught, \
                  {skin_diff} skins"
             ),
+        ));
+    }
+    for fault in state.deer.faults(config, state.minute) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::DeerConservation,
+            fault,
         ));
     }
     for fault in crate::cord::gear_faults(state) {

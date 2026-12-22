@@ -342,6 +342,14 @@ pub struct ValleyConfig {
     /// The longest a hare can live. Any age up to it is as likely.
     pub hare_life_days: i32,
 
+    // Deer
+    /// Red deer and roe deer in the valley at the start. Their numbers later follow from their food.
+    pub red_deer_per_km2: i32,
+    pub roe_deer_per_km2: i32,
+    /// What each kind can find to eat, dry, where nothing has fed since the growing season.
+    pub red_deer_food_kg_per_hectare: i32,
+    pub roe_deer_food_kg_per_hectare: i32,
+
     // Traps, meat & skins
     /// Food in one grown hare.
     pub hare_kcal: Kcal,
@@ -760,6 +768,11 @@ impl Default for ValleyConfig {
             fish_min_area_m2: 1_000,
             fish_kg_per_hectare: 100,
             initial_water_deficit_ml: Ml(0),
+
+            red_deer_per_km2: 3,
+            roe_deer_per_km2: 3,
+            red_deer_food_kg_per_hectare: 40,
+            roe_deer_food_kg_per_hectare: 12,
 
             hares_per_km2: 25,
             hare_range_hectares: 20,
@@ -2175,6 +2188,20 @@ impl ValleyConfig {
     fn validate_hares(&self, errors: &mut Vec<String>) {
         for (name, value, min, max) in [
             ("hares_per_km2", self.hares_per_km2, 0, 200),
+            ("red_deer_per_km2", self.red_deer_per_km2, 0, 10),
+            ("roe_deer_per_km2", self.roe_deer_per_km2, 0, 10),
+            (
+                "red_deer_food_kg_per_hectare",
+                self.red_deer_food_kg_per_hectare,
+                0,
+                500,
+            ),
+            (
+                "roe_deer_food_kg_per_hectare",
+                self.roe_deer_food_kg_per_hectare,
+                0,
+                500,
+            ),
             ("hare_range_hectares", self.hare_range_hectares, 5, 300),
             ("hare_grams", self.hare_grams, 1_000, 6_000),
             ("hare_kcal", self.hare_kcal.0, 500, 10_000),

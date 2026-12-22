@@ -222,18 +222,18 @@ impl Time {
     }
 }
 
-fn hash(a: u32, b: i64, c: i64) -> u32 {
+pub(crate) fn hash(a: u32, b: i64, c: i64) -> u32 {
     mix_seed(mix_seed(a.wrapping_add(1)) ^ mix_seed((b as u32) ^ mix_seed(c as u32)))
 }
 
 /// `t` of `whole` parts of the way from `a` to `b`.
-fn between(a: PointCm, b: PointCm, t: i64, whole: i64) -> PointCm {
+pub(crate) fn between(a: PointCm, b: PointCm, t: i64, whole: i64) -> PointCm {
     let along =
         |a: i32, b: i32| a + (i64::from(b - a) * t.clamp(0, whole.max(1)) / whole.max(1)) as i32;
     PointCm::new(Cm(along(a.x.0, b.x.0)), Cm(along(a.y.0, b.y.0)))
 }
 
-fn seconds_for(a: PointCm, b: PointCm, cm_per_second: i64) -> i64 {
+pub(crate) fn seconds_for(a: PointCm, b: PointCm, cm_per_second: i64) -> i64 {
     (i64::from(distance(a, b).0) + cm_per_second - 1) / cm_per_second
 }
 
@@ -495,7 +495,7 @@ fn scatter(spot: PointCm, draw: u32) -> PointCm {
     )
 }
 
-fn line_is_walkable(mesh: &GroundMesh, a: PointCm, b: PointCm) -> bool {
+pub(crate) fn line_is_walkable(mesh: &GroundMesh, a: PointCm, b: PointCm) -> bool {
     let (Some(first), Some(last)) = (walkable_triangle(mesh, a), walkable_triangle(mesh, b)) else {
         return false;
     };

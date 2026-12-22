@@ -15,6 +15,7 @@ use crate::clock::{WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
 use crate::cooking::{Building, BuiltEvent, CookedEvent, Structure, home_fire};
 use crate::cord::Job;
+use crate::deer::Deers;
 use crate::drying::{HungEvent, Larder};
 use crate::fire::{FeedEvent, FireEvent};
 use crate::fish::{FishStock, fish_capacity};
@@ -984,6 +985,7 @@ pub struct ValleyState {
     pub fish: Vec<FishStock>,
     pub fish_kcal: i64,
     pub hares: Hares,
+    pub deer: Deers,
     pub traps: Traps,
     pub stocks: PlaceStocks,
     pub foragers: Vec<Forager>,
@@ -1995,10 +1997,12 @@ pub fn create_valley_with_shore(
 
     let fm = founder_metrics(&natures);
     let hares = Hares::new(&config, HareLand::new(&config, &nav.mesh, &layout.places));
+    let layout = Arc::new(layout);
+    let deer = Deers::new(&config, &nav, &layout);
     Ok(ValleyState {
         founder_metrics: fm,
         config,
-        layout: Arc::new(layout),
+        layout,
         nav: Arc::new(nav),
         place_heights: Arc::new(place_heights),
         place_triangles: Arc::new(place_triangles),
@@ -2014,6 +2018,7 @@ pub fn create_valley_with_shore(
         fish,
         fish_kcal,
         hares,
+        deer,
         traps: Traps::default(),
         stocks,
         foragers,
@@ -2855,6 +2860,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_bool(hut.tied);
     }
     state.hares.digest(&mut |v| combined_h.write_i64(v));
+    state.deer.digest(&mut |v| combined_h.write_i64(v));
     state.traps.digest(&mut |v| combined_h.write_i64(v));
     for person in &state.foragers {
         person.skins.digest(&mut |v| combined_h.write_i64(v));

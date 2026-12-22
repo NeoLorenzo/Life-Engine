@@ -7,6 +7,8 @@ use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::cooking::{cooks_at, light_fire};
 use crate::cord::wear_gear;
+use crate::deer::deer_look_about;
+use crate::deer_year::deer_at_midnight;
 use crate::drying::{dry_racks, lose_to_the_ground};
 use crate::engine::{
     FireTendEvent, FishRegrowthEvent, HarvestEvent, RateChangeEvent, RegrowthEvent,
@@ -51,6 +53,7 @@ pub(crate) fn world_wake_with_workspace(
         Vec::new()
     };
 
+    deer_look_about(state, minute);
     age_traps(state, minute);
     age_skins(state, minute);
     if minute_of_day(minute) == 0 {
@@ -171,6 +174,7 @@ pub(crate) fn world_wake_with_workspace(
         }
 
         hares_at_midnight(state, minute);
+        deer_at_midnight(state, minute);
 
         // Midnight lifecycle: growth, illness deaths, births due, conceptions.
         let lc_events = lifecycle(

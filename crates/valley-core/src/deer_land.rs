@@ -1,0 +1,464 @@
+//! The feeding grounds, ways and drinking places of the deer, fixed when the valley is made.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
+
+use crate::config::ValleyConfig;
+use crate::deer::Species;
+use crate::geometry::{distance, distance_sq};
+use crate::hares::{away_from_line, line_is_walkable};
+use crate::layout::{ValleyLayout, on_main_land};
+use crate::mesh::circle_walkable;
+use crate::places::PATCH_CM;
+use crate::rng::{RngStream, StreamKind};
+use crate::routes::NavMap;
+use crate::units::{Cm, PointCm};
+use crate::view::PlaceKind;
+
+/// Dry open land round the middle of a feeding ground.
+pub const GROUND_RADIUS_CM: i32 = 3_000;
+/// Dry land round the middle of a drinking place.
+pub const SHORE_RADIUS_CM: i32 = 800;
+/// Feeding grounds lie about this far apart.
+const SIDE_CM: i32 = 30_000;
+const LONGEST_WAY_CM: i32 = SIDE_CM * 8 / 5;
+/// Deer on a way keep within this distance of its middle line.
+const WAY_HALF_CM: i32 = 500;
+/// The furthest a drinking place lies from its ground.
+const TO_WATER_CM: i32 = 45_000;
+/// Deer at a drinking place spread out along this much of the bank to either side.
+const BANK_REACH_CM: i32 = 1_600;
+/// How far a deer keeps from the middle of a tree, a hazel, a berry bush and a stone.
+const TREE_CM: i32 = 80;
+const HAZEL_CM: i32 = 120;
+const BERRY_CM: i32 = 90;
+const STONE_CM: i32 = 60;
+/// A deer starts to go round a plant this far before it.
+const BEND_CM: i64 = 250;
+/// Deer keep this far from a hearth in use, on their grounds and on their ways. Estimate.
+const HEARTH_TO_GROUND_CM: i64 = 20_000;
+const HEARTH_TO_WAY_CM: i64 = 8_000;
+const HUT_CM: i64 = 1_000;
+
+/// Which grounds and ways deer keep off because people live there.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Shut {
+    pub nodes: BTreeSet<u16>,
+    ways: BTreeSet<(u16, u16)>,
+}
+
+impl Shut {
+    pub fn way(&self, a: u16, b: u16) -> bool {
+        self.nodes.contains(&b) || self.ways.contains(&(a.min(b), a.max(b)))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DeerLand {
+    layout: Arc<ValleyLayout>,
+    /// The middles of the feeding grounds, and after them those of the drinking places.
+    pub nodes: Vec<PointCm>,
+    /// How many of the nodes are feeding grounds.
+    pub grounds: usize,
+    /// Where a straight way leads from each node.
+    ways: Vec<Vec<u16>>,
+    /// Dry places at the edge of the water, for each drinking place.
+    banks: Vec<Vec<PointCm>>,
+    /// Trees and bushes on each ground.
+    pub cover: Vec<i32>,
+    pub most_cover: i32,
+    /// Grams of food a ground holds at the end of the growing season, for each species.
+    pub(crate) room: [i32; 2],
+    pub(crate) land_cm2: i128,
+}
+
+impl DeerLand {
+    pub(crate) fn new(config: &ValleyConfig, nav: &NavMap, layout: &Arc<ValleyLayout>) -> Self {
+        let mesh = &nav.mesh;
+        let across = (config.valley_size_cm.0 / SIDE_CM).max(1);
+        let mut rng = RngStream::for_substream(config.seed, StreamKind::DeerLand);
+        let mut nodes = Vec::new();
+        for row in 0..across {
+            for col in 0..across {
+                let edge = GROUND_RADIUS_CM + 300;
+                let span = (SIDE_CM - 2 * edge) as u32;
+                nodes.extend((0..12).find_map(|_| {
+                    let p = PointCm::new(
+                        Cm(col * SIDE_CM + edge + rng.int(span) as i32),
+                        Cm(row * SIDE_CM + edge + rng.int(span) as i32),
+                    );
+                    (on_main_land(mesh, p) && circle_walkable(mesh, p, Cm(GROUND_RADIUS_CM)))
+                        .then_some(p)
+                }));
+            }
+        }
+        let grounds = nodes.len();
+        let mut ways = vec![Vec::new(); grounds];
+        let dry = |a: PointCm, b: PointCm| {
+            [0, -1, 1, -2, 2].iter().all(|side| {
+                let off = side * WAY_HALF_CM / 2;
+                line_is_walkable(mesh, aside(a, a, b, off), aside(b, a, b, off))
+            })
+        };
+        let longest = i64::from(LONGEST_WAY_CM).pow(2) as u64;
+        for a in 0..grounds {
+            for b in a + 1..grounds {
+                if distance_sq(nodes[a], nodes[b]) <= longest && dry(nodes[a], nodes[b]) {
+                    ways[a].push(b as u16);
+                    ways[b].push(a as u16);
+                }
+            }
+        }
+        let mut banks = Vec::new();
+        for ground in 0..grounds {
+            let at = nodes[ground];
+            let near = |reach: i32, from: PointCm| {
+                let sq = i64::from(reach).pow(2) as u64;
+                nav.access_banks
+                    .iter()
+                    .map(|b| b.point)
+                    .filter(move |b| distance_sq(*b, from) <= sq)
+            };
+            let mut shores: Vec<PointCm> = near(TO_WATER_CM, at).collect();
+            shores.sort_by_key(|b| (distance_sq(*b, at), b.x, b.y));
+            let found = shores.iter().step_by(4).take(60).find_map(|&bank| {
+                let far = i64::from(distance(bank, at).0);
+                let back = i64::from(SHORE_RADIUS_CM + 150);
+                if far < i64::from(GROUND_RADIUS_CM) + back {
+                    return None;
+                }
+                let middle = crate::hares::between(bank, at, back, far);
+                if !circle_walkable(mesh, middle, Cm(SHORE_RADIUS_CM)) || !dry(at, middle) {
+                    return None;
+                }
+                let mut stands: Vec<PointCm> = Vec::new();
+                let mut edge: Vec<PointCm> = near(BANK_REACH_CM, middle).collect();
+                edge.sort_by_key(|b| (distance_sq(*b, bank), b.x, b.y));
+                for b in edge {
+                    let apart = |o: &PointCm| distance(*o, b).0 >= 220;
+                    if stands.iter().all(apart)
+                        && line_is_walkable(mesh, middle, b)
+                        && layout.places.is_clear(b, 60)
+                    {
+                        stands.push(b);
+                    }
+                }
+                stands.truncate(8);
+                (stands.len() >= 2).then_some((middle, stands))
+            });
+            if let Some((middle, stands)) = found {
+                ways[ground].push(nodes.len() as u16);
+                ways.push(vec![ground as u16]);
+                nodes.push(middle);
+                banks.push(stands);
+            }
+        }
+        let cover: Vec<i32> = nodes[..grounds]
+            .iter()
+            .map(|p| {
+                let mut n = 0;
+                layout
+                    .places
+                    .for_each_patch_within(p.x.0, p.y.0, PATCH_CM, |patch| {
+                        let grown = layout
+                            .places
+                            .places_in(patch)
+                            .filter(|&id| layout.places.kind[id] != PlaceKind::StoneOutcrop);
+                        n += grown.map(|id| layout.places.plant_count(id)).sum::<i32>();
+                    });
+                n
+            })
+            .collect();
+        let land_cm2 = mesh
+            .region_area2
+            .get(&mesh.main_region)
+            .map_or(0, |a| a / 2);
+        let hectares = land_cm2 / 100_000_000;
+        let room = |kg: i32| (hectares * i128::from(kg) * 1_000 / grounds.max(1) as i128) as i32;
+        Self {
+            layout: Arc::clone(layout),
+            grounds,
+            most_cover: cover.iter().copied().max().unwrap_or(0).max(1),
+            cover,
+            nodes,
+            ways,
+            banks,
+            room: [
+                room(config.red_deer_food_kg_per_hectare),
+                room(config.roe_deer_food_kg_per_hectare),
+            ],
+            land_cm2,
+        }
+    }
+
+    pub fn node(&self, id: u16) -> PointCm {
+        self.nodes[usize::from(id)]
+    }
+
+    pub fn is_ground(&self, node: u16) -> bool {
+        usize::from(node) < self.grounds
+    }
+
+    pub fn nearest_ground(&self, at: PointCm) -> Option<u16> {
+        (0..self.grounds)
+            .min_by_key(|&i| distance_sq(self.nodes[i], at))
+            .map(|i| i as u16)
+    }
+
+    /// The grounds a way leads to from a node.
+    pub(crate) fn ways(&self, node: u16) -> impl Iterator<Item = u16> + '_ {
+        let ways = &self.ways[usize::from(node)];
+        ways.iter().copied().filter(|&n| self.is_ground(n))
+    }
+
+    /// The drinking place of a ground.
+    pub(crate) fn shore(&self, ground: u16) -> Option<u16> {
+        let ways = &self.ways[usize::from(ground)];
+        ways.iter().copied().find(|&n| !self.is_ground(n))
+    }
+
+    pub(crate) fn banks(&self, node: u16) -> &[PointCm] {
+        &self.banks[usize::from(node) - self.grounds]
+    }
+
+    /// The grounds to go by from `from` to `to`, `to` among them.
+    pub(crate) fn way_to(&self, from: u16, to: u16, shut: &Shut) -> Option<VecDeque<u16>> {
+        let mut before = vec![None; self.nodes.len()];
+        let mut next = VecDeque::from([from]);
+        before[usize::from(from)] = Some(from);
+        while let Some(at) = next.pop_front() {
+            if at == to {
+                let mut way = VecDeque::new();
+                let mut at = to;
+                while at != from {
+                    way.push_front(at);
+                    at = before[usize::from(at)]?;
+                }
+                return Some(way);
+            }
+            for n in self.ways(at) {
+                if before[usize::from(n)].is_none() && !shut.way(at, n) {
+                    before[usize::from(n)] = Some(at);
+                    next.push_back(n);
+                }
+            }
+        }
+        None
+    }
+
+    /// What lies too close to people: `hearths` in use, and `huts` that stand.
+    pub(crate) fn shut_by(&self, hearths: &[PointCm], huts: &[PointCm]) -> Shut {
+        let mut shut = Shut::default();
+        let fires = hearths
+            .iter()
+            .map(|h| (*h, HEARTH_TO_GROUND_CM, HEARTH_TO_WAY_CM));
+        let huts = huts.iter().map(|h| (*h, HUT_CM, HUT_CM));
+        for (at, to_ground, to_way) in fires.chain(huts) {
+            let reach = i64::from(LONGEST_WAY_CM) + to_ground;
+            for a in 0..self.nodes.len() as u16 {
+                let far = i64::from(distance(self.node(a), at).0);
+                if far > reach {
+                    continue;
+                }
+                let own = if self.is_ground(a) {
+                    to_ground.max(HUT_CM + i64::from(GROUND_RADIUS_CM))
+                } else {
+                    to_way.max(HUT_CM + i64::from(BANK_REACH_CM))
+                };
+                if far <= own {
+                    shut.nodes.insert(a);
+                }
+                for &b in self.ways[usize::from(a)].iter().filter(|&&b| b > a) {
+                    if away_from_line(at, self.node(a), self.node(b)).0 <= to_way {
+                        shut.ways.insert((a, b));
+                    }
+                }
+            }
+        }
+        shut
+    }
+
+    /// How close somebody at `person` must be for deer at `deer` to notice them: less far the more
+    /// trees and bushes stand between.
+    pub fn noticed_cm(&self, species: Species, deer: PointCm, person: PointCm) -> i64 {
+        let places = &self.layout.places;
+        let middle = crate::hares::between(deer, person, 1, 2);
+        let whole = i64::from(distance(deer, person).0);
+        let mut hidden = 0;
+        places.for_each_patch_within(
+            middle.x.0,
+            middle.y.0,
+            (whole / 2) as i32 + PATCH_CM,
+            |patch| {
+                for id in places.places_in(patch) {
+                    let wide = match places.kind[id] {
+                        PlaceKind::WoodStand => 50,
+                        PlaceKind::HazelThicket => 150,
+                        PlaceKind::BerryThicket => 60,
+                        PlaceKind::StoneOutcrop => continue,
+                    };
+                    for plant in places.plants(id) {
+                        let (off, along, _) =
+                            away_from_line(places.plant_point(plant), deer, person);
+                        hidden += i64::from(off <= wide && along > 200 && along + 200 < whole);
+                    }
+                }
+            },
+        );
+        species.flight_cm() * 12 / (12 + hidden)
+    }
+
+    /// Visits the plants and stones near `p`, with how far a deer keeps from each.
+    fn plants_near(&self, p: PointCm, reach: i32, mut visit: impl FnMut(PointCm, i32)) {
+        let places = &self.layout.places;
+        let mut seen = [usize::MAX; 4];
+        let corners = [
+            (-reach, -reach),
+            (reach, -reach),
+            (-reach, reach),
+            (reach, reach),
+        ];
+        for (i, (dx, dy)) in corners.into_iter().enumerate() {
+            let patch = places.patch_at(p.x.0 + dx, p.y.0 + dy);
+            if seen.contains(&patch) {
+                continue;
+            }
+            seen[i] = patch;
+            for id in places.places_in(patch) {
+                let keep = match places.kind[id] {
+                    PlaceKind::WoodStand => TREE_CM,
+                    PlaceKind::HazelThicket => HAZEL_CM,
+                    PlaceKind::BerryThicket => BERRY_CM,
+                    PlaceKind::StoneOutcrop => STONE_CM,
+                };
+                for plant in places.plants(id) {
+                    let q = places.plant_point(plant);
+                    if (q.x.0 - p.x.0).abs() <= reach && (q.y.0 - p.y.0).abs() <= reach {
+                        visit(q, keep);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The nearest place to `p` that is clear of trunks and bushes.
+    pub(crate) fn clear(&self, p: PointCm) -> PointCm {
+        let mut at = p;
+        for _ in 0..6 {
+            let mut worst: Option<(i32, PointCm, i32)> = None;
+            self.plants_near(at, HAZEL_CM, |q, keep| {
+                let short = keep - distance(q, at).0;
+                if short > 0 && worst.is_none_or(|w| short > w.0) {
+                    worst = Some((short, q, keep));
+                }
+            });
+            let Some((_, q, keep)) = worst else {
+                return at;
+            };
+            let far = distance(q, at).0;
+            let (dx, dy) = if far == 0 {
+                (1, 0)
+            } else {
+                (at.x.0 - q.x.0, at.y.0 - q.y.0)
+            };
+            let far = far.max(1);
+            at = PointCm::new(
+                Cm(q.x.0 + dx * (keep + 5) / far),
+                Cm(q.y.0 + dy * (keep + 5) / far),
+            );
+        }
+        // In thick growth it takes the nearest gap.
+        let places = &self.layout.places;
+        let ring = [
+            (5, 0),
+            (4, 4),
+            (0, 5),
+            (-4, 4),
+            (-5, 0),
+            (-4, -4),
+            (0, -5),
+            (4, -4),
+        ];
+        (0..40)
+            .flat_map(|out| ring.map(|(x, y)| (x * 5 * out, y * 5 * out)))
+            .map(|(x, y)| PointCm::new(Cm(p.x.0 + x), Cm(p.y.0 + y)))
+            .find(|&at| places.is_clear(at, 55))
+            .unwrap_or(p)
+    }
+
+    /// A deer on its way from `a` to `b`, `t` of `whole` cm along, goes round what stands there.
+    pub(crate) fn round_plants(&self, a: PointCm, b: PointCm, t: i64, whole: i64) -> PointCm {
+        let p = crate::hares::between(a, b, t, whole);
+        if whole == 0 {
+            return p;
+        }
+        let (dx, dy) = (i64::from(b.x.0 - a.x.0), i64::from(b.y.0 - a.y.0));
+        let mut off = 0;
+        self.plants_near(p, BEND_CM as i32 + 50, |q, keep| {
+            let (qx, qy) = (i64::from(q.x.0 - p.x.0), i64::from(q.y.0 - p.y.0));
+            let along = (qx * dx + qy * dy) / whole;
+            let left = (qy * dx - qx * dy) / whole;
+            let keep = i64::from(keep);
+            if along.abs() < BEND_CM && left.abs() < keep {
+                let push = (keep - left.abs()) * (BEND_CM.pow(2) - along.pow(2)) / BEND_CM.pow(2);
+                off += if left > 0 { -push } else { push };
+            }
+        });
+        // The ends of a way are clear already.
+        let off = off.clamp(-200, 200) * t.min(whole - t).clamp(0, 150) / 150;
+        PointCm::new(
+            Cm(p.x.0 - (dy * off / whole) as i32),
+            Cm(p.y.0 + (dx * off / whole) as i32),
+        )
+    }
+
+    /// A place beside a tree or bush near the edge of a ground, for a newborn to lie in.
+    pub(crate) fn hiding_place(&self, ground: u16, draw: u32) -> PointCm {
+        let middle = self.node(ground);
+        let mut cover = Vec::new();
+        for (dx, dy) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            let p = PointCm::new(Cm(middle.x.0 + dx * 1_200), Cm(middle.y.0 + dy * 1_200));
+            self.plants_near(p, 1_100, |q, _| {
+                if (1_200..=2_700).contains(&distance(q, middle).0) {
+                    cover.push(q);
+                }
+            });
+        }
+        cover.sort_by_key(|p| (p.x, p.y));
+        cover.dedup();
+        let at = if cover.is_empty() {
+            let side = |v: u32| (v % 3_000) as i32 - 1_500;
+            PointCm::new(
+                Cm(middle.x.0 + side(draw & 0xffff)),
+                Cm(middle.y.0 + side(draw >> 16)),
+            )
+        } else {
+            let plant = cover[draw as usize % cover.len()];
+            crate::hares::between(plant, middle, 100, i64::from(distance(plant, middle).0))
+        };
+        self.clear(at)
+    }
+
+    /// Where the way from `a` to `b` leaves the ground `a`, `lane` cm to the left of its middle.
+    pub(crate) fn edge(&self, a: u16, b: u16, lane: i32) -> PointCm {
+        let (from, to) = (self.node(a), self.node(b));
+        let whole = i64::from(distance(from, to).0);
+        let out = if self.is_ground(a) {
+            i64::from(GROUND_RADIUS_CM - 200).min(whole / 2)
+        } else {
+            0
+        };
+        let p = crate::hares::between(from, to, out, whole);
+        self.clear(aside(p, from, to, lane))
+    }
+}
+
+/// `p` moved `off` cm to the left of the direction from `a` to `b`.
+fn aside(p: PointCm, a: PointCm, b: PointCm, off: i32) -> PointCm {
+    let whole = i64::from(distance(a, b).0).max(1);
+    let shift = |v: i32| (i64::from(v) * i64::from(off) / whole) as i32;
+    PointCm::new(
+        Cm(p.x.0 - shift(b.y.0 - a.y.0)),
+        Cm(p.y.0 + shift(b.x.0 - a.x.0)),
+    )
+}
