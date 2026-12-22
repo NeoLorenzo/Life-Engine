@@ -6,6 +6,7 @@ mod charts;
 mod feed;
 mod flora;
 mod geometry;
+mod ground;
 mod icons;
 mod landscape;
 mod metrics;

@@ -24,9 +24,10 @@ use crate::geometry::{
     mesh_hut_stage2, mesh_hut_stage3, mesh_hut_stage4, mesh_nut_store, push_instance,
     push_line_segment, terrain_basis,
 };
+use crate::ground::Ground;
 use crate::landscape::{COVER_RADIUS_M, Cover, ground_cover};
 use crate::people::{Animator, PARTS, lie_down, part_mesh, place_parts, work_spot};
-use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, plant_meshes};
+use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, STATE_FLOAT, plant_meshes};
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
@@ -164,7 +165,7 @@ pub struct FrameDrawData {
     pub overlay_verts: Vec<f32>,
     pub overlay_vert_count: u32,
     /// Plants whose state changed: instance and its new contents.
-    pub plant_writes: Vec<(u32, [f32; PLANT_FLOATS])>,
+    pub plant_writes: Vec<(u32, f32)>,
     plant_draws: Vec<PlantDraw>,
     plant_shadow_draws: Vec<PlantDraw>,
     cast_shadows: bool,
@@ -416,6 +417,16 @@ impl ValleyGpuState {
                     format: wgpu::VertexFormat::Float32x4,
                     offset: 16,
                     shader_location: 5,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Uint32x4,
+                    offset: 32,
+                    shader_location: 6,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Uint32x4,
+                    offset: 48,
+                    shader_location: 7,
                 },
             ],
         };
@@ -898,9 +909,9 @@ impl CallbackTrait for SizedValleyCallback {
         }
 
         if let Some(vb) = &gpu.plant_vb {
-            for (slot, floats) in &self.data.plant_writes {
-                let offset = u64::from(*slot) * (PLANT_FLOATS * 4) as u64;
-                queue.write_buffer(vb, offset, cast_slice(floats));
+            for (slot, state) in &self.data.plant_writes {
+                let at = *slot as usize * PLANT_FLOATS + STATE_FLOAT;
+                queue.write_buffer(vb, at as u64 * 4, cast_slice(&[*state]));
             }
         }
 
@@ -1115,7 +1126,7 @@ fn sample_ground_height_m(mesh: &GroundMesh, half_cm: f32, wx: f32, wz: f32) -> 
 pub fn build_frame_data(
     world: &StaticWorld,
     scenery: Option<Scenery>,
-    plant_writes: Vec<(u32, [f32; PLANT_FLOATS])>,
+    plant_writes: Vec<(u32, f32)>,
     snap: &LiveSnapshot,
     camera: &Camera,
     aspect: f32,
@@ -1241,6 +1252,7 @@ pub fn build_frame_data(
 
     // Group campfires (real-metre ~0.84 m stone ring + ~0.55 m flame) and cached draped rings.
     let mesh = &world.nav.mesh;
+    let mut ground = Ground::new(mesh, world.half_cm);
     let ring_width_m = (0.14 + camera.distance * 0.0018).clamp(0.14, 2.2);
     let ring_width_q = (ring_width_m * 20.0).round() as i32;
     let mut ring_key_matches = scratch.cached_ring_run_id == world.run_id
@@ -1278,7 +1290,6 @@ pub fn build_frame_data(
                 radius_m,
                 ring_width_m,
                 0.08,
-                64,
                 [col[0], col[1], col[2], 0.58],
             );
         }
@@ -1290,10 +1301,9 @@ pub fn build_frame_data(
     for g in &snap.groups {
         let p = Vec3::from_array(g.flag_pos);
         let col = group_rgb_f32(Some(g.id));
-        let h_m = Mat4::from_translation(p);
         push_instance(
             &mut scratch.buckets[MeshSlot::Hearth as usize],
-            h_m,
+            ground.lay(p.x, p.z, 0.45),
             col,
             0.0,
         );
@@ -1408,7 +1418,6 @@ pub fn build_frame_data(
                 sel_r,
                 sel_w,
                 0.09,
-                40,
                 [1.0, 0.85, 0.28, 0.95],
             );
         }
@@ -1428,15 +1437,9 @@ pub fn build_frame_data(
             } else {
                 (person.hearth_pos[0] + 1.55, person.hearth_pos[2] + 0.95)
             };
-            let sy = sample_ground_height_m(mesh, world.half_cm, sx, sz);
-            let sm = Mat4::from_scale_rotation_translation(
-                Vec3::splat(s),
-                Quat::IDENTITY,
-                Vec3::new(sx, sy, sz),
-            );
             push_instance(
                 &mut scratch.buckets[MeshSlot::NutStore as usize],
-                sm,
+                ground.lay(sx, sz, 0.42 * s) * Mat4::from_scale(Vec3::splat(s)),
                 [1.0, 1.0, 1.0],
                 0.0,
             );
@@ -1449,7 +1452,7 @@ pub fn build_frame_data(
         let w_scale = h_scale * build.clamp(0.78, 1.20);
         let scale = Mat4::from_scale(Vec3::new(w_scale, h_scale, w_scale));
         let root = if person.task == Some(TaskKind::Sleep) {
-            let n = Vec3::from_array(person.ground_normal).normalize_or(Vec3::Y);
+            let n = ground.normal(draw_pos.x, draw_pos.z, 0.8);
             let lying = lie_down(Quat::from_mat3(&terrain_basis(n, facing)));
             Mat4::from_rotation_translation(lying, draw_pos + n * (0.21 * w_scale))
                 * scale
@@ -1465,7 +1468,17 @@ pub fn build_frame_data(
         // Children have larger heads for their height.
         let head = 1.0 + 0.55 * (1.0 - person.height_cm as f32 / 160.0).clamp(0.0, 0.6);
         let buckets = &mut scratch.buckets;
+        let standing = person.task != Some(TaskKind::Sleep);
         place_parts(&pose, root, person.task, moving, with, head, |part, m| {
+            // What has been put down beside someone rests on the ground there, not at their feet.
+            let foot = m.w_axis;
+            let m = if standing && (foot.y - draw_pos.y).abs() < 0.01 {
+                let mut turned = m;
+                turned.w_axis = Vec4::W;
+                ground.lay(foot.x, foot.z, 0.15) * turned
+            } else {
+                m
+            };
             let slot = MeshSlot::Person as usize + part as usize;
             push_instance(&mut buckets[slot], m, col, -1.0);
         });
@@ -1649,10 +1662,17 @@ impl FrameScratch {
                 Cover::Fern => (1, mix(Vec3::new(0.30, 0.44, 0.17), lush, vary), plant.scale),
             };
             let color = mix(winter, color, 0.3 + 0.7 * leaf) * tint;
-            let m = Mat4::from_scale_rotation_translation(
+            // Blades grow straight up from sloping ground.
+            let [sx, sz] = plant.slope;
+            let m = Mat4::from_cols(
+                Vec4::new(1.0, sx, 0.0, 0.0),
+                Vec4::Y,
+                Vec4::new(0.0, sz, 1.0, 0.0),
+                (plant.pos - Vec3::Y * 0.02).extend(1.0),
+            ) * Mat4::from_scale_rotation_translation(
                 Vec3::splat(size),
                 Quat::from_rotation_y(plant.yaw),
-                plant.pos - Vec3::Y * 0.04,
+                Vec3::ZERO,
             );
             push_instance(&mut sets[set].1, m, color.to_array(), -1.0);
         }
@@ -1782,6 +1802,7 @@ mod tests {
     use valley_core::engine::{
         ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
     };
+    use valley_core::mesh::{GROUND_AREA, triangle_at};
     use valley_core::units::Minute;
 
     const WIDTH: u32 = 1440;
@@ -1987,6 +2008,169 @@ mod tests {
             let gpu = resources.get::<ValleyGpuState>().expect("state");
             let file = format!("../../target/million-{name}.png");
             let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+            save_picture(gpu, &device, &queue, &path);
+        }
+    }
+
+    /// Pictures of sticks, logs, stones, a camp and people on steep ground, saved as
+    /// `target/slope-*.png`. The camp is moved there and the trees felled for the picture only.
+    /// `cargo test --release -p valley-app slope_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn slope_pictures() {
+        let instance = wgpu::Instance::default();
+        let adapter = block_on(instance.request_adapter(&Default::default())).expect("graphics");
+        let (device, queue) =
+            block_on(adapter.request_device(&Default::default())).expect("device");
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, false).expect("valley");
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        advance_valley_with_cache(&mut state, Minute(11 * 60), &mut workspace);
+        let mut world = extract_static_world(1, &state);
+        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let history = &mut HistoryCache::default();
+        let mut snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+
+        let nav = Arc::clone(&world.nav);
+        let ground = |p: Vec3| {
+            let y = Ground::new(&nav.mesh, half_cm).height(p.x, p.z);
+            Vec3::new(p.x, y, p.z)
+        };
+        // Rise per metre towards +x and +z.
+        let slope = |p: Vec3| {
+            let along = |d: Vec3| (ground(p + d).y - ground(p - d).y) / 6.0;
+            Vec2::new(along(Vec3::X * 3.0), along(Vec3::Z * 3.0))
+        };
+        let spot = |world: &StaticWorld, kind: PlantKind, steep: std::ops::Range<f32>| {
+            (0..seen.len())
+                .filter_map(|i| world.plants.get(i))
+                .find(|p| {
+                    let dry = (0..8).all(|k| {
+                        let d = Vec2::from_angle(k as f32 * 0.785) * 12.0;
+                        let q = p.pos + Vec3::new(d.x, 0.0, d.y);
+                        let cm = |v: f32| (v * 100.0 + half_cm) as i32;
+                        triangle_at(&nav.mesh, cm(q.x), cm(q.z))
+                            .is_some_and(|t| nav.mesh.area[t] == GROUND_AREA)
+                    });
+                    p.kind == kind && dry && steep.contains(&slope(p.pos).length())
+                })
+                .expect("a steep spot")
+                .pos
+        };
+        let wood = spot(&world, PlantKind::WoodPile, 0.38..0.46);
+        let stone = spot(&world, PlantKind::Stone, 0.70..1.2);
+        let bush = spot(&world, PlantKind::Berry, 0.35..0.6);
+        let camp = spot(&world, PlantKind::Hazel, 0.35..0.45);
+        for i in 0..seen.len() {
+            let p = *world.plants.get(i).expect("plant");
+            let near = |at: Vec3, r: f32| p.pos.distance(at) < r;
+            if p.kind == PlantKind::Tree && (near(wood, 16.0) || near(camp, 12.0)) {
+                world
+                    .plants
+                    .set_state(i, PlantState::Felled { logs_left: 3 });
+            }
+            if p.kind == PlantKind::Hazel && near(camp, 9.0) {
+                world.plants.set_state(i, PlantState::Stock(50));
+            }
+        }
+
+        let downhill = -slope(camp).normalize();
+        let down = Vec3::new(downhill.x, 0.0, downhill.y);
+        let side = Vec3::Y.cross(down);
+        let fire = ground(camp + side * 3.0);
+        snap.groups[0].flag_pos = fire.to_array();
+        snap.groups[0].fire_lit = true;
+        let hut_at = ground(camp + side * 8.0);
+        let normal = |p: Vec3| {
+            let s = slope(p);
+            Vec3::new(-s.x, 1.0, -s.y).normalize().to_array()
+        };
+        snap.huts.push(crate::snapshot::HutSnap {
+            builder_id: 9_999,
+            world_pos: hut_at.to_array(),
+            normal: normal(hut_at),
+            door_dir: (-side).to_array(),
+            logs: world.hut_logs_max,
+            abandoned: false,
+        });
+        for (i, p) in snap
+            .persons
+            .iter_mut()
+            .filter(|p| p.age_years > 16.0)
+            .take(6)
+            .enumerate()
+        {
+            let at = ground(fire - side * 2.4 + down * (i as f32 * 1.6 - 4.0));
+            p.world_pos = at.to_array();
+            p.hearth_pos = (fire + down * 0.8).to_array();
+            p.store_kcal = if i == 0 { 80_000 } else { 0 };
+            p.task = Some(if i % 2 == 0 {
+                TaskKind::Sleep
+            } else {
+                TaskKind::Pick
+            });
+            (p.route, p.plant, p.shelter_door_dir) = (None, None, None);
+            (p.carried_by, p.walking) = (None, false);
+            let face = if i % 4 < 2 { down } else { side };
+            p.facing_xz = [face.x, face.z];
+        }
+
+        let mut resources = CallbackResources::default();
+        resources.insert(ValleyGpuState::new(&device, FORMAT));
+        let mut scenery = Some(Scenery {
+            terrain: Arc::clone(&world.terrain),
+            plants: std::mem::take(&mut world.plant_instances),
+        });
+        let screen = ScreenDescriptor {
+            size_in_pixels: [WIDTH, HEIGHT],
+            pixels_per_point: 1.0,
+        };
+        let mut scratch = FrameScratch::default();
+        for (name, at, distance, pitch) in [
+            ("wood-close", wood, 9.0, 0.30),
+            ("wood-middle", wood, 32.0, 0.40),
+            ("wood-far", wood, 130.0, 0.50),
+            ("stone-close", stone, 4.0, 0.35),
+            ("bush-close", bush, 7.0, 0.25),
+            ("camp-close", fire, 9.0, 0.35),
+            ("camp-middle", fire, 24.0, 0.45),
+        ] {
+            let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+            (camera.target, camera.distance, camera.pitch) = (at, distance, pitch);
+            // Across the slope, which shows every gap.
+            let s = slope(at);
+            camera.yaw = (-s.y).atan2(s.x);
+            println!("{name}: {at}, slope {:.2}", s.length());
+            for frame in 0..2 {
+                let writes = world.plants.take_writes();
+                let data = build_frame_data(
+                    &world,
+                    scenery.take(),
+                    writes,
+                    &snap,
+                    &camera,
+                    WIDTH as f32 / HEIGHT as f32,
+                    state.minute.0 as f64,
+                    false,
+                    None,
+                    1.0 + frame as f32,
+                    1.0,
+                    false,
+                    &mut scratch,
+                );
+                let callback = SizedValleyCallback {
+                    width_px: WIDTH,
+                    height_px: HEIGHT,
+                    data: Arc::new(data),
+                };
+                let mut encoder = device.create_command_encoder(&Default::default());
+                callback.prepare(&device, &queue, &screen, &mut encoder, &mut resources);
+                queue.submit([encoder.finish()]);
+            }
+            let gpu = resources.get::<ValleyGpuState>().expect("state");
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"));
+            let path = path.join(format!("../../target/slope-{name}.png"));
             save_picture(gpu, &device, &queue, &path);
         }
     }

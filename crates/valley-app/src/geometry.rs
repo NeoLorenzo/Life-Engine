@@ -298,12 +298,13 @@ pub fn append_draped_ring(
     radius_m: f32,
     width_m: f32,
     lift_m: f32,
-    segs: usize,
     color: [f32; 4],
 ) {
     let half_w = width_m * 0.5;
     let r_in = (radius_m - half_w).max(0.05);
     let r_out = radius_m + half_w;
+    // Short enough to follow the ground over its creases.
+    let segs = ((radius_m * TAU / 0.75) as usize).max(40);
     for i in 0..segs {
         let a0 = (i as f32 / segs as f32) * TAU;
         let a1 = ((i + 1) as f32 / segs as f32) * TAU;

@@ -426,16 +426,27 @@ struct PlantIn {
     // Width scale, height scale, state (2 = a standing tree, else share of stock or logs left),
     // look (see plants.rs) plus 0.9 * tint.
     @location(5) shape: vec4<f32>,
+    // How far up to 28 points of the plant rise from its foot to lie on the ground (see
+    // `ground_words` in plants.rs): the largest in metres, then a signed byte each as a share of it.
+    @location(6) ground_a: vec4<u32>,
+    @location(7) ground_b: vec4<u32>,
 };
 
+// As in plants.rs and flora.rs.
 const FIRST_BUSH: f32 = 3.0;
+const BERRY: f32 = 4.0;
+const WOOD_PILE: f32 = 5.0;
+const STONE: f32 = 6.0;
+const SIDE_M: f32 = 0.4;
+const LOGS: f32 = 3.0;
+const STICKS: f32 = 14.0;
 
 /// Whether this part of the mesh is there, given what the plant has left.
 fn part_shown(mat_kind: f32, plant: PlantIn) -> bool {
     let look = floor(plant.shape.w);
     let left = plant.shape.z;
     if (mat_kind > 6.5) {
-        return left < 1.5 && left >= mat_kind - 7.0;
+        return left < 1.5 && left >= fract(mat_kind);
     }
     if (look < FIRST_BUSH) {
         return left > 1.5;
@@ -466,12 +477,46 @@ fn in_the_way(plant: PlantIn) -> bool {
     return distance(foot.xz, nearest.xz) < reach && top > nearest.y - 2.0;
 }
 
+fn ground_point(plant: PlantIn, i: u32) -> f32 {
+    let word = i / 4u + 1u;
+    let four = select(plant.ground_b, plant.ground_a, word < 4u)[word & 3u];
+    return bitcast<f32>(plant.ground_a.x) * unpack4x8snorm(four)[i & 3u];
+}
+
+/// Rise of the ground per metre of the mesh at a vertex, for things that hug it.
+fn ground_slope(in: ModelIn, plant: PlantIn) -> vec2<f32> {
+    let look = floor(plant.shape.w);
+    if (look != BERRY && look != STONE) {
+        return vec2<f32>(0.0);
+    }
+    let x = select(-ground_point(plant, 1u), ground_point(plant, 0u), in.pos.x > 0.0);
+    let z = select(-ground_point(plant, 3u), ground_point(plant, 2u), in.pos.z > 0.0);
+    return vec2<f32>(x, z) / SIDE_M;
+}
+
+/// How far to lift a vertex so that what lies on the ground follows it. Each end of a stick or log
+/// has its own point, so it stays straight. What stands is not moved.
+fn ground_rise(in: ModelIn, plant: PlantIn) -> f32 {
+    let look = floor(plant.shape.w);
+    let nth = fract(in.mat_kind);
+    if (in.mat_kind > 6.5 && look != STONE) {
+        if (nth < 0.002) {
+            return 0.0; // the stump
+        }
+        let pieces = select(LOGS, STICKS, look == WOOD_PILE);
+        return ground_point(plant, 2u * u32(nth * pieces) + u32(in.mat_kind >= 8.0));
+    }
+    return dot(ground_slope(in, plant), in.pos.xz);
+}
+
 fn plant_world(in: ModelIn, plant: PlantIn) -> vec3<f32> {
     let s = sin(plant.place.w);
     let c = cos(plant.place.w);
-    let l = in.pos * plant.shape.xyx;
+    var l = in.pos * plant.shape.xyx;
+    let stands = l.y;
+    l.y = l.y + ground_rise(in, plant);
     let w = plant.place.xyz + vec3<f32>(c * l.x + s * l.z, l.y, c * l.z - s * l.x);
-    return sway(w, l.y);
+    return sway(w, stands);
 }
 
 @vertex
@@ -483,7 +528,9 @@ fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
     }
     let s = sin(plant.place.w);
     let c = cos(plant.place.w);
-    let n = in.normal / plant.shape.xyx;
+    let slope = ground_slope(in, plant) / plant.shape.x;
+    var n = in.normal / plant.shape.xyx;
+    n = n - vec3<f32>(slope.x, 0.0, slope.y) * n.y;
     out.world_pos = plant_world(in, plant);
     out.clip_pos = u.view_proj * vec4<f32>(out.world_pos, 1.0);
     out.normal = normalize(vec3<f32>(c * n.x + s * n.z, n.y, c * n.z - s * n.x));
