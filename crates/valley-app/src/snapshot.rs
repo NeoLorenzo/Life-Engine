@@ -8,9 +8,10 @@ use glam::{Vec2, Vec3};
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
-use valley_core::engine::{DaySummary, DeathCause, ValleyState, plant_at_work};
+use valley_core::engine::{DaySummary, DeathCause, Forager, ValleyState, plant_at_work};
 use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
+use valley_core::leaves::leaves_of_a_tree;
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
 use valley_core::places::CropClass;
@@ -716,6 +717,16 @@ fn finished_day(state: &ValleyState, d: &DaySummary, before: &MacroDay) -> Macro
     }
 }
 
+/// The tree someone picks leaves from: the nearest that has any, as in the engine's leaves.rs.
+fn tree_picked(state: &ValleyState, p: &Forager) -> Option<usize> {
+    let task = p.task.as_ref().filter(|t| t.kind == TaskKind::Leaves)?;
+    let left = leaves_of_a_tree(&state.config, state.minute);
+    let trees = state.layout.places.plants_from(task.place_id?, p.position);
+    trees
+        .into_iter()
+        .find(|&t| state.stocks.tree(&state.config, t).leaves_left(left) > 0)
+}
+
 pub fn extract_live_snapshot(
     state: &ValleyState,
     half_cm: f32,
@@ -821,7 +832,7 @@ pub fn extract_live_snapshot(
             weight_kg: p.nature.weight_kg.0,
             carried_by,
             walking,
-            plant: plant_at_work(state, p.id, state.minute),
+            plant: plant_at_work(state, p.id, state.minute).or_else(|| tree_picked(state, p)),
             carrying: Carrying {
                 wood: load.wood.0 > 0,
                 log: load.log > 0,

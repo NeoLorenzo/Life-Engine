@@ -481,19 +481,6 @@ fn drinking(c: f32) -> Pose {
     }
 }
 
-/// Kneeling over the store and laying nuts in with alternate hands.
-fn storing(c: f32) -> Pose {
-    let c = c * TAU;
-    let (l, r) = (0.5 + 0.5 * c.sin(), 0.5 - 0.5 * c.sin());
-    Pose {
-        lean: 0.60,
-        head_pitch: 0.25,
-        shoulder: [0.55 + 0.65 * l, 0.55 + 0.65 * r],
-        elbow: [1.10 - 0.85 * l, 1.10 - 0.85 * r],
-        ..KNEELING
-    }
-}
-
 /// Hand over hand, one going out while the other comes back.
 fn by_turns(c: f32) -> [f32; 2] {
     let s = (c * TAU).sin();
@@ -513,7 +500,7 @@ fn turning_a_spit(c: f32) -> Pose {
         ..KNEELING
     };
     p.hand(0, 0.30, 0.52)
-        .hand(1, 0.42, 0.80 - 0.02 * turn + grip * (c * TAU * 6.0).sin())
+        .hand(1, 0.46, 0.79 - 0.02 * turn + grip * (c * TAU * 6.0).sin())
 }
 
 /// Squatting at the fire with a fish on a stick held out over it, turned now and then.
@@ -645,9 +632,12 @@ fn sleeping(c: f32) -> Pose {
         lean: 0.18 + 0.02 * (c * TAU).sin(),
         head_pitch: 0.2,
         hip: [0.75, 0.55],
+        // On the left side, with the upper leg and arm let down on the lower ones.
+        hip_out: [0.0, -0.26],
         knee: [1.15, 0.95],
-        shoulder: [0.9, 1.1],
-        elbow: [1.5, 1.7],
+        shoulder: [0.9, 0.8],
+        arm_out: [0.0, -0.75],
+        elbow: [1.5, 1.2],
         ..STANDING
     }
 }
@@ -673,11 +663,11 @@ fn carried(c: f32) -> Pose {
 fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
     match task {
         Some(TaskKind::Pick) => (0.35, 1.0),
-        Some(TaskKind::Nuts) => (0.28, 1.0),
+        Some(TaskKind::Nuts | TaskKind::Store) => (0.28, 1.0),
         Some(TaskKind::Gather) => (0.22, 1.0),
         Some(TaskKind::Cut) => (0.50, 1.0),
         Some(TaskKind::Make) => (1.10, 1.0),
-        Some(TaskKind::Store | TaskKind::Lay) => (0.45, 1.0),
+        Some(TaskKind::Lay) => (0.45, 1.0),
         Some(TaskKind::Leaves) => (0.30, 1.0),
         Some(TaskKind::Hang | TaskKind::Tidy) => (0.20, 1.0),
         Some(TaskKind::Build) => (0.35, 1.0),
@@ -712,7 +702,7 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) ->
         Some(TaskKind::Sleep) => sleeping(c),
         Some(TaskKind::Rest) => resting(c, id),
         Some(TaskKind::Pick) => picking(c, id),
-        Some(TaskKind::Nuts) => nutting(c),
+        Some(TaskKind::Nuts | TaskKind::Store) => nutting(c),
         Some(TaskKind::Fish) => spear_fishing(c, m.rate),
         Some(TaskKind::Drink) => drinking(c),
         Some(TaskKind::Gather) => gathering_wood(c),
@@ -725,7 +715,6 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) ->
         Some(TaskKind::Tidy) => tidying(c),
         Some(TaskKind::Lay) => laying_leaves(c),
         Some(TaskKind::Leaves) => nutting(c),
-        Some(TaskKind::Store) => storing(c),
         Some(TaskKind::EatStore) => eating(c),
         Some(TaskKind::Carried) => carried(c),
         Some(TaskKind::Walk) | None => standing(c),
@@ -744,7 +733,9 @@ fn props(task: Option<TaskKind>, moving: bool, cycle: f32, with: Carrying) -> Ve
             out.push(Held::LeftHand(Part::Cobble));
         }
         Some(TaskKind::Pick) if working => out.push(Held::Ground(Part::Basket)),
-        Some(TaskKind::Pick | TaskKind::Nuts) => out.push(Held::Hip(Part::Basket)),
+        Some(TaskKind::Pick | TaskKind::Nuts | TaskKind::Store) => {
+            out.push(Held::Hip(Part::Basket))
+        }
         Some(TaskKind::Gather) => out.push(Held::LeftHand(Part::Sticks)),
         Some(TaskKind::Cook) if working && !with.spit => out.push(Held::Between(Part::Skewer)),
         Some(TaskKind::Hang) if working => {

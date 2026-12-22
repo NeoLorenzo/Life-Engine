@@ -16,7 +16,7 @@ use valley_core::mesh::{GROUND_AREA, triangle_at};
 use valley_core::tasks::TaskKind;
 use valley_core::tidy::loose_wood;
 
-use crate::plants::{PlantKind, PlantState};
+use crate::plants::{PlantKind, PlantState, log_points};
 use crate::season::visual_hash01;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
@@ -531,6 +531,8 @@ impl Camps {
                 Some((plan(p.pos), r))
             })
             .collect();
+        let logs = world.plants.near(home.at, 38.0).flat_map(log_points);
+        let plants: Vec<(Vec2, f32)> = plants.into_iter().chain(logs.map(|p| (p, 0.35))).collect();
         let bad = |plot: &Plot| {
             let taken = homes.iter().filter(|h| in_the_way_of(h, plot)).count()
                 + self
@@ -631,7 +633,7 @@ impl Camps {
         };
         match (p.task?, p.goods.building) {
             (TaskKind::Cook, _) => self.cook_seat(p.id),
-            (TaskKind::Store | TaskKind::EatStore, _) => store(p.id),
+            (TaskKind::EatStore, _) => store(p.id),
             (TaskKind::Hang, _) => rack(0),
             (TaskKind::Build, Some((Structure::Floor, _))) => store(p.id),
             (TaskKind::Build, Some((Structure::Rack, _))) => rack(p.goods.racks_drawn() - 1),
@@ -734,4 +736,136 @@ fn spots(home: &Home, item: Item) -> Vec<Plot> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plants::plant_states;
+    use crate::settings::RunSettings;
+    use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
+    use valley_core::engine::{
+        ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
+    };
+    use valley_core::units::Minute;
+
+    fn homes(camps: &Camps) -> impl Iterator<Item = &Home> {
+        camps.homes.iter()
+    }
+
+    /// A camp of six hearths round a fire, everyone owning all there is to own.
+    fn rich(snap: &mut LiveSnapshot) {
+        let flag = Vec3::from_array(snap.groups[0].flag_pos);
+        let group = snap.groups[0].id;
+        snap.groups.truncate(1);
+        snap.groups[0].spits = 3;
+        snap.groups[0].fire_wood_kg = 300;
+        snap.huts.clear();
+        snap.persons.truncate(9);
+        for (i, p) in snap.persons.iter_mut().enumerate() {
+            let out = Vec2::from_angle((i % 6) as f32 * TAU / 6.0) * 9.0;
+            p.hearth_pos = (flag + Vec3::new(out.x, 0.0, out.y)).to_array();
+            p.group_id = Some(group);
+            p.goods = Goods {
+                floor: true,
+                stacked_kg: 20,
+                loose_kg: 10,
+                racks: 1,
+                bed_kg: 5,
+                bed_share: 1.0,
+                ..Goods::default()
+            };
+        }
+    }
+
+    #[test]
+    fn nothing_in_a_camp_overlaps_and_everything_stays_where_it_is() {
+        let settings = RunSettings {
+            world_km: 2,
+            ..RunSettings::default()
+        };
+        let cfg = settings.to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        advance_valley_with_cache(&mut state, Minute(600), &mut workspace);
+        let world = extract_static_world(1, &state, bed);
+        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let history = &mut HistoryCache::default();
+        let mut snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+        rich(&mut snap);
+
+        let mut camps = Camps::default();
+        assert!(camps.update(&world, &snap));
+        assert!(!camps.update(&world, &snap), "the same minute again");
+        let places: Vec<(Item, Plot)> = camps.places().map(|(i, p)| (i, *p)).collect();
+        // A store, loose wood and a rack each, and the wood of the camp.
+        assert_eq!(places.len(), 9 * 3 + 1);
+        for (i, (item, plot)) in places.iter().enumerate() {
+            for (other, second) in &places[..i] {
+                assert!(!plot.overlaps(second, 0.0), "{item:?} and {other:?}");
+            }
+            for home in homes(&camps) {
+                assert!(!home.house().overlaps(plot, 0.0), "{item:?} on a bed");
+                assert!(
+                    !home.yard().overlaps(plot, 0.0),
+                    "{item:?} where people sit"
+                );
+                assert!(plot.distance(home.fire) > 1.5, "{item:?} in the fire");
+            }
+        }
+        let own = |id: usize| camps.home(id).expect("a home").at;
+        for (item, plot) in &places {
+            if let Item::Store(id) = item {
+                assert!(plot.mid.distance(own(*id)) < 9.0, "{id}'s store is far off");
+            }
+        }
+
+        // Minutes pass, and somebody has nothing left.
+        snap.minute += 30;
+        snap.persons[3].goods = Goods::default();
+        let gone = snap.persons[3].id;
+        assert!(camps.update(&world, &snap));
+        for (item, plot) in &places {
+            let now = camps.place(*item);
+            match item {
+                Item::Store(id) | Item::Loose(id) | Item::Rack(id, _) if *id == gone => {
+                    assert_eq!(now, None);
+                }
+                _ => assert_eq!(now, Some(plot), "{item:?} has moved"),
+            }
+        }
+    }
+
+    #[test]
+    fn beds_of_a_household_lie_clear_of_each_other() {
+        for hut in [false, true] {
+            let home = Home {
+                hut,
+                ..Home::new(Vec2::new(3.0, 4.0), Some(Vec2::new(12.0, 4.0)))
+            };
+            let beds: Vec<Plot> = (0..3).map(|seat| home.bed(seat)).collect();
+            for (i, bed) in beds.iter().enumerate() {
+                assert!(beds[..i].iter().all(|b| !b.overlaps(bed, 0.0)), "{hut} {i}");
+                assert!(!home.yard().overlaps(bed, 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn plots_that_touch_overlap_whichever_way_they_are_turned() {
+        let plot = |x: f32, turn: f32| Plot {
+            mid: Vec2::new(x, 0.0),
+            way: Vec2::from_angle(turn),
+            half: Vec2::new(0.5, 1.0),
+        };
+        // Lengthwise along x, then across it, then on the skew.
+        assert!(plot(0.0, 0.0).overlaps(&plot(1.9, 0.0), 0.0));
+        assert!(!plot(0.0, 0.0).overlaps(&plot(2.1, 0.0), 0.0));
+        assert!(!plot(0.0, PI * 0.5).overlaps(&plot(1.1, PI * 0.5), 0.0));
+        assert!(plot(0.0, PI * 0.5).overlaps(&plot(1.1, PI * 0.5), 0.2));
+        assert!(plot(0.0, PI * 0.5).overlaps(&plot(1.2, PI * 0.25), 0.0));
+        assert_eq!(plot(0.0, 0.0).distance(Vec2::new(3.0, 0.0)), 2.0);
+    }
 }

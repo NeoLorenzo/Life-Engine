@@ -386,10 +386,24 @@ fn nut_heap_mesh(kg: f32) -> ModelMeshData {
         }
     }
     const NUT_R: f32 = 0.0135;
-    let slant = 1.0 + 0.9 * half.y / half.x;
-    let count = (PI * half.x * half.z * slant / (NUT_R * NUT_R * 2.75)) as usize;
+    // Surface of the heap from its top out to each step, so that steep sides are covered as well.
+    const STEPS: usize = 40;
+    let mut covered = [0.0; STEPS + 1];
+    for k in 0..STEPS {
+        let (a, b) = (k as f32 / STEPS as f32, (k + 1) as f32 / STEPS as f32);
+        let down = half.y * (b.powf(full) - a.powf(full));
+        let slope = (half.x * half.z / (STEPS * STEPS) as f32 + down * down).sqrt();
+        covered[k + 1] = covered[k] + PI * (a + b) * (half.x * half.z).sqrt() * slope;
+    }
+    let count = (covered[STEPS] / (NUT_R * NUT_R * 2.4)) as usize;
+    let mut ring = 0;
     for i in 0..count {
-        let r = ((i as f32 + 0.5) / count as f32).sqrt() * 1.04;
+        let area = (i as f32 + 0.5) / count as f32 * covered[STEPS];
+        while covered[ring + 1] < area {
+            ring += 1;
+        }
+        let part = (area - covered[ring]) / (covered[ring + 1] - covered[ring]);
+        let r = (ring as f32 + part) / STEPS as f32 * 1.02;
         let p = Vec2::from_angle(i as f32 * 2.399_963 + hash(i, 12) * 0.2) * r;
         let foot = point(p);
         let step = Vec2::new(p.x, p.y) * 0.96;
@@ -569,6 +583,7 @@ const FLOOR_Z: [f32; 2] = [-0.25, 1.05];
 /// The stick between the nuts and the fish.
 const PARTING_Z: f32 = 0.50;
 const FLOOR_TOP: f32 = 0.108;
+const FLOOR_STICKS: usize = 25;
 const NUTS_Z: f32 = 0.125;
 const FISH_Z: f32 = 0.775;
 const WOOD_Z: f32 = -0.70;
@@ -838,9 +853,14 @@ fn draw_store(
             let c = shade(PEELED, 0.78 + 0.40 * hash(id * 37 + i, 63));
             put(Thing::Pole, floor * pole(a, b, r), c);
         }
-        draw_waiting(floor, &sticks[n..], Vec3::new(0.0, 0.0, 1.12), put);
+        // The rest wait along its side.
+        let side = Mat4::from_translation(Vec3::new(0.58, 0.0, middle));
+        let side = floor * side * Mat4::from_rotation_y(PI * 0.5);
+        draw_waiting(side, &sticks[n..], Vec3::ZERO, put);
     }
-    let top = if goods.floor { FLOOR_TOP } else { 0.0 };
+    // The deck grows from the back, and what lies in its way is put up on it.
+    let laid = built * FLOOR_STICKS as f32;
+    let top = |from: f32| if laid > from { FLOOR_TOP } else { 0.0 };
 
     // Only nuts and dried fish keep, so nothing else is ever put by.
     let nuts = goods.food_kg[FoodKind::Nuts.index()];
@@ -856,7 +876,7 @@ fn draw_store(
             // Nothing holds them together on the ground.
             s *= Vec3::new(1.12, 0.80, 1.12);
         }
-        let at = floor * Mat4::from_translation(Vec3::new(0.0, top, NUTS_Z));
+        let at = floor * Mat4::from_translation(Vec3::new(0.0, top(12.0), NUTS_Z));
         if close {
             put(Thing::Nuts(size), at * Mat4::from_scale(s), WHITE);
         } else {
@@ -867,7 +887,7 @@ fn draw_store(
     let dried = goods.food_kg[FoodKind::DriedFish.index()];
     if dried > 0.0 {
         let n = ((dried / DRIED_FISH_KG).round() as usize).max(1);
-        let at = floor * Mat4::from_translation(Vec3::new(0.0, top, FISH_Z));
+        let at = floor * Mat4::from_translation(Vec3::new(0.0, top(20.0), FISH_Z));
         for (i, m) in fish_stack(n).into_iter().enumerate() {
             let h = |k: usize| hash(id * 53 + i, k);
             let m = if goods.floor {
@@ -1051,5 +1071,107 @@ pub fn draw_hut(
         let h = |k: usize| hash(hut.builder_id * 47 + i, k);
         let c = mix(LEAVES, [0.50, 0.38, 0.19], h(76));
         put(Thing::Tuft, seat * *m, shade(c, 0.80 + 0.36 * h(77)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stack_has_a_stick_for_every_kilogram_and_none_goes_through_another() {
+        for kg in [0, 1, 7, 13, 56, 375] {
+            for widest in [14, 27] {
+                let sticks = stack(kg, widest);
+                assert_eq!(sticks.len(), kg as usize);
+                for (i, a) in sticks.iter().enumerate() {
+                    assert!(a.x.abs() < widest as f32 * FIREWOOD_R * 1.05);
+                    for b in &sticks[..i] {
+                        assert!(a.distance(*b) > 2.0 * FIREWOOD_R * 0.98, "{a} {b}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_heap_of_nuts_holds_its_weight_and_stays_in_its_part_of_the_floor() {
+        for kg in NUT_HEAP_KG {
+            let (half, full) = nut_heap_shape(kg);
+            let volume = PI * half.x * half.z * half.y * (1.0 - 2.0 / (full + 2.0));
+            assert!((volume * NUTS_KG_M3 / kg - 1.0).abs() < 0.01, "{kg}");
+            // Not above the hips of whoever fills it.
+            assert!(half.y < 0.70, "{kg} kg are {} m high", half.y);
+            assert!(NUTS_Z - half.z > FLOOR_Z[0], "{kg}");
+            assert!(NUTS_Z + half.z < PARTING_Z, "{kg}");
+            assert!(half.x < 0.40, "{kg}");
+        }
+    }
+
+    #[test]
+    fn dried_fish_lie_on_their_own_part_of_the_floor() {
+        for n in [1, 5, 40, 120] {
+            let fish = fish_stack(n);
+            assert_eq!(fish.len(), n);
+            for m in fish {
+                for y in [0.0, -FISH_M] {
+                    let p = m.transform_point3(Vec3::Y * y);
+                    assert!(p.x.abs() < 0.42, "{n}: {p}");
+                    assert!(p.y > 0.0, "{n}: {p}");
+                    assert!(FISH_Z + p.z > PARTING_Z, "{n}: {p}");
+                    assert!(FISH_Z + p.z < FLOOR_Z[1], "{n}: {p}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_fish_hangs_for_every_kilogram_and_is_as_dry_as_its_lot() {
+        let goods = Goods {
+            hanging: vec![(4.0, 0.9), (2.6, 0.2)],
+            ..Goods::default()
+        };
+        assert_eq!(fish_hanging(&goods), [0.9, 0.9, 0.9, 0.9, 0.2, 0.2, 0.2]);
+        assert!(fish_hanging(&Goods::default()).is_empty());
+        assert_eq!(HUNG.iter().map(|h| h.2).sum::<usize>(), FISH_ON_A_RACK);
+    }
+
+    #[test]
+    fn half_built_things_show_the_share_that_is_done() {
+        assert_eq!(hut_logs().len(), 23, "one for each log of a hut");
+        assert_eq!(floor_sticks().len(), FLOOR_STICKS);
+        for all in [9, 23, FLOOR_STICKS] {
+            assert_eq!(part_of(all, 0.0), 0);
+            assert_eq!(part_of(all, 0.01), 1);
+            assert_eq!(part_of(all, 1.0), all);
+            assert!(part_of(all, 0.5).abs_diff(all / 2) <= 1);
+        }
+    }
+
+    #[test]
+    fn a_hut_is_covered_from_the_ground_up() {
+        let height: Vec<f32> = hut_leaves().iter().map(|m| m.w_axis.y).collect();
+        assert!(height.windows(2).all(|w| w[1] > w[0] - 0.01));
+        assert!(height[0] < 0.0 && height[height.len() - 1] > 1.6);
+    }
+
+    #[test]
+    fn a_bed_has_all_its_leaves_and_keeps_its_place() {
+        for share in [0.1, 0.5, 1.0] {
+            let s = bed_scale(share);
+            assert!((s.x * s.x * s.y - share).abs() < 1e-4);
+            assert!(s.x <= 1.0);
+            assert!(bed_lift(share) < BED_M.y * s.y);
+        }
+    }
+
+    #[test]
+    fn every_thing_has_a_mesh() {
+        let meshes = thing_meshes();
+        assert_eq!(meshes.len(), THINGS);
+        assert!(meshes.iter().all(|m| m.vertex_count() > 0));
+        for part in [Part::Skewer, Part::FishString, Part::OneFish, Part::Leaves] {
+            assert!(part_mesh(part).vertex_count() > 0);
+        }
     }
 }
