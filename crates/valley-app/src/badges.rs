@@ -11,11 +11,14 @@ use valley_core::lore::{How, Learned, Lore, Skill};
 
 use crate::feed::time_label;
 use crate::icons::{Icon, draw_icon};
-use crate::snapshot::{LiveSnapshot, SkillSpread};
+use crate::snapshot::LiveSnapshot;
+use crate::tree::lay_out;
 use crate::ui::{BORDER_COL, CARD_INNER, INK_MAIN, INK_MUTED};
 
 pub const GOLD: Color32 = Color32::from_rgb(242, 196, 80);
 const THREAD: Color32 = Color32::from_rgb(246, 238, 218);
+/// The line between two skills that somebody found.
+const WAY: Color32 = Color32::from_rgb(122, 138, 160);
 const LOST: Color32 = Color32::from_rgb(228, 106, 112);
 
 // The cloth, by what the skill is for.
@@ -28,10 +31,7 @@ const HOME: Color32 = Color32::from_rgb(112, 72, 118);
 /// The picture for a skill.
 pub const fn skill_icon(skill: Skill) -> Icon {
     match skill {
-        Skill::Nuts => Icon::Nut,
         Skill::Fire => Icon::Fire,
-        Skill::Berries => Icon::Berries,
-        Skill::HandFishing => Icon::CaughtByHand,
         Skill::FishSpear => Icon::Spear,
         Skill::Spit => Icon::Cook,
         Skill::Flakes => Icon::Flake,
@@ -41,7 +41,6 @@ pub const fn skill_icon(skill: Skill) -> Icon {
         Skill::Strap => Icon::Strap,
         Skill::Rack => Icon::Rack,
         Skill::Floor => Icon::Platform,
-        Skill::LeafBed => Icon::LeafBed,
         Skill::FlakedAxe => Icon::FlakedAxe,
         Skill::TranchetAxe => Icon::TranchetAxe,
         Skill::GroundAxe => Icon::GroundAxe,
@@ -53,11 +52,11 @@ pub const fn skill_icon(skill: Skill) -> Icon {
 
 const fn cloth(skill: Skill) -> Color32 {
     match skill {
-        Skill::Nuts | Skill::Berries | Skill::HandFishing | Skill::FishSpear | Skill::Traps => FOOD,
+        Skill::FishSpear | Skill::Traps => FOOD,
         Skill::Fire | Skill::Spit | Skill::Rack => FIRE,
         Skill::Flakes | Skill::FlakedAxe | Skill::TranchetAxe | Skill::GroundAxe => STONE,
         Skill::Bark | Skill::Cord | Skill::Tray | Skill::Strap => FIBRE,
-        Skill::Floor | Skill::LeafBed | Skill::Hut | Skill::SoftSkins => HOME,
+        Skill::Floor | Skill::Hut | Skill::SoftSkins => HOME,
     }
 }
 
@@ -153,7 +152,7 @@ fn person(id: usize) -> String {
 /// How somebody came by a skill, in words.
 fn told(l: &Learned) -> String {
     match (l.how, l.from) {
-        (How::Start, _) => "Knew it on arrival".to_string(),
+        (How::Start, _) => "Knows it from birth".to_string(),
         (How::Invented, _) => "Invented it themselves".to_string(),
         (_, None) => "Learned it from seeing one".to_string(),
         (How::Seen, Some(id)) => format!("Learned it from watching {}", person(id)),
@@ -203,67 +202,181 @@ pub fn person_badges(ui: &mut Ui, lore: &Lore) {
             });
         }
     });
+    let known = lore.known_set();
+    let next: Vec<Skill> = Skill::ALL
+        .into_iter()
+        .filter(|&s| !lore.has_idea(s) && known.allows(s))
+        .collect();
+    if next.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.label(RichText::new("Could learn next").small().color(INK_MUTED));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+        for skill in next {
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+            draw_badge(ui.painter(), rect.center(), 15.0, skill, Badge::Empty);
+            response.on_hover_text(title(skill));
+        }
+    });
 }
 
-const CELL_W: f32 = 250.0;
-const CELL_H: f32 = 74.0;
-const GAP: f32 = 8.0;
+const CELL_H: f32 = 32.0;
+const ROW_H: f32 = 37.0;
+/// Room between two columns for the lines that join them.
+const GUTTER: f32 = 30.0;
 
-/// Every skill there is: who found it first and when, and how many know it now. Returns the finder
-/// of the one clicked.
+/// A skill as the tree shows it.
+struct Node {
+    skill: Skill,
+    first: Option<(usize, Learned)>,
+    knowers: usize,
+    /// Where in the tree the skills stand that it needs.
+    needs: Vec<usize>,
+}
+
+/// What leads to what, who found each skill first and when, and how many know it now. Returns the
+/// finder of the one clicked.
 pub fn draw_inventions_tab(ui: &mut Ui, snap: &LiveSnapshot) -> Option<usize> {
-    let mut picked = None;
-    let found = snap
+    let nodes: Vec<Node> = snap
         .skill_spread
         .iter()
-        .filter(|s| s.first.is_some())
-        .count();
+        .map(|s| Node {
+            skill: s.skill,
+            first: s.first,
+            knowers: s.knowers,
+            needs: s.skill.needs().iter().map(|&n| n as usize).collect(),
+        })
+        .collect();
+    let found = nodes.iter().filter(|n| n.first.is_some()).count();
     ui.horizontal(|ui| {
-        let head = format!("{found} of {} skills found", snap.skill_spread.len());
+        let head = format!("{found} of {} skills found", nodes.len());
         ui.label(RichText::new(head).strong().color(INK_MAIN));
-        let text = "A gold rim marks a skill somebody here invented. The bar shows how many of the living know it.";
+        let text = "Each leads to those on its right. From birth everyone can gather nuts and berries, catch fish by hand, eat raw food and sleep on leaves.";
         ui.label(RichText::new(text).small().color(INK_MUTED));
     });
-    egui::ScrollArea::vertical()
+    egui::ScrollArea::both()
         .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::splat(GAP);
-            let width = ui.available_width();
-            let cols = (((width + GAP) / (CELL_W + GAP)) as usize).clamp(1, 5);
-            let w = (width - GAP * (cols - 1) as f32) / cols as f32;
-            for row in snap.skill_spread.chunks(cols) {
-                ui.horizontal(|ui| {
-                    for spread in row {
-                        if skill_cell(ui, Vec2::new(w, CELL_H), spread, snap.living) {
-                            picked = spread.first.map(|(id, _)| id);
-                        }
-                    }
-                });
+        .show(ui, |ui| draw_tree(ui, &nodes, snap.living))
+        .inner
+}
+
+fn draw_tree(ui: &mut Ui, nodes: &[Node], living: usize) -> Option<usize> {
+    let needs: Vec<Vec<usize>> = nodes.iter().map(|n| n.needs.clone()).collect();
+    let spots = lay_out(&needs);
+    let columns = spots.iter().map(|s| s.column + 1).max().unwrap_or(1) as f32;
+    let rows = spots.iter().map(|s| s.row + 1).max().unwrap_or(1) as f32;
+    let width = ui.available_width() - 14.0;
+    let cell_w = ((width - GUTTER * (columns - 1.0)) / columns).clamp(220.0, 300.0);
+    let size = Vec2::new(
+        columns * cell_w + (columns - 1.0) * GUTTER,
+        rows * ROW_H - (ROW_H - CELL_H),
+    );
+    let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+    let cells: Vec<Rect> = spots
+        .iter()
+        .map(|s| {
+            let corner = Vec2::new(s.column as f32 * (cell_w + GUTTER), s.row as f32 * ROW_H);
+            Rect::from_min_size(area.min + corner, Vec2::new(cell_w, CELL_H))
+        })
+        .collect();
+    // The ways on to what nobody has found go under those already gone.
+    for lit in [false, true] {
+        for (i, spot) in spots.iter().enumerate() {
+            if nodes[i].first.is_some() != lit {
+                continue;
             }
-        });
+            let stroke = if lit {
+                Stroke::new(1.6, WAY)
+            } else {
+                Stroke::new(1.0, BORDER_COL)
+            };
+            if let Some(from) = spot.parent {
+                join(ui.painter(), cells[from], cells[i], stroke);
+            }
+        }
+    }
+    let mut picked = None;
+    for (i, node) in nodes.iter().enumerate() {
+        let missing = node.needs.iter().find(|&&n| nodes[n].first.is_none());
+        let missing = missing.map(|&n| nodes[n].skill);
+        let next: Vec<&str> = (0..nodes.len())
+            .filter(|&j| spots[j].parent == Some(i) || spots[j].also.contains(&i))
+            .map(|j| nodes[j].skill.name())
+            .collect();
+        let also: Vec<Skill> = spots[i].also.iter().map(|&n| nodes[n].skill).collect();
+        let id = ui.scope_id().with(("skill", i));
+        if skill_cell(ui, id, cells[i], node, missing, &also, &next, living) {
+            picked = node.first.map(|(id, _)| id);
+        }
+    }
     picked
 }
 
-/// One skill of the valley. Returns whether it was clicked.
-fn skill_cell(ui: &mut Ui, size: Vec2, spread: &SkillSpread, living: usize) -> bool {
-    const R: f32 = 23.0;
-    const TEXT_LEFT: f32 = 66.0;
-    let first = spread.first;
+/// The line from one skill to another it leads to: out, down and across.
+fn join(painter: &Painter, from: Rect, to: Rect, stroke: Stroke) {
+    const BEND: f32 = 6.0;
+    let (a, b) = (from.right_center(), to.left_center());
+    let x = b.x - GUTTER * 0.5;
+    let down = b.y - a.y;
+    if down.abs() < 1.0 {
+        painter.line_segment([a, b], stroke);
+        return;
+    }
+    let bend = BEND.min(down.abs() * 0.5) * down.signum();
+    painter.line_segment([a, Pos2::new(x, a.y)], stroke);
+    painter.line_segment([Pos2::new(x, a.y), Pos2::new(x, b.y - bend)], stroke);
+    let corner = [
+        Pos2::new(x, b.y - bend),
+        Pos2::new(x, b.y),
+        Pos2::new(x + BEND, b.y),
+    ];
+    painter.add(Shape::QuadraticBezier(
+        egui::epaint::QuadraticBezierShape::from_points_stroke(
+            corner,
+            false,
+            Color32::TRANSPARENT,
+            stroke,
+        ),
+    ));
+    painter.line_segment([Pos2::new(x + BEND, b.y), b], stroke);
+}
+
+/// One skill of the valley. `missing` is what somebody has to find before it, and `also` what it
+/// needs besides the one it hangs from, shown by its picture. Returns whether it was clicked.
+#[allow(clippy::too_many_arguments)]
+fn skill_cell(
+    ui: &Ui,
+    id: egui::Id,
+    rect: Rect,
+    node: &Node,
+    missing: Option<Skill>,
+    also: &[Skill],
+    next: &[&str],
+    living: usize,
+) -> bool {
+    const R: f32 = 14.0;
+    const TEXT_LEFT: f32 = 40.0;
+    let first = node.first;
     let sense = if first.is_some() {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(size, sense);
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let edge = if first.is_some() && response.hovered() {
+    let response = ui.interact(rect, id, sense);
+    let painter = ui.painter().with_clip_rect(ui.clip_rect());
+    let edge = if response.hovered() {
         INK_MUTED
     } else {
         BORDER_COL
     };
-    if first.is_some() {
-        painter.rect_filled(rect, CornerRadius::same(4), CARD_INNER);
-    }
+    let ground = if first.is_some() {
+        CARD_INNER
+    } else {
+        ui.visuals().panel_fill
+    };
+    painter.rect_filled(rect, CornerRadius::same(4), ground);
     painter.rect_stroke(
         rect,
         CornerRadius::same(4),
@@ -271,66 +384,78 @@ fn skill_cell(ui: &mut Ui, size: Vec2, spread: &SkillSpread, living: usize) -> b
         egui::StrokeKind::Inside,
     );
     let badge = first.map_or(Badge::Empty, |(_, l)| Badge::of(l.how));
-    let at = Pos2::new(rect.left() + 34.0, rect.center().y);
-    draw_badge(&painter, at, R, spread.skill, badge);
+    let at = Pos2::new(rect.left() + 20.0, rect.center().y);
+    draw_badge(&painter, at, R, node.skill, badge);
     let write = |y: f32, words: String, size: f32, colour: Color32| {
         let at = Pos2::new(rect.left() + TEXT_LEFT, rect.top() + y);
         painter.text(
             at,
-            egui::Align2::LEFT_TOP,
+            egui::Align2::LEFT_CENTER,
             words,
             FontId::proportional(size),
             colour,
         );
     };
-    let Some((id, l)) = first else {
-        write(20.0, title(spread.skill), 13.5, INK_MUTED);
-        write(39.0, "Not found yet".to_string(), 11.5, INK_MUTED);
-        return false;
-    };
-    write(9.0, title(spread.skill), 13.5, INK_MAIN);
-    let (by, colour) = match l.how {
-        How::Start => ("Known on arrival".to_string(), INK_MUTED),
-        _ => {
+    for (i, &skill) in also.iter().enumerate() {
+        let at = rect.right_top() + Vec2::new(-14.0 - 15.0 * i as f32, 10.0);
+        let box_ = Rect::from_center_size(at, Vec2::splat(12.0));
+        draw_icon(&painter, box_, skill_icon(skill), INK_MUTED);
+    }
+    let head = if first.is_some() { INK_MAIN } else { INK_MUTED };
+    write(10.5, title(node.skill), 12.5, head);
+    let (below, colour) = match (first, missing) {
+        (Some((_, l)), _) if l.how == How::Start => ("Known from birth".to_string(), INK_MUTED),
+        (Some((id, l)), _) => {
             let day = time_label(l.minute.0);
             let day = day.split(" · ").next().unwrap_or_default().to_lowercase();
             (format!("{}, {day}", person(id)), GOLD)
         }
+        (None, None) => ("Not found yet".to_string(), INK_MUTED),
+        (None, Some(skill)) => (format!("Needs {} first", skill.name()), INK_MUTED),
     };
-    write(27.0, by, 11.5, colour);
-    let bar = Rect::from_min_max(
-        Pos2::new(rect.left() + TEXT_LEFT, rect.bottom() - 21.0),
-        Pos2::new(rect.right() - 62.0, rect.bottom() - 15.0),
-    );
-    painter.rect_filled(bar, CornerRadius::same(3), BORDER_COL);
-    let share = spread.knowers as f32 / living.max(1) as f32;
-    let mut filled = bar;
-    filled.set_width(bar.width() * share);
-    painter.rect_filled(filled, CornerRadius::same(3), INK_MAIN);
-    let (count, colour) = match spread.knowers {
-        0 => ("Lost".to_string(), LOST),
-        n => (format!("{n} of {living}"), INK_MAIN),
-    };
-    painter.text(
-        Pos2::new(rect.right() - 10.0, bar.center().y),
-        egui::Align2::RIGHT_CENTER,
-        count,
-        FontId::proportional(11.5),
-        colour,
-    );
+    write(23.0, below, 10.5, colour);
+    if first.is_some() {
+        let (count, colour) = match node.knowers {
+            0 => ("Lost".to_string(), LOST),
+            n => (format!("{n} of {living}"), INK_MAIN),
+        };
+        painter.text(
+            Pos2::new(rect.right() - 8.0, rect.top() + 23.0),
+            egui::Align2::RIGHT_CENTER,
+            count,
+            FontId::proportional(10.5),
+            colour,
+        );
+    }
     response
         .on_hover_ui(|ui| {
-            ui.label(RichText::new(title(spread.skill)).strong().color(INK_MAIN));
-            let by = match l.how {
-                How::Start => "Everybody knew it on arrival".to_string(),
-                _ => format!("{} invented it", person(id)),
-            };
-            ui.label(RichText::new(by).color(INK_MAIN));
-            if l.how != How::Start {
-                ui.label(RichText::new(time_label(l.minute.0)).color(INK_MUTED));
+            ui.label(RichText::new(title(node.skill)).strong().color(INK_MAIN));
+            match first {
+                Some((_, l)) if l.how == How::Start => {
+                    ui.label(RichText::new("Everybody knows it from birth").color(INK_MAIN));
+                }
+                Some((id, l)) => {
+                    let by = format!("{} invented it", person(id));
+                    ui.label(RichText::new(by).color(INK_MAIN));
+                    ui.label(RichText::new(time_label(l.minute.0)).color(INK_MUTED));
+                    let now = format!("{} of {living} know it now", node.knowers);
+                    ui.label(RichText::new(now).color(INK_MUTED));
+                    if node.knowers == 0 {
+                        ui.label(RichText::new("Nobody alive knows it any more").color(LOST));
+                    }
+                }
+                None => {
+                    ui.label(RichText::new("Nobody has found it yet").color(INK_MUTED));
+                }
             }
-            if spread.knowers == 0 {
-                ui.label(RichText::new("Nobody alive knows it any more").color(LOST));
+            if !also.is_empty() {
+                let names: Vec<&str> = also.iter().map(|s| s.name()).collect();
+                let text = format!("Also needs {}", names.join(", "));
+                ui.label(RichText::new(text).color(INK_MUTED));
+            }
+            if !next.is_empty() {
+                let text = format!("Leads to {}", next.join(", "));
+                ui.label(RichText::new(text).color(INK_MUTED));
             }
         })
         .clicked()

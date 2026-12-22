@@ -51,7 +51,6 @@ pub enum Icon {
     Hare,
     Skin,
     // What people know how to do.
-    CaughtByHand,
     Spear,
     Flake,
     Bark,
@@ -59,7 +58,6 @@ pub enum Icon {
     Tray,
     Strap,
     Platform,
-    LeafBed,
     FlakedAxe,
     TranchetAxe,
     GroundAxe,
@@ -411,21 +409,6 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
                 (5.4, 4.4),
             ]);
         }
-        Icon::CaughtByHand => {
-            pen.small_fish(8.0, 3.6);
-            // Two hands closing under it.
-            for side in [-1.0, 1.0] {
-                let x = |d: f32| 8.0 + side * d;
-                pen.solid(&[
-                    (x(7.4), 6.8),
-                    (x(5.6), 7.4),
-                    (x(0.7), 12.0),
-                    (x(0.7), 15.0),
-                    (x(4.6), 14.0),
-                    (x(7.2), 10.6),
-                ]);
-            }
-        }
         Icon::Spear => {
             // Coming down on a fish.
             pen.line(&[(1.6, 0.6), (6.8, 7.0)]);
@@ -494,14 +477,6 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             pen.line(&[(1.0, 10.8), (15.0, 10.8)]);
             for x in [3.0, 13.0] {
                 pen.line(&[(x, 10.8), (x, 14.8)]);
-            }
-        }
-        Icon::LeafBed => {
-            // Someone lying on a heap.
-            pen.dot(3.2, 5.6, 2.0);
-            pen.solid(&[(6.0, 4.6), (12.6, 5.8), (15.0, 7.6), (6.0, 7.6)]);
-            for x in [0.8, 5.4, 10.0] {
-                pen.solid(&[(x, 13.6), (x + 1.6, 10.8), (x + 5.0, 10.0), (x + 3.4, 12.8)]);
             }
         }
         Icon::FlakedAxe => {

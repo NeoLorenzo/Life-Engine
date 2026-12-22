@@ -26,6 +26,7 @@ mod settings;
 mod sim_thread;
 mod snapshot;
 mod traps;
+mod tree;
 mod ui;
 mod work;
 
