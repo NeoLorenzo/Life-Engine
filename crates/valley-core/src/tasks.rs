@@ -34,6 +34,8 @@ pub enum TaskKind {
     Build,
     /// Building a trap, setting it again, or skinning what is in it.
     Trap,
+    /// Scraping or softening the skin of a hare.
+    Skins,
     Store,
     EatStore,
     Carried,
@@ -123,6 +125,8 @@ pub enum ActionReason {
     CheckingTraps,
     SettingATrap,
     SkinningAHare,
+    ScrapingASkin,
+    SofteningASkin,
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -357,7 +361,8 @@ pub fn task_rates(
         | TaskKind::Build
         | TaskKind::Lay
         | TaskKind::Tidy
-        | TaskKind::Trap => personal.make_kcal_per_hour,
+        | TaskKind::Trap
+        | TaskKind::Skins => personal.make_kcal_per_hour,
         TaskKind::Rest | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
             personal.rest_kcal_per_hour
         }

@@ -21,6 +21,7 @@ use crate::engine::{Forager, TripGoal};
 use crate::fire::campfire_burn;
 use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kcal, shelf_life_of};
 use crate::geometry::{distance, distance_sq};
+use crate::hides::SkinWork;
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
 use crate::nature::{person_config, trait_factor};
 use crate::perception::{Checked, CropSeen};
@@ -167,6 +168,7 @@ pub struct ForagerView<'a> {
     bedding: Bedding,
     mess: Mess,
     traps: Vec<OwnTrap>,
+    skin_work: Option<SkinWork>,
 }
 
 impl<'a> ForagerView<'a> {
@@ -212,6 +214,7 @@ impl<'a> ForagerView<'a> {
             bedding: Bedding::default(),
             mess: Mess::default(),
             traps: Vec::new(),
+            skin_work: None,
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -250,6 +253,12 @@ impl<'a> ForagerView<'a> {
     /// The traps they have set.
     pub fn with_traps(mut self, traps: Vec<OwnTrap>) -> Self {
         self.traps = traps;
+        self
+    }
+
+    /// What they could do with a skin at home now.
+    pub fn with_skin_work(mut self, work: Option<SkinWork>) -> Self {
+        self.skin_work = work;
         self
     }
 
@@ -2430,7 +2439,24 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
             ..TaskChoice::rest(ActionReason::MakingAnAxe)
         };
     }
+    if view.firelight
+        && let Some(work) = work_on_skins(view)
+    {
+        return work;
+    }
     TaskChoice::rest(ActionReason::ByTheFire)
+}
+
+/// Working on a skin the household has a use for, with nothing better to do.
+fn work_on_skins(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    let reason = match view.skin_work? {
+        SkinWork::Scraping => ActionReason::ScrapingASkin,
+        SkinWork::Softening => ActionReason::SofteningASkin,
+    };
+    Some(TaskChoice {
+        kind: TaskKind::Skins,
+        ..TaskChoice::rest(reason)
+    })
 }
 
 /// Days of the children's food at home that let a parent turn to other things.
@@ -2808,6 +2834,10 @@ pub fn decide_task_with_workspace(
         if let Some(mut visit) = visit_choice(view, speed, &mut shared.height_cache) {
             visit.promote_spare_axe = promote_spare_axe;
             return visit;
+        }
+        if let Some(mut skin) = work_on_skins(view) {
+            skin.promote_spare_axe = promote_spare_axe;
+            return skin;
         }
         // An hour with nothing to do costs them only what they burn by not resting.
         let spare_hour = pcfg.walk_kcal_per_hour.0 - pcfg.rest_kcal_per_hour.0;

@@ -28,6 +28,7 @@ use crate::forager::{
 };
 use crate::geometry::distance_sq;
 use crate::hares::pass_through;
+use crate::hides::{SkinEvent, SkinWork, skin_work_left, work_on_skin};
 use crate::homes::{set_off, weigh_home};
 use crate::huts::{lay_log, leave_hut_if_moved};
 use crate::kin::{
@@ -405,6 +406,9 @@ fn schedule_task(
 
     if choice.kind == TaskKind::Trap {
         end = minute.0 + work_left(state, id);
+    }
+    if let Some(work) = skin_work_of(choice.reason) {
+        end = minute.0 + skin_work_left(&state.config, &state.foragers[id].skins, work);
     }
     if choice.kind == TaskKind::Cook {
         let burns = light_fire(state, id, minute, &mut before_events);
@@ -827,6 +831,15 @@ fn credit_task(
     if task.kind == TaskKind::Trap {
         produced = work_on_trap(state, id, elapsed, minute, events);
     }
+    if let Some(work) = skin_work_of(task.reason)
+        && work_on_skin(state, id, work, elapsed, minute)
+    {
+        events.push(ValleyEvent::Skin(SkinEvent {
+            minute,
+            forager_id: id,
+            work,
+        }));
+    }
     if task.kind == TaskKind::Build
         && let Some(built) = work_on_building(state, id, elapsed, minute)
     {
@@ -1173,7 +1186,16 @@ fn move_in_with_partner(state: &mut ValleyState, id: usize, minute: Minute) {
     }
 }
 
-/// The hut and stored food of someone who has died stay with the family at their hearth: their
+/// The work on a skin that somebody is doing for this reason.
+const fn skin_work_of(reason: ActionReason) -> Option<SkinWork> {
+    match reason {
+        ActionReason::ScrapingASkin => Some(SkinWork::Scraping),
+        ActionReason::SofteningASkin => Some(SkinWork::Softening),
+        _ => None,
+    }
+}
+
+/// The hut, stored food and skins of someone who has died stay with the family at their hearth: their
 /// partner, else their eldest child there.
 fn leave_home_to_family(
     state: &mut ValleyState,
@@ -1193,8 +1215,10 @@ fn leave_home_to_family(
     drop_leaves(state, id);
     let Some(heir) = heir else { return };
     let store = std::mem::take(&mut state.foragers[id].store);
+    let skins = std::mem::take(&mut state.foragers[id].skins);
     let hut = state.foragers[id].hut_id;
     let held = &mut state.foragers[heir];
+    held.skins.add(skins);
     held.store.extend(store);
     held.store.sort_by_key(|lot| lot.harvest_tick);
     if held.hut_id.is_none() {

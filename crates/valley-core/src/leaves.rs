@@ -116,16 +116,17 @@ pub(crate) fn hut_over(state: &ValleyState, id: usize) -> Option<usize> {
         .flatten()
 }
 
-/// Leaves in the bed `id` lies on at home. Those too small to walk share a parent's.
+/// Leaves in the bed `id` lies on at home, or skins that do the work of them. Those too small to walk share a parent's.
 fn bed_of(state: &ValleyState, id: usize) -> Kg {
     let person = &state.foragers[id];
     let own = |pid: usize| {
-        let bed = state.foragers[pid].bed;
-        if bed.at == person.hearth {
-            bed.leaves
+        let owner = &state.foragers[pid];
+        let leaves = if owner.bed.at == person.hearth {
+            owner.bed.leaves
         } else {
             Kg::ZERO
-        }
+        };
+        leaves + owner.skins.as_leaves(&state.config)
     };
     if can_walk(&state.config, person) {
         return own(id);
@@ -269,9 +270,9 @@ pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
     while left > 0
         && let Some(place) = bedding_of(state, id).next
     {
-        let full = match place {
-            LeafPlace::Bed(_) => state.config.bed_leaves.0,
-            LeafPlace::Hut(_) => state.config.hut_leaves.0,
+        let room = match place {
+            LeafPlace::Bed(who) => state.config.bed_leaves.0 - bed_of(state, who).0,
+            LeafPlace::Hut(hut) => state.config.hut_leaves.0 - state.huts[hut].leaves.0,
         };
         let pile = match place {
             LeafPlace::Bed(who) => {
@@ -288,7 +289,7 @@ pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
             }
             LeafPlace::Hut(hut) => &mut state.huts[hut].leaves,
         };
-        let laid = left.min(full - pile.0);
+        let laid = left.min(room);
         pile.0 += laid;
         left -= laid;
         state.foragers[id].leaves.0 -= laid;

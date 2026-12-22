@@ -421,10 +421,15 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     let hare_diff = hares.born - hares.list.len() as i64 - hares.died - traps.trapped;
     let held = traps.list.iter().filter(|t| t.holds.is_some()).count() as i64;
     let catch_diff = traps.trapped - held - traps.skinned - traps.rotted;
-    if hare_diff != 0 || catch_diff != 0 {
+    let skins: i64 = state.foragers.iter().map(|p| p.skins.count()).sum();
+    let skin_diff = traps.skinned - skins - traps.skins_rotted;
+    if hare_diff != 0 || catch_diff != 0 || skin_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::HareConservation,
-            format!("valley hare conservation discrepancy: {hare_diff}, {catch_diff} caught"),
+            format!(
+                "valley hare conservation discrepancy: {hare_diff}, {catch_diff} caught, \
+                 {skin_diff} skins"
+            ),
         ));
     }
 

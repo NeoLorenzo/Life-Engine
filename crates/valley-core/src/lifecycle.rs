@@ -207,6 +207,7 @@ pub fn new_person(
         building: None,
         larder: crate::drying::Larder::none(p.hearth),
         trapping: crate::traps::Trapping::default(),
+        skins: crate::hides::Skins::default(),
         fire_given: 0,
         warm_by_fire_minutes: 0,
         swap_totals: crate::trade::SwapTotals::default(),

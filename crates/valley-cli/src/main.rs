@@ -1,6 +1,7 @@
 use clap::{ArgAction, Parser, Subcommand};
 use rayon::prelude::*;
 use std::time::{Duration, Instant};
+use valley_core::calendar::is_warm_half;
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
     DeathCause, ValleyDigest, ValleyState, ValleyWorkspace, advance_valley_with_cache,
@@ -150,8 +151,61 @@ struct RunSummary {
     huts_active: usize,
     stored_kcal: i64,
     axes_made: usize,
+    trapping: TrappingFigures,
     wake_ups: i64,
     digest: ValleyDigest,
+}
+
+/// How people's traps did, beside the hares there are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct TrappingFigures {
+    hares: usize,
+    traps: usize,
+    trappers: usize,
+    nights: i64,
+    trapped: i64,
+    skinned: i64,
+    rotted: i64,
+    /// Skins soft enough to sleep on, among the living.
+    soft_skins: i64,
+    hare_kcal: i64,
+    /// Food eaten in the cold half of the year, and how much of it was hare.
+    winter_kcal: i64,
+    winter_hare_kcal: i64,
+}
+
+fn trapping_figures(state: &ValleyState) -> TrappingFigures {
+    let mut figures = TrappingFigures {
+        hares: state.hares.list.len(),
+        traps: state.traps.list.len(),
+        trappers: state
+            .foragers
+            .iter()
+            .filter(|p| p.alive && p.trapping.knows)
+            .count(),
+        nights: state.traps.nights,
+        trapped: state.traps.trapped,
+        skinned: state.traps.skinned,
+        rotted: state.traps.rotted,
+        soft_skins: state
+            .foragers
+            .iter()
+            .filter(|p| p.alive)
+            .map(|p| i64::from(p.skins.soft))
+            .sum(),
+        hare_kcal: state.totals.hare_kcal,
+        ..TrappingFigures::default()
+    };
+    for (day, summary) in state.days.iter().enumerate() {
+        if !is_warm_half(&state.config, Minute(day as i64 * MINUTES_PER_DAY)) {
+            let e = &summary.eaten;
+            let hare = e.eaten_hare_kcal;
+            figures.winter_hare_kcal += hare;
+            figures.winter_kcal +=
+                e.eaten_berries_kcal + e.eaten_nuts_kcal + e.eaten_fish_kcal + hare;
+        }
+    }
+    figures
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -271,6 +325,7 @@ fn summarize_state(
         huts_active,
         stored_kcal,
         axes_made: state.totals.axes_made,
+        trapping: trapping_figures(state),
         wake_ups: state.totals.wake_ups,
         digest,
     }
@@ -367,6 +422,9 @@ fn format_run_json(summary: &RunSummary) -> String {
             "\"deaths\":{{\"total\":{},\"starvation\":{},\"dehydration\":{},\"both\":{},\"illness\":{}}},",
             "\"groups\":{},\"huts_whole\":{},\"huts_active\":{},",
             "\"stored_kcal\":{},\"axes_made\":{},",
+            "\"hares\":{},\"traps\":{},\"trappers\":{},\"trap_nights\":{},",
+            "\"trapped\":{},\"skinned\":{},\"rotted\":{},\"soft_skins\":{},\"hare_kcal\":{},",
+            "\"winter_kcal\":{},\"winter_hare_kcal\":{},",
             "\"digest\":{{\"days\":\"0x{:016x}\",\"totals\":\"0x{:016x}\",\"combined\":\"0x{:016x}\"}}",
             "}}"
         ),
@@ -397,6 +455,17 @@ fn format_run_json(summary: &RunSummary) -> String {
         summary.huts_active,
         summary.stored_kcal,
         summary.axes_made,
+        summary.trapping.hares,
+        summary.trapping.traps,
+        summary.trapping.trappers,
+        summary.trapping.nights,
+        summary.trapping.trapped,
+        summary.trapping.skinned,
+        summary.trapping.rotted,
+        summary.trapping.soft_skins,
+        summary.trapping.hare_kcal,
+        summary.trapping.winter_kcal,
+        summary.trapping.winter_hare_kcal,
         summary.digest.days,
         summary.digest.totals,
         summary.digest.combined,
@@ -436,6 +505,21 @@ fn print_run_human(summary: &RunSummary) {
         summary.huts_active,
         summary.stored_kcal,
         summary.axes_made,
+    );
+    let t = summary.trapping;
+    println!(
+        "  hares:    {} alive | traps={} known to {} people | trapped={} in {} trap nights \
+         | skinned={} rotted={} soft_skins={} | {} of {} winter kcal eaten were hare",
+        t.hares,
+        t.traps,
+        t.trappers,
+        t.trapped,
+        t.nights,
+        t.skinned,
+        t.rotted,
+        t.soft_skins,
+        t.winter_hare_kcal,
+        t.winter_kcal,
     );
     println!(
         "  engine:   wake_ups={} | digest=0x{:016x} (days=0x{:016x}, totals=0x{:016x})",

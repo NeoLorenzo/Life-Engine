@@ -15,6 +15,7 @@ use crate::fire::burn_fires;
 use crate::fish::fish_growth;
 use crate::forager::at_hearth;
 use crate::hares::hares_at_midnight;
+use crate::hides::age_skins;
 use crate::huts::weather_huts;
 use crate::kin::fire_warms;
 use crate::leaves::{crush_beds_and_covers, night_rate};
@@ -50,6 +51,7 @@ pub(crate) fn world_wake_with_workspace(
     };
 
     age_traps(state, minute);
+    age_skins(state, minute);
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
         for id in 0..state.foragers.len() {

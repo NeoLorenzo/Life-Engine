@@ -62,6 +62,8 @@ pub struct Traps {
     pub trapped: i64,
     pub skinned: i64,
     pub rotted: i64,
+    /// Skins that rotted before anybody scraped them.
+    pub skins_rotted: i64,
     /// Nights that traps have stood set.
     pub nights: i64,
 }
@@ -69,7 +71,13 @@ pub struct Traps {
 impl Traps {
     /// Feeds everything that can differ between two runs to a digest.
     pub fn digest(&self, write: &mut impl FnMut(i64)) {
-        for v in [self.trapped, self.skinned, self.rotted, self.nights] {
+        for v in [
+            self.trapped,
+            self.skinned,
+            self.rotted,
+            self.skins_rotted,
+            self.nights,
+        ] {
             write(v);
         }
         for t in &self.list {
@@ -480,6 +488,7 @@ pub(crate) fn work_on_trap(
     produced.kcal = i64::from(meat.kcal.0);
     let person = &mut state.foragers[id];
     person.carried = add_lots(&person.carried, &[meat]);
+    person.skins.fresh.push(minute);
     state.totals.hare_kcal += produced.kcal;
     state.totals.gathered_kcal += produced.kcal;
     state.today.gathered_kcal += produced.kcal;

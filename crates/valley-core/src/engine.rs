@@ -22,6 +22,7 @@ use crate::forager::{ForagerView, build_place_heights, walk_speed};
 use crate::geometry::distance_sq;
 use crate::growth::{age_milli, age_years, day_need};
 use crate::hares::{HareLand, Hares};
+use crate::hides::{SkinEvent, Skins, skin_work};
 use crate::huts::{AbandonEvent, Hut, WeatherEvent, hut_whole, sheltered_at};
 use crate::kin::{
     Family, can_walk, carrier_of, children_at_home, parents_at_hearth, relatedness_of,
@@ -265,6 +266,7 @@ pub enum ValleyEvent {
     Built(BuiltEvent),
     Hung(HungEvent),
     Trap(TrapEvent),
+    Skin(SkinEvent),
     Together(TogetherEvent),
     Gift(GiftEvent),
     Refusal(RefusalEvent),
@@ -321,6 +323,7 @@ impl ValleyEvent {
             Self::Built(e) => Some(e.forager_id),
             Self::Hung(e) => Some(e.forager_id),
             Self::Trap(e) => Some(e.forager_id),
+            Self::Skin(e) => Some(e.forager_id),
             Self::Together(e) => Some(e.forager_id),
             Self::Gift(e) => Some(e.giver_id),
             Self::Refusal(e) => Some(e.forager_id),
@@ -681,6 +684,7 @@ pub struct Forager {
     /// Their racks, and the floor under their store.
     pub larder: Larder,
     pub trapping: Trapping,
+    pub skins: Skins,
     /// Leaves they are carrying.
     pub leaves: Kg,
     /// The bed they lie on at home.
@@ -1286,6 +1290,7 @@ impl ValleyState {
             minute,
         );
         let (family_kcal, children_first) = self.family_need(id, minute);
+        let firelight = crate::kin::fire_warms(&self.foragers, &self.groups, person);
         let speed = walk_speed(&self.config, person);
         let parent_huts = self.parent_huts(id);
         let (hut_plan, hut_plan_with_spare) =
@@ -1401,12 +1406,13 @@ impl ValleyState {
         .with_place_triangles(&self.place_triangles)
         .with_shared_store(self.shared_store_kcal(id))
         .with_children_first(children_first)
-        .with_firelight(crate::kin::fire_warms(&self.foragers, &self.groups, person))
+        .with_firelight(firelight)
         .with_child_errand(self.child_errand(id, minute))
         .with_home_fire(home_fire(self, id, minute))
         .with_bedding(bedding_of(self, id))
         .with_mess(mess_seen(self, id))
         .with_traps(own_traps(self, id, minute))
+        .with_skin_work(skin_work(self, id, firelight))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -1697,7 +1703,8 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
         | TaskKind::Leaves
         | TaskKind::Lay
         | TaskKind::Tidy
-        | TaskKind::Trap => {
+        | TaskKind::Trap
+        | TaskKind::Skins => {
             state.today.seconds.chores += seconds;
         }
         TaskKind::Sleep => {
@@ -2687,6 +2694,9 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     }
     state.hares.digest(&mut |v| combined_h.write_i64(v));
     state.traps.digest(&mut |v| combined_h.write_i64(v));
+    for person in &state.foragers {
+        person.skins.digest(&mut |v| combined_h.write_i64(v));
+    }
     ValleyDigest {
         days,
         totals,
