@@ -59,21 +59,19 @@ fn by_age(table: &[(i64, i64)], age: i64) -> i64 {
     v0 + ((v1 - v0) * (age - a0)).div_euclid(a1 - a0)
 }
 
-/// `value * exp(-minutes / constant)`.
+/// `value * exp(-minutes / constant)`, for a `value` of at most [`FULL`].
 fn decay(value: i64, minutes: i64, constant: i64) -> i64 {
-    let full = i128::from(FULL);
-    let c = i128::from(constant);
-    let mut step = full - full / c + full / (2 * c * c);
+    let mut step = FULL - FULL / constant + FULL / (2 * constant * constant);
     let mut left = minutes.max(0);
-    let mut out = i128::from(value);
+    let mut out = value;
     while left > 0 {
         if left & 1 == 1 {
-            out = out * step / full;
+            out = out * step / FULL;
         }
-        step = step * step / full;
+        step = step * step / FULL;
         left >>= 1;
     }
-    out as i64
+    out
 }
 
 /// `sin(pi * at / width)` in thousandths, for `at` in `0..=width` (Bhaskara's approximation).
