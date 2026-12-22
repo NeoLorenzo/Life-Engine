@@ -16,12 +16,13 @@ use crate::fish::fish_growth;
 use crate::forager::at_hearth;
 use crate::huts::weather_huts;
 use crate::kin::fire_warms;
+use crate::leaves::{crush_beds_and_covers, night_rate};
 use crate::lifecycle::lifecycle;
 use crate::nature::person_config;
 use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
 use crate::stores::spoil_store;
-use crate::tasks::{RateChange, night_cost_of};
+use crate::tasks::RateChange;
 use crate::ties::fade_ties;
 use crate::units::Minute;
 use crate::wake::{address, person_wake_with_workspace};
@@ -92,6 +93,8 @@ pub(crate) fn world_wake_with_workspace(
             events.push(ValleyEvent::Weather(ev));
         }
 
+        crush_beds_and_covers(state, minute);
+
         // New year's harvest draw.
         if day_of_year(&state.config, minute) == 0 {
             let harvest = harvest_of(&state.config, year_of(&state.config, minute));
@@ -125,6 +128,7 @@ pub(crate) fn world_wake_with_workspace(
         state.totals.lost_kcal += grown.lost[0] + grown.lost[1];
         state.totals.regrown_wood += grown.wood;
         state.totals.regrown_logs += grown.logs;
+        state.totals.regrown_leaves += grown.leaves;
         state.today.crop_berries_kcal += grown.crop[0];
         state.today.crop_nuts_kcal += grown.crop[1];
         state.today.lost_berries_kcal += grown.lost[0];
@@ -227,7 +231,7 @@ pub(crate) fn world_wake_with_workspace(
         let sheltered = state.sheltered_at(id);
         let pcfg = person_config(&state.config, &state.foragers[id].nature);
         let task = state.foragers[id].task.as_ref().unwrap();
-        let rate = night_cost_of(&pcfg, task.kind, warmth_at(daylight, fire, sheltered));
+        let rate = night_rate(state, &pcfg, id, task.kind, daylight, fire);
         let previous = task
             .rate_changes
             .last()
@@ -237,6 +241,7 @@ pub(crate) fn world_wake_with_workspace(
             task.rate_changes.push(RateChange {
                 minute,
                 energy_per_hour: rate,
+                warmth: warmth_at(daylight, fire, sheltered),
             });
             events.push(ValleyEvent::RateChange(RateChangeEvent {
                 minute,

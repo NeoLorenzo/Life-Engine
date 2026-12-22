@@ -24,6 +24,10 @@ pub enum TaskKind {
     Cook,
     /// Splitting fish and hanging it up to dry.
     Hang,
+    /// Picking leaves, or gathering fallen ones.
+    Leaves,
+    /// Laying leaves on a bed or over a hut.
+    Lay,
     /// Putting up something out of sticks at home.
     Build,
     Store,
@@ -104,6 +108,10 @@ pub enum ActionReason {
     FetchingWoodToBuild(Structure),
     FishingToDry,
     HangingFish,
+    GatheringLeaves,
+    TakingLeavesHome,
+    MakingABed,
+    CoveringTheHut,
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -111,6 +119,7 @@ pub enum ActionReason {
 pub struct RateChange {
     pub minute: Minute,
     pub energy_per_hour: Kcal,
+    pub warmth: Warmth,
 }
 
 /// Carried load components in whole kg and kcal.
@@ -122,6 +131,7 @@ pub struct Load {
     pub fish_kcal: Kcal,
     pub dried_fish_kcal: Kcal,
     pub log: i32,
+    pub leaves: Kg,
     pub child_kg: Kg,
 }
 
@@ -163,6 +173,7 @@ pub struct TaskRecord {
     pub production_per_hour: i32,
     pub group_id: Option<usize>,
     pub whole_hut: Option<bool>,
+    pub warmth: Warmth,
     pub rate_changes: Vec<RateChange>,
     pub technique: Option<usize>,
     pub practice: Option<bool>,
@@ -200,6 +211,7 @@ pub struct TaskActor<'a> {
     pub fish_kcal: Kcal,
     pub dried_fish_kcal: Kcal,
     pub log: i32,
+    pub leaves: Kg,
     pub child_kg: Kg,
 }
 
@@ -262,6 +274,7 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
         fish_kcal: actor.fish_kcal,
         dried_fish_kcal: actor.dried_fish_kcal,
         log: actor.log,
+        leaves: actor.leaves,
         child_kg: actor.child_kg,
     }
 }
@@ -278,6 +291,7 @@ pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
     Kg(load.wood.0
         + food_kg(config, load.berries_kcal, load.nuts_kcal, fish).0
         + load.log * config.log_kg.0
+        + load.leaves.0
         + load.child_kg.0)
 }
 
@@ -317,9 +331,9 @@ pub fn task_rates(
         TaskKind::Pick | TaskKind::Nuts | TaskKind::Fish | TaskKind::Store => {
             personal.pick_kcal_per_hour
         }
-        TaskKind::Gather => personal.gather_kcal_per_hour,
+        TaskKind::Gather | TaskKind::Leaves => personal.gather_kcal_per_hour,
         TaskKind::Cut => personal.chop_kcal_per_hour,
-        TaskKind::Make | TaskKind::Cook | TaskKind::Hang | TaskKind::Build => {
+        TaskKind::Make | TaskKind::Cook | TaskKind::Hang | TaskKind::Build | TaskKind::Lay => {
             personal.make_kcal_per_hour
         }
         TaskKind::Rest | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
@@ -380,6 +394,7 @@ pub fn start_task(
         production_per_hour: 0,
         group_id: None,
         whole_hut: None,
+        warmth: params.warmth,
         rate_changes: Vec::new(),
         technique: None,
         practice: None,
@@ -493,6 +508,7 @@ mod tests {
             fish_kcal: Kcal(0),
             dried_fish_kcal: Kcal(0),
             log: 0,
+            leaves: Kg::ZERO,
             child_kg: Kg(0),
         }
     }

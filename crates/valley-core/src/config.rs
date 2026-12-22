@@ -363,6 +363,12 @@ pub struct ValleyConfig {
     pub dried_weight_per_mille: PerMille,
     /// Sticks in the floor under a store.
     pub floor_wood: Kg,
+    /// Leaves in a full bed.
+    pub bed_leaves: Kg,
+    /// Leaves over a whole hut.
+    pub hut_leaves: Kg,
+    /// Leaves someone can hold in one bundle.
+    pub leaf_load: Kg,
 
     // Bodies & personality
     pub woman_height_cm: Cm,
@@ -427,6 +433,8 @@ pub struct ValleyConfig {
     pub daylight_swing_per_mille: PerMille,
     pub dusk_margin_minutes: Minute,
     pub berry_season: SeasonWindow,
+    /// When the trees are in leaf.
+    pub leaf_season: SeasonWindow,
     pub nut_season: SeasonWindow,
     pub poor_year_per_mille: PerMille,
     pub good_year_per_mille: PerMille,
@@ -459,6 +467,10 @@ pub struct ValleyConfig {
     pub floor_loss_per_mille: PerMille,
     pub terms_memory_hours: i32,
     pub hut_log_days: i32,
+    /// Days in which a hut's cover loses one kg of leaves to rot.
+    pub hut_leaf_days: i32,
+    /// Days in which a sleeper crushes one kg of their bed.
+    pub bed_kg_days: i32,
     pub leisure_walk_days: i32,
     /// Days between visits to another camp, for a person of average extraversion.
     pub visit_days: i32,
@@ -487,6 +499,8 @@ pub struct ValleyConfig {
     pub fire_sleep_kcal_per_hour: Kcal,
     pub hut_sleep_kcal_per_hour: Kcal,
     pub cold_sleep_kcal_per_hour: Kcal,
+    /// What the bare ground draws from a sleeper, on top of the cold of the night.
+    pub bare_ground_kcal_per_hour: Kcal,
     pub rest_kcal_per_hour: Kcal,
     pub walk_kcal_per_hour: Kcal,
     pub pick_kcal_per_hour: Kcal,
@@ -500,6 +514,8 @@ pub struct ValleyConfig {
     pub store_kcal_per_day: Kcal,
     pub pregnancy_kcal_per_day: Kcal,
     pub wood_per_hour: Kg,
+    pub leaf_kg_per_hour: Kg,
+    pub leaf_lay_kg_per_hour: Kg,
     pub fire_wood_per_hour: Kg,
     pub campfire_wood_per_hour: Kg,
     pub water_base_ml_per_day: Ml,
@@ -518,6 +534,8 @@ pub struct ValleyConfig {
     pub berry_kcal_per_year: Kcal,
     pub hazel_kcal_per_year: Kcal,
     pub tree_deadfall_kg_per_year: Kg,
+    /// Leaves one tree grows each year within reach of the ground.
+    pub leaf_kg_per_year: Kg,
     pub fish_growth_percent_per_year: i32,
     pub berry_year_factors: CropFactors,
     pub hazel_year_factors: CropFactors,
@@ -652,6 +670,9 @@ impl Default for ValleyConfig {
             hang_kg_per_hour: Kg(10),
             dried_weight_per_mille: PerMille(250),
             floor_wood: Kg(15),
+            bed_leaves: Kg(10),
+            hut_leaves: Kg(40),
+            leaf_load: Kg(10),
 
             woman_height_cm: Cm(154),
             man_height_cm: Cm(165),
@@ -819,6 +840,10 @@ impl Default for ValleyConfig {
                 start_per_mille: PerMille(330),
                 end_per_mille: PerMille(450),
             },
+            leaf_season: SeasonWindow {
+                start_per_mille: PerMille(100),
+                end_per_mille: PerMille(720),
+            },
             nut_season: SeasonWindow {
                 start_per_mille: PerMille(450),
                 end_per_mille: PerMille(580),
@@ -849,6 +874,8 @@ impl Default for ValleyConfig {
             floor_loss_per_mille: PerMille(1),
             terms_memory_hours: 24,
             hut_log_days: 60,
+            hut_leaf_days: 5,
+            bed_kg_days: 3,
             leisure_walk_days: 7,
             visit_days: 10,
             home_outlook_days: 15,
@@ -871,6 +898,7 @@ impl Default for ValleyConfig {
             fire_sleep_kcal_per_hour: Kcal(70),
             hut_sleep_kcal_per_hour: Kcal(75),
             cold_sleep_kcal_per_hour: Kcal(90),
+            bare_ground_kcal_per_hour: Kcal(10),
             rest_kcal_per_hour: Kcal(90),
             walk_kcal_per_hour: Kcal(250),
             pick_kcal_per_hour: Kcal(200),
@@ -884,6 +912,8 @@ impl Default for ValleyConfig {
             store_kcal_per_day: Kcal(2_500),
             pregnancy_kcal_per_day: Kcal(300),
             wood_per_hour: Kg(15),
+            leaf_kg_per_hour: Kg(20),
+            leaf_lay_kg_per_hour: Kg(60),
             fire_wood_per_hour: Kg(1),
             campfire_wood_per_hour: Kg(1),
             water_base_ml_per_day: Ml(2_000),
@@ -901,6 +931,7 @@ impl Default for ValleyConfig {
             berry_kcal_per_year: Kcal(450),
             hazel_kcal_per_year: Kcal(3_750),
             tree_deadfall_kg_per_year: Kg(2),
+            leaf_kg_per_year: Kg(5),
             fish_growth_percent_per_year: 40,
             berry_year_factors: CropFactors {
                 poor: PerMille(500),
@@ -1548,6 +1579,60 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.hazel_kcal_per_year.0),
     },
     TimingSpec {
+        name: "leaf_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 1000,
+        default: 20,
+        get: |c| i64::from(c.leaf_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "leaf_lay_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 1000,
+        default: 60,
+        get: |c| i64::from(c.leaf_lay_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "bed_kg_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 1000,
+        default: 3,
+        get: |c| i64::from(c.bed_kg_days),
+    },
+    TimingSpec {
+        name: "hut_leaf_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 1000,
+        default: 5,
+        get: |c| i64::from(c.hut_leaf_days),
+    },
+    TimingSpec {
+        name: "bare_ground_kcal_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 0,
+        max: 100,
+        default: 10,
+        get: |c| i64::from(c.bare_ground_kcal_per_hour.0),
+    },
+    TimingSpec {
+        name: "leaf_kg_per_year",
+        anchor: Anchor::Year,
+        scale: TimingScale::AnnualRate,
+        min: 0,
+        max: 1000,
+        default: 5,
+        get: |c| i64::from(c.leaf_kg_per_year.0),
+    },
+    TimingSpec {
         name: "tree_deadfall_kg_per_year",
         anchor: Anchor::Year,
         scale: TimingScale::AnnualRate,
@@ -1663,6 +1748,7 @@ impl ValleyConfig {
 
         for (name, window) in [
             ("berry_season", self.berry_season),
+            ("leaf_season", self.leaf_season),
             ("nut_season", self.nut_season),
         ] {
             if window.start_per_mille.0 < 0
@@ -1992,6 +2078,9 @@ impl ValleyConfig {
             || self.rack_wood <= Kg(0)
             || self.rack_kg <= Kg(0)
             || self.floor_wood <= Kg(0)
+            || self.bed_leaves <= Kg(0)
+            || self.hut_leaves <= Kg(0)
+            || self.leaf_load <= Kg(0)
             || self.dried_weight_per_mille <= PerMille(0)
         {
             errors.push(

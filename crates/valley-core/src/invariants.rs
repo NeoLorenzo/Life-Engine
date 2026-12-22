@@ -28,6 +28,7 @@ pub enum InvariantKind {
     WaterConservation,
     FoodStockConservation,
     WoodStockConservation,
+    LeafConservation,
     LogStockConservation,
     StoneStockConservation,
     StructuralBounds,
@@ -374,6 +375,30 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         violations.push(InvariantViolation::new(
             InvariantKind::LogStockConservation,
             format!("valley log conservation discrepancy: {log_diff}"),
+        ));
+    }
+
+    let taken_leaves: i64 = state
+        .stocks
+        .trees
+        .values()
+        .map(|t| i64::from(t.leaves_taken))
+        .sum();
+    let kept_leaves: i64 = state
+        .foragers
+        .iter()
+        .map(|p| i64::from(p.leaves.0 + p.bed.leaves.0))
+        .chain(state.huts.iter().map(|h| i64::from(h.leaves.0)))
+        .sum();
+    let totals = &state.totals;
+    let leaf_diff = totals.gathered_leaves - (kept_leaves + totals.rotted_leaves);
+    if leaf_diff != 0 || totals.gathered_leaves != totals.regrown_leaves + taken_leaves {
+        violations.push(InvariantViolation::new(
+            InvariantKind::LeafConservation,
+            format!(
+                "valley leaf conservation discrepancy: {leaf_diff} kg kept, {} kg on trees",
+                totals.gathered_leaves - totals.regrown_leaves - taken_leaves
+            ),
         ));
     }
 

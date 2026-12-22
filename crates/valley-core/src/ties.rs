@@ -826,6 +826,7 @@ mod tests {
             fish_kcal: Kcal::ZERO,
             dried_fish_kcal: Kcal::ZERO,
             log: 0,
+            leaves: Kg::ZERO,
             child_kg: Kg::ZERO,
         };
         start_task(

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use crate::axes::{HutPlan, nearest_known, sale_price, worth_to};
 use crate::bank_search::{body_box, body_distance_bound, is_puddle, nearest_banks_scratch};
 use crate::body::water_thresholds_ref;
-use crate::calendar::{days_to_window, dusk_minute};
+use crate::calendar::{day_of_year, days_to_window, dusk_minute, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
 use crate::cooking::{
@@ -21,6 +21,7 @@ use crate::engine::{Forager, TripGoal};
 use crate::fire::campfire_burn;
 use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kcal, shelf_life_of};
 use crate::geometry::{distance, distance_sq};
+use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
 use crate::nature::{person_config, trait_factor};
 use crate::perception::{Checked, CropSeen};
 use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
@@ -28,7 +29,7 @@ use crate::routes::{
     KnowledgeCache, NavMap, SharedNavScratch, cached_height, estimate_minutes,
     known_components_ref, nearest_frontier_scratch, route_triangle_scratch,
 };
-use crate::skills::practice_budget;
+use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
 use crate::stores::store_kcal;
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, speed_for_load};
@@ -161,6 +162,7 @@ pub struct ForagerView<'a> {
     child_errand: Option<(PointCm, bool)>,
     firelight: bool,
     fire: HomeFire,
+    bedding: Bedding,
 }
 
 impl<'a> ForagerView<'a> {
@@ -203,6 +205,7 @@ impl<'a> ForagerView<'a> {
             children_first: false,
             child_errand: None,
             firelight: false,
+            bedding: Bedding::default(),
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -221,6 +224,13 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_shared_store(mut self, kcal: i64) -> Self {
         self.shared_store_kcal = kcal;
+        self
+    }
+
+    /// What their beds and hut lack in leaves.
+    #[inline]
+    pub fn with_bedding(mut self, bedding: Bedding) -> Self {
+        self.bedding = bedding;
         self
     }
 
@@ -285,6 +295,7 @@ pub fn load_of_forager(forager: &Forager) -> Load {
         fish_kcal: Kcal((food.fish + food.cooked_fish) as i32),
         dried_fish_kcal: Kcal(food.dried_fish as i32),
         log: forager.log,
+        leaves: forager.leaves,
         child_kg: forager.child_kg,
     }
 }
@@ -1437,7 +1448,7 @@ fn store_work(
         .building
         .filter(|b| b.what != Structure::Spit && b.at == person.hearth);
     let days = days_to_window(config, config.berry_season, view.minute);
-    let food_rate = person.skills.fish_rate.max(person.skills.nut_rate);
+    let food_rate = food_per_hour(config, &person.skills, view.minute);
     let wood_rate = person.skills.wood_rate;
     let first = if let Some(begun) = begun {
         Some(begun.what)
@@ -1977,25 +1988,23 @@ fn food_goal_body(
     best
 }
 
-fn wood_goal(
+/// The nearest stand of trees they know where they expect something to pick up, and can go to and
+/// come home from by dusk, with the minutes there and back.
+fn nearest_stand(
     view: &ForagerView<'_>,
     speed: i32,
+    expected: impl Fn(usize) -> i32,
     kcache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
     first_tri: &mut Option<Option<usize>>,
-) -> Option<TaskChoice> {
+) -> Option<(usize, i64)> {
     let person = view.person;
     let daylight = dusk_minute(view.config, view.minute)
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
     let person_height = cached_height(&view.nav.mesh, person.position, &mut shared.height_cache);
-    let expected = |id: usize| match person.memory.checked_at(view.places, id) {
-        Some(seen) => seen.stock,
-        None => (i64::from(view.places.capacity(view.config, id))
-            * i64::from(person.expected_share(view.config).0))
-        .div_euclid(1_000) as i32,
-    };
-    let nearest = nearest_known(
+    let mut minutes = 0;
+    nearest_known(
         view.places,
         &person.memory,
         person.position,
@@ -2010,12 +2019,104 @@ fn wood_goal(
             let rise = view.place_heights[id] - person_height;
             let travel = estimate_minutes(view.config, person.position, target, speed, rise).0;
             let back = estimate_minutes(view.config, target, person.hearth, speed, 0).0;
-            travel + back < daylight
+            minutes = travel + back;
+            minutes < daylight
                 && reachability_place(view, Some(id), target, first_tri, kcache, shared)
         },
-    );
+    )
+    .map(|(id, _)| (id, minutes))
+}
 
-    nearest.map(|(id, _)| {
+/// Food someone could find in an hour at this time of year, if they went for it instead.
+fn food_per_hour(config: &ValleyConfig, skills: &DerivedSkills, minute: Minute) -> i32 {
+    let day = day_of_year(config, minute);
+    let in_season = |season| {
+        let (start, end) = window_days(config.days_per_year, season);
+        (start..end).contains(&day)
+    };
+    let mut best = skills.fish_rate;
+    if in_season(config.berry_season) {
+        best = best.max(skills.forage_rate);
+    }
+    if in_season(config.nut_season) {
+        best = best.max(skills.nut_rate);
+    }
+    best
+}
+
+/// Fetching leaves for the beds and the hut, once that saves more food in warmer nights than they
+/// would find in the time.
+fn leaf_work(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let (config, person) = (view.config, view.person);
+    let load = leaf_load(config, &person.nature);
+    let skills = &person.skills;
+    let food_rate = food_per_hour(config, skills, view.minute);
+    let rate = config.leaf_kg_per_hour.0 * skills.wood_rate / config.wood_per_hour.0.max(1);
+    let home = TaskChoice::walk_to(person.hearth, ActionReason::TakingLeavesHome);
+    let carrying = person.leaves.0 > 0;
+    if person.leaves >= load {
+        return Some(home);
+    }
+    if rate <= 0 || (!carrying && !leaves_pay(&view.bedding, load, 0, food_rate)) {
+        return None;
+    }
+    let per_tree = leaves_of_a_tree(config, view.minute);
+    let year_start = view.minute.0
+        - minute_of_day(view.minute)
+        - day_of_year(config, view.minute) * MINUTES_PER_DAY;
+    let expected = |id: usize| {
+        let gone = person
+            .memory
+            .checked_at(view.places, id)
+            .filter(|seen| seen.minute >= year_start)
+            .map_or(0, |seen| seen.leaves_gone);
+        view.places.plant_count(id) * per_tree.0 - gone
+    };
+    let goal = nearest_stand(view, speed, expected, kcache, shared, first_tri).filter(
+        |&(_, there_and_back)| {
+            let work = i64::from(load.0) * 60 / i64::from(rate)
+                + i64::from(load.0) * 60 / i64::from(config.leaf_lay_kg_per_hour.0);
+            carrying || leaves_pay(&view.bedding, load, there_and_back + work, food_rate)
+        },
+    );
+    let work = goal.map(|(id, _)| {
+        work_at(
+            view,
+            id,
+            TaskKind::Leaves,
+            ActionReason::GatheringLeaves,
+            rate,
+            expected(id),
+        )
+    });
+    // Half a bundle is not worth a second stand.
+    if carrying && work.as_ref().is_none_or(|w| w.kind == TaskKind::Walk) {
+        return Some(home);
+    }
+    work
+}
+
+fn wood_goal(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let person = view.person;
+    let expected = |id: usize| match person.memory.checked_at(view.places, id) {
+        Some(seen) => seen.stock,
+        None => (i64::from(view.places.capacity(view.config, id))
+            * i64::from(person.expected_share(view.config).0))
+        .div_euclid(1_000) as i32,
+    };
+    nearest_stand(view, speed, expected, kcache, shared, first_tri).map(|(id, _)| {
         work_at(
             view,
             id,
@@ -2191,6 +2292,20 @@ pub fn decide_task_with_workspace(
     if let Some(cook) = cook_choice(view) {
         return cook;
     }
+    if person.leaves.0 > 0
+        && at_hearth(person)
+        && let Some(place) = view.bedding.next
+    {
+        return TaskChoice {
+            kind: TaskKind::Lay,
+            production_per_hour: view.config.leaf_lay_kg_per_hour.0,
+            expected_stock: person.leaves.0.min(view.bedding.missing.0),
+            ..TaskChoice::rest(match place {
+                LeafPlace::Bed(_) => ActionReason::MakingABed,
+                LeafPlace::Hut(_) => ActionReason::CoveringTheHut,
+            })
+        };
+    }
     if !is_daylight(view.config, view.minute) {
         return night_task(view);
     }
@@ -2284,6 +2399,15 @@ pub fn decide_task_with_workspace(
             food_goal_inner(view, true, false, speed, kcache, shared, &mut first_tri)
                 .unwrap_or(home)
         };
+    }
+
+    if !person.hungry
+        && !person.short_of_wood
+        && family == 0
+        && !raw
+        && let Some(leaves) = leaf_work(view, speed, kcache, shared, &mut first_tri)
+    {
+        return leaves;
     }
 
     let store_choice = if !person.hungry && !person.short_of_wood {
@@ -2890,6 +3014,7 @@ mod tests {
                     minute: last_day,
                     stock: 10_000,
                     logs: 0,
+                    leaves_gone: 0,
                 }),
                 FULL,
                 now,

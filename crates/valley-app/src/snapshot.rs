@@ -1191,6 +1191,8 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Cook) => "Cooking",
         Some(TaskKind::Build) => "Building",
         Some(TaskKind::Hang) => "Hanging fish",
+        Some(TaskKind::Leaves) => "Picking leaves",
+        Some(TaskKind::Lay) => "Laying leaves",
         Some(TaskKind::Store) => "Storing nuts",
         Some(TaskKind::EatStore) => "Eating from store",
         Some(TaskKind::Carried) => "Being carried",
@@ -1265,6 +1267,10 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::FetchingWoodToBuild(Structure::Floor)) => "Fetching wood for a floor",
         Some(ActionReason::FishingToDry) => "Fishing to dry some for the store",
         Some(ActionReason::HangingFish) => "Hanging fish up to dry",
+        Some(ActionReason::GatheringLeaves) => "Picking leaves for a bed or the hut",
+        Some(ActionReason::TakingLeavesHome) => "Taking leaves home",
+        Some(ActionReason::MakingABed) => "Making a bed of leaves",
+        Some(ActionReason::CoveringTheHut) => "Covering the hut with leaves",
         None => "—",
     }
 }

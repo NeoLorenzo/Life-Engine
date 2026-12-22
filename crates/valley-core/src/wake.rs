@@ -31,6 +31,7 @@ use crate::kin::{
     are_kin_foragers, can_walk, carrier_of, children_at_home, closeness, fire_warms,
     lives_with_parent,
 };
+use crate::leaves::{bedding_of, drop_leaves, lay_leaves, leaf_load, leaves_of_a_tree, night_rate};
 use crate::lifecycle::{age_of, birth_due, deliver};
 use crate::nature::person_config;
 use crate::nursing::{feed_children, milk_only, wants_feed};
@@ -244,7 +245,12 @@ fn schedule_task(
     }
     if matches!(
         choice.kind,
-        TaskKind::Pick | TaskKind::Nuts | TaskKind::Fish | TaskKind::Gather | TaskKind::Store
+        TaskKind::Pick
+            | TaskKind::Nuts
+            | TaskKind::Fish
+            | TaskKind::Gather
+            | TaskKind::Leaves
+            | TaskKind::Store
     ) {
         let person = &state.foragers[id];
         let rate = i128::from(choice.production_per_hour);
@@ -258,6 +264,9 @@ fn schedule_task(
             ),
             TaskKind::Gather => {
                 i128::from((person.nature.load_capacity_kg.0 - person.trip_wood.0).max(0))
+            }
+            TaskKind::Leaves => {
+                i128::from((leaf_load(&state.config, &person.nature).0 - person.leaves.0).max(0))
             }
             TaskKind::Store => i128::from(nut_room_kcal(&state.config, person)),
             TaskKind::Fish if choice.reason == ActionReason::FishingToDry => i128::from(
@@ -275,7 +284,7 @@ fn schedule_task(
             ),
         };
         let net = match choice.kind {
-            TaskKind::Gather | TaskKind::Store => rate,
+            TaskKind::Gather | TaskKind::Leaves | TaskKind::Store => rate,
             TaskKind::Fish if choice.reason == ActionReason::FishingToDry => rate,
             _ => rate - i128::from(person.nature.rates.pick_kcal_per_hour.0),
         };
@@ -318,7 +327,7 @@ fn schedule_task(
         end = minute.0
             + ceil_div(i128::from(choice.expected_stock) * 60, rate).clamp(1, COOK_MINUTES);
     }
-    if choice.kind == TaskKind::Hang {
+    if matches!(choice.kind, TaskKind::Hang | TaskKind::Lay) {
         let rate = i128::from(choice.production_per_hour.max(1));
         end = minute.0 + ceil_div(i128::from(choice.expected_stock) * 60, rate).max(1);
     }
@@ -454,6 +463,9 @@ fn schedule_task(
         )
         .expect("task end minute must exceed start minute")
     };
+    if task.feels_the_cold() {
+        task.energy_per_hour = night_rate(state, &pcfg, id, task.kind, light, fire);
+    }
     task.group_id = state.foragers[id].group_id;
     task.whole_hut = Some(sheltered);
     task.production_per_hour = choice.production_per_hour;
@@ -699,6 +711,28 @@ fn credit_task(
                 kcal,
             }));
         }
+    }
+    if task.kind == TaskKind::Lay {
+        let rate = i64::from(task.production_per_hour);
+        lay_leaves(state, id, (rate * elapsed).div_euclid(60) as i32);
+    }
+    if task.kind == TaskKind::Leaves
+        && let Some(pid) = task.place_id
+    {
+        let rate = i64::from(task.production_per_hour);
+        let person = &state.foragers[id];
+        let room = (leaf_load(&state.config, &person.nature).0 - person.leaves.0).max(0);
+        let picked = state.stocks.take_leaves(
+            &state.config,
+            &state.layout.places,
+            pid,
+            ((rate * elapsed).div_euclid(60) as i32).min(room),
+            person.position,
+            leaves_of_a_tree(&state.config, minute),
+        );
+        worked_at = picked.last;
+        state.foragers[id].leaves.0 += picked.amount;
+        state.totals.gathered_leaves += i64::from(picked.amount);
     }
     if task.kind == TaskKind::Build
         && let Some(built) = work_on_building(state, id, elapsed, minute)
@@ -1062,6 +1096,7 @@ fn leave_home_to_family(
                 .min_by_key(|&cid| (state.foragers[cid].birth_minute, cid))
         });
     pass_on(state, id, heir, minute);
+    drop_leaves(state, id);
     let Some(heir) = heir else { return };
     let store = std::mem::take(&mut state.foragers[id].store);
     let hut = state.foragers[id].hut_id;
@@ -1289,6 +1324,9 @@ pub(crate) fn person_wake_with_workspace(
 
     if at_hearth(&state.foragers[id]) {
         put_by(state, id, minute, &mut events);
+        if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
+            drop_leaves(state, id);
+        }
         let person = &mut state.foragers[id];
         person.store_trip = false;
         person.on_the_move = false;

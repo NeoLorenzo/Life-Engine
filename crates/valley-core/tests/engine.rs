@@ -36,6 +36,7 @@ fn knows_bare_bushes(p: &mut Forager, places: &PlaceTable, minute: i64) {
                 minute,
                 stock: 0,
                 logs: 0,
+                leaves_gone: 0,
             };
             p.memory.checked[kind as usize].insert(id as u32, bare);
         }

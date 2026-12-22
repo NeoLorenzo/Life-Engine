@@ -523,6 +523,7 @@ fn family_keeps_the_hut_and_store_of_someone_who_dies() {
         builder_id: 1,
         position: home,
         logs: s.config.hut_logs,
+        leaves: s.config.hut_leaves,
         begun_minute: Minute(0),
         abandoned_minute: None,
     });

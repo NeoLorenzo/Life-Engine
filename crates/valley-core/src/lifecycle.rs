@@ -178,6 +178,11 @@ pub fn new_person(
         craft_today: p.skills.craft_today,
         skills: p.skills.skills,
         log: 0,
+        leaves: Kg::ZERO,
+        bed: crate::leaves::Bed {
+            at: p.hearth,
+            leaves: Kg::ZERO,
+        },
         stone: 0,
         hut_id: None,
         axe: None,

@@ -393,6 +393,7 @@ mod tests {
             fish_kcal: Kcal(0),
             dried_fish_kcal: Kcal(0),
             log: 0,
+            leaves: Kg::ZERO,
             child_kg: Kg(0),
         }
     }
@@ -627,6 +628,7 @@ mod tests {
         )
         .expect("sleep");
         sleep.rate_changes.push(RateChange {
+            warmth: Warmth::Cold,
             minute: Minute(60),
             energy_per_hour: Kcal(90),
         });

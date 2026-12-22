@@ -24,6 +24,7 @@ pub mod huts;
 pub mod invariants;
 pub mod kin;
 pub mod layout;
+pub mod leaves;
 pub mod lifecycle;
 pub mod mesh;
 pub mod nature;

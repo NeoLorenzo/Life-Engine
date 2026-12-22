@@ -16,6 +16,7 @@ use crate::forager::{FoodSource, at_hearth, food_sources, route_for_scratch};
 use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, day_need};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
+use crate::leaves::{cover_of, drop_leaves, hut_over};
 use crate::nature::trait_factor;
 use crate::routes::learn_triangle;
 use crate::social::{choose_camp_flag, choose_hut_site, dissolve_if_alone, new_group};
@@ -342,12 +343,14 @@ impl Evening<'_> {
         } else {
             config.cold_sleep_kcal_per_hour.0 - config.hut_sleep_kcal_per_hour.0
         };
-        let sheltered = !has_hut_there && state.hut_whole(head.id);
-        let chill = if sheltered {
-            i64::from(colder) * i64::from(NIGHT_HOURS) * home.people().count() as i64
-        } else {
-            0
-        };
+        let cover = hut_over(state, head.id)
+            .filter(|_| !has_hut_there)
+            .map_or(0, |hut| cover_of(config, state.huts[hut].leaves).0);
+        let chill = i64::from(colder)
+            * i64::from(NIGHT_HOURS)
+            * home.people().count() as i64
+            * i64::from(cover)
+            / 1_000;
         let cold = chill * 60 / i64::from(head.skills.fish_rate.max(1));
         let speed = i64::from(head.nature.walk_cm_per_second.0.max(1)) * 60;
         let walk = i64::from(distance(head.hearth, place).0) / speed;
@@ -892,6 +895,7 @@ fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
     let mut lots = Vec::new();
     for id in home.people() {
         lots.append(&mut abandon_building(state, id, state.minute));
+        drop_leaves(state, id);
         lots.append(&mut state.foragers[id].store);
         let wood = std::mem::replace(&mut state.foragers[id].wood, Kg::ZERO);
         state.foragers[id].trip_wood = Kg::ZERO;
