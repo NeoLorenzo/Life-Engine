@@ -20,6 +20,7 @@ use valley_core::terrain::{Terrain, height_at};
 
 use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
+use crate::deer::{DeerView, draw_deer};
 use crate::fibre::draw_fibre;
 use crate::flora;
 use crate::geometry::{
@@ -1793,6 +1794,21 @@ pub fn build_frame_data(
         push_thing(buckets, thing, m, c);
     });
 
+    let deer = DeerView {
+        config: &world.config,
+        half_cm: world.half_cm,
+        display_minute,
+        watched: scene_sec,
+        year: year_fraction(world.sky, display_minute),
+        eye,
+    };
+    let water = Shallows::of(world);
+    // They wade with their hooves on the bed.
+    let floor = |x: f32, z: f32| ground.height(x, z) - water.depth_m(x, z).unwrap_or(0.0);
+    draw_deer(&snap.deer, &deer, floor, |part, m, c| {
+        push_thing(buckets, Thing::Deer(part), m, c);
+    });
+
     // People. NEVER swap characters to Sims diamonds at 1 day/s!
     // Exact 1:1 real-metre scale up close (<= 80 m), gentle boost only at wide valley overview.
     let person_visual_boost = if camera.distance <= 80.0 {
@@ -2179,7 +2195,7 @@ mod tests {
     use valley_core::food::FoodKind;
     use valley_core::hares::Doing;
     use valley_core::mesh::{GROUND_AREA, triangle_at};
-    use valley_core::units::{Minute, PointCm};
+    use valley_core::units::{Cm, Minute, PointCm};
 
     const WIDTH: u32 = 1440;
     const HEIGHT: u32 = 900;
@@ -3087,6 +3103,310 @@ mod tests {
             }
         }
         println!("never seen: {wanted:?}");
+    }
+
+    /// Saves what the camera sees from `far` metres off `at`.
+    #[allow(clippy::too_many_arguments)]
+    fn deer_shot(
+        studio: &mut Studio,
+        world: &mut StaticWorld,
+        snap: &LiveSnapshot,
+        at: Vec2,
+        (far, pitch, yaw, lens): (f32, f32, f32, f32),
+        after: f32,
+        name: &str,
+    ) {
+        let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+        let y = Ground::new(&world.nav.mesh, world.half_cm).height(at.x, at.y);
+        camera.target = Vec3::new(at.x, y + 0.6, at.y);
+        (camera.distance, camera.pitch, camera.yaw) = (far, pitch, yaw);
+        camera.fov_y = lens.to_radians();
+        studio.frame(world, snap, &camera, 0.0);
+        studio.frame(world, snap, &camera, after);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        image::save_buffer(
+            dir.join(format!("deer-{name}.png")),
+            &studio.picture(),
+            WIDTH,
+            HEIGHT,
+            image::ColorType::Rgba8,
+        )
+        .expect("saved");
+    }
+
+    /// Deer as they are in the valley `days` after its start, saved as `target/pictures/deer-*.png`:
+    /// groups feeding, lying, drinking and walking by day, near and far, and running from somebody.
+    fn deer_scenes(season: &str, days: i64) {
+        use valley_core::deer::{Doing, Species, walk_past};
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        if days > 0 {
+            // Without people the days go by quickly.
+            for p in &mut state.foragers {
+                p.alive = false;
+            }
+        }
+        let start = days * 1_440 + 10 * 60;
+        advance_valley_with_cache(&mut state, Minute(start), &mut workspace);
+        let metres = |p: PointCm| Vec2::new(p.x.0 as f32 - half_cm, p.y.0 as f32 - half_cm) * 0.01;
+        let mut wanted: Vec<(Species, Doing)> = Vec::new();
+        for species in Species::ALL {
+            for doing in [
+                Doing::Feeding,
+                Doing::Chewing,
+                Doing::Drinking,
+                Doing::Walking,
+            ] {
+                wanted.push((species, doing));
+            }
+        }
+        for minute in (start..start + 22 * 60).step_by(2) {
+            advance_valley_with_cache(&mut state, Minute(minute), &mut workspace);
+            let mut found = Vec::new();
+            for &(species, doing) in &wanted {
+                let least = if species == Species::Red && days > 0 {
+                    4
+                } else {
+                    2
+                };
+                let same = |id: &&u32| {
+                    let deer = state.deer.get(**id).expect("lives");
+                    state.deer.pose(deer, minute * 60 + 1).doing == doing
+                };
+                let herd = state.deer.herds.iter().find(|h| {
+                    let alike = h.members.iter().filter(same).count();
+                    h.species == species
+                        && h.members.len() >= least
+                        && (alike * 3 >= h.members.len() * 2
+                            || doing == Doing::Drinking && alike > 0)
+                });
+                if let Some(herd) = herd {
+                    let who = herd.members.iter().find(same).expect("one of them");
+                    let deer = state.deer.get(*who).expect("lives");
+                    let at = state.deer.pose(deer, minute * 60 + 1).point;
+                    found.push((species, doing, herd.members.len(), metres(at)));
+                }
+            }
+            if found.is_empty() {
+                continue;
+            }
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            for (species, doing, many, at) in found {
+                wanted.retain(|w| *w != (species, doing));
+                println!("{season} {species:?} {doing:?}: {many} at minute {minute}, {at}");
+                let name = format!("{season}-{species:?}-{doing:?}").to_lowercase();
+                let shot = (13.0, 0.30, 0.6, 46.0);
+                deer_shot(&mut studio, &mut world, &snap, at, shot, 0.0, &name);
+                if (species, doing) == (Species::Red, Doing::Feeding) {
+                    // From far off through a long lens.
+                    for (far, lens) in [(45.0, 30.0), (140.0, 9.0), (420.0, 3.0)] {
+                        let name = format!("{name}-{far}m");
+                        let shot = (far, 0.75, 0.6, lens);
+                        deer_shot(&mut studio, &mut world, &snap, at, shot, 0.0, &name);
+                    }
+                }
+            }
+            if wanted.is_empty() {
+                break;
+            }
+        }
+        println!("{season}, never seen: {wanted:?}");
+
+        // Somebody walks up to the biggest group.
+        for species in Species::ALL {
+            let now = state.minute.0 * 60;
+            let herds = state.deer.herds.iter().filter(|h| h.species == species);
+            let herd = herds.max_by_key(|h| h.members.len()).expect("a group");
+            let (id, to) = (herd.members[0], state.deer.centre(herd, now));
+            let from = PointCm::new(Cm(to.x.0 - 14_000), to.y);
+            walk_past(&mut state, Minute(now / 60), &[(from, 0), (to, 120_000)]);
+            let deer = state.deer.get(id).expect("lives");
+            let first = |doing| (now..now + 200).find(|&s| state.deer.pose(deer, s).doing == doing);
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            for (doing, wait) in [
+                (Doing::Watching, 4),
+                (Doing::Running, 3),
+                (Doing::Trotting, 4),
+            ] {
+                let Some(second) = first(doing).map(|s| s + wait) else {
+                    println!("{season} {species:?} never {doing:?}");
+                    continue;
+                };
+                let at = metres(state.deer.pose(deer, second).point);
+                let name = format!("{season}-{species:?}-{doing:?}").to_lowercase();
+                let after = (second - now) as f32 + 0.3;
+                let shot = (15.0, 0.30, 0.6, 46.0);
+                deer_shot(&mut studio, &mut world, &snap, at, shot, after, &name);
+            }
+        }
+    }
+
+    /// `cargo test --release -p valley-app deer_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn deer_pictures_in_summer() {
+        deer_scenes("summer", 0);
+    }
+
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn deer_pictures_in_the_rut() {
+        deer_scenes("rut", 19);
+    }
+
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn deer_pictures_in_winter() {
+        deer_scenes("winter", 40);
+    }
+
+    /// Sheets of the drawn deer alone: everything they do, and every kind of deer by season.
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn deer_pictures_of_models() {
+        use crate::deer::{Stance, Stride, look_of, place_deer};
+        use valley_core::deer::{Deer, Doing, Species};
+        let cfg = RunSettings {
+            world_km: 2,
+            ..RunSettings::default()
+        }
+        .to_valley_config()
+        .expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let year_minutes = i64::from(cfg.days_per_year) * 1_440;
+        let mut state = create_valley_with_shore(cfg.clone(), true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        advance_valley_with_cache(&mut state, Minute(11 * 60), &mut workspace);
+        let mut world = extract_static_world(1, &state, bed);
+        // Nothing in the way.
+        world.plant_instances = Default::default();
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+        let herd = state.deer.herds.iter().max_by_key(|h| h.members.len());
+        let middle = state.deer.centre(herd.expect("a group"), 0);
+        let at = Vec2::new(middle.x.0 as f32 - half_cm, middle.y.0 as f32 - half_cm) * 0.01;
+        let some = state.deer.list[0].clone();
+        let deer = |species, female, months: i64, minute: i64| {
+            let mut deer: Deer = some.clone();
+            (deer.id, deer.species, deer.female) = (5, species, female);
+            deer.birth = Minute(minute - months * year_minutes / 12);
+            deer
+        };
+        let still = |doing| (Stance::of(doing), Stride::STILL);
+        let going = |doing, speed: f32, phase: f32| {
+            (Stance::of(doing), Stride::at(doing, speed, phase, 1.1))
+        };
+        // `year` counts from the spring equinox; the valley starts a third of the way through.
+        let minute_of = |year: f32| ((year - 0.33).rem_euclid(1.0) * year_minutes as f32) as i64;
+        let doings = [
+            still(Doing::Standing),
+            still(Doing::Watching),
+            still(Doing::Feeding),
+            still(Doing::Drinking),
+            still(Doing::Lying),
+            still(Doing::Chewing),
+            going(Doing::Walking, 1.25, 0.1),
+            going(Doing::Walking, 1.25, 0.6),
+            going(Doing::Trotting, 4.0, 0.1),
+            going(Doing::Trotting, 4.0, 0.45),
+            going(Doing::Running, 11.0, 0.05),
+            going(Doing::Running, 11.0, 0.40),
+            going(Doing::Running, 11.0, 0.60),
+            going(Doing::Running, 11.0, 0.90),
+        ];
+        let mut sheets = Vec::new();
+        for (species, name) in [(Species::Red, "red"), (Species::Roe, "roe")] {
+            let all: Vec<_> = (doings.iter())
+                .map(|&(a, b)| (deer(species, true, 60, minute_of(0.3)), a, b, 0.3))
+                .collect();
+            sheets.push((format!("model-{name}-doing"), all));
+            let kinds = [
+                (true, 60),
+                (false, 90),
+                (false, 40),
+                (false, 16),
+                (true, 2),
+                (true, 7),
+            ];
+            for (season, year) in [
+                ("may", 0.12),
+                ("july", 0.32),
+                ("october", 0.55),
+                ("january", 0.8),
+            ] {
+                let all: Vec<_> = (kinds.iter())
+                    .map(|&(female, months)| {
+                        let (stance, stride) = still(Doing::Standing);
+                        let deer =
+                            deer(species, female, months, minute_of(year) + 10 * year_minutes);
+                        (deer, stance, stride, year)
+                    })
+                    .collect();
+                sheets.push((format!("model-{name}-{season}"), all));
+            }
+        }
+        for (name, all) in sheets {
+            let small = if name.contains("roe") { 0.6 } else { 1.0 };
+            let columns = if all.len() > 7 { 5 } else { 3 };
+            let far = 1.75 * columns as f32 * small;
+            // The scene once without them, to lay out the goods they are put with.
+            deer_shot(
+                &mut studio,
+                &mut world,
+                &snap,
+                at,
+                (far, 0.42, 0.0, 46.0),
+                0.0,
+                &name,
+            );
+            let goods = &mut studio.scratch.goods;
+            let mut ground = Ground::new(&world.nav.mesh, half_cm);
+            for (k, (deer, stance, stride, year)) in all.iter().enumerate() {
+                let (column, row) = (k % columns, k / columns);
+                let x = at.x + (column as f32 - (columns as f32 - 1.0) * 0.5) * 2.5 * small;
+                let z = at.y + (0.5 - row as f32) * 3.0 * small;
+                let minute = Minute(minute_of(*year) + 10 * year_minutes);
+                let minute = if name.contains("doing") {
+                    Minute(minute_of(*year))
+                } else {
+                    minute
+                };
+                let look = look_of(deer, &cfg, minute, *year);
+                place_deer(
+                    Vec2::new(x, z),
+                    1.15,
+                    stance,
+                    stride,
+                    &look,
+                    |x, z| ground.height(x, z),
+                    |part, m, c| push_thing(goods, Thing::Deer(part), m, c),
+                );
+            }
+            deer_shot(
+                &mut studio,
+                &mut world,
+                &snap,
+                at,
+                (far, 0.42, 0.0, 46.0),
+                0.0,
+                &name,
+            );
+            studio.scratch.goods_at = None;
+        }
     }
 
     /// Frame times for a 7 km valley with all its plants.

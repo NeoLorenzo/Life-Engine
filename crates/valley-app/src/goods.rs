@@ -11,6 +11,7 @@ use valley_core::cooking::Structure;
 use valley_core::food::FoodKind;
 
 use crate::camp::{Camps, Fire, Goods, Item, Plot, SkinPiles, right_of, spit_line};
+use crate::deer::{DEER_PARTS, DeerPart, deer_meshes};
 use crate::fibre::{BUNCHES, nettles_mesh, scar_mesh};
 use crate::geometry::{ModelMeshData, terrain_basis};
 use crate::ground::Ground;
@@ -75,9 +76,11 @@ pub enum Thing {
     /// One nettle more than this, with leaves or dry.
     Nettles(usize, bool),
     Nuts(usize),
+    Deer(DeerPart),
 }
 
-pub const THINGS: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len();
+pub const THINGS: usize = DEER + DEER_PARTS;
+const DEER: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len();
 const NETTLES: usize = 21;
 
 impl Thing {
@@ -106,6 +109,7 @@ impl Thing {
             Self::Pelt => 20,
             Self::Nettles(more, dry) => NETTLES + more + if dry { BUNCHES } else { 0 },
             Self::Nuts(size) => NETTLES + 2 * BUNCHES + size,
+            Self::Deer(part) => DEER + part as usize,
         }
     }
 }
@@ -132,6 +136,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
         out.extend((0..BUNCHES).map(|more| nettles_mesh(more, dry)));
     }
     out.extend(NUT_HEAP_KG.map(nut_heap_mesh));
+    out.extend(deer_meshes());
     out
 }
 

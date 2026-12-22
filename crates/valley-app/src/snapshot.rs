@@ -9,6 +9,7 @@ use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
 use valley_core::cord::Gear;
+use valley_core::deer::Deers;
 use valley_core::engine::{DaySummary, DeathCause, Forager, ValleyState, plant_at_work};
 use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
@@ -316,6 +317,7 @@ pub struct LiveSnapshot {
     pub groups: Vec<GroupSnap>,
     pub huts: Vec<HutSnap>,
     pub hares: Hares,
+    pub deer: Deers,
     pub traps: Vec<TrapSnap>,
     pub fibre: Fibre,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
@@ -1011,6 +1013,7 @@ pub fn extract_live_snapshot(
         groups,
         huts,
         hares: state.hares.clone(),
+        deer: state.deer.clone(),
         traps: traps_of(state, half_cm),
         fibre: Fibre::of(state),
         plant_changes,
