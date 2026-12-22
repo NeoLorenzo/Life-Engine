@@ -35,6 +35,7 @@ use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
 use crate::routes::{
     KnowledgeCache, NavMap, SharedNavScratch, cached_height, estimate_minutes,
     known_components_ref, nearest_frontier_scratch, route_triangle_scratch,
+    standing_triangle_scratch,
 };
 use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
@@ -45,6 +46,7 @@ use crate::trade::{buying_pays, known_terms, night_wood, selling_pays, spare_woo
 use crate::traps::{OwnTrap, TRAP_WOOD_CM, TrapNeed, build_minutes};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
+use crate::wading::wades;
 use crate::water::CellHeap;
 use crate::ways::{WalkFound, find_walk_scratch};
 
@@ -686,7 +688,7 @@ impl TaskChoice {
         }
     }
 
-    fn walk_to(target: PointCm, reason: ActionReason) -> Self {
+    pub(crate) fn walk_to(target: PointCm, reason: ActionReason) -> Self {
         Self {
             walk: None,
             production_per_hour: 0,
@@ -855,6 +857,7 @@ fn explore(
     if let Some(point) = nearest_frontier_scratch(
         view.nav,
         &view.person.memory.knowledge,
+        wades(&view.person.nature),
         view.person.position,
         kcache,
         shared,
@@ -891,6 +894,7 @@ fn water_goal_inner(
         view.config,
         view.person.position,
         &view.person.memory.knowledge,
+        wades(&view.person.nature),
         &view.person.memory.known_banks,
         speed_cm_per_min,
         3,
@@ -975,11 +979,11 @@ fn reachability_place(
     shared: &mut SharedNavScratch,
 ) -> bool {
     let f = *first.get_or_insert_with(|| {
-        route_triangle_scratch(
+        standing_triangle_scratch(
             view.nav,
             &view.person.memory.knowledge,
+            wades(&view.person.nature),
             view.person.position,
-            None,
             shared,
         )
     });
@@ -1000,7 +1004,12 @@ fn reachability_place(
         };
         t
     };
-    let comps = known_components_ref(view.nav, &view.person.memory.knowledge, kcache);
+    let comps = known_components_ref(
+        view.nav,
+        &view.person.memory.knowledge,
+        wades(&view.person.nature),
+        kcache,
+    );
     let c_first = comps.component_of(first_t);
     let c_last = comps.component_of(last_t);
     c_first >= 0 && c_first == c_last
@@ -1418,6 +1427,7 @@ fn fish_the_near_side(
         view.config,
         person.position,
         &person.memory.knowledge,
+        wades(&view.person.nature),
         &person.memory.known_banks,
         speed,
         3,
@@ -2065,6 +2075,7 @@ fn food_goal_body(
                 view.config,
                 person.position,
                 &person.memory.knowledge,
+                wades(&view.person.nature),
                 &person.memory.known_banks,
                 speed,
                 1,
@@ -2315,6 +2326,7 @@ fn food_goal_body(
                     view.config,
                     person.position,
                     &person.memory.knowledge,
+                    wades(&view.person.nature),
                     &person.memory.known_banks,
                     speed,
                     1,
@@ -2457,6 +2469,7 @@ fn food_goal_body(
                     view.config,
                     person.position,
                     &person.memory.knowledge,
+                    wades(&view.person.nature),
                     &person.memory.known_banks,
                     speed,
                     1,
@@ -3344,6 +3357,7 @@ pub fn decide_task_with_workspace(
         if let Some(frontier) = nearest_frontier_scratch(
             view.nav,
             &person.memory.knowledge,
+            wades(&view.person.nature),
             person.position,
             kcache,
             shared,

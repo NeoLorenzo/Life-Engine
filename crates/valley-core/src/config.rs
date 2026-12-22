@@ -321,6 +321,14 @@ pub struct ValleyConfig {
     // Hydrology & fish
     pub river_catchment_m2: i32,
     pub river_depth_cm: Cm,
+    /// Deepest water a child who can wade goes into.
+    pub wade_child_depth_cm: Cm,
+    /// Deepest water a grown-up wades, with a load or without.
+    pub wade_depth_cm: Cm,
+    /// Time a metre takes through water up to `wade_child_depth_cm`, in percent of hard flat ground.
+    pub wade_shallow_percent: i32,
+    /// The same through deeper water, up to `wade_depth_cm`.
+    pub wade_deep_percent: i32,
     pub drink_bank_height_cm: Cm,
     /// Lakes smaller than this that no river meets have dried up: their hollows are bare clearings.
     pub pool_min_area_m2: i32,
@@ -755,6 +763,10 @@ impl Default for ValleyConfig {
 
             river_catchment_m2: 250_000,
             river_depth_cm: Cm(50),
+            wade_child_depth_cm: Cm(50),
+            wade_depth_cm: Cm(100),
+            wade_shallow_percent: 200,
+            wade_deep_percent: 230,
             drink_bank_height_cm: Cm(100),
             pool_min_area_m2: 1_000,
             fish_min_area_m2: 1_000,
@@ -2499,10 +2511,18 @@ impl ValleyConfig {
             ("grass_terrain_percent", self.grass_terrain_percent),
             ("dirt_terrain_percent", self.dirt_terrain_percent),
             ("stone_terrain_percent", self.stone_terrain_percent),
+            ("wade_shallow_percent", self.wade_shallow_percent),
+            ("wade_deep_percent", self.wade_deep_percent),
         ] {
             if pct < 100 {
                 errors.push(format!("{name} must be at least 100"));
             }
+        }
+        if self.wade_child_depth_cm < Cm(0) || self.wade_depth_cm < self.wade_child_depth_cm {
+            errors.push(
+                "wading depths must be non-negative, a child's no more than a grown-up's"
+                    .to_string(),
+            );
         }
         if self.river_catchment_m2 <= 0
             || self.river_depth_cm <= Cm(0)

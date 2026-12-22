@@ -18,8 +18,9 @@ use crate::mesh::{
 };
 use crate::nature::PersonNature;
 use crate::tasks::{RoutePath, RoutePathSegment, speed_for_load};
-use crate::terrain::{Terrain, terrain_percent_of};
+use crate::terrain::{DEEPER, SHALLOWS, Terrain, terrain_percent_of};
 use crate::units::{Cm, Kcal, Kg, Minute, PointCm};
+use crate::wading::{LAND, SHALLOW, wade_classes};
 use crate::water::CellHeap;
 
 /// Integer fixed-point multiplier used inside A* Euclidean distance steps (`1/2048 cm` precision
@@ -50,6 +51,8 @@ pub struct NavMap {
     pub chunk_cells: usize,
     /// Ground class of each triangle, from the layout's ground (outcrops included) at its centroid.
     pub ground: Vec<u8>,
+    /// How deep the water on each triangle is: [`crate::wading::LAND`] to [`crate::wading::CLOSED`].
+    pub wade: Vec<u8>,
     pub access_banks: Vec<BankMemory>,
     pub bank_chunks: Vec<Vec<BankMemory>>,
     /// Dense slot index into `access_banks` aligned with `bank_chunks`.
@@ -229,10 +232,13 @@ pub struct CorridorPlan {
     pub plan: PlanKind,
 }
 
-/// Connected components of known walkable triangles (union-find) plus frontier triangles.
+/// Connected components of known land and water that can be waded (union-find), plus the land
+/// triangles at the edge of what is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Components {
     pub revision: u64,
+    /// Deepest water that joins them.
+    pub wade: u8,
     pub parent: Vec<i32>,
     pub frontier: BTreeSet<usize>,
     /// Packed membership bitset matching `frontier` so `carry_components` skips redundant BTreeSet ops.
@@ -274,17 +280,19 @@ pub struct PieceFilter<'a> {
 /// Separate `seen`/`closed` arrays keep inner-loop rejection checks densely packed in L1 cache.
 #[derive(Debug, Clone, Default)]
 pub struct SearchBuffers {
-    costs: Vec<i64>,
-    parents: Vec<i32>,
-    in_edge: Vec<u8>,
-    seen: Vec<u32>,
-    closed: Vec<u32>,
-    heap: CellHeap,
+    pub(crate) costs: Vec<i64>,
+    pub(crate) parents: Vec<i32>,
+    pub(crate) in_edge: Vec<u8>,
+    /// Where the search for a ford enters each triangle, in half centimetres.
+    pub(crate) points: Vec<(i64, i64)>,
+    pub(crate) seen: Vec<u32>,
+    pub(crate) closed: Vec<u32>,
+    pub(crate) heap: CellHeap,
     stamp: u32,
 }
 
 impl SearchBuffers {
-    fn prepare(&mut self, count: usize) -> u32 {
+    pub(crate) fn prepare(&mut self, count: usize) -> u32 {
         if self.costs.len() != count {
             self.costs.resize(count, 0);
             self.parents.resize(count, -1);
@@ -485,7 +493,7 @@ fn isqrt_ceil_u64(n: u64) -> u64 {
 }
 
 #[inline]
-fn scaled_dist_floor(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
+pub(crate) fn scaled_dist_floor(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
     let dx = (bx2 - ax2).wrapping_mul(ASTAR_SCALE as i64);
     let dy = (by2 - ay2).wrapping_mul(ASTAR_SCALE as i64);
     if (bx2 - ax2).unsigned_abs() < 2_900_000 && (by2 - ay2).unsigned_abs() < 2_900_000 {
@@ -497,7 +505,7 @@ fn scaled_dist_floor(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
 }
 
 #[inline]
-fn scaled_dist_ceil(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
+pub(crate) fn scaled_dist_ceil(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
     let dx = (bx2 - ax2).wrapping_mul(ASTAR_SCALE as i64);
     let dy = (by2 - ay2).wrapping_mul(ASTAR_SCALE as i64);
     if (bx2 - ax2).unsigned_abs() < 2_900_000 && (by2 - ay2).unsigned_abs() < 2_900_000 {
@@ -781,6 +789,20 @@ pub fn route_triangle_scratch(
     }
 }
 
+/// Known triangle someone at `point` stands on: land if there is any, else water they can wade.
+pub fn standing_triangle_scratch(
+    nav: &NavMap,
+    knowledge: &Knowledge,
+    wade: u8,
+    point: PointCm,
+    shared: &mut SharedNavScratch,
+) -> Option<usize> {
+    route_triangle_scratch(nav, knowledge, point, None, shared).or_else(|| {
+        triangle_at(&nav.mesh, point.x.0, point.y.0)
+            .filter(|&t| nav.wade[t] <= wade && knows(knowledge, t))
+    })
+}
+
 /// Cached variant of [`route_triangle`] reusing `cache`'s local fallback ground cache.
 pub fn route_triangle_cached(
     nav: &NavMap,
@@ -953,6 +975,7 @@ pub fn build_nav_from_mesh(
     let chunk_cm = config.chunk_cm;
     let chunk_cells = mesh.chunk_cells;
     let slots = compute_slots(&mesh);
+    let wade = wade_classes(config, terrain, &mesh);
     let (access_banks, bank_chunks, bank_chunk_slots, bank_slot_by_halfedge) =
         build_access_banks(config, terrain, &mesh, chunk_cm, chunk_cells);
     let mut bank_index = index_banks_with_slots(&access_banks, &mesh, &bank_slot_by_halfedge);
@@ -1021,6 +1044,7 @@ pub fn build_nav_from_mesh(
         chunk_cm,
         chunk_cells,
         ground,
+        wade,
         access_banks,
         bank_chunks,
         bank_chunk_slots,
@@ -2386,7 +2410,7 @@ fn plan_corridor_inner(
     cache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
 ) -> Option<CorridorPlan> {
-    let comp = known_components_ref(nav, knowledge, cache);
+    let comp = known_components_ref(nav, knowledge, LAND, cache);
     let c_first = comp.component_of(first);
     if c_first != comp.component_of(last) || c_first < 0 {
         return None;
@@ -2399,13 +2423,29 @@ fn plan_corridor_inner(
             plan: PlanKind::Straight,
         });
     }
-    let chain = piece_chain_scratch(nav, knowledge, first, last, cache, shared)?;
-    let corridor =
-        steered_corridor_scratch(nav, knowledge, &chain, first, last, from, to, cache, shared);
+    let corridor = dry_corridor_scratch(nav, knowledge, first, last, from, to, cache, shared)?;
     Some(CorridorPlan {
         corridor,
         plan: PlanKind::Steered,
     })
+}
+
+/// The way round on known land, or `None` where water or unseen ground cuts it off.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn dry_corridor_scratch(
+    nav: &NavMap,
+    knowledge: &Knowledge,
+    first: usize,
+    last: usize,
+    from: PointCm,
+    to: PointCm,
+    cache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+) -> Option<Vec<usize>> {
+    let chain = piece_chain_scratch(nav, knowledge, first, last, cache, shared)?;
+    Some(steered_corridor_scratch(
+        nav, knowledge, &chain, first, last, from, to, cache, shared,
+    ))
 }
 
 /// Shortest route over everything the person knows (without a coarse piece plan).
@@ -2461,7 +2501,7 @@ pub fn known_route_with_rates(
         return Some(Route::empty());
     }
     let (c_first, c_last) = {
-        let comp = known_components_ref(nav, knowledge, kcache);
+        let comp = known_components_ref(nav, knowledge, LAND, kcache);
         (comp.component_of(first), comp.component_of(last))
     };
     if c_first != c_last {
@@ -2589,7 +2629,11 @@ fn corridor_route_with_rates_inner(
         }
         let rise = triangle_rise(mesh, piece.triangle, piece.x0, piece.y0, piece.x1, piece.y1);
         let (slope, uphill) = slope_class(rise, length_cm);
-        let ground = nav.ground[piece.triangle];
+        let ground = match nav.wade[piece.triangle] {
+            LAND => nav.ground[piece.triangle],
+            SHALLOW => SHALLOWS,
+            _ => DEEPER,
+        };
         let duration = segment_time_units(config, length_cm, slope, uphill, ground, speed);
         let energy_per_hour = segment_energy_rate_for(rates, slope, uphill);
         let kcal = Kcal(
@@ -2682,14 +2726,15 @@ fn touches_unknown(mesh: &GroundMesh, knowledge: &Knowledge, t: usize) -> bool {
     false
 }
 
-fn compute_components(nav: &NavMap, knowledge: &Knowledge) -> Components {
+fn compute_components(nav: &NavMap, knowledge: &Knowledge, wade: u8) -> Components {
     let mesh = &nav.mesh;
+    let open = |t: usize| nav.wade[t] <= wade && knows(knowledge, t);
     let mut parent = vec![-1i32; mesh.triangles];
     let mut frontier = BTreeSet::new();
     let mut frontier_bits = vec![0u8; knowledge_bytes(mesh.triangles)];
     let mut todo = Vec::new();
     for root in 0..mesh.triangles {
-        if parent[root] >= 0 || mesh.area[root] != GROUND_AREA || !knows(knowledge, root) {
+        if parent[root] >= 0 || !open(root) {
             continue;
         }
         parent[root] = root as i32;
@@ -2699,7 +2744,7 @@ fn compute_components(nav: &NavMap, knowledge: &Knowledge) -> Components {
         while idx < todo.len() {
             let t = todo[idx];
             idx += 1;
-            if touches_unknown(mesh, knowledge, t) {
+            if nav.wade[t] == LAND && touches_unknown(mesh, knowledge, t) {
                 frontier.insert(t);
                 frontier_bits[t >> 3] |= 1u8 << (t & 7);
             }
@@ -2709,7 +2754,7 @@ fn compute_components(nav: &NavMap, knowledge: &Knowledge) -> Components {
                     continue;
                 }
                 let next = next_i32 as usize;
-                if parent[next] >= 0 || mesh.area[next] != GROUND_AREA || !knows(knowledge, next) {
+                if parent[next] >= 0 || !open(next) {
                     continue;
                 }
                 parent[next] = root as i32;
@@ -2719,24 +2764,27 @@ fn compute_components(nav: &NavMap, knowledge: &Knowledge) -> Components {
     }
     Components {
         revision: knowledge.revision,
+        wade,
         parent,
         frontier,
         frontier_bits,
     }
 }
 
-/// Borrows the cached [`Components`] for `knowledge`, rebuilding only when its revision changed.
+/// Borrows the cached [`Components`] for `knowledge` and someone who wades as deep as `wade`,
+/// rebuilding only when either changed.
 pub fn known_components_ref<'a>(
     nav: &NavMap,
     knowledge: &Knowledge,
+    wade: u8,
     cache: &'a mut KnowledgeCache,
 ) -> &'a Components {
     let needs_build = cache
         .components
         .as_ref()
-        .is_none_or(|saved| saved.revision != knowledge.revision);
+        .is_none_or(|saved| saved.revision != knowledge.revision || saved.wade != wade);
     if needs_build {
-        let built = compute_components(nav, knowledge);
+        let built = compute_components(nav, knowledge, wade);
         cache.components = Some(built);
     }
     cache.components.as_ref().expect("initialized above")
@@ -2746,9 +2794,10 @@ pub fn known_components_ref<'a>(
 pub fn known_components(
     nav: &NavMap,
     knowledge: &Knowledge,
+    wade: u8,
     cache: &mut KnowledgeCache,
 ) -> Components {
-    known_components_ref(nav, knowledge, cache).clone()
+    known_components_ref(nav, knowledge, wade, cache).clone()
 }
 
 /// Incrementally updates cached components after `added` triangles are learnt.
@@ -2781,7 +2830,7 @@ pub fn carry_components_scratch(
     }
     let mesh = &nav.mesh;
     for &t in added {
-        if mesh.area[t] == GROUND_AREA {
+        if nav.wade[t] <= saved.wade {
             saved.parent[t] = t as i32;
         }
     }
@@ -2816,7 +2865,7 @@ pub fn carry_components_scratch(
             return;
         }
         stamps[t] = stamp;
-        if parent[t] < 0 {
+        if parent[t] < 0 || nav.wade[t] != LAND {
             return;
         }
         let byte = &mut frontier_bits[t >> 3];
@@ -2861,6 +2910,7 @@ pub fn carry_components_scratch(
 pub fn nearest_frontier_scratch(
     nav: &NavMap,
     knowledge: &Knowledge,
+    wade: u8,
     from: PointCm,
     cache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
@@ -2869,8 +2919,8 @@ pub fn nearest_frontier_scratch(
     if let Some(&saved) = cache.frontier_cache.get(&key) {
         return saved;
     }
-    let first = route_triangle_scratch(nav, knowledge, from, None, shared)?;
-    let components = known_components_ref(nav, knowledge, cache);
+    let first = standing_triangle_scratch(nav, knowledge, wade, from, shared)?;
+    let components = known_components_ref(nav, knowledge, wade, cache);
     let label = components.component_of(first);
     let mut best: Option<PointCm> = None;
     let mut best_sq = u64::MAX;
@@ -2895,11 +2945,12 @@ pub fn nearest_frontier_scratch(
 pub fn nearest_frontier(
     nav: &NavMap,
     knowledge: &Knowledge,
+    wade: u8,
     from: PointCm,
     cache: &mut KnowledgeCache,
 ) -> Option<PointCm> {
     let mut local = cache.local_scratch.take().unwrap_or_default();
-    let res = nearest_frontier_scratch(nav, knowledge, from, cache, &mut local);
+    let res = nearest_frontier_scratch(nav, knowledge, wade, from, cache, &mut local);
     cache.local_scratch = Some(local);
     res
 }

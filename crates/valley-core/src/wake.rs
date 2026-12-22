@@ -66,6 +66,7 @@ use crate::traps::{
 };
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
+use crate::wading::{in_water, nearest_shore, wades};
 use crate::ways::{WalkFound, remember_walk};
 use crate::work::{tend_fire, warmth_at};
 
@@ -204,6 +205,21 @@ fn light_left(config: &ValleyConfig, person: &Forager, minute: Minute) -> i64 {
     }
 }
 
+/// The walk to the bank for someone stopped halfway through a ford, or `None` on land.
+fn ashore(state: &ValleyState, id: usize) -> Option<TaskChoice> {
+    let person = &state.foragers[id];
+    if !can_walk(&state.config, person) || !in_water(&state.nav, person.position) {
+        return None;
+    }
+    let shore = nearest_shore(
+        &state.nav,
+        &person.memory.knowledge,
+        wades(&person.nature),
+        person.position,
+    )?;
+    Some(TaskChoice::walk_to(shore, ActionReason::WadingAshore))
+}
+
 fn schedule_task(
     state: &mut ValleyState,
     id: usize,
@@ -221,6 +237,11 @@ fn schedule_task(
         let view = state.local_view_of(id, minute);
         decide_task_with_workspace(&view, &mut workspace.persons[id], &mut workspace.nav)
     };
+    if choice.kind != TaskKind::Walk
+        && let Some(out) = ashore(state, id)
+    {
+        choice = out;
+    }
     if choice.promote_spare_axe
         && state.foragers[id].axe.is_none()
         && let Some(spare) = state.foragers[id].spare_axe.take()
@@ -262,6 +283,7 @@ fn schedule_task(
             && let Some(frontier) = nearest_frontier_scratch(
                 &state.nav,
                 &state.foragers[id].memory.knowledge,
+                wades(&state.foragers[id].nature),
                 state.foragers[id].position,
                 &mut workspace.persons[id],
                 &mut workspace.nav,
@@ -279,6 +301,23 @@ fn schedule_task(
             );
             choice.target = Some(frontier);
             choice.place_id = None;
+        }
+        if walk.is_none()
+            && let Some(out) = ashore(state, id)
+        {
+            choice = out;
+            walk = choice.target.and_then(|shore| {
+                route_for_scratch(
+                    &state.config,
+                    &state.nav,
+                    &state.foragers[id],
+                    minute,
+                    shore,
+                    false,
+                    &mut workspace.persons[id],
+                    &mut workspace.nav,
+                )
+            });
         }
         if let Some(w) = walk
             && !w.route.segments.is_empty()

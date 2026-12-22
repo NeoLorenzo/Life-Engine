@@ -48,6 +48,7 @@ pub mod trade;
 pub mod traps;
 pub mod units;
 pub mod view;
+pub mod wading;
 pub mod wake;
 pub mod water;
 pub mod ways;

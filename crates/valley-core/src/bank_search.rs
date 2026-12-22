@@ -9,7 +9,7 @@ use crate::geometry::{distance, distance_sq, isqrt_u64};
 use crate::mesh::GroundMesh;
 use crate::routes::{
     BankMemory, Knowledge, KnowledgeCache, NavMap, SharedNavScratch, cached_height,
-    estimate_milli_minutes, estimate_minutes, known_components_ref,
+    estimate_milli_minutes, estimate_minutes, known_components_ref, standing_triangle_scratch,
 };
 use crate::units::{Cm, Minute, PointCm};
 
@@ -517,6 +517,7 @@ pub fn nearest_banks_scratch(
     config: &ValleyConfig,
     from: PointCm,
     knowledge: &Knowledge,
+    wade: u8,
     known_banks: &BankMemorySet,
     speed_cm_per_minute: i32,
     count: usize,
@@ -530,6 +531,7 @@ pub fn nearest_banks_scratch(
         config,
         from,
         knowledge,
+        wade,
         known_banks,
         speed_cm_per_minute,
         count,
@@ -552,6 +554,7 @@ pub fn nearest_banks(
     config: &ValleyConfig,
     from: PointCm,
     knowledge: &Knowledge,
+    wade: u8,
     known_banks: &BankMemorySet,
     speed_cm_per_minute: i32,
     count: usize,
@@ -573,6 +576,7 @@ pub fn nearest_banks(
         config,
         from,
         knowledge,
+        wade,
         known_banks,
         speed_cm_per_minute,
         count,
@@ -591,6 +595,7 @@ fn nearest_banks_inner(
     config: &ValleyConfig,
     from: PointCm,
     knowledge: &Knowledge,
+    wade: u8,
     known_banks: &BankMemorySet,
     speed_cm_per_minute: i32,
     count: usize,
@@ -625,12 +630,11 @@ fn nearest_banks_inner(
     let Some(root) = root else {
         return Vec::new();
     };
-    let Some(anchor) = crate::routes::route_triangle_scratch(nav, knowledge, from, None, shared)
-    else {
+    let Some(anchor) = standing_triangle_scratch(nav, knowledge, wade, from, shared) else {
         return Vec::new();
     };
 
-    let components = known_components_ref(nav, knowledge, kcache);
+    let components = known_components_ref(nav, knowledge, wade, kcache);
     let home = components.component_of(anchor);
     if home < 0 {
         return Vec::new();
@@ -1023,6 +1027,7 @@ mod tests {
     use crate::banks::build_banks;
     use crate::routes::{build_nav, route_triangle};
     use crate::terrain::generate_terrain;
+    use crate::wading::LAND;
     use crate::water::derive_water;
 
     fn test_lake_nav() -> (ValleyConfig, NavMap, Knowledge, BankMemorySet) {
@@ -1085,7 +1090,7 @@ mod tests {
         let (config, nav, knowledge, known_banks) = test_lake_nav();
         let person_pos = PointCm::new(Cm(250), Cm(750));
         let mut kcache = KnowledgeCache::default();
-        let components = known_components_ref(&nav, &knowledge, &mut kcache);
+        let components = known_components_ref(&nav, &knowledge, LAND, &mut kcache);
         let home =
             components.component_of(route_triangle(&nav, &knowledge, person_pos, None).unwrap());
         let mut hcache = BTreeMap::new();
@@ -1122,6 +1127,7 @@ mod tests {
             &config,
             person_pos,
             &knowledge,
+            LAND,
             &known_banks,
             7_500,
             3,
@@ -1136,6 +1142,7 @@ mod tests {
             &config,
             person_pos,
             &knowledge,
+            LAND,
             &known_banks,
             7_500,
             3,
@@ -1169,6 +1176,7 @@ mod tests {
             &config,
             PointCm::new(Cm(250), Cm(750)),
             &knowledge,
+            LAND,
             &cloned,
             7_500,
             3,
