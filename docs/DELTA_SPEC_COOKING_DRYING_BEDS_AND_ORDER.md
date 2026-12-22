@@ -85,6 +85,10 @@ Every item comes from the engine's state: spits with the fish on them, racks fil
 - A hut gives no warmth until its first leaves are on.
 - Stones are not stacked. A person keeps at most one, for an axe, so there is no pile of them to tidy.
 - A kind person offers cooked food to hungry people in their camp before being asked. They do not cook a neighbour's raw fish for them: hungry people cook at once themselves.
+- Someone fishing to dry stays until they have a rack's worth or a full load, and someone fishing to eat catches enough for the walk home and the cooking too. Before this, some walked back and forth all day with the same fish.
+- Outgoing and quiet people who are away from home cannot see who is at the fire, so they get on with their day and cook when they are back.
+- People cook a fresh catch while their dried fish still keeps. Once some of it would go off before they could finish it, they eat that first and hang the new catch. Before this, people with a month's food at home cooked every new fish while the dried ones rotted.
+- Before moving camp people also count the racks, the floor and the hanging fish they would leave or have to build again.
 
 ## Sources
 
