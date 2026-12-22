@@ -440,11 +440,10 @@ impl Shallows<'_> {
         Some(depth.max(0) as f32 * 0.01)
     }
 
-    /// Height of the ground or lake bed under someone's feet. Nobody goes in deeper than their
-    /// thighs.
+    /// Height of the ground or lake bed under someone's feet. Nobody wades deeper than their waist.
     fn foot_height_m(&self, wx: f32, wz: f32, height: f32) -> f32 {
         let deep = self.depth_m(wx, wz).unwrap_or(0.0);
-        sample_ground_height_m(self.mesh, self.half_cm, wx, wz) - deep.min(height * 0.40)
+        sample_ground_height_m(self.mesh, self.half_cm, wx, wz) - deep.min(height * 0.70)
     }
 }
 
@@ -2180,6 +2179,8 @@ mod tests {
     use valley_core::hares::Doing;
     use valley_core::mesh::{GROUND_AREA, triangle_at};
     use valley_core::units::{Minute, PointCm};
+    use valley_core::view::PlaceKind;
+    use valley_core::wading::DEEP;
 
     const WIDTH: u32 = 1440;
     const HEIGHT: u32 = 900;
@@ -2268,6 +2269,112 @@ mod tests {
         assert!(adult[2] >= 40, "most grown-ups fish knee deep: {adult:?}");
         assert!(child[4] < 25, "children stay shallow: {child:?}");
         assert!(steepest < 0.25, "a {steepest} m drop within 10 cm");
+    }
+
+    #[test]
+    fn walkers_tread_on_the_bed_and_pass_beside_the_trunks_as_drawn() {
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let water = Shallows::of(&world);
+
+        // Grown-ups wade to their waist, and stand on the bed there too.
+        let mesh = &world.nav.mesh;
+        for t in (0..mesh.triangles).filter(|&t| world.nav.wade[t] == DEEP) {
+            let (x, z) = (mesh.cx[t] as f32 - half_cm, mesh.cy[t] as f32 - half_cm);
+            let (x, z) = (x * 0.01, z * 0.01);
+            let deep = water.depth_m(x, z).unwrap_or(0.0);
+            let top = sample_ground_height_m(mesh, half_cm, x, z);
+            let foot = water.foot_height_m(x, z, 1.5);
+            assert!(
+                (top - deep - foot).abs() < 0.02,
+                "{deep} m deep: {}",
+                top - foot
+            );
+        }
+
+        let places = &state.layout.places;
+        let cell = |v: f32| (v / 4.0).floor() as i32;
+        let mut trees = BTreeMap::<(i32, i32), Vec<(usize, Vec2)>>::new();
+        for id in (0..places.count).filter(|&id| places.kind[id] == PlaceKind::WoodStand) {
+            for tree in places.plants(id) {
+                let at = places.plant_point(tree);
+                let at = Vec2::new(at.x.0 as f32 - half_cm, at.y.0 as f32 - half_cm) * 0.01;
+                let near = trees.entry((cell(at.x), cell(at.y))).or_default();
+                near.push((tree, at));
+            }
+        }
+
+        let (mut deepest, mut floating, mut late) = (0.0_f32, 0.0_f32, Vec::new());
+        let mut gaps = Vec::new();
+        // Close up at ten seconds a second, then as most people watch it, at a minute a second.
+        for (pace, from, until) in [(10.0, 600, 660), (60.0, 660, 1_080)] {
+            let mut scratch = FrameScratch::default();
+            let mut on_the_way = BTreeMap::new();
+            for minute in from..until {
+                advance_valley_with_cache(&mut state, Minute(minute), &mut workspace);
+                let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+                let frames = (60.0 / pace * 30.0) as u32;
+                for frame in 0..frames {
+                    let tick = Tick {
+                        dt: 1.0 / 30.0,
+                        pace,
+                        place: minute == from && frame == 0,
+                    };
+                    let now = minute as f64 + f64::from(frame) / f64::from(frames);
+                    scratch.move_people(&world, &snap, now, true, tick);
+                    for p in &snap.persons {
+                        let Some(route) = p.route.as_ref().filter(|_| p.walking) else {
+                            continue;
+                        };
+                        let at = scratch.drawn_pos(p.id).expect("drawn");
+                        let there = Vec3::from_array(route.sample(now).expect("on the way"));
+                        let deep = water.depth_m(at.x, at.z).unwrap_or(0.0);
+                        let top = sample_ground_height_m(&world.nav.mesh, half_cm, at.x, at.z);
+                        deepest = deepest.max(deep);
+                        floating = floating.max((at.y - (top - deep)).abs());
+                        // Someone who fished away from the bank first has to come back to it.
+                        let gap = Vec2::new(at.x - there.x, at.z - there.z).length();
+                        if gap < 0.1 {
+                            on_the_way.insert(p.id, route.origin_minute);
+                        }
+                        if deep > 0.1 && on_the_way.get(&p.id) == Some(&route.origin_minute) {
+                            late.push(gap);
+                        }
+                        let here = Vec2::new(at.x, at.z);
+                        for col in cell(at.x - 1.0)..=cell(at.x + 1.0) {
+                            for row in cell(at.z - 1.0)..=cell(at.z + 1.0) {
+                                for &(tree, trunk) in trees.get(&(col, row)).into_iter().flatten() {
+                                    let gap = here.distance(trunk);
+                                    if gap < 1.0
+                                        && state.stocks.tree(&state.config, tree).felled.is_none()
+                                    {
+                                        gaps.push((gap, pace, p.id, now, there.distance(at)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+        late.sort_by(f32::total_cmp);
+        println!(
+            "deepest {deepest:.2} m; nearest to a trunk {:?}",
+            gaps.first()
+        );
+        assert!(floating < 0.02, "feet {floating} m off the bed");
+        let behind = late.last().expect("someone wades");
+        assert!(*behind < 0.5, "{behind} m behind where they are");
+        // The thickest trunks are 23 cm from their middle.
+        let nearest = gaps.first().expect("someone passes a tree");
+        assert!(nearest.0 > 0.23, "through a trunk: {nearest:?}");
     }
 
     fn save_picture(gpu: &ValleyGpuState, device: &wgpu::Device, queue: &wgpu::Queue, path: &Path) {

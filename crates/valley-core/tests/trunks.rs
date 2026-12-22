@@ -40,6 +40,9 @@ fn walks_and_faults(seed: u32) -> (usize, Vec<String>) {
         }
     }
     assert!(!trees.is_empty());
+    let banks: Vec<(f64, f64)> = (state.nav.access_banks.iter())
+        .map(|b| at(b.point.x.0, b.point.y.0))
+        .collect();
     state.record_events = true;
     let mut workspace = ValleyWorkspace::for_valley(&state);
     let (mut walks, mut faults) = (0, Vec::new());
@@ -82,12 +85,15 @@ fn walks_and_faults(seed: u32) -> (usize, Vec<String>) {
                                     walk.forager_id
                                 ));
                             }
-                            // Nobody walks up to a tree and into it.
-                            if (ends[1].0 - c.0).hypot(ends[1].1 - c.1) < 1.0 {
-                                faults.push(format!(
-                                    "minute {minute}, {} ends in tree {tree}",
-                                    walk.forager_id
-                                ));
+                            // Nobody walks up to a tree and into it, or sets off from inside one. A few
+                            // trees grow right at the spot people fish and drink from.
+                            for (end, how) in ends.iter().zip(["starts", "ends"]) {
+                                if (end.0 - c.0).hypot(end.1 - c.1) < 40.0 && !banks.contains(end) {
+                                    faults.push(format!(
+                                        "minute {minute}, {} {how} in tree {tree}",
+                                        walk.forager_id
+                                    ));
+                                }
                             }
                         }
                     }

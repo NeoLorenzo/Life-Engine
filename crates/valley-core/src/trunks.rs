@@ -6,7 +6,7 @@ use crate::nature::{PersonNature, person_config};
 use crate::places::{PATCH_CM, PlaceStocks, PlaceTable};
 use crate::routes::{
     CutPiece, Knowledge, NavMap, Route, RouteSegment, WalkEnergyRates, cut_path, knows,
-    line_triangles, loaded_speed, portals_of, segment_on, triangle_distance_zero,
+    line_triangles, loaded_speed, portals_of, route_triangle, segment_on, triangle_distance_zero,
 };
 use crate::units::{Cm, Kg, PointCm};
 
@@ -52,6 +52,32 @@ fn beside(c: PointCm, dx: i64, dy: i64, far: i64) -> PointCm {
     let length = ((dx * dx + dy * dy) as u64).isqrt().max(1) as i64;
     let part = |d: i64| ((2 * d * far + length).div_euclid(2 * length)) as i32;
     PointCm::new(Cm(c.x.0 + part(dx)), Cm(c.y.0 + part(dy)))
+}
+
+/// Where someone who came from `from` stands to work at a tree: beside its trunk on known land, on
+/// the near side if there is room, and still in the tree's patch.
+pub(crate) fn beside_tree(
+    nav: &NavMap,
+    config: &ValleyConfig,
+    places: &PlaceTable,
+    knowledge: &Knowledge,
+    tree: usize,
+    from: PointCm,
+) -> Option<PointCm> {
+    let at = places.plant_point(tree);
+    let toward = match (i64::from(from.x.0 - at.x.0), i64::from(from.y.0 - at.y.0)) {
+        (0, 0) => (1, 0),
+        way => way,
+    };
+    let (dx, dy) = toward;
+    let far = i64::from(config.trunk_clearance_cm.0);
+    [(dx, dy), (-dy, dx), (dy, -dx), (-dx, -dy)]
+        .into_iter()
+        .map(|(dx, dy)| beside(at, dx, dy, far))
+        .find(|p| {
+            places.patch_at(p.x.0, p.y.0) == places.patch_at(at.x.0, at.y.0)
+                && route_triangle(nav, knowledge, *p, None).is_some()
+        })
 }
 
 /// The point clear of `trunk` on the side where the line from `a` to `b` passes it.
@@ -196,6 +222,17 @@ pub fn round_trunks(
     }
     begins.push(length);
 
+    let point_at = |along: i64| {
+        let i = begins.partition_point(|&b| b <= along).clamp(1, old.len()) - 1;
+        let s = &old[i];
+        let part = along - begins[i];
+        let whole = i64::from(s.length_cm.0);
+        if part >= whole {
+            return ends(s).1;
+        }
+        let step = |d: i32| ((2 * part * i64::from(d) + whole).div_euclid(2 * whole)) as i32;
+        PointCm::new(Cm(s.x0 + step(s.x1 - s.x0)), Cm(s.y0 + step(s.y1 - s.y0)))
+    };
     let run = 3 * clear;
     let mut trunks: Vec<Trunk> = Vec::new();
     let mut bends: Vec<(i64, i64)> = Vec::new();
@@ -241,7 +278,19 @@ pub fn round_trunks(
                     };
                     let mut room = within(start);
                     if at == end && distance_sq(start, at) as i64 >= (clear + 1) * (clear + 1) {
-                        stop = length - clear;
+                        // Where the walk last comes within reach of the tree.
+                        let far = |p: PointCm| distance_sq(p, at) as i64 >= clear * clear;
+                        let i = old.iter().rposition(|s| far(ends(s).0)).unwrap_or(0);
+                        let (mut out, mut within) = (begins[i], begins[i + 1]);
+                        while within - out > 1 {
+                            let middle = i64::midpoint(out, within);
+                            if far(point_at(middle)) {
+                                out = middle;
+                            } else {
+                                within = middle;
+                            }
+                        }
+                        stop = out;
                     } else {
                         room = room.min(within(end));
                     }
@@ -271,17 +320,6 @@ pub fn round_trunks(
         }
     }
 
-    let point_at = |along: i64| {
-        let i = begins.partition_point(|&b| b <= along).clamp(1, old.len()) - 1;
-        let s = &old[i];
-        let part = along - begins[i];
-        let whole = i64::from(s.length_cm.0);
-        if part >= whole {
-            return ends(s).1;
-        }
-        let step = |d: i32| ((2 * part * i64::from(d) + whole).div_euclid(2 * whole)) as i32;
-        PointCm::new(Cm(s.x0 + step(s.x1 - s.x0)), Cm(s.y0 + step(s.y1 - s.y0)))
-    };
     // The old walk between two lengths along it.
     let pieces_of = |from: i64, to: i64| -> Vec<CutPiece> {
         let begin = begins[1..].partition_point(|&over| over <= from);

@@ -76,7 +76,7 @@ pub struct PlaceTable {
     /// First tree of each patch, and the end of the last one's. Trees are in order of patch.
     tree_start: Vec<u32>,
     /// The first plant that is a tree, and the sort of each tree from there on.
-    first_tree: usize,
+    pub(crate) first_tree: usize,
     tree_kinds: Vec<TreeKind>,
     /// Broad-leaved trees in each place.
     broadleaves: Vec<i32>,

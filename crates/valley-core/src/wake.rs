@@ -64,7 +64,7 @@ use crate::trade::{next_short_of_wood, swap};
 use crate::traps::{
     TrapEvent, TrapNews, look_at_traps, notice_signs, show_catch, work_left, work_on_trap,
 };
-use crate::trunks::round_trunks;
+use crate::trunks::{beside_tree, round_trunks};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::wading::{in_water, nearest_shore, wades};
@@ -1109,17 +1109,19 @@ fn stand_at(state: &mut ValleyState, id: usize, plant: Option<usize>, minute: Mi
     let Some(plant) = plant else {
         return;
     };
-    let point = state.layout.places.plant_point(plant);
-    if route_triangle(
-        &state.nav,
-        &state.foragers[id].memory.knowledge,
-        point,
-        None,
-    )
-    .is_none()
-    {
+    let places = &state.layout.places;
+    let person = &state.foragers[id];
+    let knowledge = &person.memory.knowledge;
+    let point = if plant >= places.first_tree {
+        let from = person.position;
+        beside_tree(&state.nav, &state.config, places, knowledge, plant, from)
+    } else {
+        let point = places.plant_point(plant);
+        route_triangle(&state.nav, knowledge, point, None).map(|_| point)
+    };
+    let Some(point) = point else {
         return;
-    }
+    };
     for child in carried_by(state, id, minute) {
         state.foragers[child].position = point;
     }
