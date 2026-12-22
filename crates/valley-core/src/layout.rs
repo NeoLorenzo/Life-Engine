@@ -282,7 +282,8 @@ fn patchy_ground(draws: &mut Draws, cells: usize, wavelength: usize) -> Vec<i32>
 /// The land is cut into 5 m cells that hold one plant at most. How likely each kind is in a cell
 /// follows its ground, slope and wetness and how patchy that kind is: trees stand nearly everywhere
 /// and thin out in glades, hazels and berries gather in patches, berries mostly where trees are
-/// thin, and stones lie on steep and stony ground and along shores.
+/// thin, and stones lie on steep and stony ground and along shores. The floor of a dried-up pool
+/// stays a clearing: nothing grows or lies there.
 fn grow_plants(
     config: &ValleyConfig,
     terrain: &Terrain,
@@ -309,7 +310,7 @@ fn grow_plants(
     let wet = |at: usize| terrain.water.body[at] >= 0;
     let weights_of = |cell: usize| -> [i64; 4] {
         let at = near(cell, 0, 0);
-        if wet(at) {
+        if wet(at) || terrain.water.is_dry_pan(at) {
             return [0; 4];
         }
         let shore = [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -381,7 +382,11 @@ fn grow_plants(
         } else {
             BUSH_GROUNDS
         };
-        if on_ground(terrain, mesh, &terrain.ground, point, grounds) {
+        if on_ground(terrain, mesh, &terrain.ground, point, grounds)
+            && !terrain
+                .water
+                .is_dry_pan(cell_of(terrain, point.x.0, point.y.0))
+        {
             plants[kind].push(point);
         }
     }

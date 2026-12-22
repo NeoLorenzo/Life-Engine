@@ -322,6 +322,8 @@ pub struct ValleyConfig {
     pub river_catchment_m2: i32,
     pub river_depth_cm: Cm,
     pub drink_bank_height_cm: Cm,
+    /// Lakes smaller than this that no river meets have dried up: their hollows are bare clearings.
+    pub pool_min_area_m2: i32,
     pub fish_min_area_m2: i32,
     pub fish_kg_per_hectare: i32,
     pub initial_water_deficit_ml: Ml,
@@ -592,6 +594,7 @@ impl Default for ValleyConfig {
             river_catchment_m2: 250_000,
             river_depth_cm: Cm(50),
             drink_bank_height_cm: Cm(100),
+            pool_min_area_m2: 1_000,
             fish_min_area_m2: 1_000,
             fish_kg_per_hectare: 100,
             initial_water_deficit_ml: Ml(0),
@@ -1803,10 +1806,11 @@ impl ValleyConfig {
             );
         }
         if self.drink_bank_height_cm < Cm(0)
+            || self.pool_min_area_m2 < 0
             || self.fish_kg_per_hectare < 0
             || self.water_extra_ml_per_kcal < Ml(0)
         {
-            errors.push("drink_bank_height_cm, fish_kg_per_hectare, and water_extra_ml_per_kcal must not be negative".to_string());
+            errors.push("drink_bank_height_cm, pool_min_area_m2, fish_kg_per_hectare, and water_extra_ml_per_kcal must not be negative".to_string());
         }
     }
 
