@@ -30,7 +30,7 @@ use crate::ground::Ground;
 use crate::landscape::build_terrain;
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
 use crate::people::Carrying;
-use crate::plants::{PlantScene, PlantState, changed_states, drawn_plants, plant_states};
+use crate::plants::{PlantScene, PlantState, PlantsSeen, drawn_plants};
 use crate::season::SkyParams;
 
 /// Minimap texture resolution (baked once per run).
@@ -733,7 +733,7 @@ pub fn extract_live_snapshot(
     followed_id: Option<usize>,
     actual_days_per_sec: f64,
     history: &mut HistoryCache,
-    plants_seen: &mut [PlantState],
+    plants_seen: &mut PlantsSeen,
 ) -> LiveSnapshot {
     let mesh = &state.nav.mesh;
     let minute = state.minute;
@@ -963,7 +963,7 @@ pub fn extract_live_snapshot(
         }
     }
 
-    let plant_changes = changed_states(plants_seen, plant_states(state));
+    let plant_changes = plants_seen.changes(state);
 
     let followed = followed_id
         .and_then(|id| state.foragers.get(id))

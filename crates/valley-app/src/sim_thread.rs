@@ -13,7 +13,7 @@ use valley_core::engine::{
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
 use crate::feed::{News, Reporter};
-use crate::plants::{PlantState, plant_states};
+use crate::plants::PlantsSeen;
 use crate::settings::RunSettings;
 use crate::snapshot::{
     HistoryCache, LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world, take_bed,
@@ -102,7 +102,7 @@ struct ActiveSim {
     workspace: ValleyWorkspace,
     history: HistoryCache,
     /// Plant states as last sent to the viewer.
-    plants_seen: Vec<PlantState>,
+    plants_seen: PlantsSeen,
     reporter: Reporter,
 }
 
@@ -122,7 +122,7 @@ fn build_sim(run_id: u64, settings: RunSettings) -> Result<(ActiveSim, StaticWor
     let workspace = ValleyWorkspace::for_valley(&state);
     let world = extract_static_world(run_id, &state, bed);
     let half_cm = state.config.valley_size_cm.0.max(1) as f32 * 0.5;
-    let plants_seen = plant_states(&state).collect();
+    let plants_seen = PlantsSeen::new(&state);
     let reporter = Reporter::new(&state);
     Ok((
         ActiveSim {
@@ -386,6 +386,42 @@ fn sim_worker_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the simulation thread spends on each update of the picture, at a slow and a fast speed.
+    /// `cargo test --release -p valley-app playback_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement"]
+    fn playback_cost() {
+        let (mut sim, _world) = build_sim(1, RunSettings::default()).expect("valley");
+        sim.advance(Minute(12 * 60));
+        for (name, minutes) in [("1 hour/s", 2), ("1 day/s", 48), ("1 month/s", 1_440)] {
+            let (mut advance, mut snapshot) = (Vec::new(), Vec::new());
+            let mut plants = 0;
+            for _ in 0..90 {
+                let start = Instant::now();
+                sim.advance(Minute(sim.state.minute.0 + minutes));
+                advance.push(start.elapsed());
+                let start = Instant::now();
+                let snap = extract_live_snapshot(
+                    &sim.state,
+                    sim.half_cm,
+                    None,
+                    0.0,
+                    &mut sim.history,
+                    &mut sim.plants_seen,
+                );
+                snapshot.push(start.elapsed());
+                plants = plants.max(snap.plant_changes.len());
+                sim.reporter.take();
+            }
+            let mean = |times: &[Duration]| times.iter().sum::<Duration>() / times.len() as u32;
+            println!(
+                "{name}: {:.1?} to simulate and {:.1?} to describe each update; at most {plants} plants changed at once",
+                mean(&advance),
+                mean(&snapshot)
+            );
+        }
+    }
 
     #[test]
     fn worker_starts_steps_follows_and_shuts_down() {
