@@ -1,4 +1,4 @@
-# Step 19.5: Hares, traps and hides (proposed 2026-12-22, waiting for the owner's approval)
+# Step 19.5: Hares, traps and hides (approved by the owner 2026-12-22, with 25 hares per km²)
 
 The owner asked for a small prey animal that is drawn and moves about, caught only in traps, never chased, and that gives meat and hides, in winter too.
 
@@ -21,7 +21,7 @@ The owner asked for a small prey animal that is drawn and moves about, caught on
 
   | Setting | Default | Anchor | Basis |
   |---|---|---|---|
-  | Hares the land can feed | 25 per km² of land, about 800 in the valley | none | Measured on a Baltic island; forests with foxes have 1 to 6 [2, 3]. **Owner's choice, see below** |
+  | Hares the land can feed | 25 per km² of land, about 800 in the valley | none | Measured on a Baltic island; forests with foxes have 1 to 6 [2, 3]. **Chosen by the owner** |
   | Weight of a grown hare | 3.3 kg | none | 2 to 5.3 kg [1] |
   | Food from one hare | 2,000 kcal | none | About half its weight as meat (estimate), about 1,300 kcal a kg [4] |
   | Young per female | 5 per 365 days, grown by the day | Year | Estimate |
