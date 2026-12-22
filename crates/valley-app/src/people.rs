@@ -16,7 +16,7 @@ use glam::{Mat4, Quat, Vec3};
 use valley_core::tasks::TaskKind;
 
 use crate::geometry::ModelMeshData;
-use crate::goods::{fish_mesh, push_leaf};
+use crate::goods::{FUR, fish_mesh, meat_mesh, push_leaf, skin_mesh};
 use crate::season::{
     BERRY_RED, HAIR_DARK, HUT_LOG, LEATHER_DARK, NUT_BROWN, ROCK_GREY, SHELTER_MAT, SKIN_TONE,
     TRUNK_BROWN, visual_hash01,
@@ -50,8 +50,14 @@ pub enum Part {
     FishString,
     OneFish,
     Leaves,
+    /// The same three with halves of hare.
+    HareSkewer,
+    HareString,
+    OneHalf,
+    /// A hare's skin hanging from the hand.
+    Pelt,
 }
-pub const PARTS: [Part; 16] = [
+pub const PARTS: [Part; 20] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -68,6 +74,10 @@ pub const PARTS: [Part; 16] = [
     Part::FishString,
     Part::OneFish,
     Part::Leaves,
+    Part::HareSkewer,
+    Part::HareString,
+    Part::OneHalf,
+    Part::Pelt,
 ];
 
 /// Joint angles in radians. Positive swings a limb forward or folds a joint shut. Pairs are
@@ -165,6 +175,25 @@ impl Pose {
     }
 }
 
+/// How far a hand is to the left, how far in front and how high, in metres from between the feet.
+type Spot = (f32, f32, f32);
+
+impl Pose {
+    /// As `hand`, but also to the side. For a body that is not twisted.
+    fn reach(mut self, i: usize, (x, z, y): Spot) -> Self {
+        let side = if i == 0 { 1.0 } else { -1.0 };
+        let (s, c) = self.lean.sin_cos();
+        let up = SPINE - 0.03;
+        let (sz, sy) = (up * s, self.hip_height() + up * c);
+        // From the shoulder, along the spine and out in front of the chest.
+        let (dz, dy, dx) = (z - sz, y - sy, x - side * SHOULDER_HALF);
+        let (along, front) = (dy * c + dz * s, dz * c - dy * s);
+        self.arm_out[i] = side * dx.atan2(-along);
+        let along = -dx.hypot(along);
+        self.hand(i, along * s + front * c + sz, along * c - front * s + sy)
+    }
+}
+
 /// What a person has with them, which changes how they move and what they hold.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Carrying {
@@ -173,6 +202,13 @@ pub struct Carrying {
     /// Berries or nuts.
     pub food: bool,
     pub fish: bool,
+    pub hare: bool,
+    /// Raw skins on the way home.
+    pub skins: bool,
+    /// Takes the skin off a hare.
+    pub skinning: bool,
+    /// Rubs a skin soft.
+    pub rubbing: bool,
     pub leaves: bool,
     /// Cooks on a spit, not on a stick in the hand.
     pub spit: bool,
@@ -608,6 +644,33 @@ fn laying_leaves(c: f32) -> Pose {
         .hand(1, 0.45 + 0.20 * r, 0.16 + 0.10 * l)
 }
 
+/// Kneeling over a skin or a hare, one hand holding it and the other drawing a sharp stone over it.
+fn scraping(c: f32) -> Pose {
+    let stroke = 0.5 - 0.5 * (c * TAU).cos();
+    let p = Pose {
+        lean: 1.26 + 0.05 * stroke,
+        head_pitch: 0.10,
+        ..KNEELING
+    };
+    // Pressed down on the way back, lifted on the way out.
+    let lift = 0.03 * (c * TAU).sin().max(0.0);
+    p.reach(0, (0.13, 0.52, 0.06))
+        .reach(1, (-0.02, 0.38 + 0.19 * stroke, 0.08 + lift))
+}
+
+/// Sitting with a skin between the hands, one going up as the other goes down.
+fn rubbing(c: f32) -> Pose {
+    let [l, r] = by_turns(c);
+    let p = Pose {
+        lean: 0.20,
+        head_pitch: 0.22,
+        arm_out: [-0.10, -0.10],
+        ..CROSS_LEGGED
+    };
+    p.hand(0, 0.36, 0.42 + 0.10 * l)
+        .hand(1, 0.36, 0.42 + 0.10 * r)
+}
+
 /// How far round the fish on a spit are: half a turn at a time.
 pub fn roast_turn(c: f32) -> f32 {
     (c.floor() + ease((c.fract() - 0.55) / 0.30)) * PI
@@ -670,7 +733,8 @@ fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
         Some(TaskKind::Lay) => (0.45, 1.0),
         Some(TaskKind::Leaves) => (0.30, 1.0),
         Some(TaskKind::Hang | TaskKind::Tidy) => (0.20, 1.0),
-        Some(TaskKind::Build) => (0.35, 1.0),
+        Some(TaskKind::Build | TaskKind::Trap) => (0.35, 1.0),
+        Some(TaskKind::Skins) => (0.80, 1.0),
         // The stick is turned a few times a minute.
         Some(TaskKind::Cook) => (0.06, 0.3),
         Some(TaskKind::EatStore | TaskKind::Drink) => (0.28, 0.7),
@@ -712,6 +776,10 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) ->
         Some(TaskKind::Cook) => cooking(c),
         Some(TaskKind::Hang) => hanging(c),
         Some(TaskKind::Build) => building(c, with.low),
+        Some(TaskKind::Trap) if with.skinning => scraping(c),
+        Some(TaskKind::Trap) => building(c, true),
+        Some(TaskKind::Skins) if with.rubbing => rubbing(c),
+        Some(TaskKind::Skins) => scraping(c),
         Some(TaskKind::Tidy) => tidying(c),
         Some(TaskKind::Lay) => laying_leaves(c),
         Some(TaskKind::Leaves) => nutting(c),
@@ -725,6 +793,8 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) ->
 fn props(task: Option<TaskKind>, moving: bool, cycle: f32, with: Carrying) -> Vec<Held> {
     let mut out = Vec::new();
     let working = !moving;
+    // Raw fish and raw hare are cooked and hung together: the fish is what shows.
+    let or_hare = |fish: Part, hare: Part| if with.hare && !with.fish { hare } else { fish };
     match task {
         Some(TaskKind::Cut) => out.push(Held::RightHand(Part::Axe)),
         Some(TaskKind::Fish) => out.push(Held::RightHand(Part::Spear)),
@@ -737,14 +807,21 @@ fn props(task: Option<TaskKind>, moving: bool, cycle: f32, with: Carrying) -> Ve
             out.push(Held::Hip(Part::Basket))
         }
         Some(TaskKind::Gather) => out.push(Held::LeftHand(Part::Sticks)),
-        Some(TaskKind::Cook) if working && !with.spit => out.push(Held::Between(Part::Skewer)),
+        Some(TaskKind::Cook) if working && !with.spit => {
+            out.push(Held::Between(or_hare(Part::Skewer, Part::HareSkewer)));
+        }
         Some(TaskKind::Hang) if working => {
-            out.push(Held::Below(0, Part::FishString));
+            out.push(Held::Below(0, or_hare(Part::FishString, Part::HareString)));
             // On its way up to the pole.
             if (0.20..0.70).contains(&cycle.fract()) {
-                out.push(Held::Below(1, Part::OneFish));
+                out.push(Held::Below(1, or_hare(Part::OneFish, Part::OneHalf)));
             }
         }
+        Some(TaskKind::Trap) if working && with.skinning => {
+            out.push(Held::RightHand(Part::Cobble));
+        }
+        Some(TaskKind::Skins) if working && with.rubbing => out.push(Held::Between(Part::Pelt)),
+        Some(TaskKind::Skins) if working => out.push(Held::RightHand(Part::Cobble)),
         Some(TaskKind::Tidy) if working && (0.24..0.72).contains(&cycle.fract()) => {
             out.push(Held::Between(Part::Sticks));
         }
@@ -759,8 +836,11 @@ fn props(task: Option<TaskKind>, moving: bool, cycle: f32, with: Carrying) -> Ve
             } else if with.leaves {
                 out.push(Held::Between(Part::Leaves));
             }
-            if with.fish && !with.wood {
-                out.push(Held::Below(1, Part::FishString));
+            if with.skins && !with.wood && !with.leaves && !with.food {
+                out.push(Held::Below(0, Part::Pelt));
+            }
+            if (with.fish || with.hare) && !with.wood {
+                out.push(Held::Below(1, or_hare(Part::FishString, Part::HareString)));
             } else if with.axe && !with.log && !with.wood && !with.leaves {
                 out.push(Held::RightHand(Part::Axe));
             }
@@ -965,7 +1045,7 @@ impl Figure {
     fn key(&self, id: usize) -> (Option<TaskKind>, bool, u32) {
         let style = match self.task {
             Some(TaskKind::Rest) => seat_style(self.motion.cycle, id),
-            _ => 0,
+            _ => u32::from(self.with.skinning) + 2 * u32::from(self.with.rubbing),
         };
         (self.task, self.motion.moving, style)
     }
@@ -1220,16 +1300,26 @@ pub fn lie_down(ground: Quat) -> Quat {
 }
 
 const FRESH: [f32; 3] = [0.60, 0.66, 0.66];
+const FRESH_HARE: [f32; 3] = [0.60, 0.25, 0.20];
 
-/// A fish with its tail at `tail` and its head along `way`; `side` is its flat side's normal.
-fn push_fish(m: &mut ModelMeshData, tail: Vec3, way: Vec3, side: Vec3, color: [f32; 3]) {
+/// A fish, or half a hare, with its tail at `tail` and its head along `way`; `side` is its flat side's
+/// normal.
+fn push_catch(
+    m: &mut ModelMeshData,
+    hare: bool,
+    tail: Vec3,
+    way: Vec3,
+    side: Vec3,
+    color: [f32; 3],
+) {
     let turn = Mat4::from_cols(
         (-way).cross(side).extend(0.0),
         (-way).extend(0.0),
         side.extend(0.0),
         tail.extend(1.0),
     );
-    m.push_mesh(&fish_mesh(), turn, color);
+    let mesh = if hare { meat_mesh() } else { fish_mesh() };
+    m.push_mesh(&mesh, turn, color);
 }
 
 /// Unit mesh for a part, with its joint at the origin and limbs hanging down -Y.
@@ -1478,13 +1568,19 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
         Part::Cobble => {
             m.push_blob(v(0.0, -0.02, 0.03), 0.05, 0.04, 0.055, 6, 4, ROCK_GREY, 0.0);
         }
-        Part::Skewer => {
+        Part::Skewer | Part::HareSkewer => {
+            let (hare, color) = match part {
+                Part::HareSkewer => (true, [0.48, 0.25, 0.13]),
+                _ => (false, [0.66, 0.44, 0.24]),
+            };
             let along = v(0.0, 0.10, 1.0).normalize();
             m.push_pole(along * -0.22, along * 0.98, 0.011, 0.008, 5, HUT_LOG, 0.0);
             // On the stick through its back, belly to the fire.
-            push_fish(&mut m, along * 0.96, -along, Vec3::X, [0.66, 0.44, 0.24]);
+            push_catch(&mut m, hare, along * 0.96, -along, Vec3::X, color);
         }
-        Part::FishString => {
+        Part::FishString | Part::HareString => {
+            let hare = part == Part::HareString;
+            let color = if hare { FRESH_HARE } else { FRESH };
             m.push_pole(
                 Vec3::ZERO,
                 v(0.0, -0.10, 0.0),
@@ -1497,10 +1593,19 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
             for (k, y) in [-0.05, -0.09, -0.06].into_iter().enumerate() {
                 let a = k as f32 * TAU / 3.0 + 0.4;
                 let out = v(a.cos(), 0.0, a.sin());
-                push_fish(&mut m, out * 0.035 + Vec3::Y * y, -Vec3::Y, out, FRESH);
+                let tail = out * 0.035 + Vec3::Y * y;
+                push_catch(&mut m, hare, tail, -Vec3::Y, out, color);
             }
         }
-        Part::OneFish => push_fish(&mut m, Vec3::ZERO, -Vec3::Y, Vec3::X, FRESH),
+        Part::OneFish => push_catch(&mut m, false, Vec3::ZERO, -Vec3::Y, Vec3::X, FRESH),
+        Part::OneHalf => push_catch(&mut m, true, Vec3::ZERO, -Vec3::Y, Vec3::X, FRESH_HARE),
+        Part::Pelt => {
+            // Hanging from the neck with the fur out.
+            let hang = Mat4::from_translation(v(0.0, -0.19, 0.0))
+                * Mat4::from_rotation_z(PI * 0.5)
+                * Mat4::from_rotation_x(-PI * 0.5);
+            m.push_mesh(&skin_mesh(true), hang, FUR);
+        }
         Part::Leaves => {
             m.push_blob(
                 v(0.0, 0.10, 0.02),
@@ -1535,7 +1640,9 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
 mod tests {
     use super::*;
 
-    const TASKS: [Option<TaskKind>; 20] = [
+    const TASKS: [Option<TaskKind>; 22] = [
+        Some(TaskKind::Trap),
+        Some(TaskKind::Skins),
         Some(TaskKind::Cook),
         Some(TaskKind::Build),
         Some(TaskKind::Hang),
@@ -1638,6 +1745,33 @@ mod tests {
             },
         );
         out
+    }
+
+    /// Where the hands of a pose are.
+    fn palms(pose: &Pose) -> [Vec3; 2] {
+        let mut out = Vec::new();
+        let with = Carrying::default();
+        let put = |part, m: Mat4| {
+            if part == Part::Forearm {
+                out.push(m.transform_point3(Vec3::Y * -FOREARM));
+            }
+        };
+        place_parts(pose, Mat4::IDENTITY, None, (false, 0.0), with, 1.0, put);
+        [out[0], out[1]]
+    }
+
+    #[test]
+    fn the_stone_goes_back_and_forth_over_the_skin_the_other_hand_holds() {
+        // The skin lies across, its middle this far in front of the knees.
+        let middle =
+            crate::camp::SKINS_HALF.y + crate::camp::SCRAPING_FROM - crate::goods::RAW_AT.y;
+        for i in 0..20 {
+            for at in palms(&scraping(i as f32 / 20.0)) {
+                let off = (at.x.abs(), (at.z - middle).abs());
+                assert!(off.0 < 0.17 && off.1 < 0.14, "{at} from {middle}");
+                assert!((0.02..0.17).contains(&at.y), "{at}");
+            }
+        }
     }
 
     #[test]

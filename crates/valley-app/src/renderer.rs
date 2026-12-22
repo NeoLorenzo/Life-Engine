@@ -36,6 +36,7 @@ use crate::people::{
 use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, STATE_FLOAT, plant_meshes};
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01, year_fraction};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
+use crate::traps::{self, draw_traps};
 
 const MSAA_SAMPLES: u32 = 4;
 /// Layout in `SceneUniforms`: 248 floats up to the end of the camps, then the leaves of hazel and bilberry.
@@ -275,6 +276,14 @@ impl FrameScratch {
             };
             let spell = spell(person.task, cycle);
             (goal.pos, goal.facing) = work_spot(plant.pos, reach, person.id, spell);
+            return goal;
+        }
+
+        if person.task == Some(TaskKind::Trap)
+            && let Some((at, face)) = traps::work_place(&snap.traps, plan(base))
+        {
+            goal.pos = Vec3::new(at.x, base.y, at.y);
+            goal.facing = Vec3::new(face.x, 0.0, face.y);
             return goal;
         }
 
@@ -1631,6 +1640,9 @@ pub fn build_frame_data(
     draw_hares(&snap.hares, &hares, &mut ground, |thing, m, c| {
         push_thing(buckets, thing, m, c);
     });
+    draw_traps(snap, &hares, &mut ground, |thing, m, c| {
+        push_thing(buckets, thing, m, c);
+    });
 
     // People. NEVER swap characters to Sims diamonds at 1 day/s!
     // Exact 1:1 real-metre scale up close (<= 80 m), gentle boost only at wide valley overview.
@@ -1704,7 +1716,8 @@ pub fn build_frame_data(
         {
             let turn = roast_turn(figure.motion.cycle);
             let buckets = &mut scratch.buckets;
-            draw_roast(&mut ground, spit, cooking.kg, turn, |thing, m, c| {
+            let what = (cooking.kg, cooking.hare);
+            draw_roast(&mut ground, spit, what, turn, |thing, m, c| {
                 push_thing(&mut buckets[MeshSlot::Things as usize..], thing, m, c);
             });
         }
@@ -1985,6 +1998,7 @@ mod tests {
     use crate::plants::{PlantState, changed_states, plant_states};
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
+    use crate::traps::TrapSnap;
     use std::f32::consts::{PI, TAU};
     use std::path::Path;
     use std::time::Instant;
@@ -2295,6 +2309,25 @@ mod tests {
         view(at, 1.0, Vec2::new(1.0, 0.4), 5.0, 0.2).map(|v| View { who, ..v })
     }
 
+    fn whose<'a>(snap: &'a LiveSnapshot, trap: &TrapSnap) -> Option<&'a PersonSnap> {
+        let here = |p: &&PersonSnap| plan(Vec3::from_array(p.world_pos)).distance(trap.at) < 0.1;
+        let mut busy = snap.persons.iter().filter(here);
+        busy.find(|p| p.task == Some(TaskKind::Trap) && !p.walking)
+    }
+
+    /// A trap from the end that is propped up.
+    fn at_trap(snap: &LiveSnapshot, mut is: impl FnMut(&TrapSnap) -> bool) -> Option<View> {
+        let trap = snap.traps.iter().find(|t| by_day(snap) && is(t))?;
+        let right = right_of(trap.way);
+        view(
+            trap.at + right * 0.4,
+            0.3,
+            trap.way + right * 0.5,
+            3.4,
+            0.35,
+        )
+    }
+
     fn a_store(camps: &Camps, id: usize) -> Option<View> {
         let plot = camps.place(Item::Store(id))?;
         view(
@@ -2314,7 +2347,67 @@ mod tests {
     #[ignore = "pictures to look at; needs a graphics card"]
     fn camp_pictures() {
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 26] = [
+        let wishes: [(&str, i64, Wish); 38] = [
+            ("hare-home", 3, |_, s| {
+                walking(s, |p| p.carrying.hare && p.carrying.skins)
+            }),
+            ("hare-spit", 3, |_, s| {
+                let mut people = s.persons.iter();
+                let on = |p: &&PersonSnap| p.goods.cooking.is_some_and(|c| c.on_spit && c.hare);
+                let at = plan(Vec3::from_array(people.find(on)?.hearth_pos));
+                view(at, 0.5, Vec2::new(1.0, 0.4), 3.4, 0.3)
+            }),
+            ("trap-build", 1, |_, s| {
+                at_trap(s, |t| {
+                    (0.3..0.95).contains(&t.built) && whose(s, t).is_some()
+                })
+            }),
+            ("trap-set", 1, |_, s| at_trap(s, |t| t.set)),
+            ("trap-hare", 3, |_, s| at_trap(s, |t| t.holds.is_some())),
+            ("trap-pinned", 3, |_, s| {
+                at_trap(s, |t| t.holds.is_some_and(|c| c.alive(Minute(s.minute))))
+            }),
+            ("skinning", 3, |_, s| {
+                at_trap(s, |t| {
+                    t.holds.is_some() && whose(s, t).is_some_and(|p| p.carrying.skinning)
+                })
+            }),
+            ("scrape", 3, |c, s| {
+                at_work(c, s, |p| {
+                    p.task == Some(TaskKind::Skins) && !p.carrying.rubbing
+                })
+            }),
+            ("soften", 3, |c, s| {
+                let p = s.persons.iter().find(|p| p.carrying.rubbing)?;
+                let (at, way) = c.cook_seat(p.id)?;
+                view(at + way * 0.3, 0.5, right_of(way) + way * 0.6, 3.6, 0.25)
+            }),
+            ("skins", 5, |c, s| {
+                let mut people = s.persons.iter();
+                let p = people.find(|p| by_day(s) && p.goods.skins.drying > 1)?;
+                let plot = c.place(Item::Skins(p.id))?;
+                view(plot.mid, 0.0, plot.way, 3.2, 0.75)
+            }),
+            ("bed-skins", 20, |c, s| {
+                let mut people = s.persons.iter();
+                let p = people.find(|p| {
+                    by_day(s) && p.goods.skins.soft > 4 && c.home(p.id).is_some_and(|h| !h.hut)
+                })?;
+                let bed = c.bed(p)?;
+                view(bed.mid, 0.1, bed.way + right_of(bed.way) * 0.5, 3.4, 0.7)
+            }),
+            ("hare-rack", 5, |c, s| {
+                let mut people = s.persons.iter();
+                let p = people.find(|p| {
+                    by_day(s) && {
+                        let hung = p.goods.hanging.iter().filter(|h| h.hare);
+                        hung.map(|h| h.kg).sum::<f32>() > 1.4
+                    }
+                })?;
+                let plot = c.place(Item::Rack(p.id, 0))?;
+                let from = right_of(plot.way) * 0.5 - plot.way;
+                view(plot.mid, 0.9, from, 2.6, 0.35)
+            }),
             ("heap", 2, |c, s| {
                 let p = s.persons.iter().find(|p| {
                     by_day(s) && !p.goods.floor && p.goods.food_kg.iter().any(|&kg| kg > 1.0)
@@ -2350,7 +2443,7 @@ mod tests {
                 let full = |p: &&PersonSnap| {
                     by_day(s)
                         && p.goods.racks > 0
-                        && p.goods.hanging.iter().map(|h| h.0).sum::<f32>() > 7.0
+                        && p.goods.hanging.iter().map(|h| h.kg).sum::<f32>() > 7.0
                 };
                 let p = s.persons.iter().find(full)?;
                 let plot = c.place(Item::Rack(p.id, 0))?;
@@ -2487,7 +2580,9 @@ mod tests {
                 0.2,
             )
         }
-        const STRIPS: [&str; 12] = [
+        const STRIPS: [&str; 18] = [
+            "hare-home",
+            "hare-spit",
             "spit",
             "cook-by-hand",
             "hang",
@@ -2500,6 +2595,10 @@ mod tests {
             "build-spit",
             "leaves",
             "fish",
+            "trap-build",
+            "skinning",
+            "scrape",
+            "soften",
         ];
 
         let only = std::env::var("SHOTS").unwrap_or_default();
@@ -2957,7 +3056,11 @@ mod tests {
                 stacked_kg: 20,
                 loose_kg: 6,
                 racks: 1,
-                hanging: vec![(7.0, 0.5)],
+                hanging: vec![crate::camp::Hung {
+                    kg: 7.0,
+                    dry: 0.5,
+                    hare: false,
+                }],
                 bed_kg: 5,
                 bed_share: 1.0,
                 ..Goods::default()

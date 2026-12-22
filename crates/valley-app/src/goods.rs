@@ -9,7 +9,7 @@ use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use valley_core::cooking::Structure;
 use valley_core::food::FoodKind;
 
-use crate::camp::{Camps, Fire, Goods, Item, Plot, right_of, spit_line};
+use crate::camp::{Camps, Fire, Goods, Item, Plot, SkinPiles, right_of, spit_line};
 use crate::geometry::{ModelMeshData, terrain_basis};
 use crate::ground::Ground;
 use crate::hares::hare_meshes;
@@ -58,10 +58,17 @@ pub enum Thing {
     HareFore,
     /// A whole hare from afar.
     HareFar,
+    /// Half a skinned hare, hanging from its hind leg.
+    Meat,
+    /// A hare's skin lying flat along x, with the inside up.
+    Skin,
+    /// The same with the fur up.
+    Pelt,
     Nuts(usize),
 }
 
-pub const THINGS: usize = 14 + NUT_HEAP_KG.len();
+const NUTS_SLOT: usize = 17;
+pub const THINGS: usize = NUTS_SLOT + NUT_HEAP_KG.len();
 
 impl Thing {
     pub fn slot(self) -> usize {
@@ -80,7 +87,10 @@ impl Thing {
             Self::HareHind => 11,
             Self::HareFore => 12,
             Self::HareFar => 13,
-            Self::Nuts(size) => 14 + size,
+            Self::Meat => 14,
+            Self::Skin => 15,
+            Self::Pelt => 16,
+            Self::Nuts(size) => NUTS_SLOT + size,
         }
     }
 }
@@ -98,6 +108,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
         dome_mesh(),
     ];
     out.extend(hare_meshes());
+    out.extend([meat_mesh(), skin_mesh(false), skin_mesh(true)]);
     out.extend(NUT_HEAP_KG.map(nut_heap_mesh));
     out
 }
@@ -105,17 +116,25 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
 const TINTED: f32 = 3.0;
 const WHITE: [f32; 3] = [1.0; 3];
 const CUT_WOOD: [f32; 3] = [0.74, 0.60, 0.40];
-const BARK: [f32; 3] = [0.44, 0.33, 0.23];
+pub const BARK: [f32; 3] = [0.44, 0.33, 0.23];
 /// Peeled sticks for building with.
-const PEELED: [f32; 3] = [0.58, 0.45, 0.29];
+pub const PEELED: [f32; 3] = [0.58, 0.45, 0.29];
 const LOG_BARK: [f32; 3] = [0.47, 0.35, 0.24];
 const NUT: [f32; 3] = [0.62, 0.41, 0.20];
 const FRESH_FISH: [f32; 3] = [0.62, 0.68, 0.68];
 const DRY_FISH: [f32; 3] = [0.70, 0.46, 0.22];
 const ROAST_FISH: [f32; 3] = [0.66, 0.44, 0.24];
+/// Fish is drawn in the first of these pairs of colours and hare in the second.
+const FRESH: [[f32; 3]; 2] = [FRESH_FISH, [0.60, 0.25, 0.20]];
+const DRY: [[f32; 3]; 2] = [DRY_FISH, [0.36, 0.15, 0.09]];
+const ROAST: [[f32; 3]; 2] = [ROAST_FISH, [0.48, 0.25, 0.13]];
+/// The inside of a skin, raw and dry, and its fur once it has been smoked.
+const RAW_SKIN: [f32; 3] = [0.76, 0.52, 0.46];
+const DRY_SKIN: [f32; 3] = [0.78, 0.69, 0.54];
+pub const FUR: [f32; 3] = [0.44, 0.35, 0.25];
 const LEAVES: [f32; 3] = [0.43, 0.41, 0.20];
 
-fn shade(c: [f32; 3], k: f32) -> [f32; 3] {
+pub fn shade(c: [f32; 3], k: f32) -> [f32; 3] {
     c.map(|v| v * k)
 }
 
@@ -123,7 +142,7 @@ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 
-fn hash(seed: usize, k: usize) -> f32 {
+pub fn hash(seed: usize, k: usize) -> f32 {
     visual_hash01((seed as u32).wrapping_mul(7_919) ^ (k as u32).wrapping_mul(104_729))
 }
 
@@ -180,30 +199,17 @@ fn firewood_mesh() -> ModelMeshData {
 /// Hung by the tail: the head is at the bottom, the deep side of the body lies along x.
 pub fn fish_mesh() -> ModelMeshData {
     let mut m = ModelMeshData::default();
-    // Distance down from the tail, half depth and half thickness.
-    let rings = [
-        (0.055, 0.010, 0.007),
-        (0.12, 0.028, 0.014),
-        (0.21, 0.052, 0.024),
-        (0.30, 0.053, 0.026),
-        (0.36, 0.034, 0.020),
-        (FISH_M, 0.008, 0.008),
-    ];
-    const SIDES: usize = 8;
-    let at = |(y, x, z): (f32, f32, f32), k: usize| {
-        let a = k as f32 / SIDES as f32 * TAU;
-        Vec3::new(a.cos() * x, -y, a.sin() * z)
-    };
-    for pair in rings.windows(2) {
-        for k in 0..SIDES {
-            // Dark along the back, pale along the belly.
-            let belly = ((k as f32 + 0.5) / SIDES as f32 * TAU).cos();
-            let c = shade(WHITE, 0.86 - 0.26 * belly);
-            let (a, b) = (at(pair[0], k), at(pair[0], k + 1));
-            let (c2, d) = (at(pair[1], k + 1), at(pair[1], k));
-            m.push_quad(a, b, c2, d, c, TINTED);
-        }
-    }
+    push_rings(
+        &mut m,
+        &[
+            (0.055, 0.010, 0.007),
+            (0.12, 0.028, 0.014),
+            (0.21, 0.052, 0.024),
+            (0.30, 0.053, 0.026),
+            (0.36, 0.034, 0.020),
+            (FISH_M, 0.008, 0.008),
+        ],
+    );
     let v = Vec3::new;
     // Tail and back fin, seen from both sides.
     let dark = shade(WHITE, 0.62);
@@ -234,6 +240,131 @@ pub fn fish_mesh() -> ModelMeshData {
     m
 }
 
+/// A body round the y axis. Each ring is its distance down, half depth along x and half thickness.
+fn push_rings(m: &mut ModelMeshData, rings: &[(f32, f32, f32)]) {
+    const SIDES: usize = 8;
+    let at = |(y, x, z): (f32, f32, f32), k: usize| {
+        let a = k as f32 / SIDES as f32 * TAU;
+        Vec3::new(a.cos() * x, -y, a.sin() * z)
+    };
+    for pair in rings.windows(2) {
+        for k in 0..SIDES {
+            // Dark along the back, pale along the belly.
+            let belly = ((k as f32 + 0.5) / SIDES as f32 * TAU).cos();
+            let c = shade(WHITE, 0.86 - 0.26 * belly);
+            let (a, b) = (at(pair[0], k), at(pair[0], k + 1));
+            let (c2, d) = (at(pair[1], k + 1), at(pair[1], k));
+            m.push_quad(a, b, c2, d, c, TINTED);
+        }
+    }
+}
+
+/// Half a hare without its skin, as long as a fish: the shank it hangs from, the thigh, the loin
+/// and the ribs, and the fore leg beside them.
+pub fn meat_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    push_rings(
+        &mut m,
+        &[
+            (0.02, 0.009, 0.009),
+            (0.08, 0.015, 0.013),
+            (0.13, 0.044, 0.026),
+            (0.18, 0.052, 0.032),
+            (0.24, 0.032, 0.022),
+            (0.31, 0.043, 0.018),
+            (0.37, 0.034, 0.016),
+            (FISH_M, 0.010, 0.008),
+        ],
+    );
+    let v = Vec3::new;
+    let leg = (v(0.024, -0.335, 0.012), v(0.060, -0.385, 0.014));
+    m.push_pole(leg.0, leg.1, 0.013, 0.008, 6, shade(WHITE, 0.9), TINTED);
+    m.push_pole(
+        leg.1,
+        v(0.040, -0.435, 0.014),
+        0.008,
+        0.005,
+        5,
+        WHITE,
+        TINTED,
+    );
+    // The bare end of the bone.
+    let bone = [0.80, 0.74, 0.64];
+    m.push_pole(
+        v(0.0, 0.015, 0.0),
+        v(0.0, -0.03, 0.0),
+        0.008,
+        0.007,
+        5,
+        bone,
+        0.0,
+    );
+    m
+}
+
+/// Half the outline of a hare's skin from the neck to the tail, legs spread.
+const SKIN_EDGE: [(f32, f32); 10] = [
+    (0.230, 0.030),
+    (0.170, 0.055),
+    (0.155, 0.130),
+    (0.105, 0.128),
+    (0.075, 0.105),
+    (-0.060, 0.115),
+    (-0.120, 0.150),
+    (-0.190, 0.160),
+    (-0.185, 0.070),
+    (-0.235, 0.020),
+];
+
+/// A hare's skin on the ground, its neck towards +x. The side that is up takes the tint.
+pub fn skin_mesh(fur_up: bool) -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let near = SKIN_EDGE.iter().map(|&(x, z)| Vec2::new(x, -z));
+    let far = SKIN_EDGE.iter().rev().map(|&(x, z)| Vec2::new(x, z));
+    let edge: Vec<Vec2> = near.chain(far).collect();
+    let (thick, below) = if fur_up {
+        (0.022, DRY_SKIN)
+    } else {
+        (0.008, FUR)
+    };
+    let top = |p: Vec2, r: f32| {
+        let q = p * r;
+        Vec3::new(q.x, thick * (1.0 - 0.7 * r * r) + 0.004, q.y)
+    };
+    for (i, &a) in edge.iter().enumerate() {
+        let b = edge[(i + 1) % edge.len()];
+        let c = |k: usize| shade(WHITE, 0.88 + 0.20 * hash(i, k));
+        m.push_tri(top(a, 0.0), top(a, 0.55), top(b, 0.55), c(91), TINTED);
+        m.push_quad(
+            top(a, 0.55),
+            top(a, 1.0),
+            top(b, 1.0),
+            top(b, 0.55),
+            c(92),
+            TINTED,
+        );
+        // The other side shows past the edge.
+        let low = |p: Vec2| Vec3::new(p.x * 1.05, 0.002, p.y * 1.05);
+        m.push_tri(Vec3::ZERO, low(b), low(a), below, 0.0);
+        m.push_tri(Vec3::ZERO, low(a), low(b), below, 0.0);
+    }
+    if fur_up {
+        // Thin locks of hair, all lying towards the tail.
+        const TUFTS: usize = 240;
+        for i in 0..TUFTS {
+            let along = 0.21 - 0.42 * hash(i, 93);
+            let across = (hash(i, 94) - 0.5) * 0.20;
+            let r = (along / 0.24).hypot(across / 0.13).min(1.0);
+            let foot = Vec3::new(along, thick * (1.0 - 0.7 * r * r) + 0.003, across);
+            let way = Vec3::new(-1.0, 0.16, (hash(i, 95) - 0.5) * 0.4).normalize();
+            let c = shade(WHITE, 0.86 + 0.26 * hash(i, 96));
+            let half = Vec3::Z * 0.005;
+            m.push_tri(foot + half, foot - half, foot + way * 0.045, c, TINTED);
+        }
+    }
+    m
+}
+
 /// One leaf from its stalk along `way`, seen from the side `up` points to.
 pub fn push_leaf(
     m: &mut ModelMeshData,
@@ -255,15 +386,17 @@ pub fn push_leaf(
 /// Half length, half width and height of a full bed.
 const BED_M: Vec3 = Vec3::new(0.42, 0.17, 0.86);
 
+/// How high a full bed is at a point of it, where its edge is 1 from the middle.
+fn bed_height(p: Vec2) -> f32 {
+    let r = p.length().min(1.0);
+    let lumps = 0.10 * (p.x * 7.0 + 1.0).sin() * (p.y * 9.0).cos();
+    BED_M.y * (1.0 - r.powf(3.5)) * (0.86 + 0.14 * p.x.abs() + lumps)
+}
+
 /// A flattened oval heap of leaves, hollowed a little where people lie.
 fn bed_mesh() -> ModelMeshData {
     let mut m = ModelMeshData::default();
-    let height = |p: Vec2| {
-        let r = p.length();
-        let lumps = 0.10 * (p.x * 7.0 + 1.0).sin() * (p.y * 9.0).cos();
-        BED_M.y * (1.0 - r.powf(3.5)) * (0.86 + 0.14 * p.x.abs() + lumps)
-    };
-    let point = |p: Vec2| Vec3::new(p.x * BED_M.x, height(p) - 0.01, p.y * BED_M.z);
+    let point = |p: Vec2| Vec3::new(p.x * BED_M.x, bed_height(p) - 0.01, p.y * BED_M.z);
     const RINGS: usize = 6;
     const SIDES: usize = 18;
     let at = |r: usize, k: usize| {
@@ -460,16 +593,16 @@ fn dome_mesh() -> ModelMeshData {
 }
 
 /// A pole from `a` to `b`, `r` thick from its middle.
-fn pole(a: Vec3, b: Vec3, r: f32) -> Mat4 {
+pub fn pole(a: Vec3, b: Vec3, r: f32) -> Mat4 {
     let along = b - a;
     let turn = Quat::from_rotation_arc(Vec3::Y, along.normalize_or(Vec3::Y));
     Mat4::from_scale_rotation_translation(Vec3::new(r, along.length(), r), turn, a)
 }
 
-type Pole = (Vec3, Vec3, f32);
+pub type Pole = (Vec3, Vec3, f32);
 
 /// Turns something with its own +z along a plot to lie on the ground there.
-fn lie(ground: &mut Ground<'_>, at: Vec2, way: Vec2, reach: f32) -> Mat4 {
+pub fn lie(ground: &mut Ground<'_>, at: Vec2, way: Vec2, reach: f32) -> Mat4 {
     ground.lay(at.x, at.y, reach) * Mat4::from_rotation_y(way.x.atan2(way.y))
 }
 
@@ -563,7 +696,7 @@ fn hut_leaves() -> Vec<Mat4> {
 }
 
 /// How many of `all` pieces are there at a share of the whole.
-fn part_of(all: usize, share: f32) -> usize {
+pub fn part_of(all: usize, share: f32) -> usize {
     let n = (all as f32 * share.clamp(0.0, 1.0)).round() as usize;
     if share > 0.0 { n.max(1) } else { 0 }
 }
@@ -640,14 +773,15 @@ const HUNG: [(f32, f32, usize); 3] = [
 ];
 const FISH_ON_A_RACK: usize = 20;
 
-/// Fish shown for each lot on the racks, one for each kilogram, and how dry each is.
-fn fish_hanging(goods: &Goods) -> Vec<f32> {
+/// Fish and halves of hare shown for each lot on the racks, one for each kilogram: how dry each is,
+/// and whether it is hare.
+fn food_hanging(goods: &Goods) -> Vec<(f32, bool)> {
     let mut out = Vec::new();
     let mut kg = 0.0;
-    for &(lot, dry) in &goods.hanging {
-        kg += lot;
+    for lot in &goods.hanging {
+        kg += lot.kg;
         let n = ((kg / FISH_KG).round() as usize).max(usize::from(kg > 0.0));
-        out.resize(n.max(out.len()), dry);
+        out.resize(n.max(out.len()), (lot.dry, lot.hare));
     }
     out
 }
@@ -741,6 +875,14 @@ pub fn draw_camps(
         {
             put(Thing::Bed, bed_at(ground, &bed, goods.bed_share), WHITE);
         }
+        if goods.skins.soft > 0
+            && let Some(bed) = camps.bed(p)
+        {
+            draw_bed_skins(ground, &bed, goods, p.id, &mut put);
+        }
+        if let Some(plot) = camps.place(Item::Skins(p.id)) {
+            draw_skins(ground, plot, &goods.skins, p.id, &mut put);
+        }
         if let Some(plot) = camps.place(Item::Store(p.id)) {
             draw_store(ground, plot, goods, p.id, away < NUTS_M, &mut put);
         }
@@ -765,6 +907,106 @@ fn bed_at(ground: &mut Ground<'_>, bed: &Plot, share: f32) -> Mat4 {
             s.y,
             s.x * bed.half.y / BED_M.z,
         ))
+}
+
+/// Soft skins spread over a bed with the fur up, from the middle of it outwards, each lying partly
+/// over the next.
+fn draw_bed_skins(
+    ground: &mut Ground<'_>,
+    bed: &Plot,
+    goods: &Goods,
+    id: usize,
+    put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    let seat = lie(ground, bed.mid, bed.way, 0.6);
+    let scale = bed_scale(goods.bed_share);
+    let half = bed.half * if goods.bed_kg > 0 { scale.x } else { 0.9 };
+    for (i, p) in skins_on_a_bed(bed.half.x > 0.35).into_iter().enumerate() {
+        if i >= goods.skins.soft {
+            break;
+        }
+        let h = |k: usize| hash(id * 67 + i, k);
+        let height = |p: Vec2| {
+            if goods.bed_kg > 0 {
+                bed_height(p) * scale.y
+            } else {
+                0.0
+            }
+        };
+        // Lies as the leaves under it do.
+        let slope = |d: Vec2| (height(p + d) - height(p - d)) / (2.0 * (d * half).length());
+        let lean = Vec3::new(-slope(Vec2::X * 0.2), 1.0, -slope(Vec2::Y * 0.12)).normalize();
+        let up = height(p) + 0.004 + 0.003 * (i % 4) as f32;
+        let m = seat
+            * Mat4::from_translation(Vec3::new(p.x * half.x, up, p.y * half.y))
+            * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, lean))
+            * Mat4::from_rotation_y(0.25 * (h(101) - 0.5) + if i % 2 == 0 { 0.0 } else { PI });
+        put(Thing::Pelt, m, shade(FUR, 0.82 + 0.40 * h(102)));
+    }
+}
+
+/// Where the ten skins of a bed go: in two rows of five, or one after another on a narrow one.
+fn skins_on_a_bed(wide: bool) -> Vec<Vec2> {
+    let mut out: Vec<Vec2> = (0..10)
+        .map(|i| {
+            if wide {
+                let x = if i % 2 == 0 { -0.46 } else { 0.46 };
+                Vec2::new(x, ((i / 2) as f32 - 2.0) * 0.36)
+            } else {
+                Vec2::new(0.0, (i as f32 - 4.5) * 0.17)
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.y.abs().total_cmp(&b.y.abs()));
+    out
+}
+
+/// Where the raw skins and the stiff ones lie on their plot. Raw ones are scraped there.
+pub const RAW_AT: Vec2 = Vec2::new(0.72, 0.20);
+const STIFF_AT: Vec2 = Vec2::new(0.72, -0.20);
+
+/// Skins pegged out to dry with the inside up, and beside them those still raw and those that wait
+/// to be rubbed soft.
+fn draw_skins(
+    ground: &mut Ground<'_>,
+    plot: &Plot,
+    skins: &SkinPiles,
+    id: usize,
+    put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    let mut spread = |at: Vec2, up: f32, turn: f32| {
+        lie(ground, plot.at(at.x, at.y), plot.way, 0.25)
+            * Mat4::from_translation(Vec3::Y * up)
+            * Mat4::from_rotation_y(turn)
+    };
+    for i in 0..skins.drying {
+        let h = |k: usize| hash(id * 71 + i, k);
+        let (layer, k) = (i / 6, i % 6);
+        let at = Vec2::new(-0.66 + 0.47 * (k % 3) as f32, 0.21 - 0.42 * (k / 3) as f32);
+        let m = spread(at, 0.010 * layer as f32, 0.12 * (h(103) - 0.5));
+        put(Thing::Skin, m, shade(DRY_SKIN, 0.90 + 0.18 * h(104)));
+        for (j, &(x, z)) in SKIN_EDGE.iter().enumerate() {
+            // At the neck, the feet and the tail.
+            if ![0, 2, 7, 9].contains(&j) {
+                continue;
+            }
+            for side in [-1.0, 1.0] {
+                let foot = Vec3::new(x, 0.0, z * side) * 0.97;
+                let peg = pole(foot - Vec3::Y * 0.05, foot + Vec3::Y * 0.045, 0.006);
+                put(Thing::Pole, m * peg, PEELED);
+            }
+        }
+    }
+    for (at, n, color) in [
+        (RAW_AT, skins.fresh, RAW_SKIN),
+        (STIFF_AT, skins.stiff, DRY_SKIN),
+    ] {
+        for i in 0..n {
+            let h = |k: usize| hash(id * 73 + i, k);
+            let m = spread(at, 0.012 * i as f32, 0.5 * (h(105) - 0.5));
+            put(Thing::Skin, m, shade(color, 0.88 + 0.20 * h(106)));
+        }
+    }
 }
 
 /// How far someone lying on a bed is off the ground: the leaves give under them.
@@ -877,7 +1119,7 @@ fn draw_store(
     let laid = built * FLOOR_STICKS as f32;
     let top = |from: f32| if laid > from { FLOOR_TOP } else { 0.0 };
 
-    // Only nuts and dried fish keep, so nothing else is ever put by.
+    // Only nuts, dried fish and dried hare keep, so nothing else is ever put by.
     let nuts = goods.food_kg[FoodKind::Nuts.index()];
     if nuts > 0.0 {
         let size = (0..NUT_HEAP_KG.len())
@@ -899,9 +1141,13 @@ fn draw_store(
             put(Thing::Dome, at * Mat4::from_scale(half * s), WHITE);
         }
     }
-    let dried = goods.food_kg[FoodKind::DriedFish.index()];
-    if dried > 0.0 {
-        let n = ((dried / DRIED_FISH_KG).round() as usize).max(1);
+    let pieces = |food: FoodKind| {
+        let kg = goods.food_kg[food.index()];
+        ((kg / DRIED_FISH_KG).round() as usize).max(usize::from(kg > 0.0))
+    };
+    let fish = pieces(FoodKind::DriedFish);
+    let n = fish + pieces(FoodKind::DriedHare);
+    if n > 0 {
         let at = floor * Mat4::from_translation(Vec3::new(0.0, top(20.0), FISH_Z));
         for (i, m) in fish_stack(n).into_iter().enumerate() {
             let h = |k: usize| hash(id * 53 + i, k);
@@ -914,7 +1160,9 @@ fn draw_store(
                 let mid = Vec3::new(out.x, 0.016 + 0.022 * (i / 4) as f32, out.y);
                 lying_fish(mid - way * FISH_M * 0.5, way, 0.52)
             };
-            put(Thing::Fish, at * m, shade(DRY_FISH, 0.80 + 0.38 * h(67)));
+            let hare = i >= fish;
+            let c = shade(DRY[usize::from(hare)], 0.80 + 0.38 * h(67));
+            put(flesh(hare), at * m, c);
         }
     }
 
@@ -949,7 +1197,7 @@ fn draw_racks(
     id: usize,
     put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
-    let fish = fish_hanging(goods);
+    let food = food_hanging(goods);
     let racks = goods.racks.max(0) as usize;
     for rack in 0.. {
         let Some(plot) = camps.place(Item::Rack(id, rack)) else {
@@ -978,7 +1226,7 @@ fn draw_racks(
             })
         });
         // Racks fill up one after another; more than they were built for hangs between.
-        for (i, &dry) in fish.iter().enumerate() {
+        for (i, &(dry, hare)) in food.iter().enumerate() {
             let whose = (i / FISH_ON_A_RACK) % racks.max(1);
             if whose != rack {
                 continue;
@@ -990,15 +1238,15 @@ fn draw_racks(
             let at = at + Vec3::X * 0.085 * extra;
             let h = |k: usize| hash(id * 59 + i, k);
             let p = plot.at(at.x, at.z);
-            // Three quarters of a fish is water: it dries thin and brown.
+            // Three quarters of fish and meat is water: it dries thin and brown.
             let thin = Vec3::new(1.0 - 0.18 * dry, 1.0 - 0.06 * dry, 1.0 - 0.50 * dry);
             let size = 0.92 + 0.16 * h(69);
             let m = Mat4::from_translation(Vec3::new(p.x, foot + at.y, p.y))
                 * turn
                 * Mat4::from_rotation_y((h(70) - 0.5) * 0.7)
                 * Mat4::from_scale(thin * size);
-            let c = mix(FRESH_FISH, DRY_FISH, dry);
-            put(Thing::Fish, m, shade(c, 0.88 + 0.22 * h(71)));
+            let c = mix(FRESH[usize::from(hare)], DRY[usize::from(hare)], dry);
+            put(flesh(hare), m, shade(c, 0.88 + 0.22 * h(71)));
         }
     }
 }
@@ -1037,11 +1285,12 @@ fn spit_sticks(fire: Vec2, k: usize, foot: f32) -> Vec<Pole> {
     out
 }
 
-/// The fish of someone at a spit, turned by `turn`: one for each kilogram, side by side on the stick.
+/// The fish or halves of hare of someone at a spit, turned by `turn`: one for each kilogram, side by
+/// side on the stick.
 pub fn draw_roast(
     ground: &mut Ground<'_>,
     (fire, k): (Vec2, usize),
-    kg: f32,
+    (kg, hare): (f32, bool),
     turn: f32,
     mut put: impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
@@ -1059,8 +1308,16 @@ pub fn draw_roast(
         let lay = Quat::from_mat3(&glam::Mat3::from_cols(axis, Vec3::Y, axis.cross(Vec3::Y)));
         let m = Mat4::from_rotation_translation(spin * lay, Vec3::new(p.x, foot + up, p.y))
             * Mat4::from_translation(Vec3::Y * FISH_M * 0.60);
-        put(Thing::Fish, m, shade(ROAST_FISH, 0.85 + 0.3 * hash(i, 74)));
+        put(
+            flesh(hare),
+            m,
+            shade(ROAST[usize::from(hare)], 0.85 + 0.3 * hash(i, 74)),
+        );
     }
+}
+
+fn flesh(hare: bool) -> Thing {
+    if hare { Thing::Meat } else { Thing::Fish }
 }
 
 /// The logs of a hut and the leaves on it, both by how many there really are.
@@ -1092,6 +1349,7 @@ pub fn draw_hut(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camp::Hung;
 
     #[test]
     fn a_stack_has_a_stick_for_every_kilogram_and_none_goes_through_another() {
@@ -1143,12 +1401,26 @@ mod tests {
     #[test]
     fn a_fish_hangs_for_every_kilogram_and_is_as_dry_as_its_lot() {
         let goods = Goods {
-            hanging: vec![(4.0, 0.9), (2.6, 0.2)],
+            hanging: [(4.0, 0.9, false), (2.6, 0.2, true)]
+                .map(|(kg, dry, hare)| Hung { kg, dry, hare })
+                .to_vec(),
             ..Goods::default()
         };
-        assert_eq!(fish_hanging(&goods), [0.9, 0.9, 0.9, 0.9, 0.2, 0.2, 0.2]);
-        assert!(fish_hanging(&Goods::default()).is_empty());
+        let (old, new) = ((0.9, false), (0.2, true));
+        assert_eq!(food_hanging(&goods), [old, old, old, old, new, new, new]);
+        assert!(food_hanging(&Goods::default()).is_empty());
         assert_eq!(HUNG.iter().map(|h| h.2).sum::<usize>(), FISH_ON_A_RACK);
+    }
+
+    #[test]
+    fn ten_soft_skins_cover_a_bed_and_stay_on_it() {
+        for wide in [true, false] {
+            let spots = skins_on_a_bed(wide);
+            assert_eq!(spots.len(), 10);
+            assert!(spots.iter().all(|p| p.length() < 0.95), "{spots:?}");
+            // Whoever has only a few has them under the middle of their body.
+            assert!(spots[0].y.abs() < 0.1 && spots[9].y.abs() > 0.5);
+        }
     }
 
     #[test]
@@ -1185,7 +1457,7 @@ mod tests {
         let meshes = thing_meshes();
         assert_eq!(meshes.len(), THINGS);
         assert!(meshes.iter().all(|m| m.vertex_count() > 0));
-        for part in [Part::Skewer, Part::FishString, Part::OneFish, Part::Leaves] {
+        for part in crate::people::PARTS {
             assert!(part_mesh(part).vertex_count() > 0);
         }
     }

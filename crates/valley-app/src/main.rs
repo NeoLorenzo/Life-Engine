@@ -22,6 +22,7 @@ mod season;
 mod settings;
 mod sim_thread;
 mod snapshot;
+mod traps;
 mod ui;
 
 use std::path::PathBuf;

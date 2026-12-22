@@ -26,13 +26,14 @@ use valley_core::units::PointCm;
 use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
-use crate::camp::{Goods, home_way, plan};
+use crate::camp::{Goods, home_way, plan, skins_carried};
 use crate::ground::Ground;
 use crate::landscape::build_terrain;
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
 use crate::people::Carrying;
 use crate::plants::{PlantScene, PlantState, changed_states, drawn_plants, plant_states};
 use crate::season::SkyParams;
+use crate::traps::{TrapSnap, traps_of};
 
 /// Minimap texture resolution (baked once per run).
 pub const MINIMAP_SIZE: usize = 256;
@@ -249,6 +250,7 @@ pub struct MacroDay {
     pub eaten_nuts: f64,
     pub eaten_store: f64,
     pub eaten_fish: f64,
+    pub eaten_hare: f64,
     pub food_on_land: f64,
     pub food_in_stores: f64,
     pub food_in_bodies: f64,
@@ -305,6 +307,7 @@ pub struct LiveSnapshot {
     pub groups: Vec<GroupSnap>,
     pub huts: Vec<HutSnap>,
     pub hares: Hares,
+    pub traps: Vec<TrapSnap>,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
     pub plant_changes: Vec<(u32, PlantState)>,
     /// Active route polylines across all walking persons (capped for fast high-speed trails).
@@ -691,6 +694,7 @@ fn finished_day(state: &ValleyState, d: &DaySummary, before: &MacroDay) -> Macro
         eaten_nuts: d.eaten.eaten_nuts_kcal as f64,
         eaten_store: d.eaten.eaten_store_kcal as f64,
         eaten_fish: d.eaten.eaten_fish_kcal as f64,
+        eaten_hare: d.eaten.eaten_hare_kcal as f64,
         food_on_land: (d.bush_stock_kcal + d.hazel_stock_kcal + d.fish_kcal).max(0) as f64,
         food_in_stores: stored,
         food_in_bodies: energy.iter().sum(),
@@ -825,6 +829,7 @@ pub fn extract_live_snapshot(
 
         let load = load_of(&p.task_actor());
         let goods = Goods::of(state, p);
+        let doing = |reason| p.task.as_ref().is_some_and(|t| t.reason == reason);
         persons.push(PersonSnap {
             id: p.id,
             world_pos,
@@ -842,6 +847,10 @@ pub fn extract_live_snapshot(
                 log: load.log > 0,
                 food: load.berries_kcal.0 + load.nuts_kcal.0 > 0,
                 fish: load.fish_kcal.0 > 0,
+                hare: load.hare_kcal.0 > 0,
+                skins: skins_carried(state, p) > 0,
+                skinning: doing(ActionReason::SkinningAHare),
+                rubbing: doing(ActionReason::SofteningASkin),
                 leaves: load.leaves.0 > 0,
                 axe: p.axe.is_some(),
                 spit: goods.cooking.is_some_and(|c| c.on_spit),
@@ -1003,6 +1012,7 @@ pub fn extract_live_snapshot(
         groups,
         huts,
         hares: state.hares.clone(),
+        traps: traps_of(state, half_cm),
         plant_changes,
         active_trails,
         followed,
@@ -1204,7 +1214,9 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Make) => "Making axe",
         Some(TaskKind::Cook) => "Cooking",
         Some(TaskKind::Build) => "Building",
-        Some(TaskKind::Hang) => "Hanging fish",
+        Some(TaskKind::Hang) => "Hanging food to dry",
+        Some(TaskKind::Trap) => "Working on a trap",
+        Some(TaskKind::Skins) => "Working on a skin",
         Some(TaskKind::Leaves) => "Picking leaves",
         Some(TaskKind::Lay) => "Laying leaves",
         Some(TaskKind::Tidy) => "Stacking wood",
@@ -1268,8 +1280,8 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Carried) => "Being carried",
         Some(ActionReason::WaitingToSetOff) => "Packed, waiting to set off",
         Some(ActionReason::MovingCamp) => "Moving to a new camp",
-        Some(ActionReason::Cooking) => "Cooking fish",
-        Some(ActionReason::TakingFishHomeToCook) => "Taking fish home to cook",
+        Some(ActionReason::Cooking) => "Cooking",
+        Some(ActionReason::TakingFishHomeToCook) => "Taking the catch home to cook",
         Some(ActionReason::FetchingWoodToCook) => "Fetching wood to cook with",
         Some(ActionReason::Building(Structure::Spit)) => "Building a cooking spit",
         Some(ActionReason::Building(Structure::Rack)) => "Building a drying rack",
@@ -1281,7 +1293,14 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::FetchingWoodToBuild(Structure::Rack)) => "Fetching wood for a rack",
         Some(ActionReason::FetchingWoodToBuild(Structure::Floor)) => "Fetching wood for a floor",
         Some(ActionReason::FishingToDry) => "Fishing to dry some for the store",
-        Some(ActionReason::HangingFish) => "Hanging fish up to dry",
+        Some(ActionReason::HangingFish) => "Hanging food up to dry",
+        Some(ActionReason::GoingToBuildATrap) => "Going to build a trap",
+        Some(ActionReason::BuildingATrap) => "Building a trap",
+        Some(ActionReason::CheckingTraps) => "Checking their traps",
+        Some(ActionReason::SettingATrap) => "Setting a trap again",
+        Some(ActionReason::SkinningAHare) => "Skinning a hare",
+        Some(ActionReason::ScrapingASkin) => "Scraping a skin clean",
+        Some(ActionReason::SofteningASkin) => "Rubbing a skin soft",
         Some(ActionReason::GatheringLeaves) => "Picking leaves for a bed or the hut",
         Some(ActionReason::TakingLeavesHome) => "Taking leaves home",
         Some(ActionReason::StackingWood) => "Stacking the wood lying about",

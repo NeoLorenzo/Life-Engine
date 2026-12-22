@@ -200,7 +200,7 @@ pub struct Stance {
 }
 
 impl Stance {
-    const LYING: Self = Self {
+    pub const LYING: Self = Self {
         hips: 0.080,
         tip: 0.05,
         head: 0.10,
@@ -296,7 +296,11 @@ pub fn place_hare(
 }
 
 pub fn size_of(hare: &Hare, config: &ValleyConfig, minute: Minute) -> f32 {
-    (hare.grams(config, minute) as f32 / GROWN_GRAMS).cbrt()
+    size_of_grams(hare.grams(config, minute))
+}
+
+pub fn size_of_grams(grams: i32) -> f32 {
+    (grams as f32 / GROWN_GRAMS).cbrt()
 }
 
 /// What the hares are drawn with.
@@ -323,6 +327,10 @@ pub fn draw_hares(
     let metres = |cm: i32| (cm as f32 - view.half_cm) * 0.01;
     let next = hares.poses(view.config, second + 1);
     for ((hare, now), (_, next)) in hares.poses(view.config, second).zip(next) {
+        // Drawn with the trap it is in.
+        if now.doing == Doing::Caught {
+            continue;
+        }
         let a = Vec3::new(metres(now.point.x.0), 0.0, metres(now.point.y.0));
         if (a - view.eye * Vec3::new(1.0, 0.0, 1.0)).length() > DRAW_M {
             continue;
@@ -358,6 +366,7 @@ pub fn draw_hares(
             },
             Doing::Hopping => Stance::bounding(phase * 2.0, false),
             Doing::Running => Stance::bounding(phase * 4.0, true),
+            Doing::Caught => Stance::LYING,
         };
         place_hare(root, &stance, view.coat, &mut put);
     }

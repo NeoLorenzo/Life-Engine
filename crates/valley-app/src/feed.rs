@@ -6,10 +6,12 @@ use glam::Vec3;
 use valley_core::calendar::{season_of, year_of};
 use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
+use valley_core::hides::SkinWork;
 use valley_core::mesh::mesh_height;
 use valley_core::nature::Sex;
 use valley_core::tasks::ActionReason;
 use valley_core::ties::GiftGood;
+use valley_core::traps::TrapNews;
 use valley_core::units::{MINUTES_PER_DAY, Minute, PointCm};
 
 use crate::camera::Camera;
@@ -332,6 +334,9 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::Fishing | R::FishingToDry => Icon::Fish,
         R::Cooking | R::TakingFishHomeToCook | R::FetchingWoodToCook => Icon::Cook,
         R::HangingFish => Icon::Rack,
+        R::GoingToBuildATrap | R::BuildingATrap | R::CheckingTraps | R::SettingATrap => Icon::Trap,
+        R::SkinningAHare => Icon::Hare,
+        R::ScrapingASkin | R::SofteningASkin => Icon::Skin,
         R::StackingWood | R::GoingToStackWood => Icon::Wood,
         R::GatheringLeaves | R::TakingLeavesHome | R::MakingABed | R::CoveringTheHut => Icon::Leaf,
         R::Building(what) | R::GoingHomeToBuild(what) | R::FetchingWoodToBuild(what) => {
@@ -455,6 +460,31 @@ fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
             Icon::Idea,
             &[e.forager_id],
             vec![who(e.forager_id), say(" learnt a new way to make axes")],
+        ),
+        ValleyEvent::Trap(e) => {
+            let (icon, text) = match e.news {
+                TrapNews::Thought => (Icon::Idea, " thought of a trap for hares"),
+                TrapNews::Built => (Icon::Trap, " built a trap for hares"),
+                TrapNews::SetAgain => (Icon::Trap, " set a trap again"),
+                TrapNews::Skinned { killed: true, .. } => {
+                    (Icon::Hare, " skinned a hare that a trap had killed")
+                }
+                TrapNews::Skinned { killed: false, .. } => {
+                    (Icon::Hare, " killed and skinned a hare caught in a trap")
+                }
+            };
+            told(icon, &[e.forager_id], vec![who(e.forager_id), say(text)])
+        }
+        ValleyEvent::Skin(e) => told(
+            Icon::Skin,
+            &[e.forager_id],
+            vec![
+                who(e.forager_id),
+                say(match e.work {
+                    SkinWork::Scraping => " stretched a scraped skin out to dry",
+                    SkinWork::Softening => " finished a soft skin to sleep on",
+                }),
+            ],
         ),
         _ => return None,
     })
@@ -601,6 +631,8 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Made(e) => e.minute,
         ValleyEvent::Sale(e) => e.minute,
         ValleyEvent::Learnt(e) => e.minute,
+        ValleyEvent::Trap(e) => e.minute,
+        ValleyEvent::Skin(e) => e.minute,
         _ => state.minute,
     }
     .0

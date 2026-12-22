@@ -10,34 +10,57 @@ use std::f32::consts::{PI, TAU};
 use glam::{Vec2, Vec3};
 use valley_core::cooking::{Structure, by_hand_per_hour};
 use valley_core::engine::{Forager, ValleyState};
-use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal};
+use valley_core::food::{FoodKind, kcal_per_kg_of};
 use valley_core::kin::{can_walk, parents_at_hearth};
 use valley_core::mesh::{GROUND_AREA, triangle_at};
-use valley_core::tasks::TaskKind;
+use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::tidy::loose_wood;
 
+use crate::goods::RAW_AT;
 use crate::plants::{PlantKind, PlantState, log_points};
 use crate::season::visual_hash01;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
-/// Fish someone is cooking.
+/// Fish or hare someone is cooking.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cooking {
     pub on_spit: bool,
     pub kg: f32,
+    pub hare: bool,
 }
+
+/// Food on a rack that was hung up together.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hung {
+    /// What it weighed fresh.
+    pub kg: f32,
+    /// From 0 to 1.
+    pub dry: f32,
+    pub hare: bool,
+}
+
+/// Hare skins somebody has at home, by what has been done to them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SkinPiles {
+    pub fresh: usize,
+    pub drying: usize,
+    pub stiff: usize,
+    pub soft: usize,
+}
+
+const FOOD_KINDS: usize = FoodKind::ALL.len();
 
 /// What one person has at their hearth.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Goods {
     /// Food put by, by [`FoodKind::index`].
-    pub food_kg: [f32; 5],
+    pub food_kg: [f32; FOOD_KINDS],
     pub floor: bool,
     pub stacked_kg: i32,
     pub loose_kg: i32,
     pub racks: i32,
-    /// Fresh weight of each lot on the racks, and how dry it is from 0 to 1.
-    pub hanging: Vec<(f32, f32)>,
+    pub hanging: Vec<Hung>,
+    pub skins: SkinPiles,
     pub bed_kg: i32,
     /// Their bed against a full one.
     pub bed_share: f32,
@@ -61,7 +84,7 @@ impl Goods {
         let minute = state.minute;
         let kg =
             |food: FoodKind, kcal: i64| kcal as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
-        let mut food_kg = [0.0; 5];
+        let mut food_kg = [0.0; FOOD_KINDS];
         for lot in &p.store {
             food_kg[lot.food.index()] += kg(lot.food, i64::from(lot.kcal.0));
         }
@@ -73,8 +96,17 @@ impl Goods {
             * i64::from(config.dry_days_fire);
         let hanging = p.larder.hanging.iter().filter(|_| kept).map(|h| {
             let dried = h.dried as f32 / dry.max(1) as f32;
-            (kg(FoodKind::Fish, i64::from(h.kcal.0)), dried.min(1.0))
+            Hung {
+                kg: kg(h.food, i64::from(h.kcal.0)),
+                dry: dried.min(1.0),
+                hare: h.food == FoodKind::Hare,
+            }
         });
+        let raw = |food: FoodKind| {
+            let lots = p.carried.iter().filter(|lot| lot.food == food);
+            lots.map(|lot| i64::from(lot.kcal.0)).sum::<i64>()
+        };
+        let (raw_fish, raw_hare) = (raw(FoodKind::Fish), raw(FoodKind::Hare));
         let doing = |kind: TaskKind| p.task.as_ref().filter(|t| t.kind == kind);
         let building = p.building.filter(|b| b.at == p.hearth).map(|b| {
             let now = doing(TaskKind::Build).map_or(0, |t| (minute.0 - t.start_minute.0).max(0));
@@ -82,6 +114,10 @@ impl Goods {
             (b.what, share.min(1.0))
         });
         let at_home = p.position == p.hearth;
+        let softening = p
+            .task
+            .as_ref()
+            .is_some_and(|t| t.reason == ActionReason::SofteningASkin);
         let bed_kg = if p.bed.at == p.hearth {
             p.bed.leaves.0
         } else {
@@ -94,6 +130,13 @@ impl Goods {
             loose_kg: loose_wood(p).0,
             racks: if kept { p.larder.racks } else { 0 },
             hanging: hanging.collect(),
+            skins: SkinPiles {
+                fresh: p.skins.fresh.len() - skins_carried(state, p),
+                drying: p.skins.drying.len(),
+                // The one they are rubbing is in their hands.
+                stiff: (p.skins.stiff - i32::from(softening)).max(0) as usize,
+                soft: p.skins.soft.max(0) as usize,
+            },
             bed_kg,
             bed_share: bed_kg as f32 / config.bed_leaves.0.max(1) as f32,
             building,
@@ -115,12 +158,17 @@ impl Goods {
             },
             cooking: doing(TaskKind::Cook).map(|t| Cooking {
                 on_spit: t.production_per_hour > by_hand_per_hour(config),
-                kg: kg(FoodKind::Fish, raw_kcal(&p.carried)),
+                kg: kg(FoodKind::Fish, raw_fish) + kg(FoodKind::Hare, raw_hare),
+                hare: raw_fish == 0,
             }),
             in_bed_of: (!can_walk(config, p))
                 .then(|| parents_at_hearth(&state.foragers, p).first().copied())
                 .flatten(),
         }
+    }
+
+    fn has_skins(&self) -> bool {
+        self.skins.fresh + self.skins.drying + self.skins.stiff > 0
     }
 
     fn has_store(&self) -> bool {
@@ -136,6 +184,17 @@ impl Goods {
         let new = matches!(self.building, Some((Structure::Rack, _)));
         self.racks.max(0) as usize + usize::from(new)
     }
+}
+
+/// The skins someone has with them on their way home: those of the hares whose meat they carry.
+pub fn skins_carried(state: &ValleyState, p: &Forager) -> usize {
+    if p.position == p.hearth {
+        return 0;
+    }
+    let raw = p.carried.iter().filter(|lot| lot.food == FoodKind::Hare);
+    let kcal: i32 = raw.map(|lot| lot.kcal.0).sum();
+    let hares = (kcal.max(0) as usize).div_ceil(state.config.hare_kcal.0.max(1) as usize);
+    hares.min(p.skins.fresh.len())
 }
 
 /// An oriented rectangle on the plan. `way` is its own +z.
@@ -190,6 +249,9 @@ pub const STORE_HALF: Vec2 = Vec2::new(0.45, 1.08);
 pub const LOOSE_HALF: Vec2 = Vec2::new(1.0, 0.55);
 pub const RACK_HALF: Vec2 = Vec2::new(0.86, 0.48);
 pub const CAMP_WOOD_HALF: Vec2 = Vec2::new(0.75, 0.45);
+pub const SKINS_HALF: Vec2 = Vec2::new(0.95, 0.44);
+/// How far outside that somebody kneels to scrape one.
+pub const SCRAPING_FROM: f32 = 0.24;
 /// Beds, and the hut over them.
 const HOUSE_HALF: Vec2 = Vec2::new(1.38, 1.50);
 /// Where people sit in front of their beds.
@@ -209,6 +271,8 @@ pub enum Item {
     Rack(usize, usize),
     /// The wood by the fire of a camp.
     CampWood(usize),
+    /// Skins being dried, and those before and after that.
+    Skins(usize),
 }
 
 type Cell = (i32, i32);
@@ -442,10 +506,12 @@ impl Camps {
         let before = std::mem::take(&mut self.cooks);
         let mut new = Vec::new();
         for p in &snap.persons {
-            let Some(cooking) = p.goods.cooking else {
+            // A skin is smoked where others cook in the hand.
+            let smoking = p.carrying.rubbing.then_some(false);
+            let Some(on_spit) = p.goods.cooking.map(|c| c.on_spit).or(smoking) else {
                 continue;
             };
-            let key = (cell(self.homes[self.home_of[&p.id]].fire), cooking.on_spit);
+            let key = (cell(self.homes[self.home_of[&p.id]].fire), on_spit);
             match before.get(&p.id) {
                 Some(&(at, spit, seat)) if (at, spit) == key => {
                     self.cooks.insert(p.id, (at, spit, seat));
@@ -475,6 +541,9 @@ impl Camps {
             }
             if p.goods.loose_kg > 0 {
                 wanted.push((Item::Loose(p.id), home));
+            }
+            if p.goods.has_skins() {
+                wanted.push((Item::Skins(p.id), home));
             }
             wanted.extend((0..p.goods.racks_drawn()).map(|i| (Item::Rack(p.id, i), home)));
         }
@@ -633,6 +702,11 @@ impl Camps {
         };
         match (p.task?, p.goods.building) {
             (TaskKind::Cook, _) => self.cook_seat(p.id),
+            (TaskKind::Skins, _) if p.carrying.rubbing => self.cook_seat(p.id),
+            (TaskKind::Skins, _) => {
+                let plot = self.place(Item::Skins(p.id))?;
+                Some((plot.at(RAW_AT.x, plot.half.y + SCRAPING_FROM), -plot.way))
+            }
             (TaskKind::EatStore, _) => store(p.id),
             (TaskKind::Hang, _) => rack(0),
             (TaskKind::Build, Some((Structure::Floor, _))) => store(p.id),
@@ -701,6 +775,11 @@ fn spots(home: &Home, item: Item) -> Vec<Plot> {
         Item::Loose(_) => {
             for (x, z) in [(0.0, -2.15), (0.0, -3.35), (2.1, -2.15), (-2.1, -2.15)] {
                 out.push(home.plot(x, z, LOOSE_HALF));
+            }
+        }
+        Item::Skins(_) => {
+            for (x, z) in [(2.2, -2.15), (-2.2, -2.15), (0.0, -3.2), (0.0, -2.1)] {
+                out.push(home.plot(x, z, SKINS_HALF));
             }
         }
         Item::Rack(..) | Item::CampWood(_) => {
