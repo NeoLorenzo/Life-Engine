@@ -528,6 +528,8 @@ fn family_keeps_the_hut_and_store_of_someone_who_dies() {
         abandoned_minute: None,
     });
     s.totals.initial_logs += i64::from(s.config.hut_logs);
+    s.totals.gathered_leaves = i64::from(s.config.hut_leaves.0);
+    s.totals.regrown_leaves = s.totals.gathered_leaves;
     s.foragers[1].hut_id = Some(0);
     s.foragers[1].store = nuts(9_000);
     s.foragers[1].energy_kcal = Kcal(0);

@@ -21,6 +21,7 @@ use crate::charts::{
 };
 use crate::feed::{Feed, News, Part};
 use crate::icons::{ICON_SIZE, Icon, draw_icon};
+use crate::people::Tick;
 use crate::renderer::{
     FrameScratch, Scenery, SizedValleyCallback, ValleyGpuState, build_frame_data,
     interpolated_person_pos,
@@ -90,11 +91,23 @@ pub struct ScreenshotConfig {
     pub watch: Option<String>,
     pub distance: Option<f32>,
     pub pitch: Option<f32>,
-    /// Moment on the animation clock.
-    pub anim_s: f32,
     pub play_frames: u32,
+    /// Pictures on one sheet, `frame_step` seconds of watching apart.
+    pub frames: u32,
+    pub frame_step: f32,
     pub everyday: bool,
 }
+
+/// Plays a run in step with the pictures taken of it, however long each takes to draw.
+#[derive(Default)]
+struct Strip {
+    clock: f64,
+    asked: i64,
+    ticks: u32,
+    pictures: Vec<Arc<ColorImage>>,
+}
+/// Seconds of watching between two frames of a strip.
+const STRIP_DT: f32 = 1.0 / 60.0;
 
 struct ScreenshotState {
     cfg: ScreenshotConfig,
@@ -103,6 +116,9 @@ struct ScreenshotState {
     settle_frames: u32,
     request_sent: bool,
     captured: Arc<Mutex<Option<Arc<ColorImage>>>>,
+    strip: Option<Strip>,
+    /// Minutes waited for someone to `watch`.
+    waited: i64,
 }
 
 pub struct ValleyApp {
@@ -111,8 +127,12 @@ pub struct ValleyApp {
     world: Option<StaticWorld>,
     /// Waiting to be sent to the GPU.
     scenery: Option<Scenery>,
-    /// Clock for people's movements. Runs faster at faster speeds and stops with the simulation.
-    anim_s: f32,
+    /// Time people have to move on by in the next frame.
+    tick: Tick,
+    /// How far the shown minute is behind the simulation, made up little by little.
+    behind_min: f64,
+    /// Where the followed person was last drawn.
+    follow_from: Option<(usize, Vec3)>,
     /// Clock for water, wind and flames.
     scene_s: f32,
     feed: Feed,
@@ -176,7 +196,6 @@ impl ValleyApp {
         };
 
         let show_everyday = screenshot.as_ref().is_some_and(|s| s.everyday);
-        let anim_s = screenshot.as_ref().map_or(0.0, |s| s.anim_s);
         let panel_height = screenshot
             .as_ref()
             .map_or(DEFAULT_PANEL_HEIGHT, |s| s.panel_height);
@@ -187,6 +206,8 @@ impl ValleyApp {
             settle_frames: 0,
             request_sent: false,
             captured: Arc::new(Mutex::new(None)),
+            strip: None,
+            waited: 0,
         });
 
         Self {
@@ -194,8 +215,14 @@ impl ValleyApp {
             target_is_srgb,
             world: None,
             scenery: None,
-            anim_s,
-            scene_s: anim_s,
+            tick: Tick {
+                dt: 0.0,
+                pace: 1.0,
+                place: false,
+            },
+            behind_min: 0.0,
+            follow_from: None,
+            scene_s: 5.0,
             feed: Feed::default(),
             show_feed: true,
             show_everyday,
@@ -259,11 +286,24 @@ impl ValleyApp {
                 SimMessage::Snapshot(snapshot) => {
                     self.apply_plant_changes(&snapshot);
                     let m = snapshot.minute;
-                    if m != self.last_snap_minute
-                        || self.paused
-                        || (self.display_minute - m as f64).abs() > 4.0
-                    {
-                        self.display_minute = m as f64;
+                    if let Some(strip) = self.strip() {
+                        if m >= strip.asked {
+                            self.last_snap_minute = m;
+                            self.snap = Some(*snapshot);
+                        }
+                        continue;
+                    }
+                    if m != self.last_snap_minute {
+                        self.behind_min = m as f64 - self.display_minute;
+                        let speed = SPEED_PRESETS[self.speed_idx].1;
+                        if self.paused
+                            || speed >= MINUTES_PER_DAY as f64
+                            || self.behind_min.abs() > (speed * 0.25).max(2.0)
+                        {
+                            self.display_minute = m as f64;
+                            self.behind_min = 0.0;
+                            self.tick.place |= self.paused;
+                        }
                         self.last_snap_minute = m;
                     }
                     self.snap = Some(*snapshot);
@@ -272,6 +312,8 @@ impl ValleyApp {
                     self.apply_plant_changes(&snapshot);
                     self.display_minute = snapshot.minute as f64;
                     self.last_snap_minute = snapshot.minute;
+                    self.behind_min = 0.0;
+                    self.tick.place = true;
                     // For `--open-panel person`, auto-select and zoom onto a living person near activity.
                     if let Some(ss) = self.screenshot.as_mut() {
                         if ss.cfg.camp_closeup {
@@ -358,7 +400,16 @@ impl ValleyApp {
                                 task_label(p.task).to_lowercase().contains(task.as_str())
                             });
                             if found.is_none() {
-                                eprintln!("Nobody is doing '{task}' then");
+                                if ss.waited < MINUTES_PER_DAY {
+                                    ss.waited += 1;
+                                    self.sim.send(SimCommand::FastForwardDays {
+                                        days: 0,
+                                        extra_minutes: 1,
+                                    });
+                                    self.snap = Some(*snapshot);
+                                    continue;
+                                }
+                                eprintln!("Nobody does '{task}' that day");
                             }
                             if let Some(p) = found {
                                 self.followed_id = Some(p.id);
@@ -428,6 +479,16 @@ impl ValleyApp {
         // Check if captured screenshot arrived.
         let maybe_img = ss.captured.lock().ok().and_then(|mut g| g.take());
         if let Some(img) = maybe_img {
+            let img = if let Some(strip) = ss.strip.as_mut() {
+                strip.pictures.push(img);
+                ss.request_sent = false;
+                if strip.pictures.len() < ss.cfg.frames as usize {
+                    return;
+                }
+                Arc::new(contact_sheet(&strip.pictures))
+            } else {
+                img
+            };
             let w = img.resolution()[0] as u32;
             let h = img.resolution()[1] as u32;
             let mut rgba = Vec::with_capacity((w * h * 4) as usize);
@@ -447,6 +508,16 @@ impl ValleyApp {
         }
 
         ss.settle_frames += 1;
+        if ss.cfg.frames > 1 {
+            if ss.settle_frames >= 30 && ss.strip.is_none() {
+                ss.strip = Some(Strip {
+                    clock: self.display_minute,
+                    asked: self.last_snap_minute,
+                    ..Strip::default()
+                });
+            }
+            return;
+        }
         if ss.settle_frames >= 30 + ss.cfg.play_frames && !ss.request_sent {
             ss.request_sent = true;
             let slot = Arc::clone(&ss.captured);
@@ -458,6 +529,57 @@ impl ValleyApp {
                 ctx_cb.request_repaint();
             });
         }
+    }
+
+    fn strip(&mut self) -> Option<&mut Strip> {
+        self.screenshot.as_mut()?.strip.as_mut()
+    }
+
+    /// Seconds to move on by while filming a strip: none until the simulation has caught up and the
+    /// last picture is taken.
+    fn strip_tick(&mut self, ctx: &egui::Context) -> Option<f32> {
+        let speed = SPEED_PRESETS[self.speed_idx].1.min(100_000.0);
+        let minute = self.last_snap_minute;
+        let ss = self.screenshot.as_mut()?;
+        let strip = ss.strip.as_mut()?;
+        let next = strip.clock + speed * f64::from(STRIP_DT);
+        let need = next.floor() as i64;
+        if ss.request_sent {
+            return Some(0.0);
+        }
+        if minute < need {
+            for _ in strip.asked..need {
+                self.sim.send(SimCommand::StepMinute);
+            }
+            strip.asked = need;
+            return Some(0.0);
+        }
+        strip.clock = next;
+        strip.ticks += 1;
+        self.display_minute = next;
+        let every = (ss.cfg.frame_step / STRIP_DT).round().max(1.0) as u32;
+        if strip.ticks.is_multiple_of(every) {
+            ss.request_sent = true;
+            let who = self.followed_id;
+            let person =
+                (self.snap.as_ref()).and_then(|s| s.persons.iter().find(|p| Some(p.id) == who));
+            println!(
+                "{:3} {:9.2} min  {:<12} at {:.1?}",
+                strip.pictures.len(),
+                next,
+                person.map_or("", |p| task_label(p.task)),
+                who.and_then(|id| self.frame_scratch.drawn_pos(id)),
+            );
+            let slot = Arc::clone(&ss.captured);
+            let ctx_cb = ctx.clone();
+            ctx.request_screenshot(move |img| {
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(img);
+                }
+                ctx_cb.request_repaint();
+            });
+        }
+        Some(STRIP_DT)
     }
 
     fn set_followed(&mut self, id: Option<usize>) {
@@ -1052,8 +1174,15 @@ impl ValleyApp {
         let pointer_pos = ui.input(|i| i.pointer.interact_pos());
         let over_minimap = pointer_pos.is_some_and(|p| mini_rect.contains(p));
 
-        // Camera follow lock tracks the selected person smoothly.
         let fast_mode = SPEED_PRESETS[self.speed_idx].1 >= MINUTES_PER_DAY as f64;
+        if let (Some(world), Some(snap)) = (&self.world, &self.snap) {
+            let minute = self.display_minute;
+            self.frame_scratch
+                .move_people(world, snap, minute, !fast_mode, self.tick);
+            self.tick.place = false;
+        }
+
+        // Camera follow lock tracks the selected person smoothly.
         if self.camera.follow_lock
             && let Some(fid) = self.followed_id
             && let Some(snap) = &self.snap
@@ -1062,11 +1191,20 @@ impl ValleyApp {
             let target = self.frame_scratch.drawn_pos(fid).unwrap_or_else(|| {
                 interpolated_person_pos(person, &snap.persons, self.display_minute, !fast_mode)
             });
+            // Keep level with them however fast they go, and drift to the middle.
+            if let Some((id, from)) = self.follow_from
+                && id == fid
+            {
+                self.camera.target += target - from;
+            }
             self.camera.target = self.camera.target.lerp(target, 0.22);
+            self.follow_from = Some((fid, target));
+        } else {
+            self.follow_from = None;
         }
 
-        // Camera drag/orbit/zoom/pick (only outside minimap).
-        if !over_minimap {
+        // Camera drag/orbit/zoom/pick (only outside minimap, and not while taking a picture).
+        if !over_minimap && self.screenshot.is_none() {
             if response.dragged_by(egui::PointerButton::Primary) {
                 let delta = response.drag_delta();
                 if delta.length_sq() > 0.0 {
@@ -1124,7 +1262,6 @@ impl ValleyApp {
                 self.display_minute,
                 fast_mode,
                 self.followed_id,
-                self.anim_s,
                 self.scene_s,
                 self.target_is_srgb,
                 &mut self.frame_scratch,
@@ -1343,15 +1480,21 @@ impl eframe::App for ValleyApp {
         self.handle_screenshot_driver(&ctx);
         self.handle_shortcuts(&ctx, dt);
 
-        if !self.paused {
-            let pace = movement_pace(SPEED_PRESETS[self.speed_idx].1);
-            self.anim_s += dt * pace;
-            self.scene_s += dt * pace.sqrt();
-        }
-        // Smooth sub-day minute interpolation between background snapshots.
+        let strip_dt = self.strip_tick(&ctx);
+        let filming = strip_dt.is_some();
+        let dt = strip_dt.unwrap_or(dt);
+        // Shown minutes run smoothly between the simulation's whole ones.
         let speed = SPEED_PRESETS[self.speed_idx].1;
+        self.tick.dt = 0.0;
+        self.tick.pace = (speed / REAL_TIME).min(1e9) as f32;
+        if !self.paused || filming {
+            self.tick.dt = dt;
+            self.scene_s += dt * scene_pace(speed);
+        }
         if !self.paused && speed < MINUTES_PER_DAY as f64 && self.snap.is_some() {
-            self.display_minute += speed * dt as f64;
+            let (on, left) = clock_step(speed * f64::from(dt), self.behind_min, dt);
+            self.display_minute += on;
+            self.behind_min = left;
         }
 
         self.draw_top_bar(ui);
@@ -1458,11 +1601,34 @@ fn draw_minimap(
     }
 }
 
-/// How much faster than life people move at a given speed. Sped up in full, a minute a second would
-/// be 57 strides a second, which a screen can only show as flicker, so the pace rises more gently:
-/// each tenfold of time is nearly twice as quick, up to eight times.
-fn movement_pace(minutes_per_sec: f64) -> f32 {
-    (minutes_per_sec / REAL_TIME).powf(0.25).clamp(1.0, 8.0) as f32
+/// How much faster than life water, wind and flames move. They only hint at the speed.
+fn scene_pace(minutes_per_sec: f64) -> f32 {
+    (minutes_per_sec / REAL_TIME).powf(0.125).clamp(1.0, 2.8) as f32
+}
+
+/// Minutes to move the shown clock on by, and how far behind the simulation it then still is. It
+/// closes in over about a quarter of a second and never runs backwards, so nobody jumps back.
+fn clock_step(on: f64, behind: f64, dt: f32) -> (f64, f64) {
+    let make_up = (behind * f64::from(dt * 4.0).min(1.0)).max(-0.8 * on);
+    (on + make_up, behind - make_up)
+}
+
+/// The middle of each picture, four to a row.
+fn contact_sheet(pictures: &[Arc<ColorImage>]) -> ColorImage {
+    let [w, h] = pictures[0].resolution();
+    let (cw, ch) = (w / 3, h / 2);
+    let cols = pictures.len().min(4);
+    let rows = pictures.len().div_ceil(cols);
+    let mut sheet = ColorImage::filled([cols * cw, rows * ch], Color32::BLACK);
+    for (n, pic) in pictures.iter().enumerate() {
+        let (left, top) = (n % cols * cw, n / cols * ch);
+        for y in 0..ch - 4 {
+            for x in 0..cw - 4 {
+                sheet[(left + x, top + y)] = pic[(w / 2 - cw / 2 + x, h / 2 - ch / 2 + y)];
+            }
+        }
+    }
+    sheet
 }
 
 fn group_colour(group_id: Option<usize>) -> Color32 {
@@ -1692,11 +1858,20 @@ mod tests {
     }
 
     #[test]
-    fn people_move_faster_at_every_faster_speed() {
-        assert_eq!(movement_pace(REAL_TIME), 1.0);
-        let paces: Vec<f32> = SPEED_PRESETS.iter().map(|p| movement_pace(p.1)).collect();
-        assert!(paces[..5].is_sorted_by(|a, b| a < b), "{paces:?}");
-        assert_eq!(paces[8], 8.0);
+    fn the_shown_clock_catches_up_smoothly_and_never_runs_backwards() {
+        let dt = 1.0 / 60.0;
+        for speed in [REAL_TIME, 1.0, 10.0, 60.0] {
+            for start in [-1.5, 1.5] {
+                let mut behind = start;
+                for _ in 0..600 {
+                    let (on, left) = clock_step(speed * f64::from(dt), behind, dt);
+                    assert!(on > 0.0 && left.abs() <= behind.abs());
+                    behind = left;
+                }
+                // At real time a clock ahead can only wait for the simulation.
+                assert!(behind.abs() < 0.01 || (speed == REAL_TIME && start < 0.0));
+            }
+        }
     }
 
     #[test]

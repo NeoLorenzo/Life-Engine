@@ -15,11 +15,15 @@ use valley_core::view::PlaceKind;
 use crate::camera::Camera;
 use crate::flora::{self, FELLED_LOGS};
 use crate::geometry::ModelMeshData;
+use crate::ground::Ground;
 use crate::landscape::value_noise;
 use crate::season::visual_hash01;
 
-/// Floats per instance: foot and yaw, then width, height, state and look plus tint.
-pub const PLANT_FLOATS: usize = 8;
+/// Floats per instance: foot and yaw, then width, height, state and look plus tint, then the ground
+/// round it as in [`ground_words`].
+pub const PLANT_FLOATS: usize = 16;
+/// The one of them that changes.
+pub const STATE_FLOAT: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlantKind {
@@ -274,14 +278,130 @@ fn look_of(plant: &DrawnPlant) -> usize {
     }
 }
 
-fn instance(plant: &DrawnPlant, look: usize) -> [f32; PLANT_FLOATS] {
-    let cell = (plant.pos.x * 100.0) as i32 as u32 ^ ((plant.pos.z * 100.0) as i32 as u32) << 12;
-    let roll = |k: u32| visual_hash01(cell ^ k.wrapping_mul(0x9e37_79b1));
-    let state = match plant.state {
+/// Mesh metres from the foot of a stone or berry bush to the points that give its slope.
+const SIDE_M: f32 = 0.4;
+
+/// Points of each look's mesh that rest on the ground: both ends of every log and stick, and the
+/// four sides of what hugs the ground. Hazel and standing trees are upright, with their feet sunk.
+fn ground_points() -> [Vec<Vec2>; LOOKS] {
+    let ends = |wood: &[flora::Lying]| wood.iter().flat_map(|w| w.ends).collect::<Vec<_>>();
+    let sides = || [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].map(|d| d * SIDE_M);
+    std::array::from_fn(|look| match look {
+        HAZEL => Vec::new(),
+        BERRY | STONE => sides().to_vec(),
+        WOOD_PILE => ends(&flora::sticks()),
+        _ => ends(&flora::logs()),
+    })
+}
+
+/// Points along a piece of wood where the ground under it is read. An odd number, so that one is the
+/// middle.
+const ALONG: usize = 17;
+
+/// Heights of the two ends of straight wood lying over uneven ground. It rests on the high points on
+/// either side of its middle, as real wood would.
+fn rest_on(ground: [f32; ALONG]) -> [f32; 2] {
+    let (mut a, mut b) = (0, ALONG - 1);
+    loop {
+        let steepness = (ground[b] - ground[a]) / (b - a) as f32;
+        let line = |i: usize| ground[a] + steepness * (i as f32 - a as f32);
+        let highest = (a + 1..b)
+            .map(|i| (i, ground[i] - line(i)))
+            .fold(
+                (a, 0.0001),
+                |top, next| if next.1 > top.1 { next } else { top },
+            )
+            .0;
+        if highest == a {
+            return [line(0), line(ALONG - 1)];
+        }
+        if highest <= ALONG / 2 {
+            a = highest;
+        } else {
+            b = highest;
+        }
+    }
+}
+
+/// How far each point of a plant has to rise from its foot to lie on the ground: the largest rise,
+/// then a signed byte for each point as a share of it.
+fn ground_words(
+    [x, y, z, yaw, size]: [f32; 5],
+    look: usize,
+    points: &[Vec2],
+    ground: &mut Ground<'_>,
+) -> [f32; 8] {
+    let (s, c) = yaw.sin_cos();
+    let spot = |p: Vec2| {
+        let p = p * size;
+        (x + c * p.x + s * p.y, z + c * p.y - s * p.x)
+    };
+    let mut rises = [0.0_f32; 28];
+    for (rise, p) in rises.iter_mut().zip(points) {
+        let (px, pz) = spot(*p);
+        *rise = ground.height(px, pz) - y;
+    }
+    if look != BERRY && look != STONE {
+        for (ends, p) in rises
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(points.as_chunks::<2>().0)
+        {
+            let [a, b] = p.map(spot);
+            ground.height(a.0, a.1);
+            let one_triangle = [a, b].iter().all(|p| ground.in_last_triangle(p.0, p.1));
+            if !one_triangle {
+                *ends = rest_on(std::array::from_fn(|i| {
+                    let (px, pz) = spot(p[0].lerp(p[1], i as f32 / (ALONG - 1) as f32));
+                    ground.height(px, pz) - y
+                }));
+            }
+        }
+    }
+    let most = rises.iter().fold(0.0_f32, |m, r| m.max(r.abs()));
+    let mut words = [most; 8];
+    if most > 0.0 {
+        for (word, four) in words[1..].iter_mut().zip(rises.as_chunks::<4>().0) {
+            let bytes = [0, 1, 2, 3].map(|i| (four[i] / most * 127.0).round() as i8 as u8);
+            *word = f32::from_bits(u32::from_le_bytes(bytes));
+        }
+    }
+    words
+}
+
+/// Fills in the ground round every plant. There are tens of millions of points, so all cores help.
+fn fit_to_ground(instances: &mut [f32], ground: &Ground<'_>) {
+    let points = &ground_points();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let share = instances.len() / PLANT_FLOATS / threads + 1;
+    std::thread::scope(|scope| {
+        for part in instances.chunks_mut(share * PLANT_FLOATS) {
+            let mut ground = ground.clone();
+            scope.spawn(move || {
+                for floats in part.as_chunks_mut::<PLANT_FLOATS>().0 {
+                    let [x, y, z, yaw, size, ..] = *floats;
+                    let look = floats[7] as usize;
+                    let place = [x, y, z, yaw, size];
+                    let words = ground_words(place, look, &points[look], &mut ground);
+                    floats[8..].copy_from_slice(&words);
+                }
+            });
+        }
+    });
+}
+
+fn state_value(state: PlantState) -> f32 {
+    match state {
         PlantState::Stock(percent) => f32::from(percent) * 0.01,
         PlantState::Standing => STANDING,
         PlantState::Felled { logs_left } => (f32::from(logs_left) / FELLED_LOGS as f32).min(1.0),
-    };
+    }
+}
+
+fn instance(plant: &DrawnPlant, look: usize) -> [f32; 8] {
+    let cell = (plant.pos.x * 100.0) as i32 as u32 ^ ((plant.pos.z * 100.0) as i32 as u32) << 12;
+    let roll = |k: u32| visual_hash01(cell ^ k.wrapping_mul(0x9e37_79b1));
     [
         plant.pos.x,
         plant.pos.y,
@@ -289,7 +409,7 @@ fn instance(plant: &DrawnPlant, look: usize) -> [f32; PLANT_FLOATS] {
         roll(1) * std::f32::consts::TAU,
         plant.size,
         plant.size * (0.88 + 0.24 * roll(2)),
-        state,
+        state_value(plant.state),
         look as f32 + 0.9 * roll(3),
     ]
 }
@@ -299,8 +419,8 @@ fn is_felled(state: PlantState) -> bool {
 }
 
 impl PlantScene {
-    /// The scene and its instance buffer.
-    pub fn new(plants: Vec<DrawnPlant>) -> (Self, Vec<f32>) {
+    /// The scene and its instance buffer. Without a `ground` everything is taken to be level.
+    pub fn new(plants: Vec<DrawnPlant>, ground: Option<&Ground<'_>>) -> (Self, Vec<f32>) {
         let cell = |p: &DrawnPlant| {
             let c = (Vec2::new(p.pos.x, p.pos.z) / CHUNK_M).floor();
             (c.y as i32, c.x as i32)
@@ -349,6 +469,10 @@ impl PlantScene {
                 chunk.felled[look] += 1;
             }
             instances.extend_from_slice(&instance(plant, look));
+            instances.extend_from_slice(&[0.0; 8]);
+        }
+        if let Some(ground) = ground {
+            fit_to_ground(&mut instances, ground);
         }
         let scene = Self {
             plants,
@@ -374,14 +498,11 @@ impl PlantScene {
         self.changed.push(index);
     }
 
-    /// Instances changed since the last call, as `(slot, floats)`.
-    pub fn take_writes(&mut self) -> Vec<(u32, [f32; PLANT_FLOATS])> {
+    /// Instances changed since the last call, as `(slot, new state)`.
+    pub fn take_writes(&mut self) -> Vec<(u32, f32)> {
         self.changed
             .drain(..)
-            .map(|i| {
-                let seat = &self.seats[i];
-                (seat.slot, instance(&self.plants[i], seat.look as usize))
-            })
+            .map(|i| (self.seats[i].slot, state_value(self.plants[i].state)))
             .collect()
     }
 
@@ -482,6 +603,7 @@ pub fn synthetic_forest(valley_m: f32, per_ha: f32) -> Vec<DrawnPlant> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flora::STICKS;
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot};
     use std::sync::Arc;
@@ -633,7 +755,7 @@ mod tests {
         let mut plants = synthetic_forest(1_000.0, 100.0);
         plants.retain(|p| p.state == PlantState::Standing);
         let count = plants.len();
-        let (scene, instances) = PlantScene::new(plants);
+        let (scene, instances) = PlantScene::new(plants, None);
         assert_eq!(instances.len(), count * PLANT_FLOATS);
         let (seen, shaded) = scene.draws(&everything(Vec3::ZERO));
         assert_eq!(slots(&seen), (0..count as u32).collect::<Vec<_>>());
@@ -642,7 +764,7 @@ mod tests {
 
     #[test]
     fn plants_outside_the_view_are_not_drawn() {
-        let (scene, instances) = PlantScene::new(synthetic_forest(1_000.0, 100.0));
+        let (scene, instances) = PlantScene::new(synthetic_forest(1_000.0, 100.0), None);
         let mut view = everything(Vec3::ZERO);
         // Only what has x > 300 m.
         view.frustum[0] = Vec4::new(1.0, 0.0, 0.0, -300.0);
@@ -650,7 +772,7 @@ mod tests {
         let x = |slot: usize| instances[slot * PLANT_FLOATS];
         assert!(!drawn.is_empty());
         assert!(drawn.iter().all(|&s| x(s as usize) > 300.0 - 250.0));
-        let standing = |s: usize| instances[s * PLANT_FLOATS + 6] == STANDING;
+        let standing = |s: usize| instances[s * PLANT_FLOATS + STATE_FLOAT] == STANDING;
         for slot in (0..instances.len() / PLANT_FLOATS).filter(|&s| x(s) > 300.0 && standing(s)) {
             assert!(drawn.binary_search(&(slot as u32)).is_ok());
         }
@@ -658,7 +780,7 @@ mod tests {
 
     #[test]
     fn distant_trees_use_lighter_models_and_few_draws() {
-        let (scene, _) = PlantScene::new(synthetic_forest(2_000.0, 100.0));
+        let (scene, _) = PlantScene::new(synthetic_forest(2_000.0, 100.0), None);
         let meshes = plant_meshes();
         let heaviest = |eye| {
             let draws = scene.draws(&everything(eye)).0;
@@ -676,19 +798,19 @@ mod tests {
     fn a_change_of_state_rewrites_that_plant_alone() {
         let mut plants = synthetic_forest(500.0, 100.0);
         plants.retain(|p| p.state == PlantState::Standing);
-        let (mut scene, instances) = PlantScene::new(plants);
+        let (mut scene, instances) = PlantScene::new(plants, None);
         let before = scene.draws(&everything(Vec3::ZERO)).0;
         assert!(scene.take_writes().is_empty());
 
         scene.set_state(700, PlantState::Felled { logs_left: 2 });
         let writes = scene.take_writes();
         assert_eq!(writes.len(), 1);
-        let (slot, floats) = writes[0];
+        let (slot, state) = writes[0];
         let old = &instances[slot as usize * PLANT_FLOATS..][..PLANT_FLOATS];
         let foot = scene.get(700).expect("plant").pos;
-        assert_eq!(floats[..3], foot.to_array());
-        assert_eq!(floats[..6], old[..6]);
-        assert!(floats[6] < STANDING);
+        assert_eq!(old[..3], foot.to_array());
+        assert_eq!(old[STATE_FLOAT], STANDING);
+        assert!(state < STANDING);
         assert!(scene.take_writes().is_empty());
 
         // Its chunk now also draws stumps and logs, until it has grown back.
@@ -701,7 +823,7 @@ mod tests {
 
     #[test]
     fn only_chunks_under_the_shadow_map_cast_shadows() {
-        let (scene, instances) = PlantScene::new(synthetic_forest(1_000.0, 100.0));
+        let (scene, instances) = PlantScene::new(synthetic_forest(1_000.0, 100.0), None);
         let mut view = everything(Vec3::ZERO);
         view.shade = Some((Vec3::new(400.0, 0.0, 400.0), 50.0));
         let shaded = slots(&scene.draws(&view).1);
@@ -709,6 +831,204 @@ mod tests {
         for slot in shaded {
             let p = &instances[slot as usize * PLANT_FLOATS..][..3];
             assert!(p[0] > 100.0 && p[2] > 100.0);
+        }
+    }
+
+    /// Where `plant_world` in `valley.wgsl` puts a mesh vertex. `follow` off leaves out the lift, as
+    /// before things lay on the ground.
+    fn placed(floats: &[f32], v: &[f32], follow: bool) -> Vec3 {
+        let [x, y, z, yaw, wide, tall, _, look, ..] = *floats else {
+            panic!("an instance");
+        };
+        let point = |i: usize| {
+            let bytes = floats[9 + i / 4].to_bits().to_le_bytes();
+            floats[8] * f32::from(bytes[i % 4] as i8) / 127.0
+        };
+        let (kind, look) = (v[9], look as usize);
+        let rise = if kind > 6.5 && look != STONE {
+            let pieces = if look == WOOD_PILE {
+                STICKS
+            } else {
+                FELLED_LOGS
+            };
+            match kind.fract() {
+                stump if stump < 0.002 => 0.0,
+                nth => point(2 * (nth * pieces as f32) as usize + usize::from(kind >= 8.0)),
+            }
+        } else if look == BERRY || look == STONE {
+            let side = |v: f32, i: usize| point(i + usize::from(v <= 0.0)) * v.abs() / SIDE_M;
+            side(v[0], 0) + side(v[2], 2)
+        } else {
+            0.0
+        };
+        let (s, c) = yaw.sin_cos();
+        let (lx, lz) = (v[0] * wide, v[2] * wide);
+        let lift = v[1] * tall + if follow { rise } else { 0.0 };
+        Vec3::new(x + c * lx + s * lz, y + lift, z + c * lz - s * lx)
+    }
+
+    /// Gap between each stick, log and stone and the ground under its lowest part, sorted. Above
+    /// nothing it hovers; well below it is buried.
+    fn gaps(
+        state: &ValleyState,
+        half_cm: f32,
+        every: usize,
+        follow: bool,
+    ) -> BTreeMap<&'static str, Vec<f32>> {
+        let mut ground = Ground::new(&state.nav.mesh, half_cm);
+        let plants = drawn_plants(state, half_cm).collect();
+        let (_, instances) = PlantScene::new(plants, Some(&ground));
+        let mut out: BTreeMap<_, Vec<f32>> = BTreeMap::new();
+        let meshes = [
+            ("log", flora::felled_tree()),
+            ("stick", flora::wood_pile()),
+            ("stone", flora::loose_stone()),
+        ];
+        for floats in instances
+            .as_chunks::<PLANT_FLOATS>()
+            .0
+            .iter()
+            .step_by(every)
+        {
+            let (name, mesh) = match floats[7] as usize {
+                HAZEL | BERRY => continue,
+                WOOD_PILE => &meshes[1],
+                STONE => &meshes[2],
+                _ => &meshes[0],
+            };
+            // The lowest vertex of each end, in the order of the pieces.
+            let mut lowest: BTreeMap<(u32, bool), (f32, Vec3)> = BTreeMap::new();
+            for v in mesh
+                .floats
+                .as_chunks::<10>()
+                .0
+                .iter()
+                .filter(|v| v[9] != 7.0)
+            {
+                let p = placed(floats, v, follow);
+                let gap = p.y - ground.height(p.x, p.z);
+                let end = ((v[9].fract() * 1_000.0).round() as u32, v[9] >= 8.0);
+                let low = lowest.entry(end).or_insert((gap, p));
+                if gap < low.0 {
+                    *low = (gap, p);
+                }
+            }
+            let ends: Vec<Vec3> = lowest.values().map(|low| low.1).collect();
+            for piece in ends.chunks(2) {
+                let gap = (0..=16)
+                    .map(|k| piece[0].lerp(piece[piece.len() - 1], k as f32 / 16.0))
+                    .map(|p| p.y - ground.height(p.x, p.z))
+                    .fold(f32::INFINITY, f32::min);
+                out.entry(*name).or_default().push(gap);
+            }
+        }
+        for gaps in out.values_mut() {
+            gaps.sort_by(f32::total_cmp);
+        }
+        out
+    }
+
+    #[test]
+    fn sticks_logs_and_stones_touch_the_ground_on_any_slope() {
+        let state = small_valley();
+        for (name, gaps) in gaps(&state, HALF_CM, 1, true) {
+            let thick = match name {
+                "log" => 0.19 * 1.4,
+                "stick" => 0.045 * 1.4,
+                _ => 0.10,
+            };
+            let (deepest, highest) = (gaps[0], gaps[gaps.len() - 1]);
+            assert!(
+                highest < 0.01,
+                "a {name} hovers {highest} m above the ground"
+            );
+            assert!(deepest > -thick, "a {name} is {deepest} m deep");
+        }
+        // The same check finds what was wrong before.
+        let before = gaps(&state, HALF_CM, 1, false);
+        for name in ["log", "stick"] {
+            assert!(before[name].last().is_some_and(|gap| *gap > 0.05));
+        }
+    }
+
+    #[test]
+    fn wood_rests_on_the_high_points_either_side_of_its_middle() {
+        let close = |ends: [f32; 2], want: [f32; 2]| {
+            assert!(
+                ends.iter().zip(want).all(|(e, w)| (e - w).abs() < 0.01),
+                "{ends:?} is not {want:?}"
+            );
+        };
+        close(rest_on(std::array::from_fn(|i| i as f32 * 0.1)), [0.0, 1.6]);
+        // It bridges a hollow.
+        close(
+            rest_on(std::array::from_fn(|i| (i as f32 - 8.0).abs())),
+            [8.0, 8.0],
+        );
+        // It tips on a hump until its longer side meets the ground.
+        let hump = |at: usize| std::array::from_fn(|i| if i == at { 1.0 } else { 0.0 });
+        close(rest_on(hump(4)), [1.333, 0.0]);
+        close(rest_on(hump(12)), [0.0, 1.333]);
+        // Two humps carry it level.
+        let two = std::array::from_fn(|i| if i == 2 || i == 14 { 1.0 } else { 0.0 });
+        close(rest_on(two), [1.0, 1.0]);
+    }
+
+    /// What stands upright has to reach the ground on its downhill side.
+    #[test]
+    fn the_feet_of_trees_and_hazels_go_deep_enough_for_the_steepest_ground() {
+        // Of any plant but stones in the default 7 km valley, see `how_things_lie`.
+        const STEEPEST: f32 = 1.04;
+        let meshes = plant_meshes();
+        let near_and_far = MODELS[..=HAZEL].iter().flat_map(|m| &m[..2]);
+        for &mesh in near_and_far.chain([&FELLED_MODEL]) {
+            let feet = meshes[mesh]
+                .floats
+                .as_chunks::<10>()
+                .0
+                .iter()
+                .filter(|v| v[9] < 7.001);
+            let deepest = feet.clone().map(|v| v[1]).fold(0.0, f32::min);
+            assert!(deepest < 0.0, "mesh {mesh} has no foot");
+            // The least a plant is stretched upward against its width.
+            let holds = feet
+                .filter(|v| v[1] < deepest + 0.01)
+                .map(|v| -v[1] * 0.88 / v[0].hypot(v[2]).max(0.001))
+                .fold(f32::INFINITY, f32::min);
+            assert!(holds > STEEPEST, "mesh {mesh} shows its foot at {holds}");
+        }
+    }
+
+    /// Gaps between things and the ground in the default valley, before and now.
+    /// `cargo test --release -p valley-app how_things_lie -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement"]
+    fn how_things_lie() {
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let state = create_valley_with_shore(cfg, false).expect("valley");
+        let mut ground = Ground::new(&state.nav.mesh, half_cm);
+        let mut steepest: BTreeMap<String, f32> = BTreeMap::new();
+        for p in drawn_plants(&state, half_cm) {
+            let [sx, sz] = ground.slope(p.pos.x, p.pos.z, 0.4);
+            let most = steepest.entry(format!("{:?}", p.kind)).or_default();
+            *most = most.max(sx.hypot(sz));
+        }
+        println!("steepest ground: {steepest:.2?}");
+        for follow in [false, true] {
+            for (name, gaps) in gaps(&state, half_cm, 7, follow) {
+                let at = |share: f32| gaps[((gaps.len() - 1) as f32 * share) as usize];
+                println!(
+                    "{} {name}: lowest {:+.2} m, 1 in 100 below {:+.3}, middle {:+.3}, \
+                     1 in 100 above {:+.3}, highest {:+.2}",
+                    if follow { "now" } else { "before" },
+                    at(0.0),
+                    at(0.01),
+                    at(0.5),
+                    at(0.99),
+                    at(1.0),
+                );
+            }
         }
     }
 }
