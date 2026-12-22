@@ -1,11 +1,12 @@
 //! Hares live by the feeding spots of the valley, rest by day, run from people, breed and die.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use valley_core::calendar::{dawn_minute, dusk_minute};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyState, advance_valley, create_valley, step_valley};
 use valley_core::geometry::distance;
-use valley_core::hares::{Doing, HEARTH_CLEARANCE_CM, SPOT_RADIUS_CM, pass_through};
+use valley_core::hares::{Doing, HEARTH_CLEARANCE_CM, Hare, SPOT_RADIUS_CM, pass_through};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::mesh::on_walkable_ground;
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
@@ -167,6 +168,26 @@ fn hares_hold_their_number_without_people_and_grow_back_after_a_loss() {
     none.hares.died += none.hares.list.len() as i64;
     none.hares.list.clear();
     assert_eq!(years(&none, 1).hares.list.len(), 0);
+}
+
+#[test]
+fn young_hares_move_into_land_that_was_emptied() {
+    let mut s = empty_meadow();
+    let half = |s: &ValleyState| {
+        let west = |h: &&Hare| s.hares.land.spot(h.round[0]).x.0 < 100_000;
+        s.hares.list.iter().filter(west).count()
+    };
+    let before = s.hares.list.len();
+    let land = Arc::clone(&s.hares.land);
+    s.hares
+        .list
+        .retain(|h| h.round.iter().all(|&r| land.spot(r).x.0 >= 100_000));
+    s.hares.died += (before - s.hares.list.len()) as i64;
+    assert_eq!(half(&s), 0);
+    let later = step_valley(&s, Minute(3 * 365 * 1_440));
+    let (west, all) = (half(&later), later.hares.list.len());
+    assert!(west * 3 > all, "{west} of {all} hares in the emptied half");
+    assert_eq!(broken(&later), Vec::<String>::new());
 }
 
 #[test]

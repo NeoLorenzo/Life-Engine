@@ -12,6 +12,7 @@ use crate::forager::at_hearth;
 use crate::geometry::{distance, distance_sq};
 use crate::hares::{RunKey, Snare, away_from_line};
 use crate::rng::{RngStream, StreamKind};
+use crate::tasks::ActionReason;
 use crate::units::{Cm, Kcal, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
 
@@ -437,6 +438,39 @@ fn work_minutes(state: &ValleyState, id: usize) -> i64 {
 pub(crate) fn build_minutes(config: &ValleyConfig, wood_rate: i32) -> i64 {
     let rate = i64::from(wood_rate.max(1));
     config.trap_build_minutes.0 + (i64::from(config.trap_wood.0) * 60 + rate - 1) / rate
+}
+
+/// A trap somebody has begun to build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HalfBuilt {
+    pub at: PointCm,
+    pub run: RunKey,
+    /// How much of the work is done.
+    pub per_mille: i64,
+}
+
+/// The traps being built, for showing them.
+pub fn half_built(state: &ValleyState) -> impl Iterator<Item = HalfBuilt> {
+    state.foragers.iter().filter(|p| p.alive).filter_map(|p| {
+        let since = p
+            .task
+            .as_ref()
+            .filter(|t| t.reason == ActionReason::BuildingATrap)
+            .map(|t| (state.minute.0 - t.start_minute.0).max(0));
+        let begun = p
+            .trapping
+            .work
+            .filter(|w| since.is_none() || w.0 == p.position);
+        let at = begun.map(|w| w.0).or(since.map(|_| p.position))?;
+        let sign = p.trapping.signs.iter().find(|s| s.at == at)?;
+        let done = begun.map_or(0, |w| w.1) + since.unwrap_or(0);
+        let all = build_minutes(&state.config, p.skills.wood_rate);
+        Some(HalfBuilt {
+            at,
+            run: sign.run,
+            per_mille: (done * 1_000 / all).min(1_000),
+        })
+    })
 }
 
 /// Minutes of work left at the trap where `id` stands.

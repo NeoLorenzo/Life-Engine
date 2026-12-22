@@ -23,6 +23,10 @@ pub const ROUND: usize = 8;
 pub const SPOT_RADIUS_CM: i32 = 2_500;
 /// Hares stay off spots this close to a hearth in use.
 pub const HEARTH_CLEARANCE_CM: i32 = 10_000;
+/// How often a hare that is not grown looks whether there is more food one run further on. Estimate.
+const YOUNG_LOOK_ROUND_DAYS: u32 = 7;
+/// Rounds a hare without one chooses from. It takes the one with the fewest other hares.
+const CHOICES: usize = 4;
 /// A lying or feeding hare runs when somebody comes this close.
 const FLUSH_CM: i64 = 1_500;
 /// Unhurried hopping, and flight. A mountain hare can reach about 17 m/s for a moment.
@@ -315,7 +319,7 @@ impl HareLand {
             .map(|i| i as u16)
     }
 
-    fn spot(&self, id: u16) -> PointCm {
+    pub fn spot(&self, id: u16) -> PointCm {
         self.spots[usize::from(id)]
     }
 
@@ -441,6 +445,18 @@ impl HareLand {
             round[ROUND - n] = round[n];
         }
         Some(round)
+    }
+
+    fn emptiest_round(
+        &self,
+        rng: &mut RngStream,
+        start: u16,
+        open: &dyn Fn(u16) -> bool,
+        users: &[i32],
+    ) -> Option<[u16; ROUND]> {
+        (0..CHOICES)
+            .filter_map(|_| self.draw_round(rng, start, open))
+            .min_by_key(|r| crowd(users, r))
     }
 }
 
@@ -694,6 +710,26 @@ impl Hare {
         self.phase = (self.phase + 1) % ROUND as u8;
     }
 
+    /// Leaves the spot it is at for the first one of `round`, and keeps to that round from then on.
+    fn move_to(
+        &mut self,
+        land: &HareLand,
+        minute: Minute,
+        (pose, step): (Pose, i64),
+        round: [u16; ROUND],
+    ) {
+        let here = self.spot(self.phase, step);
+        self.round = round;
+        self.phase = (-step).rem_euclid(ROUND as i64) as u8;
+        self.flight = Some(Flight {
+            minute,
+            from: pose.point,
+            by: land.spot(here),
+            to: land.spot(round[0]),
+            old_phase: self.phase,
+        });
+    }
+
     /// Weight. A young hare is full grown at about half a year.
     pub fn grams(&self, config: &ValleyConfig, minute: Minute) -> i32 {
         let full = i64::from(config.hare_grams);
@@ -725,8 +761,7 @@ impl Hares {
         let mut users = vec![0; hares.land.spots.len()];
         let lifespan = hare_life_minutes(config);
         for _ in 0..hares.land.room {
-            // Of a few rounds it could take, the one with the fewest other hares.
-            let round = (0..4)
+            let round = (0..CHOICES)
                 .filter_map(|_| {
                     let start = starts[rng.int(starts.len() as u32) as usize];
                     hares.land.draw_round(&mut rng, start, &|_| true)
@@ -906,8 +941,8 @@ pub(crate) fn away_from_line(p: PointCm, a: PointCm, b: PointCm) -> (i64, i64, i
     )
 }
 
-/// Midnight: old hares die, those with people at their spots move off, and females have young where
-/// there is food for them.
+/// Midnight: old hares die, those with people at their spots move off, young ones move on to emptier
+/// land, and females have young where there is food for them.
 pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
     let land = Arc::clone(&state.hares.land);
     let day = day_of(minute);
@@ -955,22 +990,41 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
             .draw_round(&mut rng, to, &open)
             .or_else(|| land.draw_round(&mut rng, to, &|_| true));
         let Some(round) = round else { continue };
-        hare.round = round;
-        hare.phase = (-step).rem_euclid(ROUND as i64) as u8;
-        hare.flight = Some(Flight {
-            minute,
-            from: pose.point,
-            by: land.spot(here),
-            to: land.spot(to),
-            old_phase: hare.phase,
-        });
+        hare.move_to(&land, minute, (pose, step), round);
     }
 
-    if !is_warm_half(&state.config, minute) {
-        return;
-    }
     let config = &state.config;
     let mut users = state.hares.users();
+    for hare in &mut state.hares.list {
+        if hare.is_grown(config, minute) || rng.int(YOUNG_LOOK_ROUND_DAYS) != 0 {
+            continue;
+        }
+        let (pose, Some(step)) = hare.pose_at(&land, time, second) else {
+            continue;
+        };
+        let runs = &land.runs[usize::from(hare.spot(hare.phase, step))];
+        let ways: Vec<u16> = runs.iter().copied().filter(|&s| open(s)).collect();
+        if ways.is_empty() {
+            continue;
+        }
+        let to = ways[rng.int(ways.len() as u32) as usize];
+        for s in hare.round {
+            users[usize::from(s)] -= 1;
+        }
+        let round = land.emptiest_round(&mut rng, to, &open, &users);
+        let round = round.unwrap_or(hare.round);
+        // Worth it only where there is food for one more hare than here.
+        if crowd(&users, &round) + ROUND as i32 <= crowd(&users, &hare.round) {
+            hare.move_to(&land, minute, (pose, step), round);
+        }
+        for s in hare.round {
+            users[usize::from(s)] += 1;
+        }
+    }
+
+    if !is_warm_half(config, minute) {
+        return;
+    }
     let mut males = vec![false; land.spots.len()];
     for hare in &state.hares.list {
         if !hare.female && hare.is_grown(config, minute) {
@@ -997,7 +1051,7 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
         }
         let step = time.step();
         let here = mother.spot(mother.phase, step);
-        let round = land.draw_round(&mut rng, here, &open);
+        let round = land.emptiest_round(&mut rng, here, &open, &users);
         let draw = (rng.int(2) == 0, rng.int(life));
         state.hares.born += 1;
         let Some(round) = round.filter(|r| crowd(&users, r) + (ROUND as i32) <= room) else {
