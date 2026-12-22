@@ -31,6 +31,8 @@ struct Kind {
     /// Newborns that die of cold, illness and foxes in their first month, per mille.
     lost: u64,
     rut: (i32, i32),
+    /// Chance that a female with a male conceives on a natural day of the rut, per mille.
+    heat: i64,
     /// Youngest female that can conceive, and youngest male that finds females.
     breeds: i32,
     courts: i32,
@@ -53,6 +55,7 @@ const RED: Kind = Kind {
     hidden: 27,
     lost: 160,
     rut: (490, 620),
+    heat: 60,
     breeds: 2_200,
     courts: 4_000,
     leaves: [2_000, i32::MAX],
@@ -70,6 +73,7 @@ const ROE: Kind = Kind {
     hidden: 60,
     lost: 280,
     rut: (320, 420),
+    heat: 200,
     breeds: 1_100,
     courts: 2_000,
     leaves: [900, 900],
@@ -92,6 +96,9 @@ const fn within(now: i32, window: (i32, i32)) -> bool {
     now >= window.0 && now < window.1 || now + 1_000 < window.1
 }
 
+/// Deer settle only where at least this many grounds hang together.
+const FEWEST_GROUNDS: usize = 12;
+
 /// The growing season.
 const GREEN: (i32, i32) = (40, 600);
 
@@ -112,6 +119,15 @@ impl Deer {
         let age = i64::from(self.age_per_mille(config, minute));
         let grown = i64::from(kind_of(self.species).grown);
         own * (650 + 350 * age.min(grown) / grown) / 1_000
+    }
+
+    /// Whether she can conceive in the rut: a thin one does not come into heat, a young one only
+    /// when she is fat.
+    fn is_receptive(&self, config: &ValleyConfig, minute: Minute) -> bool {
+        let breeds = kind_of(self.species).breeds;
+        let age = self.age_per_mille(config, minute);
+        let needs = if age < breeds + 700 { 650 } else { 500 };
+        self.female && self.due.is_none() && age >= breeds && self.reserves >= needs
     }
 
     fn eats(&self, config: &ValleyConfig, minute: Minute) -> i64 {
@@ -149,8 +165,17 @@ impl Deers {
         wanted: usize,
     ) {
         let kind = kind_of(species);
+        // They live where the grounds within reach of each other are many.
+        let parts = self.land.parts(species, &self.shut);
+        let reach = |g: u16| {
+            let own = parts[usize::from(g)];
+            parts[..self.land.grounds]
+                .iter()
+                .filter(|&&p| p == own)
+                .count()
+        };
         let used: Vec<u16> = (0..self.land.grounds as u16)
-            .filter(|&g| self.land.ways(g).next().is_some())
+            .filter(|&g| reach(g) >= FEWEST_GROUNDS)
             .collect();
         if used.is_empty() {
             return;
@@ -188,7 +213,7 @@ impl Deers {
                 .map(|_| used[rng.int(used.len() as u32) as usize])
                 .min_by_key(|&g| homes[usize::from(g)])
                 .expect("a ground");
-            for g in self.land.ways(home).chain([home]) {
+            for g in self.land.ways(species, home).chain([home]) {
                 homes[usize::from(g)] += 1;
             }
             let mother = self.next_id;
@@ -301,34 +326,54 @@ impl Deers {
         self.regroup(h, members, minute.0 * 60, &calves);
     }
 
-    /// Yesterday's meals: what each group found on its grounds, per mille of what it needed.
+    /// Yesterday's meals: what each group found, per mille of what it needed. One natural day's food
+    /// comes from the grounds it fed on. The days that this calendar leaves out, it fed all over its
+    /// range.
     fn meals(&mut self, config: &ValleyConfig, minute: Minute) -> Vec<i64> {
         let to = minute.0 * 60;
+        let parts = Species::ALL.map(|s| self.land.parts(s, &Default::default()));
         let mut found = Vec::with_capacity(self.herds.len());
         for herd in &self.herds {
             let s = herd.species as usize;
             let room = i64::from(self.land.room[s].max(1));
-            let needs: i64 = herd
-                .members
-                .iter()
+            let members = herd.members.iter();
+            let a_day: i64 = members
                 .map(|&m| {
-                    let deer = self.get(m).expect("a member that lives");
-                    daily(config, deer.eats(config, minute))
+                    self.get(m)
+                        .expect("a member that lives")
+                        .eats(config, minute)
                 })
                 .sum();
+            let needs = daily(config, a_day).max(1);
             let fed = herd.fed(&self.land, to - DAY_SECONDS, to);
             let seconds: i64 = fed.iter().map(|f| f.1).sum();
+            let seen = needs.min(a_day);
+            let mut wants: Vec<(u16, i64)> = fed
+                .iter()
+                .map(|&(ground, part)| (ground, seen * part / seconds.max(1)))
+                .collect();
+            if seconds > 0 {
+                let home = self.land.node(herd.home);
+                let part = parts[s][usize::from(herd.home)];
+                let range: Vec<u16> = (0..self.land.grounds as u16)
+                    .filter(|&g| parts[s][usize::from(g)] == part)
+                    .filter(|&g| distance(self.land.node(g), home).0 <= herd.species.range_cm())
+                    .collect();
+                let left = |g: u16| i64::from(self.food[s][usize::from(g)]);
+                let all = range.iter().map(|&g| left(g)).sum::<i64>().max(1);
+                let rest = |g: u16| (g, (needs - seen) * left(g) / all);
+                wants.extend(range.iter().map(|&g| rest(g)));
+            }
             let mut eaten = 0;
-            for (ground, part) in fed {
+            for (ground, wants) in wants {
                 let food = &mut self.food[s][usize::from(ground)];
-                let wants = needs * part / seconds.max(1);
-                // Where less than half is left, a mouthful takes longer to find.
-                let finds = wants * (i64::from(*food) * 2_000 / room).min(1_000) / 1_000;
-                let gets = finds.min(i64::from(*food));
+                // The less there is, the longer a mouthful takes to find.
+                let share = i64::from(*food) * 1_000 / room;
+                let gets = (wants * share * 5 / 4 / (share + 250)).min(i64::from(*food));
                 *food -= gets as i32;
                 eaten += gets;
             }
-            found.push(eaten * 1_000 / needs.max(1));
+            found.push(eaten * 1_000 / needs);
         }
         found
     }
@@ -458,9 +503,8 @@ impl Deers {
                 if !in_rut || !courted || !d.female || d.due.is_some() || age < kind.breeds {
                     continue;
                 }
-                // A thin one does not come into heat, a young one only when she is fat.
-                let needs = if age < kind.breeds + 700 { 650 } else { 500 };
-                if d.reserves < needs || !rng.chance_in(daily(config, 60).min(1_000) as u64, 1_000)
+                if !d.is_receptive(config, minute)
+                    || !rng.chance_in(daily(config, kind.heat).min(1_000) as u64, 1_000)
                 {
                     continue;
                 }
@@ -606,6 +650,15 @@ impl Deers {
                 && !rut
             {
                 leavers.extend(males.iter().map(|&m| vec![m]));
+            } else if rut
+                && !mothers.is_empty()
+                && !herd
+                    .members
+                    .iter()
+                    .any(|&m| deer(m).is_receptive(config, minute))
+            {
+                // He goes on to look for others.
+                leavers.extend(males.iter().map(|&m| vec![m]));
             } else if mothers.is_empty() && (rut || !company) {
                 leavers.extend(males.iter().skip(1).map(|&m| vec![m]));
             }
@@ -626,8 +679,10 @@ impl Deers {
             }
             let (species, home, node) = (herd.species, herd.home, herd.node_at(second));
             let mut stay = herd.members.clone();
-            leavers.retain(|l| {
-                let goes = stay.len() > l.len();
+            leavers.retain_mut(|l| {
+                // Some may have left with their mother already.
+                l.retain(|m| stay.contains(m));
+                let goes = !l.is_empty() && stay.len() > l.len();
                 if goes {
                     stay.retain(|m| !l.contains(m));
                 }
@@ -638,10 +693,14 @@ impl Deers {
                     && self.get(group[0]).is_some_and(|d| {
                         d.mother.is_some() && d.age_per_mille(config, minute) < 2_400
                     });
-                let new_home = self.new_home(species, home, young, rng);
+                let new_home = if rut {
+                    home
+                } else {
+                    self.new_home(species, home, young, rng)
+                };
                 self.note(&group, second);
                 let n = self.start_herd(config, species, new_home, node, group, minute);
-                if let Some(way) = self.land.way_to(node, new_home, &self.shut) {
+                if let Some(way) = self.land.way_to(species, node, new_home, &self.shut) {
                     self.herds[n].going = way;
                 }
             }
@@ -660,7 +719,7 @@ impl Deers {
         };
         let near: Vec<u16> = (0..self.land.grounds as u16)
             .filter(|&g| distance(self.land.node(g), self.land.node(home)).0 <= far)
-            .filter(|&g| self.land.way_to(home, g, &self.shut).is_some())
+            .filter(|&g| self.land.way_to(species, home, g, &self.shut).is_some())
             .collect();
         let crowd = |g: u16| {
             let close = |h: &&Herd| {
@@ -690,6 +749,11 @@ impl Deers {
                 .iter()
                 .any(|&m| !deer(m).female && deer(m).age_per_mille(config, minute) >= age)
         };
+        let has_receptive = |h: &Herd| {
+            h.members
+                .iter()
+                .any(|&m| deer(m).is_receptive(config, minute))
+        };
         let has_mother = |h: &Herd| {
             h.members.iter().any(|&m| {
                 deer(m).female && deer(m).age_per_mille(config, minute) >= kind_of(h.species).breeds
@@ -707,6 +771,8 @@ impl Deers {
                 )
             })
             .collect();
+        let parts = Species::ALL.map(|s| self.land.parts(s, &self.shut));
+        let part_of = |h: &Herd| parts[h.species as usize][usize::from(h.node_at(second))];
         let mut wants = vec![None; self.herds.len()];
         let mut awaited = vec![false; self.herds.len()];
         for (i, herd) in self.herds.iter().enumerate() {
@@ -731,11 +797,12 @@ impl Deers {
             let fits = |j: usize| {
                 let other = &self.herds[j];
                 let (their_mother, their_suitor, their_male) = traits[j];
-                if j == i || other.species != herd.species || wants[j].is_some() {
+                let near = part_of(other) == part_of(herd);
+                if j == i || other.species != herd.species || !near || wants[j].is_some() {
                     return false;
                 }
                 if courts {
-                    return their_mother && !their_suitor;
+                    return !their_suitor && has_receptive(other);
                 }
                 let size = herd.members.len() + other.members.len();
                 match herd.species {
@@ -819,7 +886,10 @@ impl Deers {
             let to = other.node_at(midnight);
             if other.is_settled(&self.land, midnight) && self.land.is_ground(to) {
                 let from = self.herds[i].plan.last().expect("a stay").node;
-                if let Some(way) = self.land.way_to(from, to, &self.shut) {
+                if let Some(way) = self
+                    .land
+                    .way_to(self.herds[i].species, from, to, &self.shut)
+                {
                     self.herds[i].going = way;
                     self.herds[i].waits = true;
                 }

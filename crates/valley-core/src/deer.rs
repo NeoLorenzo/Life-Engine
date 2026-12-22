@@ -97,8 +97,16 @@ impl Species {
         }
     }
 
+    /// The deepest water they walk through, up to the chest. They can swim, but do not here.
+    pub const fn wades_cm(self) -> i32 {
+        match self {
+            Self::Red => 80,
+            Self::Roe => 40,
+        }
+    }
+
     /// How far from the middle of its range a group feeds.
-    const fn range_cm(self) -> i32 {
+    pub(crate) const fn range_cm(self) -> i32 {
         match self {
             Self::Red => 150_000,
             Self::Roe => 50_000,
@@ -682,6 +690,13 @@ impl Deers {
         Some(&self.herds[i])
     }
 
+    /// Food left on the grounds, per mille of what they can hold.
+    pub fn food_share(&self, species: Species) -> i64 {
+        let s = species as usize;
+        let left: i64 = self.food[s].iter().map(|f| i64::from(*f)).sum();
+        left * 1_000 / (i64::from(self.land.room[s]) * self.land.grounds as i64).max(1)
+    }
+
     /// The group of a deer.
     pub fn herd_of(&self, deer: u32) -> Option<&Herd> {
         self.herd(self.get(deer)?.herd)
@@ -814,7 +829,10 @@ impl Deers {
         let on_the_way = !herd.is_settled(&land, second) && stay.came.is_some();
         let ways: Vec<(u16, u16)> = match stay.came {
             Some((from, _)) if on_the_way => vec![(from, stay.node), (stay.node, from)],
-            _ => land.ways(stay.node).map(|to| (stay.node, to)).collect(),
+            _ => land
+                .ways(herd.species, stay.node)
+                .map(|to| (stay.node, to))
+                .collect(),
         };
         let far = i64::from(distance(here, person).0);
         let best = ways.into_iter().max_by_key(|&(from, to)| {
@@ -905,11 +923,11 @@ impl Deers {
         let lies = (if warm { 60 } else { 85 } + draw(2) % 75) * 60;
 
         if !land.is_ground(here) {
-            let ground = land.ways(here).next().unwrap_or(here);
+            let ground = land.ways(herd.species, here).next().unwrap_or(here);
             return (ground, What::Feed, feeds);
         }
         while let Some(to) = herd.going.pop_front() {
-            if !land.ways(here).any(|w| w == to) || self.shut.way(here, to) {
+            if !land.ways(herd.species, here).any(|w| w == to) || self.shut.way(here, to) {
                 herd.going.clear();
                 break;
             }
@@ -927,7 +945,7 @@ impl Deers {
         }
         if let Some(nursery) = herd.nursery
             && here != nursery
-            && let Some(way) = land.way_to(here, nursery, &self.shut)
+            && let Some(way) = land.way_to(herd.species, here, nursery, &self.shut)
         {
             herd.going = way;
             let to = herd.going.pop_front().expect("a ground further on");
@@ -970,7 +988,10 @@ impl Deers {
                 let far = distance(land.node(g), home).0;
                 far <= range || far < own
             };
-            let open: Vec<u16> = land.ways(here).filter(|&g| is_open(here, g)).collect();
+            let open: Vec<u16> = land
+                .ways(herd.species, here)
+                .filter(|&g| is_open(here, g))
+                .collect();
             let best = open
                 .iter()
                 .copied()

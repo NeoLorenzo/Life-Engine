@@ -218,9 +218,16 @@ fn no_deer_stands_in_deep_water_in_a_plant_or_in_a_hut() {
         // The last hour is settled: nobody's walk can change it any more.
         for minute in (s.minute.0 - 1_440..s.minute.0).step_by(7) {
             for deer in &s.deer.list {
-                let here = s.deer.pose(deer, minute * 60).point;
+                let pose = s.deer.pose(deer, minute * 60);
+                let here = pose.point;
                 let depth = water_depth_cm(&s, here);
-                assert!(depth <= 40, "deer {} in {depth} cm of water", deer.id);
+                // They wade on their way, up to the chest, and do everything else on land.
+                let most = match (pose.doing, deer.species) {
+                    (Doing::Walking | Doing::Trotting | Doing::Running, Species::Red) => 80,
+                    (Doing::Walking | Doing::Trotting | Doing::Running, Species::Roe) => 40,
+                    _ => 0,
+                };
+                assert!(depth <= most, "deer {} in {depth} cm of water", deer.id);
                 assert!(
                     s.layout.places.is_clear(here, 40),
                     "deer {} in a plant at {here:?}",
@@ -524,13 +531,15 @@ fn ten_years(seed: u32) {
                 }
             }
         }
+        if day % 10 == 0 {
+            assert_eq!(broken(&s), Vec::<String>::new());
+        }
         if day % year == 0 {
             let n = |species| of(&s, species).len() as f64 / km2;
             let (red, roe) = (n(Species::Red), n(Species::Roe));
             println!("seed {seed} year {} red {red:.2} roe {roe:.2}", day / year);
             assert!((1.5..=4.5).contains(&red), "{red} red deer per km²");
             assert!((1.0..=4.8).contains(&roe), "{roe} roe deer per km²");
-            assert_eq!(broken(&s), Vec::<String>::new());
         }
     }
     let mean = |v: &[usize]| v.iter().sum::<usize>() as f64 / v.len() as f64;

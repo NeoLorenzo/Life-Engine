@@ -771,8 +771,8 @@ impl Default for ValleyConfig {
 
             red_deer_per_km2: 3,
             roe_deer_per_km2: 3,
-            red_deer_food_kg_per_hectare: 40,
-            roe_deer_food_kg_per_hectare: 12,
+            red_deer_food_kg_per_hectare: 22,
+            roe_deer_food_kg_per_hectare: 8,
 
             hares_per_km2: 25,
             hare_range_hectares: 20,

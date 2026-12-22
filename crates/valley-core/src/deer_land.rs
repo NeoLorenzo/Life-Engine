@@ -8,7 +8,7 @@ use crate::deer::Species;
 use crate::geometry::{distance, distance_sq};
 use crate::hares::{away_from_line, line_is_walkable};
 use crate::layout::{ValleyLayout, on_main_land};
-use crate::mesh::circle_walkable;
+use crate::mesh::{GROUND_AREA, GroundMesh, circle_walkable, plane_height, triangle_at};
 use crate::places::PATCH_CM;
 use crate::rng::{RngStream, StreamKind};
 use crate::routes::NavMap;
@@ -53,6 +53,13 @@ impl Shut {
     }
 }
 
+/// A straight way to a node, and the deepest water on it in cm.
+#[derive(Debug, Clone, Copy)]
+struct Way {
+    to: u16,
+    deep: i32,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeerLand {
     layout: Arc<ValleyLayout>,
@@ -61,7 +68,7 @@ pub struct DeerLand {
     /// How many of the nodes are feeding grounds.
     pub grounds: usize,
     /// Where a straight way leads from each node.
-    ways: Vec<Vec<u16>>,
+    ways: Vec<Vec<Way>>,
     /// Dry places at the edge of the water, for each drinking place.
     banks: Vec<Vec<PointCm>>,
     /// Trees and bushes on each ground.
@@ -103,9 +110,17 @@ impl DeerLand {
         let longest = i64::from(LONGEST_WAY_CM).pow(2) as u64;
         for a in 0..grounds {
             for b in a + 1..grounds {
-                if distance_sq(nodes[a], nodes[b]) <= longest && dry(nodes[a], nodes[b]) {
-                    ways[a].push(b as u16);
-                    ways[b].push(a as u16);
+                if distance_sq(nodes[a], nodes[b]) > longest {
+                    continue;
+                }
+                let deep = if dry(nodes[a], nodes[b]) {
+                    0
+                } else {
+                    deepest(mesh, nodes[a], nodes[b])
+                };
+                if deep <= Species::Red.wades_cm() {
+                    ways[a].push(Way { to: b as u16, deep });
+                    ways[b].push(Way { to: a as u16, deep });
                 }
             }
         }
@@ -147,8 +162,12 @@ impl DeerLand {
                 (stands.len() >= 2).then_some((middle, stands))
             });
             if let Some((middle, stands)) = found {
-                ways[ground].push(nodes.len() as u16);
-                ways.push(vec![ground as u16]);
+                let way = |to: usize| Way {
+                    to: to as u16,
+                    deep: 0,
+                };
+                ways[ground].push(way(nodes.len()));
+                ways.push(vec![way(ground)]);
                 nodes.push(middle);
                 banks.push(stands);
             }
@@ -205,16 +224,18 @@ impl DeerLand {
             .map(|i| i as u16)
     }
 
-    /// The grounds a way leads to from a node.
-    pub(crate) fn ways(&self, node: u16) -> impl Iterator<Item = u16> + '_ {
-        let ways = &self.ways[usize::from(node)];
-        ways.iter().copied().filter(|&n| self.is_ground(n))
+    /// The grounds a way leads to from a node, through no water too deep for the species.
+    pub(crate) fn ways(&self, species: Species, node: u16) -> impl Iterator<Item = u16> + '_ {
+        self.ways[usize::from(node)]
+            .iter()
+            .filter(move |w| w.deep <= species.wades_cm() && self.is_ground(w.to))
+            .map(|w| w.to)
     }
 
     /// The drinking place of a ground.
     pub(crate) fn shore(&self, ground: u16) -> Option<u16> {
         let ways = &self.ways[usize::from(ground)];
-        ways.iter().copied().find(|&n| !self.is_ground(n))
+        ways.iter().map(|w| w.to).find(|&n| !self.is_ground(n))
     }
 
     pub(crate) fn banks(&self, node: u16) -> &[PointCm] {
@@ -222,7 +243,13 @@ impl DeerLand {
     }
 
     /// The grounds to go by from `from` to `to`, `to` among them.
-    pub(crate) fn way_to(&self, from: u16, to: u16, shut: &Shut) -> Option<VecDeque<u16>> {
+    pub(crate) fn way_to(
+        &self,
+        species: Species,
+        from: u16,
+        to: u16,
+        shut: &Shut,
+    ) -> Option<VecDeque<u16>> {
         let mut before = vec![None; self.nodes.len()];
         let mut next = VecDeque::from([from]);
         before[usize::from(from)] = Some(from);
@@ -236,7 +263,7 @@ impl DeerLand {
                 }
                 return Some(way);
             }
-            for n in self.ways(at) {
+            for n in self.ways(species, at) {
                 if before[usize::from(n)].is_none() && !shut.way(at, n) {
                     before[usize::from(n)] = Some(at);
                     next.push_back(n);
@@ -244,6 +271,23 @@ impl DeerLand {
             }
         }
         None
+    }
+
+    /// For each ground and drinking place, the first of those it is joined to by ways.
+    pub(crate) fn parts(&self, species: Species, shut: &Shut) -> Vec<u16> {
+        let mut part = vec![u16::MAX; self.nodes.len()];
+        for first in 0..self.nodes.len() as u16 {
+            let mut next = vec![first];
+            while let Some(at) = next.pop() {
+                if part[usize::from(at)] != u16::MAX {
+                    continue;
+                }
+                part[usize::from(at)] = first;
+                next.extend(self.ways(species, at).filter(|&n| !shut.way(at, n)));
+                next.extend(self.shore(at).filter(|_| self.is_ground(at)));
+            }
+        }
+        part
     }
 
     /// What lies too close to people: `hearths` in use, and `huts` that stand.
@@ -268,7 +312,11 @@ impl DeerLand {
                 if far <= own {
                     shut.nodes.insert(a);
                 }
-                for &b in self.ways[usize::from(a)].iter().filter(|&&b| b > a) {
+                for b in self.ways[usize::from(a)]
+                    .iter()
+                    .map(|w| w.to)
+                    .filter(|&b| b > a)
+                {
                     if away_from_line(at, self.node(a), self.node(b)).0 <= to_way {
                         shut.ways.insert((a, b));
                     }
@@ -451,6 +499,31 @@ impl DeerLand {
         let p = crate::hares::between(from, to, out, whole);
         self.clear(aside(p, from, to, lane))
     }
+}
+
+/// The deepest water within reach of deer on their way from `a` to `b`, in cm. It looks no further
+/// where that is too deep to wade.
+fn deepest(mesh: &GroundMesh, a: PointCm, b: PointCm) -> i32 {
+    let whole = i64::from(distance(a, b).0).max(1);
+    let mut deep = 0;
+    for side in [0, -1, 1, -2, 2] {
+        let off = side * WAY_HALF_CM / 2;
+        let (a, b) = (aside(a, a, b, off), aside(b, a, b, off));
+        for along in (0..=whole).step_by(100) {
+            let p = crate::hares::between(a, b, along, whole);
+            let Some(t) = triangle_at(mesh, p.x.0, p.y.0) else {
+                return i32::MAX;
+            };
+            if mesh.area[t] != GROUND_AREA {
+                let bed = plane_height(mesh, t, p.x.0, p.y.0, true);
+                deep = deep.max(plane_height(mesh, t, p.x.0, p.y.0, false) - bed);
+            }
+            if deep > Species::Red.wades_cm() {
+                return deep;
+            }
+        }
+    }
+    deep
 }
 
 /// `p` moved `off` cm to the left of the direction from `a` to `b`.
