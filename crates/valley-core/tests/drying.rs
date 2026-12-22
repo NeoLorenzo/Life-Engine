@@ -14,7 +14,7 @@ const NOON: i64 = 1_440 + 720;
 
 /// Someone well fed at home at noon, with a rack, plenty of firewood and `lots` in hand.
 fn at_home(lots: Vec<FoodLot>) -> ValleyState {
-    let mut cfg = ValleyConfig::flat_land();
+    let mut cfg = ValleyConfig::flat_land().skilled();
     cfg.founders = 1;
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = Minute(NOON);
@@ -167,7 +167,7 @@ fn a_store_loses_less_on_a_floor() {
 
 #[test]
 fn people_by_a_lake_put_up_racks_and_dry_fish() {
-    let s = create_valley(ValleyConfig::default()).expect("create valley");
+    let s = create_valley(ValleyConfig::default().skilled()).expect("create valley");
     let end = step_valley(&s, Minute(6 * 1_440));
     assert!(end.foragers.iter().any(|p| p.larder.racks > 0));
     assert!(end.totals.dried_kcal > 0);
@@ -176,7 +176,7 @@ fn people_by_a_lake_put_up_racks_and_dry_fish() {
 
 #[test]
 fn nobody_goes_to_and_fro_with_the_same_fish() {
-    let mut s = create_valley(ValleyConfig::default()).expect("create valley");
+    let mut s = create_valley(ValleyConfig::default().skilled()).expect("create valley");
     // Since they last set out for home with fish, whether they went back to the water and fished.
     let mut out = vec![false; s.foragers.len()];
     let mut fished = vec![false; s.foragers.len()];

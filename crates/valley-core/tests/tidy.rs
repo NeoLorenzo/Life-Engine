@@ -13,7 +13,7 @@ const NOON: i64 = 1_440 + 720;
 /// People of these degrees of conscientiousness, well fed at noon, with 40 kg of sticks each lying
 /// about at the one hearth they share.
 fn hearth_of(conscientiousness: &[i32]) -> ValleyState {
-    let mut cfg = ValleyConfig::flat_land();
+    let mut cfg = ValleyConfig::flat_land().skilled();
     cfg.founders = conscientiousness.len() as i32;
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = Minute(NOON);

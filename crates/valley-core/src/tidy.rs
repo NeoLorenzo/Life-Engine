@@ -125,14 +125,14 @@ mod tests {
 
     #[test]
     fn the_careful_put_up_with_less_mess() {
-        let c = ValleyConfig::default();
+        let c = ValleyConfig::default().skilled();
         let bears = |z: i32| mess_bearable(&c, &with(z, 0)).0;
         assert_eq!([bears(1_500), bears(0), bears(-1_500)], [1, 25, 51]);
     }
 
     #[test]
     fn the_outgoing_wait_for_company_and_the_quiet_for_the_crowd_to_go() {
-        let c = ValleyConfig::default();
+        let c = ValleyConfig::default().skilled();
         let later = |z: i32| {
             [None, Some(0), Some(1), Some(4)].map(|company| cooks_later(&c, &with(0, z), company))
         };

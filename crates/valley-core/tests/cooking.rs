@@ -14,7 +14,7 @@ const NOON: i64 = 1_440 + 720;
 /// One person at home at noon with `raw` kcal of fresh fish and `wood` kg of firewood, in a valley
 /// with nothing else to eat.
 fn cook_at_home(raw: i32, wood: i32) -> ValleyState {
-    let mut cfg = ValleyConfig::flat_land();
+    let mut cfg = ValleyConfig::flat_land().skilled();
     cfg.founders = 1;
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = Minute(NOON);

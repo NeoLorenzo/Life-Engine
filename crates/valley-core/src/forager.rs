@@ -25,10 +25,11 @@ use crate::cord::{
 use crate::drying::{floor_pays, hang_per_hour, rack_pays};
 use crate::engine::{Forager, TripGoal};
 use crate::fire::campfire_burn;
-use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kcal, shelf_life_of};
+use crate::food::{FoodKind, carried_by_food, carried_kcal, raw_kcal, shelf_life_of};
 use crate::geometry::{distance, distance_sq};
 use crate::hides::SkinWork;
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
+use crate::lore::Skill;
 use crate::nature::{PersonNature, trait_factor};
 use crate::perception::{Checked, CropSeen};
 use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
@@ -869,6 +870,112 @@ fn explore(
     }
 }
 
+/// Someone who knows no food to be had looks further for some. Where there is nothing new to see in
+/// time, they go and look at what might be food instead: bushes with berries on them, or water large
+/// enough for fish. Being there, with time on their hands, is what may show them how.
+fn seek_food(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> TaskChoice {
+    let new_ground = explore(
+        view,
+        ActionReason::SeekingFood,
+        false,
+        speed,
+        kcache,
+        shared,
+    );
+    if new_ground.reason == ActionReason::SeekingFood {
+        return new_ground;
+    }
+    puzzling_food(view, speed, kcache, shared, first_tri).unwrap_or(new_ground)
+}
+
+/// The nearest thing someone knows of that might be food, though they do not know how to get it.
+fn puzzling_food(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let person = view.person;
+    if person.nature.work_per_mille.0 < 1_000 {
+        return None;
+    }
+    let from = person.position;
+    let mut best: Option<(i32, PointCm, bool)> = None;
+    if !person.knows(Skill::Berries) {
+        let kind = PlaceKind::BerryThicket;
+        let expect = StockExpecter::for_person(view.config, person, kind, view.minute);
+        let share = person.expected_share(view.config);
+        let at = |id: usize| PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
+        let found = nearest_known(
+            view.places,
+            &person.memory,
+            from,
+            kind,
+            i64::from(person.nature.exploring_range_cm.0)
+                + i64::from(distance(from, person.hearth).0),
+            |id, _| {
+                let seen = person.memory.checked_at(view.places, id);
+                expect.expected(view.places.plant_count(id), seen, share) > 0
+                    && can_visit(view, at(id), speed, &mut shared.height_cache)
+                    && reachability_place(view, Some(id), at(id), first_tri, kcache, shared)
+            },
+        );
+        best = found.map(|(id, cm)| (cm, at(id), view.places.is_at(from, id)));
+    }
+    if !person.knows(Skill::HandFishing) {
+        let mut waters: Vec<(i32, i32)> = person
+            .memory
+            .known_banks
+            .known_body_set()
+            .iter()
+            .filter(|&&body| !is_puddle(view.nav, view.config, body))
+            .filter_map(|&body| Some((body_distance_bound(view.nav, from, body)?.0, body)))
+            .collect();
+        waters.sort_unstable();
+        for (least, body) in waters {
+            if best.is_some_and(|b| b.0 <= least) {
+                break;
+            }
+            let bank = nearest_banks_scratch(
+                view.nav,
+                view.config,
+                from,
+                &person.memory.knowledge,
+                &person.memory.known_banks,
+                speed,
+                1,
+                Some(body),
+                kcache,
+                shared,
+            );
+            let Some(point) = bank.first().map(|b| b.bank.point) else {
+                continue;
+            };
+            let cm = distance(from, point).0;
+            if best.is_none_or(|b| cm < b.0)
+                && can_visit(view, point, speed, &mut shared.height_cache)
+                && reachability(view, point, first_tri, kcache, shared)
+            {
+                best = Some((cm, point, cm <= view.config.reach_cm.0));
+            }
+        }
+    }
+    best.map(|(_, point, here)| {
+        if here {
+            TaskChoice::rest(ActionReason::SeekingFood)
+        } else {
+            TaskChoice::walk_to(point, ActionReason::SeekingFood)
+        }
+    })
+}
+
 fn water_goal(
     view: &ForagerView<'_>,
     severe: bool,
@@ -1036,7 +1143,7 @@ fn untried_fish_rate(config: &ValleyConfig, person: &Forager) -> i32 {
     let full = person.skills.fish_rate;
     let doubted =
         (i128::from(full) * i128::from(person.expected_share(config).0)).div_euclid(1_000) as i32;
-    doubted.max(full.min(person.nature.rates.pick_kcal_per_hour.0 + 1))
+    doubted.max(full.min(person.nature.rates.effort_kcal_per_hour() + 1))
 }
 
 /// Food someone remembers or expects in one place.
@@ -1064,6 +1171,12 @@ pub fn food_sources(
 ) -> Vec<FoodSource> {
     let memory = &person.memory;
     let share = person.expected_share(config);
+    // Where people live who know how, they put up a spit to cook on.
+    let cook_rate = if person.knows(Skill::Spit) {
+        on_spit_per_hour(config)
+    } else {
+        by_hand_per_hour(config)
+    };
     // One spot to fish from for each water in each chunk of land.
     let mut taken = vec![0u64; nav.access_banks.len().div_ceil(64)];
     let mut out = Vec::new();
@@ -1110,8 +1223,7 @@ pub fn food_sources(
         if rate > 0 {
             out.push(FoodSource {
                 at: bank.point,
-                // Where people live, they put up a spit to cook on.
-                rate: i64::from(with_cooking(rate as i32, on_spit_per_hour(config))),
+                rate: i64::from(with_cooking(rate as i32, cook_rate)),
                 stock_kcal,
                 body_id: Some(bank.body_id),
             });
@@ -1120,7 +1232,7 @@ pub fn food_sources(
 
     for (kind, full) in [
         (PlaceKind::HazelThicket, person.skills.nut_rate),
-        (PlaceKind::BerryThicket, person.skills.forage_rate),
+        (PlaceKind::BerryThicket, person.skills.berry_rate),
     ] {
         let expect = StockExpecter::for_person(config, person, kind, minute);
         if !expect.in_window {
@@ -1426,7 +1538,7 @@ fn fish_the_near_side(
         shared,
     ) {
         let rate = catch_rate(view, near.bank.body_id);
-        if rate <= person.nature.rates.pick_kcal_per_hour.0
+        if rate <= person.nature.rates.effort_kcal_per_hour()
             || !in_range(person, near.bank.point)
             || !Score::of_rate(rate, near.minutes.0).gt(best)
         {
@@ -1544,7 +1656,8 @@ fn cook_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     }
     // Fish to dry has to be split, and nobody does that without an edge.
     let gear = &person.gear;
-    let spare = if gear.flakes > 0 || gear.core > 0 || person.stone > 0 {
+    let edge = gear.flakes > 0 || gear.core > 0 || person.stone > 0;
+    let spare = if person.knows(Skill::Rack) && edge {
         fish_to_hang(view, raw)
     } else {
         0
@@ -1576,8 +1689,10 @@ fn cook_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
         .building
         .is_some_and(|b| b.what == spit && b.at == person.hearth);
     let wood = spit.wood(config).0 + campfire_burn(config).0;
+    let knows_spits = person.knows(Skill::Spit);
     let build = begun
         || (person.building.is_none()
+            && knows_spits
             && !view.fire.spit_free
             && view.fire.spits < SPITS_ROUND_A_FIRE
             && view.fire.wood.0 >= wood
@@ -1590,7 +1705,7 @@ fn cook_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     }
     Some(TaskChoice {
         kind: TaskKind::Cook,
-        production_per_hour: if view.fire.spit_free {
+        production_per_hour: if knows_spits && view.fire.spit_free {
             on_spit_per_hour(config)
         } else {
             by_hand_per_hour(config)
@@ -1610,7 +1725,8 @@ fn racks_have_room(view: &ForagerView<'_>) -> bool {
 fn dries_fish(view: &ForagerView<'_>) -> bool {
     let skills = &view.person.skills;
     let need = fish_to_dry(view);
-    skills.fish_rate > 0
+    view.person.knows(Skill::Rack)
+        && skills.fish_rate > 0
         && need >= i64::from(skills.fish_rate)
         && (racks_have_room(view)
             || rack_pays(
@@ -1672,6 +1788,9 @@ fn gear_step(
     };
     let to_cut = lacks.sheet.0 > 0 || lacks.cord > lacks.twistable;
     if lacks.edge || (to_cut && person.gear.flakes == 0) {
+        if !person.knows(Skill::Flakes) {
+            return GearStep::Cannot;
+        }
         if person.gear.core > 0 || person.stone > 0 {
             return step(Some(strike_a_flake()));
         }
@@ -1679,6 +1798,9 @@ fn gear_step(
             let reason = ActionReason::FetchingAStoneForFlakes;
             work_at(view, id, TaskKind::Gather, reason, 60, 1)
         }));
+    }
+    if !person.knows(if to_cut { Skill::Bark } else { Skill::Cord }) {
+        return GearStep::Cannot;
     }
     if !to_cut {
         return step(Some(if at_hearth(person) {
@@ -1768,8 +1890,20 @@ fn cut_fibre(
     })
 }
 
-/// Making a tray to carry food in or a strap to carry sticks with, once that saves more walking
-/// than it takes.
+/// Whether someone who has fished has a use for a spear: it would bring in more than any food they
+/// know of at this time of year.
+fn wants_spear(view: &ForagerView<'_>) -> bool {
+    let (config, person) = (view.config, view.person);
+    let rate = i64::from(person.skills.fish_rate) * i64::from(config.fish_kcal_per_hour.0)
+        / i64::from(config.hand_fish_kcal_per_hour.0);
+    person.knows(Skill::FishSpear)
+        && person.spear.is_none()
+        && !person.fish_memory.is_empty()
+        && rate > i64::from(food_per_hour(config, &person.skills, view.minute))
+}
+
+/// Making a fishing spear, or a tray to carry food in or a strap to carry sticks with, once that
+/// saves more time than it takes.
 fn carrying_gear(
     view: &ForagerView<'_>,
     speed: i32,
@@ -1785,7 +1919,8 @@ fn carrying_gear(
         .building
         .filter(|b| b.at == person.hearth)
         .map(|b| b.what);
-    if begun.is_some_and(|what| !matches!(what, Structure::Tray | Structure::Strap)) {
+    let gear = [Structure::Spear, Structure::Tray, Structure::Strap];
+    if begun.is_some_and(|what| !gear.contains(&what)) {
         return None;
     }
     let mut wanted = |what: Structure, pays: bool| {
@@ -1803,7 +1938,9 @@ fn carrying_gear(
             view.minute,
         );
     let strap = person.gear.strap.is_none() && strap_pays(config, places, person, view.minute);
-    wanted(Structure::Tray, tray).or_else(|| wanted(Structure::Strap, strap))
+    wanted(Structure::Spear, wants_spear(view))
+        .or_else(|| wanted(Structure::Tray, tray))
+        .or_else(|| wanted(Structure::Strap, strap))
 }
 
 /// Putting up `what` at home, first getting what ties it together and then the wood for it, if there
@@ -1817,6 +1954,9 @@ fn build_at_home(
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
     let (config, person) = (view.config, view.person);
+    if !person.knows(Skill::of(what)) {
+        return None;
+    }
     let begun = person
         .building
         .is_some_and(|b| b.what == what && b.at == person.hearth);
@@ -1834,7 +1974,9 @@ fn build_at_home(
         night_wood(config).0
     };
     let wood = what.wood(config).0;
-    if begun || wood == 0 || view.fire.wood.0 >= wood + tonight {
+    // The point of a spear is hardened in the fire.
+    let fire = what != Structure::Spear || view.fire.ready;
+    if fire && (begun || wood == 0 || view.fire.wood.0 >= wood + tonight) {
         return Some(if at_hearth(person) {
             TaskChoice {
                 kind: TaskKind::Build,
@@ -1975,7 +2117,7 @@ fn food_goal_body(
     let daylight = dusk_minute(view.config, view.minute)
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
-    let pick_cost = person.nature.rates.pick_kcal_per_hour.0;
+    let pick_cost = person.nature.rates.effort_kcal_per_hour();
 
     let to_dry = for_store && !person.store_trip && dries_fish(view);
     let nuts_to_store = person.store_trip || has_store_need(view);
@@ -1983,7 +2125,7 @@ fn food_goal_body(
     // What fishing brings once the time to cook or hang the catch is counted.
     let cook_rate = if for_store {
         hang_per_hour(view.config)
-    } else if view.fire.spits > 0 {
+    } else if view.fire.spits > 0 && person.knows(Skill::Spit) {
         on_spit_per_hour(view.config)
     } else {
         by_hand_per_hour(view.config)
@@ -2085,18 +2227,8 @@ fn food_goal_body(
         }
     }
 
-    let full_berries = full_rate_of(
-        person.skills.forage_rate,
-        person.skills.nut_rate,
-        person.skills.fish_rate,
-        FoodKind::Berries,
-    );
-    let full_nuts = full_rate_of(
-        person.skills.forage_rate,
-        person.skills.nut_rate,
-        person.skills.fish_rate,
-        FoodKind::Nuts,
-    );
+    let full_berries = person.skills.berry_rate;
+    let full_nuts = person.skills.nut_rate;
     let places = view.places;
     let speed_i128 = i128::from(speed.max(1));
     let share = person.expected_share(view.config);
@@ -2549,7 +2681,7 @@ fn food_per_hour(config: &ValleyConfig, skills: &DerivedSkills, minute: Minute) 
     };
     let mut best = skills.fish_rate;
     if in_season(config.berry_season) {
-        best = best.max(skills.forage_rate);
+        best = best.max(skills.berry_rate);
     }
     if in_season(config.nut_season) {
         best = best.max(skills.nut_rate);
@@ -2586,6 +2718,9 @@ fn leaf_work(
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
     let (config, person) = (view.config, view.person);
+    if !person.knows(Skill::LeafBed) {
+        return None;
+    }
     let load = leaf_load(config, &person.nature);
     let skills = &person.skills;
     let food_rate = food_per_hour(config, skills, view.minute);
@@ -2734,7 +2869,7 @@ fn trap_site(
     shared: &mut SharedNavScratch,
 ) -> Option<TaskChoice> {
     let (config, person) = (view.config, view.person);
-    if !person.trapping.knows || person.nature.work_per_mille.0 < 1_000 {
+    if !person.knows(Skill::Traps) || person.nature.work_per_mille.0 < 1_000 {
         return None;
     }
     let walk = |a: PointCm, b: PointCm| estimate_minutes(config, a, b, speed, 0).0;
@@ -2879,11 +3014,27 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
                 ..TaskChoice::rest(ActionReason::MakingAnAxe)
             };
         }
+        // The evening fire is the one to harden a spear in.
+        let spear = Structure::Spear;
+        let begun = person
+            .building
+            .filter(|b| b.at == person.hearth)
+            .map(|b| b.what);
+        let wood = spear.wood(view.config).0 + campfire_burn(view.config).0;
+        if view.fire.ready
+            && (begun == Some(spear)
+                || (begun.is_none() && view.fire.wood.0 >= wood && wants_spear(view)))
+        {
+            return TaskChoice {
+                kind: TaskKind::Build,
+                ..TaskChoice::rest(ActionReason::Building(spear))
+            };
+        }
         // Whatever cord they are short of, as far as what they brought home goes.
         if let Some(job) = person.job.or(axe.then_some(Job::Axe)) {
             let lacks = person.gear.lacks(job.needs(view.config));
             let length = lacks.cord.min(lacks.twistable);
-            if length.0 > 0 {
+            if length.0 > 0 && person.knows(Skill::Cord) {
                 return TaskChoice {
                     job: Some(job),
                     ..twist_cord(view, length)
@@ -2901,6 +3052,9 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
 
 /// Working on a skin the household has a use for, with nothing better to do.
 fn work_on_skins(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    if !view.person.knows(Skill::SoftSkins) {
+        return None;
+    }
     let reason = match view.skin_work? {
         SkinWork::Scraping => ActionReason::ScrapingASkin,
         SkinWork::Softening => ActionReason::SofteningASkin,
@@ -2956,14 +3110,7 @@ fn children_first_goal(
             return Some(choice);
         }
         if carried == 0 {
-            return Some(explore(
-                view,
-                ActionReason::SeekingFood,
-                false,
-                speed,
-                kcache,
-                shared,
-            ));
+            return Some(seek_food(view, speed, kcache, shared, first_tri));
         }
     }
     (!at_hearth(person)).then(take_home)
@@ -3417,14 +3564,7 @@ pub fn decide_task_with_workspace(
                         if raw_afield {
                             return take_catch_home();
                         }
-                        explore(
-                            view,
-                            ActionReason::SeekingFood,
-                            false,
-                            speed,
-                            kcache,
-                            shared,
-                        )
+                        seek_food(view, speed, kcache, shared, &mut first_tri)
                     })
                 } else {
                     wood_goal(view, speed, kcache, shared, &mut first_tri).unwrap_or_else(|| {
@@ -3489,7 +3629,8 @@ fn practice_choice(
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
     let person = view.person;
-    if person.nature.work_per_mille.0 < 1_000
+    if person.ideas() == 0
+        || person.nature.work_per_mille.0 < 1_000
         || person.practiced_today
             >= practice_budget(view.config, person.nature.conscientiousness_practice)
     {
@@ -3799,7 +3940,7 @@ mod tests {
 
     #[test]
     fn a_poor_harvest_seen_so_far_lowers_what_is_expected_elsewhere() {
-        let config = ValleyConfig::default();
+        let config = ValleyConfig::default().skilled();
         let start = crate::calendar::last_window_start_minute(
             &config,
             config.nut_season,
@@ -3826,7 +3967,7 @@ mod tests {
 
     #[test]
     fn remembered_nuts_dwindle_once_the_season_is_over() {
-        let config = ValleyConfig::default();
+        let config = ValleyConfig::default().skilled();
         let start = crate::calendar::last_window_start_minute(
             &config,
             config.nut_season,

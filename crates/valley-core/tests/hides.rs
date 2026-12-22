@@ -13,7 +13,7 @@ use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute};
 /// of hares they have just skinned lie with the first of them.
 fn camp(founders: i32, skins: usize) -> ValleyState {
     let start = Minute(12 * MINUTES_PER_DAY + 17 * 60);
-    let mut cfg = ValleyConfig::default().sized(Cm(300_000));
+    let mut cfg = ValleyConfig::default().skilled().sized(Cm(300_000));
     cfg.founders = founders;
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = start;

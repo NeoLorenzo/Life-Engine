@@ -37,6 +37,8 @@ pub enum Structure {
     Tray,
     /// Cord knotted into a sling to carry sticks on the back.
     Strap,
+    /// A pole charred in the fire and scraped to a point.
+    Spear,
 }
 
 impl Structure {
@@ -47,6 +49,7 @@ impl Structure {
             Self::Spit => config.spit_wood,
             Self::Rack => config.rack_wood,
             Self::Floor => config.floor_wood,
+            Self::Spear => config.spear_wood,
             Self::Hut | Self::Tray | Self::Strap => Kg::ZERO,
         }
     }
@@ -61,6 +64,7 @@ impl Structure {
             Self::Hut => config.hut_tie_minutes.0,
             Self::Tray => config.tray_build_minutes.0,
             Self::Strap => config.strap_build_minutes.0,
+            Self::Spear => config.spear_make_minutes.0,
         }
     }
 }
@@ -504,6 +508,7 @@ pub(crate) fn work_on_building(
                 lose_ties(state, Structure::Strap);
             }
         }
+        (Structure::Spear, _) => crate::spear::finish(state, id, minute),
     }
     Some(BuiltEvent {
         minute,
@@ -528,7 +533,8 @@ pub fn built_wood(state: &ValleyState) -> i64 {
         })
         .sum();
     let traps = state.traps.list.len() as i64 * i64::from(state.config.trap_wood.0);
-    camps + people + traps
+    let spears = crate::spear::spear_wood(&state.config, &state.foragers);
+    camps + people + traps + spears
 }
 
 #[cfg(test)]

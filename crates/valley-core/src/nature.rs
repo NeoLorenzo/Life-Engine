@@ -82,6 +82,15 @@ pub struct EnergyRates {
     pub cold_sleep_kcal_per_hour: Kcal,
 }
 
+impl EnergyRates {
+    /// What an hour of picking or fishing costs on top of doing nothing: food that brings in more
+    /// is worth having.
+    #[inline]
+    pub const fn effort_kcal_per_hour(&self) -> i32 {
+        self.pick_kcal_per_hour.0 - self.rest_kcal_per_hour.0
+    }
+}
+
 /// Hydration deficit thresholds scaled to body mass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThirstThresholds {

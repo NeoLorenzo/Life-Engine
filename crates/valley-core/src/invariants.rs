@@ -11,9 +11,11 @@ use crate::geometry::distance;
 use crate::growth::death_hazard;
 use crate::kin::are_kin_foragers;
 use crate::lifecycle::{age_of, body_age, fate_draws};
+use crate::lore::lore_violations;
 use crate::nature::{derive_nature, nature_violations};
 use crate::nursing::milk_only;
 use crate::skills::{MakingCheck, skill_violations};
+use crate::spear::held;
 use crate::stores::store_kcal;
 use crate::tasks::TaskKind;
 use crate::ties::tie_violations;
@@ -367,6 +369,20 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         violations.push(InvariantViolation::new(
             InvariantKind::WoodStockConservation,
             format!("valley wood conservation discrepancy: {wood_diff} kg"),
+        ));
+    }
+
+    let spears = state.totals.spears;
+    if spears.made != held(&state.foragers) + spears.gone {
+        violations.push(InvariantViolation::new(
+            InvariantKind::StructuralBounds,
+            format!("valley spears do not add up: {spears:?}"),
+        ));
+    }
+    for err in lore_violations(state) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::StructuralBounds,
+            err,
         ));
     }
 

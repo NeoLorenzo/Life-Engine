@@ -91,7 +91,8 @@ impl Job {
             sheet: Cm(0),
         };
         match self {
-            Self::Build(Structure::Spit) => Needs {
+            // Charred wood scrapes to a point on any rough stone.
+            Self::Build(Structure::Spit | Structure::Spear) => Needs {
                 edge: false,
                 ..none
             },
@@ -962,7 +963,7 @@ mod tests {
 
     /// Two people in an empty valley; the second has a flake, 5 m of strips and 3 m of cord to spare.
     fn two_people() -> ValleyState {
-        let mut c = ValleyConfig::flat_land();
+        let mut c = ValleyConfig::flat_land().skilled();
         c.founders = 2;
         let mut s = crate::engine::create_valley(c).expect("create valley");
         s.foragers[1].gear = gear(500, 300);

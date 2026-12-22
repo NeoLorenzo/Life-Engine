@@ -17,7 +17,7 @@ const NEXT_NIGHT: i64 = 2 * 1_440 + 1_300;
 /// One camp of eight in a valley `size` across, on an evening when all are home by the fire and
 /// know all the land and every shore.
 fn evening_camp(size: i32) -> ValleyState {
-    let mut cfg = ValleyConfig::default().sized(Cm(size));
+    let mut cfg = ValleyConfig::default().skilled().sized(Cm(size));
     cfg.founders = 8;
     cfg.scattered = false;
     let mut s = create_valley(cfg).expect("create valley");

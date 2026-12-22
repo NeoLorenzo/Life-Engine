@@ -25,7 +25,7 @@ use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, Po
 use valley_core::view::PlaceKind;
 
 fn no_deaths_config(founders: i32) -> ValleyConfig {
-    let mut cfg = ValleyConfig::flat_land();
+    let mut cfg = ValleyConfig::flat_land().skilled();
     cfg.founders = founders;
     cfg.scattered = false;
     cfg.death_per_million_by_age = [0; 111];
@@ -143,7 +143,7 @@ fn ages_and_founder_birth_minutes_match_stream_across_year_lengths() {
     for dpy in [90, 365, 8] {
         let cfg = ValleyConfig {
             days_per_year: dpy,
-            ..ValleyConfig::default()
+            ..ValleyConfig::default().skilled()
         };
         let birth = Minute(-(2 * i64::from(dpy) + i64::from(dpy).div_euclid(4)) * MINUTES_PER_DAY);
         let expected =
@@ -152,7 +152,7 @@ fn ages_and_founder_birth_minutes_match_stream_across_year_lengths() {
         assert_eq!(age_years(expected), 2);
     }
 
-    let s = create_valley(ValleyConfig::default()).expect("default valley");
+    let s = create_valley(ValleyConfig::default().skilled()).expect("default valley");
     let expected_births = draw_birth_minutes(&s.config);
     let actual_births: Vec<Minute> = s.foragers.iter().map(|p| p.birth_minute).collect();
     assert_eq!(actual_births, expected_births);
@@ -725,7 +725,7 @@ fn a_father_takes_a_thirsty_motherless_toddler_to_water() {
     let with_water = ValleyConfig {
         founders: 2,
         scattered: false,
-        ..ValleyConfig::default()
+        ..ValleyConfig::default().skilled()
     };
     let mut s = family_in(with_water, 10 * 60);
     let child = spawn_child(&mut s, 0, 1, 1_500);

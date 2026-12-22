@@ -11,7 +11,7 @@ use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, Po
 /// Two strangers at hearths 45 m apart one morning, with full stores and nothing else to do.
 fn neighbours() -> ValleyState {
     let start = Minute(MINUTES_PER_DAY + 9 * 60);
-    let mut cfg = ValleyConfig::flat_land().sized(Cm(200_000));
+    let mut cfg = ValleyConfig::flat_land().skilled().sized(Cm(200_000));
     cfg.founders = 2;
     // No leaves, bark or nettles, so no beds to make and nothing to tie a floor with.
     let window = |start, end| SeasonWindow {

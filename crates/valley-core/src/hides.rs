@@ -7,6 +7,7 @@ use crate::config::ValleyConfig;
 use crate::engine::{Forager, ValleyState};
 use crate::forager::at_hearth;
 use crate::kin::{can_walk, children_at_home};
+use crate::tasks::ActionReason;
 use crate::units::{Kg, MINUTES_PER_DAY, Minute};
 
 /// The skins somebody keeps. They weigh next to nothing.
@@ -37,6 +38,15 @@ pub enum SkinWork {
     Scraping,
     /// Rubbing a dry one soft and smoking it over the fire.
     Softening,
+}
+
+/// The work on a skin that somebody is doing for this reason.
+pub(crate) const fn skin_work_of(reason: ActionReason) -> Option<SkinWork> {
+    match reason {
+        ActionReason::ScrapingASkin => Some(SkinWork::Scraping),
+        ActionReason::SofteningASkin => Some(SkinWork::Softening),
+        _ => None,
+    }
 }
 
 impl Skins {

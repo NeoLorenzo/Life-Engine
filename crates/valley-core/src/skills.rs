@@ -47,23 +47,30 @@ pub struct DerivedSkills {
     pub wood_skill: i32,
     pub craft_skill: i32,
     pub proficiency: Vec<i32>,
+    /// What an hour of picking would bring, whether or not they know berries for food: the measure
+    /// of what their time is worth.
     pub forage_rate: i32,
+    pub berry_rate: i32,
     pub nut_rate: i32,
     pub fish_rate: i32,
     pub wood_rate: i32,
 }
 
-/// Complete starting skill state for a founder.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FounderSkills {
-    pub talents: Talents,
-    pub learn: Talents,
-    pub state: ExperienceState,
-    pub ideas: u32,
-    pub known: u32,
-    pub practiced_today: i64,
-    pub skills: DerivedSkills,
-    pub craft_today: Vec<i64>,
+/// How someone gets fish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Way {
+    #[default]
+    Unknown,
+    ByHand,
+    Spear,
+}
+
+/// The foods someone knows how to get.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Foods {
+    pub nuts: bool,
+    pub berries: bool,
+    pub fish: Way,
 }
 
 /// How a person acquired the idea of an axe technique.
@@ -109,6 +116,7 @@ pub struct SkillState {
     pub gain_remainder: Vec<i64>,
     pub ideas: u32,
     pub known: u32,
+    pub foods: Foods,
     pub practiced_today: i64,
     pub craft_today: Vec<i64>,
     pub seconds_today: TaskSeconds,
@@ -167,6 +175,7 @@ pub fn skills_of(
     config: &ValleyConfig,
     experience: &[i64],
     ideas: u32,
+    foods: Foods,
     work: PerMille,
 ) -> DerivedSkills {
     let forage_skill = skill_of(config, experience[FORAGE], config.forage_half_hours);
@@ -191,8 +200,21 @@ pub fn skills_of(
         craft_skill,
         proficiency,
         forage_rate: forage(config.berry_kcal_per_hour.0),
-        nut_rate: forage(config.nut_kcal_per_hour.0),
-        fish_rate: forage(config.fish_kcal_per_hour.0),
+        berry_rate: if foods.berries {
+            forage(config.berry_kcal_per_hour.0)
+        } else {
+            0
+        },
+        nut_rate: if foods.nuts {
+            forage(config.nut_kcal_per_hour.0)
+        } else {
+            0
+        },
+        fish_rate: match foods.fish {
+            Way::Unknown => 0,
+            Way::ByHand => forage(config.hand_fish_kcal_per_hour.0),
+            Way::Spear => forage(config.fish_kcal_per_hour.0),
+        },
         wood_rate: ((i128::from(config.wood_per_hour.0) * i128::from(wood_skill) * work_i)
             .div_euclid(100_000)) as i32,
     }
@@ -281,28 +303,6 @@ pub fn founder_experience(config: &ValleyConfig, learn: Talents, known: u32) -> 
     }
 }
 
-/// Complete founder skills initialized at valley creation.
-pub fn founder_skills(
-    config: &ValleyConfig,
-    talents: Talents,
-    known: u32,
-    work: PerMille,
-) -> FounderSkills {
-    let learn = learn_of(config, talents);
-    let state = founder_experience(config, learn, known);
-    let skills = skills_of(config, &state.experience, known, work);
-    FounderSkills {
-        talents,
-        learn,
-        state,
-        ideas: known,
-        known,
-        practiced_today: 0,
-        skills,
-        craft_today: vec![0; config.axe_techniques.len()],
-    }
-}
-
 /// Seconds worked today ordered by experience slot (`forage`, `gather`, then each technique).
 pub fn worked_today(seconds_today: TaskSeconds, craft_today: &[i64]) -> Vec<i64> {
     let mut out = Vec::with_capacity(TECHNIQUE + craft_today.len());
@@ -323,7 +323,7 @@ pub fn skill_day(config: &ValleyConfig, person: &mut SkillState, minute: Minute)
     };
     let next = experience_day(config, &before, &worked, person.learn);
     let work = age_factors(config, age_milli(config, person.birth_minute, minute)).work;
-    let skills = skills_of(config, &next.experience, person.ideas, work);
+    let skills = skills_of(config, &next.experience, person.ideas, person.foods, work);
     person.experience = next.experience.clone();
     person.fade_remainder = next.fade_remainder;
     person.gain_remainder = next.gain_remainder;
@@ -481,8 +481,7 @@ pub fn skill_violations(
         errors.push(format!("person {}: invalid experience", person.id));
     }
     let all = (1u32 << tech_count) - 1;
-    if (person.ideas & !all) != 0 || (person.known & !person.ideas) != 0 || !knows(person.known, 0)
-    {
+    if (person.ideas & !all) != 0 || (person.known & !person.ideas) != 0 {
         errors.push(format!(
             "person {}: impossible ideas or techniques known",
             person.id
@@ -501,6 +500,7 @@ pub fn skill_violations(
         config,
         &person.experience,
         person.ideas,
+        person.foods,
         person.work_per_mille,
     );
     for (name, matches) in [
@@ -521,6 +521,7 @@ pub fn skill_violations(
             "forageRate",
             person.skills.forage_rate == expected.forage_rate,
         ),
+        ("berryRate", person.skills.berry_rate == expected.berry_rate),
         ("nutRate", person.skills.nut_rate == expected.nut_rate),
         ("fishRate", person.skills.fish_rate == expected.fish_rate),
         ("woodRate", person.skills.wood_rate == expected.wood_rate),
@@ -858,30 +859,28 @@ mod tests {
     #[test]
     fn skill_violations_catch_inconsistent_rates_ideas_and_making_attempts() {
         let c = ValleyConfig::default();
-        let fs = founder_skills(
-            &c,
-            Talents {
-                forage: 0,
-                wood: 0,
-                craft: 0,
-            },
-            1,
-            PerMille(1_000),
-        );
+        let talents = Talents {
+            forage: 0,
+            wood: 0,
+            craft: 0,
+        };
+        let foods = Foods::default();
+        let start = founder_experience(&c, learn_of(&c, talents), 1);
         let mut person = SkillState {
             id: 0,
             birth_minute: Minute(0),
-            talents: fs.talents,
-            learn: fs.learn,
-            experience: fs.state.experience,
-            fade_remainder: fs.state.fade_remainder,
-            gain_remainder: fs.state.gain_remainder,
-            ideas: fs.ideas,
-            known: fs.known,
-            practiced_today: fs.practiced_today,
-            craft_today: fs.craft_today,
+            talents,
+            learn: learn_of(&c, talents),
+            skills: skills_of(&c, &start.experience, 1, foods, PerMille(1_000)),
+            experience: start.experience,
+            fade_remainder: start.fade_remainder,
+            gain_remainder: start.gain_remainder,
+            ideas: 1,
+            known: 1,
+            foods,
+            practiced_today: 0,
+            craft_today: vec![0; c.axe_techniques.len()],
             seconds_today: no_task_seconds(),
-            skills: fs.skills,
             openness_invent: PerMille(1_000),
             conscientiousness_practice: PerMille(1_000),
             work_per_mille: PerMille(1_000),

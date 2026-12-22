@@ -21,6 +21,7 @@ use crate::huts::weather_huts;
 use crate::kin::fire_warms;
 use crate::leaves::{crush_beds_and_covers, night_rate};
 use crate::lifecycle::lifecycle;
+use crate::lore;
 use crate::nature::person_config;
 use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
@@ -60,6 +61,9 @@ pub(crate) fn world_wake_with_workspace(
             state.totals.spoiled_kcal += lost;
             state.today.store_spoiled_kcal += lost;
             let kcal = spoil_store(&state.config, &mut state.foragers[id].store, minute);
+            if lost + kcal > 0 && state.foragers[id].alive {
+                lore::after_spoiling(state, id, minute, &mut events);
+            }
             if kcal == 0 {
                 continue;
             }

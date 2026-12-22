@@ -9,8 +9,8 @@ use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::config::ValleyConfig;
 use crate::cooking::{
-    COOK_MINUTES, CookedEvent, begin_building, by_hand_per_hour, cook_carried, inherit_spits,
-    light_fire, spent_before_eating, wood_seen, work_on_building,
+    COOK_MINUTES, CookedEvent, Structure, begin_building, by_hand_per_hour, cook_carried,
+    inherit_spits, light_fire, spent_before_eating, wood_seen, work_on_building,
 };
 use crate::cord::{
     ask_for_gear, bind_axe, cut, food_room_kcal, knap, pass_on_gear, stick_load, strip, twist,
@@ -25,7 +25,8 @@ use crate::engine::{
 };
 use crate::fire::{campfire_burn, feed_fire, fire_care};
 use crate::food::{
-    FoodKind, add_lots, carried_kcal, count_eaten, eat_carried, raw_kcal, ready_kcal, spoil,
+    FoodKind, FoodLot, add_lots, carried_kcal, count_eaten, eat_carried, raw_kcal, ready_kcal,
+    spoil,
 };
 use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, next_hungry, nut_room_kcal,
@@ -33,7 +34,7 @@ use crate::forager::{
 };
 use crate::geometry::distance_sq;
 use crate::hares::pass_through;
-use crate::hides::{SkinEvent, SkinWork, skin_work_left, work_on_skin};
+use crate::hides::{SkinEvent, skin_work_left, skin_work_of, work_on_skin};
 use crate::homes::{set_off, weigh_home};
 use crate::huts::{lay_log, leave_hut_if_moved};
 use crate::kin::{
@@ -42,6 +43,7 @@ use crate::kin::{
 };
 use crate::leaves::{bedding_of, drop_leaves, lay_leaves, leaf_load, leaves_of_a_tree, night_rate};
 use crate::lifecycle::{age_of, birth_due, deliver};
+use crate::lore::{self, AXES, How, learn};
 use crate::nature::person_config;
 use crate::nursing::{feed_children, milk_only, wants_feed};
 use crate::perception::{
@@ -52,6 +54,7 @@ use crate::routes::{chunk_of, estimate_minutes, nearest_frontier_scratch, route_
 use crate::skills::{InventTarget, invent_after, practice_budget};
 use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
+use crate::spear::{pass_on_spear, wear};
 use crate::stores::{
     DependentChild, day_kcal, family_day_kcal, store_kcal, store_target, take_from_store,
 };
@@ -61,9 +64,7 @@ use crate::ties::{
     TieContext, TieEvent, ask, count_together, needs_food, needs_wood, offer, pair_at,
 };
 use crate::trade::{next_short_of_wood, swap};
-use crate::traps::{
-    TrapEvent, TrapNews, look_at_traps, notice_signs, show_catch, work_left, work_on_trap,
-};
+use crate::traps::{look_at_traps, notice_signs, show_catch, work_left, work_on_trap};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::ways::{WalkFound, remember_walk};
@@ -309,13 +310,8 @@ fn schedule_task(
                 ));
             }
             pass_through(state, minute, &way);
-            if notice_signs(state, id, minute, &way) {
-                before_events.push(ValleyEvent::Trap(TrapEvent {
-                    minute,
-                    forager_id: id,
-                    news: TrapNews::Thought,
-                }));
-            }
+            notice_signs(state, id, minute, &way, &mut before_events);
+            lore::on_the_way(state, id, minute, &way, &mut before_events);
             route_id = Some(rid);
             found = Some(w);
         } else {
@@ -488,6 +484,10 @@ fn schedule_task(
                 .max(1);
     }
     if let ActionReason::Building(what) = choice.reason {
+        if what == Structure::Spear {
+            let burns = light_fire(state, id, minute, &mut before_events);
+            assert!(burns, "a point is hardened in a fire");
+        }
         begin_building(state, id, what);
         let worked = state.foragers[id].building.map_or(0, |b| b.worked_minutes);
         end = minute.0 + (what.minutes(&state.config) - worked).max(1);
@@ -801,7 +801,10 @@ fn credit_task(
         match task.kind {
             TaskKind::Pick => state.today.gathered_berries_kcal += produced.kcal,
             TaskKind::Nuts | TaskKind::Store => state.today.gathered_nuts_kcal += produced.kcal,
-            TaskKind::Fish => state.today.gathered_fish_kcal += produced.kcal,
+            TaskKind::Fish => {
+                state.today.gathered_fish_kcal += produced.kcal;
+                wear(state, id, elapsed);
+            }
             _ => {}
         }
         state.foragers[id].seconds_today.forage += elapsed * 60;
@@ -949,16 +952,18 @@ fn credit_task(
         }
         if let Some(learnt) = result.learnt {
             events.push(ValleyEvent::Learnt(learnt));
+            lore::master(state, id, AXES[learnt.technique], minute, events);
         }
         let ideas_events = {
             let p = &mut state.foragers[id];
+            let (mut ideas, known) = (p.ideas(), p.known());
             invent_after(
                 &state.config,
                 InventTarget {
                     forager_id: id,
                     openness_invent: p.nature.openness_invent,
-                    ideas: &mut p.ideas,
-                    known: p.known,
+                    ideas: &mut ideas,
+                    known,
                     experience: &p.experience,
                     proficiency: &mut p.skills.proficiency,
                 },
@@ -967,6 +972,8 @@ fn credit_task(
             )
         };
         for ev in ideas_events {
+            let axe = AXES[ev.technique];
+            learn(state, id, axe, How::Invented, None, minute, events);
             events.push(ValleyEvent::Idea(ev));
         }
     }
@@ -1181,6 +1188,7 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
         minute,
     );
     state.apply_axe_world_totals(world_totals);
+    let mut ideas = Vec::new();
     for ev in axe_events {
         match ev {
             AxeExchangeEvent::Promise(p) => {
@@ -1208,6 +1216,7 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
                 });
             }
             AxeExchangeEvent::Idea(ie) => {
+                ideas.push(ie);
                 if state.record_events {
                     events.push(ValleyEvent::Idea(ie));
                 }
@@ -1224,11 +1233,22 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
         owner.wood = axe_actors[idx].wood;
         owner.axe = axe_actors[idx].axe;
         owner.spare_axe = axe_actors[idx].spare_axe;
-        owner.ideas = axe_actors[idx].ideas;
-        owner.skills.proficiency = std::mem::take(&mut axe_actors[idx].proficiency);
         owner.heard_ask = axe_actors[idx].heard_ask;
         owner.promised = axe_actors[idx].promised;
         owner.axe_totals = axe_actors[idx].axe_totals;
+    }
+
+    for ie in ideas {
+        let axe = AXES[ie.technique];
+        learn(
+            state,
+            ie.forager_id,
+            axe,
+            How::Seen,
+            ie.from_id,
+            minute,
+            events,
+        );
     }
 
     let near: Vec<usize> = participants.iter().map(|&(oid, _)| oid).collect();
@@ -1269,15 +1289,6 @@ fn move_in_with_partner(state: &mut ValleyState, id: usize, minute: Minute) {
     }
 }
 
-/// The work on a skin that somebody is doing for this reason.
-const fn skin_work_of(reason: ActionReason) -> Option<SkinWork> {
-    match reason {
-        ActionReason::ScrapingASkin => Some(SkinWork::Scraping),
-        ActionReason::SofteningASkin => Some(SkinWork::Softening),
-        _ => None,
-    }
-}
-
 /// The hut, stored food and skins of someone who has died stay with the family at their hearth: their
 /// partner, else their eldest child there.
 fn leave_home_to_family(
@@ -1296,6 +1307,7 @@ fn leave_home_to_family(
         });
     pass_on(state, id, heir, minute);
     pass_on_gear(state, id, heir);
+    pass_on_spear(state, id, heir);
     drop_leaves(state, id);
     let Some(heir) = heir else { return };
     let store = std::mem::take(&mut state.foragers[id].store);
@@ -1504,7 +1516,16 @@ pub(crate) fn person_wake_with_workspace(
         return events;
     }
 
+    if let Some(task) = ended_task.as_ref() {
+        lore::after_task(state, id, task, minute, &mut events);
+        lore::beside_others(state, id, task, minute, &mut events);
+    }
+    let fish = |lots: &[FoodLot]| -> i64 {
+        let fish = |l: &&FoodLot| matches!(l.food, FoodKind::Fish | FoodKind::CookedFish);
+        lots.iter().filter(fish).map(|l| i64::from(l.kcal.0)).sum()
+    };
     let spoiled = spoil(&state.config, &state.foragers[id].carried, minute);
+    let rotted = fish(&state.foragers[id].carried) > fish(&spoiled.lots);
     state.foragers[id].carried = spoiled.lots;
     state.totals.spoiled_kcal += spoiled.spoiled_kcal;
     state.today.spoiled_kcal += spoiled.spoiled_kcal;
@@ -1523,6 +1544,7 @@ pub(crate) fn person_wake_with_workspace(
         (eaten.taken_kcal, eaten.taken)
     };
     count_eaten(&mut state.today.eaten, &eaten_lots);
+    lore::after_eating(state, id, &eaten_lots, rotted, minute, &mut events);
 
     if ended_task
         .as_ref()
@@ -1531,7 +1553,7 @@ pub(crate) fn person_wake_with_workspace(
         look_at_traps(state, id, minute);
     }
     if at_hearth(&state.foragers[id]) {
-        show_catch(state, id);
+        show_catch(state, id, minute, &mut events);
         put_by(state, id, minute, &mut events);
         if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
             drop_leaves(state, id);

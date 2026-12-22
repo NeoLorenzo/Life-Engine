@@ -23,6 +23,8 @@ const HARE_LAND_STREAM_SALT: u32 = 0x4841_4c41;
 const HARES_STREAM_SALT: u32 = 0x4841_5245;
 const TRAPS_STREAM_SALT: u32 = 0x5452_4150;
 const TRAP_IDEA_STREAM_SALT: u32 = 0x5452_4944;
+const IDEA_STREAM_SALT: u32 = 0x4944_4541;
+const LESSON_STREAM_SALT: u32 = 0x4c45_5353;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
 #[inline]
@@ -110,22 +112,61 @@ pub fn seeded_shuffle<T>(values: &mut [T], state: u32) -> u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StreamKind {
     Layout,
-    Start { forager_id: u32 },
+    Start {
+        forager_id: u32,
+    },
     Body,
     Traits,
-    Axe { minute: Minute, forager_id: u32 },
+    Axe {
+        minute: Minute,
+        forager_id: u32,
+    },
     Talent,
-    Invent { minute: Minute, forager_id: u32 },
-    Attempt { minute: Minute, forager_id: u32 },
-    Harvest { year: u32 },
+    Invent {
+        minute: Minute,
+        forager_id: u32,
+    },
+    Attempt {
+        minute: Minute,
+        forager_id: u32,
+    },
+    Harvest {
+        year: u32,
+    },
     Age,
-    Conceive { day: u32 },
-    Birth { mother_id: u32, day: u32 },
-    Fate { day: u32 },
+    Conceive {
+        day: u32,
+    },
+    Birth {
+        mother_id: u32,
+        day: u32,
+    },
+    Fate {
+        day: u32,
+    },
     HareLand,
-    Hares { day: u32 },
-    Traps { minute: Minute },
-    TrapIdea { minute: Minute, forager_id: u32 },
+    Hares {
+        day: u32,
+    },
+    Traps {
+        minute: Minute,
+    },
+    TrapIdea {
+        minute: Minute,
+        forager_id: u32,
+    },
+    /// Whether a skill occurs to someone.
+    Idea {
+        minute: Minute,
+        forager_id: u32,
+        skill: u32,
+    },
+    /// What one person picks up from another.
+    Lesson {
+        minute: Minute,
+        pupil_id: u32,
+        teacher_id: u32,
+    },
 }
 
 #[inline]
@@ -178,6 +219,22 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         }
         StreamKind::TrapIdea { minute, forager_id } => {
             mix_seed(root ^ TRAP_IDEA_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::Idea {
+            minute,
+            forager_id,
+            skill,
+        } => {
+            let who = mix_seed(minute_person_tag(minute, forager_id));
+            mix_seed(root ^ IDEA_STREAM_SALT ^ mix_seed(who ^ skill.wrapping_add(1)))
+        }
+        StreamKind::Lesson {
+            minute,
+            pupil_id,
+            teacher_id,
+        } => {
+            let who = mix_seed(minute_person_tag(minute, pupil_id));
+            mix_seed(root ^ LESSON_STREAM_SALT ^ mix_seed(who ^ teacher_id.wrapping_add(1)))
         }
     };
     normalize_seed(mixed)
@@ -435,6 +492,21 @@ mod tests {
                 StreamKind::Attempt {
                     minute: Minute(0),
                     forager_id: 0,
+                },
+                StreamKind::Idea {
+                    minute: Minute(0),
+                    forager_id: 0,
+                    skill: 0,
+                },
+                StreamKind::Idea {
+                    minute: Minute(0),
+                    forager_id: 0,
+                    skill: 1,
+                },
+                StreamKind::Lesson {
+                    minute: Minute(0),
+                    pupil_id: 0,
+                    teacher_id: 0,
                 },
             ];
             let unique: BTreeSet<u32> = kinds

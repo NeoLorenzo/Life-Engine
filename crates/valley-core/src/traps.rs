@@ -12,6 +12,7 @@ use crate::food::{FoodKind, FoodLot, add_lots, spoiled_by};
 use crate::forager::at_hearth;
 use crate::geometry::{distance, distance_sq};
 use crate::hares::{RunKey, Snare, away_from_line};
+use crate::lore::{How, Skill, learn};
 use crate::rng::{RngStream, StreamKind};
 use crate::tasks::ActionReason;
 use crate::units::{Cm, Kcal, MINUTES_PER_DAY, Minute, PerMille, PointCm};
@@ -99,11 +100,9 @@ pub struct Sign {
     pub minute: Minute,
 }
 
-/// What a person knows of trapping.
+/// What a person knows of the hares about them and of their luck with traps.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Trapping {
-    /// Whether they have hit on the idea of a trap, or seen one.
-    pub knows: bool,
     pub signs: Vec<Sign>,
     /// Nights their traps stood and hares they found in them, in hundredths. Old nights fade.
     pub nights: i64,
@@ -140,14 +139,9 @@ pub enum TrapNeed {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrapNews {
-    /// They thought of traps by themselves.
-    Thought,
     Built,
     SetAgain,
-    Skinned {
-        kcal: i64,
-        killed: bool,
-    },
+    Skinned { kcal: i64, killed: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,7 +174,7 @@ impl Caught {
 /// `id`'s traps as they know them.
 pub(crate) fn own_traps(state: &ValleyState, id: usize, minute: Minute) -> Vec<OwnTrap> {
     let here = state.foragers[id].position;
-    if !state.foragers[id].trapping.knows {
+    if !state.foragers[id].knows(Skill::Traps) {
         return Vec::new();
     }
     state
@@ -286,15 +280,16 @@ pub(crate) fn catch_ahead(state: &mut ValleyState, minute: Minute) {
 
 /// What a walker sees of hares and traps along their way: runs in use that they cross, and other
 /// people's traps. `way` holds the corners of the walk and the milliseconds after `minute` at which
-/// they get to each. Returns whether they hit on the idea of a trap.
+/// they get to each. Either may teach them to set traps.
 pub fn notice_signs(
     state: &mut ValleyState,
     id: usize,
     minute: Minute,
     way: &[(PointCm, i64)],
-) -> bool {
+    events: &mut Vec<ValleyEvent>,
+) {
     if state.foragers[id].nature.work_per_mille.0 < 1_000 {
-        return false;
+        return;
     }
     let near = i64::from(SIGN_RANGE_CM).pow(2) as u64;
     let person = &mut state.foragers[id];
@@ -303,7 +298,7 @@ pub fn notice_signs(
     trapping.signs.retain(|s| {
         minute.0 - s.minute.0 < SIGN_DAYS * MINUTES_PER_DAY && distance_sq(s.at, hearth) <= near
     });
-    if !trapping.knows {
+    if !person.lore.knows(Skill::Traps) {
         let xs = || way.iter().map(|w| i64::from(w.0.x.0));
         let ys = || way.iter().map(|w| i64::from(w.0.y.0));
         let bounds = |low: Option<i64>, high: Option<i64>| {
@@ -313,17 +308,27 @@ pub fn notice_signs(
             bounds(xs().min(), xs().max()),
             bounds(ys().min(), ys().max()),
         );
-        trapping.knows = state.traps.list.iter().any(|t| {
+        let seen = state.traps.list.iter().find(|t| {
             across.contains(&i64::from(t.at.x.0))
                 && along.contains(&i64::from(t.at.y.0))
                 && way
                     .windows(2)
                     .any(|w| away_from_line(t.at, w[0].0, w[1].0).0 <= SEEN_CM)
         });
+        if let Some(owner) = seen.map(|t| t.owner).filter(|&owner| owner != id) {
+            learn(
+                state,
+                id,
+                Skill::Traps,
+                How::Seen,
+                Some(owner),
+                minute,
+                events,
+            );
+        }
     }
-    let mut thought = false;
     if state.foragers[id].trapping.signs.len() >= MAX_SIGNS {
-        return thought;
+        return;
     }
     for pair in way.windows(2) {
         if state.foragers[id].trapping.signs.len() >= MAX_SIGNS {
@@ -349,7 +354,7 @@ pub fn notice_signs(
                 at,
                 minute: Minute(seen),
             });
-            if !trapping.knows {
+            if !state.foragers[id].knows(Skill::Traps) {
                 let nature = &state.foragers[id].nature;
                 let chance = i64::from(state.config.trap_idea_per_mille.0)
                     * i64::from(nature.openness_invent.0);
@@ -360,29 +365,48 @@ pub fn notice_signs(
                         forager_id: id as u32,
                     },
                 );
-                thought = rng.chance_in(chance.max(0) as u64, 1_000_000);
-                state.foragers[id].trapping.knows = thought;
+                if rng.chance_in(chance.max(0) as u64, 1_000_000) {
+                    learn(state, id, Skill::Traps, How::Invented, None, minute, events);
+                }
             }
         }
     }
-    thought
 }
 
 /// Someone who brings home a hare shows the others there how it was caught.
-pub(crate) fn show_catch(state: &mut ValleyState, id: usize) {
+pub(crate) fn show_catch(
+    state: &mut ValleyState,
+    id: usize,
+    minute: Minute,
+    events: &mut Vec<ValleyEvent>,
+) {
     let person = &state.foragers[id];
-    if !person.carried.iter().any(|l| l.food == FoodKind::Hare) {
+    if !person.knows(Skill::Traps) || !person.carried.iter().any(|l| l.food == FoodKind::Hare) {
         return;
     }
     let hearth = person.hearth;
-    for other in &mut state.foragers {
-        if other.alive
-            && other.hearth == hearth
-            && other.nature.work_per_mille.0 >= 1_000
-            && at_hearth(other)
-        {
-            other.trapping.knows = true;
-        }
+    let there: Vec<usize> = state
+        .foragers
+        .iter()
+        .filter(|o| {
+            o.alive
+                && o.id != id
+                && o.hearth == hearth
+                && o.nature.work_per_mille.0 >= 1_000
+                && at_hearth(o)
+        })
+        .map(|o| o.id)
+        .collect();
+    for other in there {
+        learn(
+            state,
+            other,
+            Skill::Traps,
+            How::Shown,
+            Some(id),
+            minute,
+            events,
+        );
     }
 }
 
