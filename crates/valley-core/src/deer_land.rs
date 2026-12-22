@@ -365,12 +365,24 @@ impl DeerLand {
         let places = &self.layout.places;
         let middle = crate::hares::between(deer, person, 1, 2);
         let whole = i64::from(distance(deer, person).0);
+        // Twice the area between the line and a point is its distance from the line times `whole`.
+        let (dx, dy) = (
+            i64::from(person.x.0 - deer.x.0),
+            i64::from(person.y.0 - deer.y.0),
+        );
+        let is_near = |p: PointCm, reach: i64| {
+            let (px, py) = (i64::from(p.x.0 - deer.x.0), i64::from(p.y.0 - deer.y.0));
+            (px * dy - py * dx).abs() <= reach * whole
+        };
         let mut hidden = 0;
         places.for_each_patch_within(
             middle.x.0,
             middle.y.0,
             (whole / 2) as i32 + PATCH_CM,
             |patch| {
+                if !is_near(places.patch_middle(patch), i64::from(PATCH_CM)) {
+                    return;
+                }
                 for id in places.places_in(patch) {
                     let wide = match places.kind[id] {
                         PlaceKind::WoodStand => 50,
@@ -379,8 +391,11 @@ impl DeerLand {
                         PlaceKind::StoneOutcrop => continue,
                     };
                     for plant in places.plants(id) {
-                        let (off, along, _) =
-                            away_from_line(places.plant_point(plant), deer, person);
+                        let plant = places.plant_point(plant);
+                        if !is_near(plant, wide + 5) {
+                            continue;
+                        }
+                        let (off, along, _) = away_from_line(plant, deer, person);
                         hidden += i64::from(off <= wide && along > 200 && along + 200 < whole);
                     }
                 }

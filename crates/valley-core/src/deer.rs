@@ -280,6 +280,8 @@ pub struct Deers {
     /// Grams of food on each ground, for each species.
     pub(crate) food: [Vec<i32>; 2],
     pub(crate) shut: Shut,
+    /// The hearths and huts that `shut` keeps them away from.
+    camps: [Vec<PointCm>; 2],
     pub(crate) next_id: u32,
     pub(crate) next_herd: u32,
     pub born: [i64; 2],
@@ -672,6 +674,26 @@ impl Herd {
         self.plan[self.stay(second)].node
     }
 
+    /// Whether the middle of the group comes within `reach` of a box between two seconds.
+    fn comes_near(
+        &self,
+        land: &DeerLand,
+        (from, to): (i64, i64),
+        (low, high): (PointCm, PointCm),
+        reach: i64,
+    ) -> bool {
+        // In each stay it is somewhere between where that starts and where it is going.
+        self.plan[self.stay(from)..=self.stay(to)].iter().any(|s| {
+            let goal = self.middle(land, s);
+            let apart = |a: Cm, b: Cm, low: Cm, high: Cm| {
+                i64::from((low.0 - a.0.max(b.0)).max(a.0.min(b.0) - high.0).max(0))
+            };
+            let x = apart(s.start.x, goal.x, low.x, high.x);
+            let y = apart(s.start.y, goal.y, low.y, high.y);
+            x * x + y * y <= reach * reach
+        })
+    }
+
     fn centre(&self, land: &DeerLand, second: i64) -> PointCm {
         let i = self.stay(second);
         let stay = &self.plan[i];
@@ -740,6 +762,7 @@ impl Deers {
             herds: Vec::new(),
             food,
             shut: Shut::default(),
+            camps: Default::default(),
             next_id: 0,
             next_herd: 0,
             born: [0; 2],
@@ -1159,10 +1182,24 @@ pub fn walk_past(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i64)]
     let ValleyState { deer, config, .. } = state;
     let start = minute.0 * 60;
     let end = way.last().map_or(0, |w| w.1 / 1_000);
+    let corners = || way.iter().map(|w| w.0);
+    let (Some(west), Some(east)) = (corners().map(|p| p.x).min(), corners().map(|p| p.x).max())
+    else {
+        return;
+    };
+    let (Some(low), Some(high)) = (corners().map(|p| p.y).min(), corners().map(|p| p.y).max())
+    else {
+        return;
+    };
+    let walk = (PointCm::new(west, low), PointCm::new(east, high));
     for h in 0..deer.herds.len() {
         let species = deer.herds[h].species;
         let size = deer.herds[h].members.len() as i64;
         let wide = 390 * (size * 100).isqrt() / 10;
+        let reach = 2 * species.flight_cm() + wide + 1;
+        if !deer.herds[h].comes_near(&deer.land, (start, start + end), walk, reach) {
+            continue;
+        }
         let (mut t, mut leg) = (0, 0);
         while t <= end {
             while leg + 2 < way.len() && way[leg + 1].1 <= t * 1_000 {
@@ -1222,15 +1259,18 @@ pub(crate) fn deer_look_about(state: &mut ValleyState, minute: Minute) {
             sitting.push(p.position);
         }
     }
-    let huts: Vec<PointCm> = state.huts.iter().map(|h| h.position).collect();
+    hearths.sort_unstable_by_key(|h| (h.x, h.y));
+    let camps = [hearths, state.huts.iter().map(|h| h.position).collect()];
     let ValleyState { deer, config, .. } = state;
-    let shut = deer.land.shut_by(&hearths, &huts);
-    let changed = shut != deer.shut;
-    deer.shut = shut;
+    let mut changed = false;
+    if camps != deer.camps {
+        let shut = deer.land.shut_by(&camps[0], &camps[1]);
+        changed = shut != deer.shut;
+        (deer.shut, deer.camps) = (shut, camps);
+    }
     let second = minute.0 * 60;
     for h in 0..deer.herds.len() {
         let herd = &deer.herds[h];
-        let settled = herd.is_settled(&deer.land, second);
         let centre = herd.centre(&deer.land, second);
         let close = sitting.iter().copied().find(|&p| {
             i64::from(distance(p, centre).0) <= herd.species.flight_cm()
@@ -1245,7 +1285,7 @@ pub(crate) fn deer_look_about(state: &mut ValleyState, minute: Minute) {
             None => deer.shut.nodes.contains(&s.node),
         };
         let ahead = herd.plan.iter().filter(|s| s.from > second);
-        if changed && settled && ahead.clone().any(blocked) {
+        if changed && herd.is_settled(&deer.land, second) && ahead.clone().any(blocked) {
             deer.replan(config, h, second);
         }
     }
