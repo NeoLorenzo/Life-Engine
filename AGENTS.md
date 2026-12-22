@@ -38,6 +38,10 @@ The owner directs the simulation and does not write code. Explain design trade-o
 2. **Implement deterministically.** Keep `valley-core` pure, integer-only, `&LocalView`-bounded, and covered by invariants and unit tests.
 3. **Verify & report.** Run `cargo fmt --check`, `cargo clippy`, and `cargo test`, plus `valley-video` smoke render when visual output changes.
 
+## The Owner's Desktop App
+
+`Valley.exe` on the owner's desktop must always be the latest valley. The `post-commit` and `post-merge` hooks rebuild it in the background with `scripts/update-desktop-app.sh`, only in the main checkout. After merging, check that `target/desktop-app/log.txt` ends with the new commit. Build unfinished features in a worktree, so the desktop never gets half of one.
+
 ## Git Rules (Enforced by `.githooks/`)
 
 Enable local hooks once per clone: `git config core.hooksPath .githooks`.
