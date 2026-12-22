@@ -163,7 +163,7 @@ fn firewood_mesh() -> ModelMeshData {
 }
 
 /// Hung by the tail: the head is at the bottom, the deep side of the body lies along x.
-fn fish_mesh() -> ModelMeshData {
+pub fn fish_mesh() -> ModelMeshData {
     let mut m = ModelMeshData::default();
     // Distance down from the tail, half depth and half thickness.
     let rings = [
@@ -220,7 +220,7 @@ fn fish_mesh() -> ModelMeshData {
 }
 
 /// One leaf from its stalk along `way`, seen from the side `up` points to.
-fn push_leaf(
+pub fn push_leaf(
     m: &mut ModelMeshData,
     stalk: Vec3,
     way: Vec3,
@@ -380,14 +380,14 @@ fn nut_heap_mesh(kg: f32) -> ModelMeshData {
                 at(r, k + 1),
                 at(r + 1, k + 1),
                 at(r + 1, k),
-                shade(NUT, 0.42),
+                shade(NUT, 0.55),
                 0.0,
             );
         }
     }
     const NUT_R: f32 = 0.0135;
     let slant = 1.0 + 0.9 * half.y / half.x;
-    let count = (PI * half.x * half.z * slant / (NUT_R * NUT_R * 3.3)) as usize;
+    let count = (PI * half.x * half.z * slant / (NUT_R * NUT_R * 2.75)) as usize;
     for i in 0..count {
         let r = ((i as f32 + 0.5) / count as f32).sqrt() * 1.04;
         let p = Vec2::from_angle(i as f32 * 2.399_963 + hash(i, 12) * 0.2) * r;
@@ -658,35 +658,20 @@ fn lying_fish(at: Vec3, way: Vec3, flat: f32) -> Mat4 {
     )
 }
 
-/// Dried fish on the floor: two square stacks of layers of five, each layer across the last.
+/// Dried fish on the floor: laid side by side over the width of it, row on row, heads to the front
+/// and to the back by turns.
 fn fish_stack(n: usize) -> Vec<Mat4> {
-    const LAYER: usize = 5;
-    // The second stack is begun when the first is knee-high to a child, then both grow.
-    let first = if n <= 50 { n } else { n.div_ceil(2).max(50) };
+    // A few make a row of their own; many fill the floor.
+    let row = n.div_ceil(4).clamp(4, 10);
     (0..n)
         .map(|i| {
-            let (stack, i) = if i < first { (0, i) } else { (1, i - first) };
-            let (layer, k) = (i / LAYER, i % LAYER);
-            let x = if n <= 50 {
-                0.0
-            } else {
-                stack as f32 * 0.41 - 0.205
-            };
-            let turn = if (i / LAYER).is_multiple_of(2) {
-                0.0
-            } else {
-                PI * 0.5
-            };
-            let head = if (k + layer).is_multiple_of(2) {
-                PI
-            } else {
-                0.0
-            };
-            let wobble = 0.10 * (hash(i, 33) - 0.5);
-            let way = Quat::from_rotation_y(turn + head + wobble) * Vec3::Z;
-            let across = Quat::from_rotation_y(turn) * Vec3::X;
-            let mid =
-                Vec3::new(x, 0.014 + layer as f32 * 0.025, 0.0) + across * (k as f32 - 2.0) * 0.079;
+            let (layer, k) = (i / row, i % row);
+            let odd = layer % 2 == 1;
+            let way = Quat::from_rotation_y(0.07 * (hash(i, 33) - 0.5)) * Vec3::Z;
+            let way = if odd { -way } else { way };
+            // Each lies between two of the row below.
+            let x = (k as f32 - (row - 1) as f32 * 0.5 + if odd { 0.22 } else { -0.22 }) * 0.080;
+            let mid = Vec3::new(x, 0.014 + layer as f32 * 0.024, 0.02 * (hash(i, 34) - 0.5));
             lying_fish(mid - way * FISH_M * 0.5, way, 0.52)
         })
         .collect()
@@ -853,7 +838,7 @@ fn draw_store(
             let c = shade(PEELED, 0.78 + 0.40 * hash(id * 37 + i, 63));
             put(Thing::Pole, floor * pole(a, b, r), c);
         }
-        draw_waiting(floor, &sticks[n..], Vec3::new(0.0, 0.11, 0.62), put);
+        draw_waiting(floor, &sticks[n..], Vec3::new(0.0, 0.0, 1.12), put);
     }
     let top = if goods.floor { FLOOR_TOP } else { 0.0 };
 

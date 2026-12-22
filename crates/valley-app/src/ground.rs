@@ -117,7 +117,6 @@ mod tests {
     use super::*;
     use crate::geometry::{
         LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, append_draped_ring, mesh_hearth,
-        mesh_nut_store,
     };
     use crate::settings::RunSettings;
     use valley_core::engine::{ValleyState, create_valley_with_shore};
@@ -156,10 +155,10 @@ mod tests {
     }
 
     #[test]
-    fn hearths_and_nut_stores_sit_on_sloping_ground() {
+    fn hearths_sit_on_sloping_ground() {
         let state = small_valley();
         let mut ground = Ground::new(&state.nav.mesh, HALF_CM);
-        for mesh in [mesh_hearth(), mesh_nut_store()] {
+        for mesh in [mesh_hearth()] {
             let foot = |v: &&[f32]| v[1] < 0.0 && v[0].hypot(v[2]) > 0.2;
             let feet: Vec<&[f32]> = mesh
                 .floats

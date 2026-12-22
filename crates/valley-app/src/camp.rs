@@ -524,6 +524,8 @@ impl Camps {
                     (PlantKind::Tree, _) => 0.30 * p.size,
                     (PlantKind::Hazel | PlantKind::Berry, _) => 0.75 * p.size,
                     (PlantKind::Stone, PlantState::Stock(1..)) => 0.2,
+                    // Lying sticks are only better avoided.
+                    (PlantKind::WoodPile, PlantState::Stock(1..)) => -0.8 * p.size,
                     _ => return None,
                 };
                 Some((plan(p.pos), r))
@@ -540,22 +542,24 @@ impl Camps {
                     .iter()
                     .filter(|h| plot.distance(h.fire) < FIRE_CLEAR_M)
                     .count();
-            let grown = plants
-                .iter()
-                .filter(|(at, r)| plot.distance(*at) < *r)
-                .count();
+            let near = |tall: bool| {
+                let near = |(at, r): &&(Vec2, f32)| plot.distance(*at) < r.abs();
+                let these = plants.iter().filter(|(_, r)| (*r > 0.0) == tall);
+                these.filter(near).count()
+            };
             let wet = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
                 .iter()
                 .filter(|(x, z)| !dry(world, plot.at(x * plot.half.x, z * plot.half.y)))
                 .count();
-            taken * 100 + wet * 20 + grown
+            (taken * 100 + wet * 20 + near(true)) * 1_000 + near(false) * 6
         };
         let mut best = (usize::MAX, home.house());
-        for plot in spots(&home, item) {
-            let score = bad(&plot);
-            if score == 0 {
-                return plot;
+        // A place without sticks is worth looking a little further for.
+        for (i, plot) in spots(&home, item).into_iter().enumerate() {
+            if i >= best.0 {
+                break;
             }
+            let score = bad(&plot) + i;
             if score < best.0 {
                 best = (score, plot);
             }

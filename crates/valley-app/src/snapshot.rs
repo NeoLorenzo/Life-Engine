@@ -809,6 +809,7 @@ pub fn extract_live_snapshot(
         };
 
         let load = load_of(&p.task_actor());
+        let goods = Goods::of(state, p);
         persons.push(PersonSnap {
             id: p.id,
             world_pos,
@@ -828,10 +829,12 @@ pub fn extract_live_snapshot(
                 fish: load.fish_kcal.0 > 0,
                 leaves: load.leaves.0 > 0,
                 axe: p.axe.is_some(),
+                spit: goods.cooking.is_some_and(|c| c.on_spit),
+                low: matches!(goods.building, Some((Structure::Floor, _))),
             },
             route,
             store_kcal: sk,
-            goods: Goods::of(state, p),
+            goods,
             sex: p.nature.sex,
             age_years: am as f32 / 1_000.0,
         });

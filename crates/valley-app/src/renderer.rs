@@ -1701,7 +1701,7 @@ pub fn build_frame_data(
             &figure.pose,
             root,
             figure.task,
-            moving,
+            (moving, figure.motion.cycle),
             with,
             head,
             |part, m| {
@@ -1899,7 +1899,7 @@ impl FrameScratch {
             (target.x / 10.0).round() as i32,
             (target.z / 10.0).round() as i32,
             (leaf * 16.0) as i32,
-            self.camps.homes.len(),
+            self.camps.homes.len() + self.camps.places().count(),
         );
         if self.cover_key == key {
             return;
@@ -1911,6 +1911,7 @@ impl FrameScratch {
             .iter()
             .map(|g| flat(g.flag_pos))
             .chain(self.camps.homes.iter().map(|h| h.at))
+            .chain(self.camps.places().map(|(_, plot)| plot.mid))
             .collect();
         let mix = |a: Vec3, b: Vec3, t: f32| a + (b - a) * t;
         let tint = Vec3::from_array(atmo.grass_tint);
@@ -1964,9 +1965,11 @@ fn camp_ring_radius_m(g: &crate::snapshot::GroupSnap, snap: &LiveSnapshot) -> f3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camp::Item;
     use crate::plants::{PlantState, changed_states, plant_states};
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
+    use std::f32::consts::PI;
     use std::path::Path;
     use std::time::Instant;
     use valley_core::calendar::day_of;
@@ -2066,6 +2069,11 @@ mod tests {
     }
 
     fn save_picture(gpu: &ValleyGpuState, device: &wgpu::Device, queue: &wgpu::Queue, path: &Path) {
+        let rows = read_picture(gpu, device, queue);
+        image::save_buffer(path, &rows, WIDTH, HEIGHT, image::ColorType::Rgba8).expect("saved");
+    }
+
+    fn read_picture(gpu: &ValleyGpuState, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<u8> {
         let size = wgpu::Extent3d {
             width: WIDTH,
             height: HEIGHT,
@@ -2129,12 +2137,427 @@ mod tests {
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("poll");
         let bytes = pixels.slice(..).get_mapped_range().expect("range").to_vec();
-        let rows: Vec<u8> = bytes
+        bytes
             .chunks(row as usize)
             .flat_map(|r| &r[..WIDTH as usize * 4])
             .copied()
+            .collect()
+    }
+
+    /// Draws a simulation without a window.
+    struct Studio {
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        resources: CallbackResources,
+        scenery: Option<Scenery>,
+        scratch: FrameScratch,
+    }
+
+    impl Studio {
+        fn new(world: &mut StaticWorld) -> Self {
+            let instance = wgpu::Instance::default();
+            let adapter =
+                block_on(instance.request_adapter(&Default::default())).expect("graphics");
+            let (device, queue) =
+                block_on(adapter.request_device(&Default::default())).expect("device");
+            let mut resources = CallbackResources::default();
+            resources.insert(ValleyGpuState::new(&device, FORMAT));
+            Self {
+                device,
+                queue,
+                resources,
+                scenery: Some(Scenery {
+                    terrain: Arc::clone(&world.terrain),
+                    plants: std::mem::take(&mut world.plant_instances),
+                }),
+                scratch: FrameScratch::default(),
+            }
+        }
+
+        /// Draws one frame, `dt` seconds of watching after the last. With 0 everyone is put in place.
+        fn frame(
+            &mut self,
+            world: &mut StaticWorld,
+            snap: &LiveSnapshot,
+            camera: &Camera,
+            dt: f32,
+        ) {
+            let writes = world.plants.take_writes();
+            let tick = Tick {
+                dt,
+                pace: 1.0,
+                place: dt == 0.0,
+            };
+            let minute = snap.minute as f64;
+            self.scratch.move_people(world, snap, minute, true, tick);
+            let data = build_frame_data(
+                world,
+                self.scenery.take(),
+                writes,
+                snap,
+                camera,
+                WIDTH as f32 / HEIGHT as f32,
+                minute,
+                false,
+                None,
+                1.0,
+                false,
+                &mut self.scratch,
+            );
+            let callback = SizedValleyCallback {
+                width_px: WIDTH,
+                height_px: HEIGHT,
+                data: Arc::new(data),
+            };
+            let screen = ScreenDescriptor {
+                size_in_pixels: [WIDTH, HEIGHT],
+                pixels_per_point: 1.0,
+            };
+            let mut encoder = self.device.create_command_encoder(&Default::default());
+            callback.prepare(
+                &self.device,
+                &self.queue,
+                &screen,
+                &mut encoder,
+                &mut self.resources,
+            );
+            self.queue.submit([encoder.finish()]);
+        }
+
+        fn picture(&self) -> Vec<u8> {
+            let gpu = self.resources.get::<ValleyGpuState>().expect("state");
+            read_picture(gpu, &self.device, &self.queue)
+        }
+    }
+
+    /// Where to look: a point on the plan, how high above the ground, from which side, how far off
+    /// and how steeply down.
+    struct View {
+        at: Vec2,
+        up: f32,
+        from: Vec2,
+        distance: f32,
+        pitch: f32,
+    }
+
+    fn view(at: Vec2, up: f32, from: Vec2, distance: f32, pitch: f32) -> Option<View> {
+        Some(View {
+            at,
+            up,
+            from,
+            distance,
+            pitch,
+        })
+    }
+
+    type Wish = fn(&Camps, &LiveSnapshot) -> Option<View>;
+
+    fn by_day(snap: &LiveSnapshot) -> bool {
+        (9 * 60..16 * 60).contains(&(snap.minute % 1440))
+    }
+
+    /// Someone doing a task at their place, seen from the left a little to the front.
+    fn at_work(camps: &Camps, snap: &LiveSnapshot, is: fn(&PersonSnap) -> bool) -> Option<View> {
+        let mut busy = snap.persons.iter().filter(|p| by_day(snap) && is(p));
+        busy.find_map(|p| {
+            let home = camps.home_at(plan(Vec3::from_array(p.world_pos)))?;
+            let (at, way) = camps.work_place(p, home)?;
+            view(at + way * 0.4, 0.6, right_of(way) + way * 0.4, 4.2, 0.32)
+        })
+    }
+
+    fn a_store(camps: &Camps, id: usize) -> Option<View> {
+        let plot = camps.place(Item::Store(id))?;
+        view(
+            plot.mid,
+            0.1,
+            plot.way + right_of(plot.way) * 0.6,
+            3.6,
+            0.62,
+        )
+    }
+
+    /// Pictures of the things of a camp as they come about in a run, saved as
+    /// `target/pictures/camp-*.png`. Tasks are strips of one movement. `SHOTS=store,rack` takes only
+    /// those.
+    /// `cargo test --release -p valley-app camp_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn camp_pictures() {
+        use valley_core::cooking::Structure;
+        let wishes: [(&str, i64, Wish); 24] = [
+            ("heap", 2, |c, s| {
+                let p = s.persons.iter().find(|p| {
+                    by_day(s) && !p.goods.floor && p.goods.food_kg.iter().any(|&kg| kg > 1.0)
+                })?;
+                a_store(c, p.id)
+            }),
+            ("loose", 5, |c, s| {
+                let p = s
+                    .persons
+                    .iter()
+                    .find(|p| by_day(s) && p.goods.loose_kg > 12)?;
+                let plot = c.place(Item::Loose(p.id))?;
+                view(plot.mid, 0.1, plot.way, 4.5, 0.6)
+            }),
+            ("store", 20, |c, s| {
+                let full = |p: &&PersonSnap| {
+                    let g = &p.goods;
+                    by_day(s) && g.floor && g.food_kg.iter().filter(|&&kg| kg > 3.0).count() > 1
+                };
+                let p = s
+                    .persons
+                    .iter()
+                    .filter(full)
+                    .find(|p| p.goods.stacked_kg > 8)?;
+                a_store(c, p.id)
+            }),
+            ("store-full", 60, |c, s| {
+                let most = |p: &&PersonSnap| (p.goods.food_kg.iter().sum::<f32>() * 10.0) as i32;
+                let p = s.persons.iter().filter(|_| by_day(s)).max_by_key(most)?;
+                a_store(c, p.id)
+            }),
+            ("rack", 10, |c, s| {
+                let full = |p: &&PersonSnap| {
+                    by_day(s)
+                        && p.goods.racks > 0
+                        && p.goods.hanging.iter().map(|h| h.0).sum::<f32>() > 7.0
+                };
+                let p = s.persons.iter().find(full)?;
+                let plot = c.place(Item::Rack(p.id, 0))?;
+                view(
+                    plot.mid,
+                    0.8,
+                    plot.way + right_of(plot.way) * 0.6,
+                    4.2,
+                    0.25,
+                )
+            }),
+            ("spit", 10, |c, s| {
+                let p = s.persons.iter().find(|p| {
+                    by_day(s) && p.goods.cooking.is_some_and(|k| k.on_spit && k.kg > 1.0)
+                })?;
+                let (at, way) = c.cook_seat(p.id)?;
+                view(at + way * 0.8, 0.5, right_of(way), 4.6, 0.30)
+            }),
+            ("cook-by-hand", 1, |c, s| {
+                at_work(c, s, |p| p.goods.cooking.is_some_and(|k| !k.on_spit))
+            }),
+            ("hang", 10, |c, s| {
+                at_work(c, s, |p| p.task == Some(TaskKind::Hang))
+            }),
+            ("tidy", 5, |c, s| {
+                at_work(c, s, |p| p.task == Some(TaskKind::Tidy))
+            }),
+            ("put-by", 20, |c, s| {
+                at_work(c, s, |p| p.task == Some(TaskKind::Store))
+            }),
+            ("lay", 5, |c, s| {
+                at_work(c, s, |p| p.task == Some(TaskKind::Lay))
+            }),
+            ("build-rack", 5, |c, s| {
+                at_work(c, s, |p| {
+                    matches!(p.goods.building, Some((Structure::Rack, 0.3..0.8)))
+                        && p.task == Some(TaskKind::Build)
+                })
+            }),
+            ("build-floor", 5, |c, s| {
+                at_work(c, s, |p| {
+                    matches!(p.goods.building, Some((Structure::Floor, 0.3..0.8)))
+                        && p.task == Some(TaskKind::Build)
+                })
+            }),
+            ("build-spit", 5, |c, s| {
+                at_work(c, s, |p| {
+                    matches!(p.goods.building, Some((Structure::Spit, 0.3..0.8)))
+                        && p.task == Some(TaskKind::Build)
+                })
+            }),
+            ("bed", 15, |c, s| {
+                let home = |p: &PersonSnap| c.home(p.id).is_some_and(|h| !h.hut);
+                let p = s.persons.iter().find(|p| {
+                    (6 * 60..9 * 60).contains(&(s.minute % 1440))
+                        && p.task == Some(TaskKind::Sleep)
+                        && p.goods.bed_share > 0.7
+                        && home(p)
+                })?;
+                let bed = c.bed(p)?;
+                view(bed.mid, 0.1, right_of(bed.way) + bed.way * 0.5, 4.2, 0.50)
+            }),
+            ("bed-hut", 25, |c, s| {
+                let p = s.persons.iter().find(|p| {
+                    (6 * 60..9 * 60).contains(&(s.minute % 1440))
+                        && p.task == Some(TaskKind::Sleep)
+                        && p.goods.bed_share > 0.7
+                        && c.home(p.id).is_some_and(|h| h.hut)
+                })?;
+                let bed = c.bed(p)?;
+                view(bed.mid, 0.3, bed.way, 5.5, 0.30)
+            }),
+            ("hut-bare", 15, |_, s| a_hut(s, 0.0..0.01)),
+            ("hut-part", 25, |_, s| a_hut(s, 0.35..0.75)),
+            ("hut-full", 60, |_, s| a_hut(s, 0.99..1.1)),
+            ("camp", 45, |c, s| {
+                by_day(s).then(|| a_camp(c, s, 17.0, 0.55))?
+            }),
+            ("camp-low", 46, |c, s| {
+                by_day(s).then(|| a_camp(c, s, 12.0, 0.22))?
+            }),
+            ("night", 47, |c, s| {
+                (s.minute % 1440 > 21 * 60).then(|| a_camp(c, s, 11.0, 0.35))?
+            }),
+            ("leaves", 5, |_, s| walking(s, |p| p.carrying.leaves)),
+            ("fish", 5, |_, s| walking(s, |p| p.carrying.fish)),
+        ];
+        fn a_hut(s: &LiveSnapshot, covered: std::ops::Range<f32>) -> Option<View> {
+            let fits = |h: &&crate::snapshot::HutSnap| {
+                by_day(s) && !h.abandoned && h.logs > 18 && covered.contains(&h.covered)
+            };
+            let h = s.huts.iter().find(fits)?;
+            let way = plan(Vec3::from_array(h.door_dir));
+            view(
+                plan(Vec3::from_array(h.world_pos)),
+                0.8,
+                way * 0.8 + right_of(way),
+                7.5,
+                0.30,
+            )
+        }
+        fn a_camp(c: &Camps, s: &LiveSnapshot, distance: f32, pitch: f32) -> Option<View> {
+            let homes = |g: &&crate::snapshot::GroupSnap| {
+                let at = plan(Vec3::from_array(g.flag_pos));
+                c.homes.iter().filter(|h| h.fire == at).count()
+            };
+            let g = s.groups.iter().max_by_key(homes)?;
+            view(
+                plan(Vec3::from_array(g.flag_pos)),
+                0.5,
+                Vec2::new(0.5, 0.85),
+                distance,
+                pitch,
+            )
+        }
+        fn walking(s: &LiveSnapshot, is: fn(&PersonSnap) -> bool) -> Option<View> {
+            let p = s.persons.iter().find(|p| by_day(s) && p.walking && is(p))?;
+            let r = p.route.as_ref()?;
+            let at = r.sample(s.minute as f64)?;
+            let way = plan(r.heading(s.minute as f64)?);
+            view(
+                plan(Vec3::from_array(at)),
+                0.8,
+                right_of(way) + way * 0.7,
+                4.0,
+                0.2,
+            )
+        }
+        const STRIPS: [&str; 11] = [
+            "spit",
+            "cook-by-hand",
+            "hang",
+            "tidy",
+            "put-by",
+            "lay",
+            "build-rack",
+            "build-floor",
+            "build-spit",
+            "leaves",
+            "fish",
+        ];
+
+        let only = std::env::var("SHOTS").unwrap_or_default();
+        let only: Vec<&str> = only.split(',').filter(|s| !s.is_empty()).collect();
+        let mut wishes: Vec<_> = wishes
+            .into_iter()
+            .filter(|w| only.is_empty() || only.contains(&w.0))
             .collect();
-        image::save_buffer(path, &rows, WIDTH, HEIGHT, image::ColorType::Rgba8).expect("saved");
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen: Vec<PlantState> = plant_states(&state).collect();
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        for step in 1..=140 * 1440 / 7 {
+            advance_valley_with_cache(&mut state, Minute(step * 7), &mut workspace);
+            let day = day_of(state.minute);
+            if !wishes.iter().any(|w| w.1 <= day) {
+                continue;
+            }
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            studio.scratch.camps.update(&world, &snap);
+            wishes.retain(|&(name, from, wish)| {
+                if from > day {
+                    return true;
+                }
+                let Some(v) = wish(&studio.scratch.camps, &snap) else {
+                    return true;
+                };
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                let y = Ground::new(&world.nav.mesh, half_cm).height(v.at.x, v.at.y);
+                camera.target = Vec3::new(v.at.x, y + v.up, v.at.y);
+                (camera.distance, camera.pitch) = (v.distance, v.pitch);
+                // From the first side without a trunk in the way.
+                let yaw = v.from.x.atan2(v.from.y);
+                let clear = |yaw: f32| {
+                    let ray = Vec2::from_angle(-yaw).perp();
+                    world.plants.near(v.at, v.distance).all(|p| {
+                        let d = plan(p.pos) - v.at;
+                        let near = d.dot(ray).clamp(0.0, v.distance) * ray;
+                        p.kind != PlantKind::Tree || (d - near).length() > 0.9 || d.length() < 0.9
+                    })
+                };
+                let turns = [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.4, -2.4, PI];
+                let turn = turns.into_iter().find(|t| clear(yaw + t));
+                camera.yaw = yaw + turn.unwrap_or(0.0);
+                // Everything keeps its place, and people are put in theirs.
+                studio.scratch = FrameScratch {
+                    camps: std::mem::take(&mut studio.scratch.camps),
+                    ..Default::default()
+                };
+                studio.frame(&mut world, &snap, &camera, 0.0);
+                let path = dir.join(format!("camp-{name}.png"));
+                println!("{name}: day {day}, minute {}", snap.minute % 1440);
+                if STRIPS.contains(&name) {
+                    const W: usize = 460;
+                    const H: usize = 640;
+                    const N: usize = 4;
+                    let mut sheet = vec![0u8; W * N * H * 4];
+                    for k in 0..N {
+                        for _ in 0..30 {
+                            studio.frame(&mut world, &snap, &camera, 1.0 / 40.0);
+                        }
+                        let all = studio.picture();
+                        for row in 0..H {
+                            let from =
+                                ((row + 130) * WIDTH as usize + (WIDTH as usize - W) / 2) * 4;
+                            let to = (row * W * N + k * W) * 4;
+                            sheet[to..to + W * 4].copy_from_slice(&all[from..from + W * 4]);
+                        }
+                    }
+                    let size = ((W * N) as u32, H as u32);
+                    image::save_buffer(&path, &sheet, size.0, size.1, image::ColorType::Rgba8)
+                        .expect("saved");
+                } else {
+                    studio.frame(&mut world, &snap, &camera, 0.0);
+                    let all = studio.picture();
+                    image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8)
+                        .expect("saved");
+                }
+                false
+            });
+            if wishes.is_empty() {
+                break;
+            }
+        }
+        let missed: Vec<&str> = wishes.iter().map(|w| w.0).collect();
+        println!("never seen: {missed:?}");
     }
 
     /// Frame times for a 7 km valley with all its plants.
@@ -2346,6 +2769,7 @@ mod tests {
             door_dir: (-side).to_array(),
             logs: world.hut_logs_max,
             abandoned: false,
+            covered: 0.6,
         });
         for (i, p) in snap
             .persons
@@ -2356,14 +2780,14 @@ mod tests {
         {
             let at = ground(fire - side * 2.4 + down * (i as f32 * 1.6 - 4.0));
             p.world_pos = at.to_array();
-            p.hearth_pos = (fire + down * 0.8).to_array();
-            p.store_kcal = if i == 0 { 80_000 } else { 0 };
+            p.hearth_pos = fire.to_array();
+            p.goods = Default::default();
             p.task = Some(if i % 2 == 0 {
                 TaskKind::Sleep
             } else {
                 TaskKind::Pick
             });
-            (p.route, p.plant, p.shelter_door_dir) = (None, None, None);
+            (p.route, p.plant) = (None, None);
             (p.carried_by, p.walking) = (None, false);
             let face = if i % 4 < 2 { down } else { side };
             p.facing_xz = [face.x, face.z];
