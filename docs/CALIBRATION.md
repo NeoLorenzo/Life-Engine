@@ -447,7 +447,7 @@ Sources added for step 19.4:
 | `trap_catch_per_mille` | 3% of the hares that come along the run trip the trap | A hare notices a new thing on its path | Estimate |
 | `trap_kill_per_mille`, `trap_idea_per_mille` | 75% killed at once; 2% have the idea when they find a run | | Estimate |
 | `hare_keeps_warm_hours`, `hare_keeps_cold_hours` | 1 day and 4 days | Raw meat | Estimate |
-| `skin_hare_minutes`, `scrape_minutes`, `skin_dry_days`, `soften_minutes` | 15 minutes, 30 minutes, 2 days, 1 hour | A small, thin skin | Estimate |
+| `skin_hare_minutes`, `scrape_minutes`, `skin_dry_days`, `soften_minutes` | 15 minutes, 30 minutes, 2 days, 1 hour | A small, thin skin. Skinning uses 15 minutes of a flake's edge (step 19.6) | Estimate |
 | `skin_keeps_warm_hours`, `skin_keeps_cold_hours` | 2 days and 8 days | A fresh skin that nobody scraped | Estimate |
 | `bed_skins` | 10 soft skins do the work of a leaf bed | | Estimate |
 
@@ -541,6 +541,19 @@ What it did to 40 people over 900 days (ten 90-day years), as alive / born / die
 Cord and small loads of food cost lives and births, which is what real work would do; one run a valley is too few to say how much. Nothing was tuned in answer.
 
 Two side effects of sticks that take seconds: wood is worth about 2 kcal of work a kilogram instead of 75, so hardly anyone pays food for it, and sharing a fire saves less, so eight people alone in the valley may choose to live apart. With 40 people as many camps form as before.
+
+With step 19.5 joined to it (hares, traps, and hares skinned with a flake), 900 days again, one run each:
+
+| Valley | Hares without cord (19.5) | Hares with cord and flakes |
+|---|---|---|
+| Default (20260813) | 7 / 36 / 69 (45) | 17 / 42 / 65 (39) |
+| Seed 1 | 25 / 51 / 66 (42) | 31 / 40 / 49 (34) |
+| Seed 2 | 21 / 39 / 58 (36) | 25 / 36 / 51 (33) |
+| Seed 3 | 61 / 53 / 32 (2) | 52 / 53 / 41 (11) |
+| Seed 4 | 11 / 39 / 68 (50) | 8 / 29 / 61 (49) |
+| All five | 125 / 218 / 293 (175) | 133 / 200 / 267 (166) |
+
+In the joined valley 0.23 to 0.41 hares are caught per 100 trap nights, hares fall to between 104 and 290, and they are 1.4 to 2.9% of winter food.
 
 74. Sally Pointer, a maker of prehistoric textiles. https://sallypointer.blogspot.com/2021
 75. Cordage and basketry at La Draga, about 5300 BC: lime bast and nettle were both twisted into cord. https://ddd.uab.cat/pub/artpub/2023/7df72699be6e/1-s2.0-S2352409X23002675-main.pdf
