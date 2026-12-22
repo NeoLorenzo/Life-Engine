@@ -20,9 +20,10 @@ use valley_core::kin::can_walk;
 use valley_core::leaves::Bed;
 use valley_core::lifecycle::{deliver, nature_at, set_nature};
 use valley_core::nature::{Personality, Sex};
+use valley_core::shelter_ideas::{knows_lean_to, notice_shelters};
 use valley_core::social::{HUT_FIRE_CLEARANCE_CM, HUT_MIN_SPACING_FALLBACK_CM};
 use valley_core::ties::{NO_TIE, Tie, tie_of};
-use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille};
+use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 
 const HOUR: i64 = 60;
 
@@ -54,6 +55,7 @@ fn people(count: i32, day: i64, in_camp: bool) -> ValleyState {
             p.memory.learn_patch(places, patch);
         }
         p.partner_id = None;
+        p.shelter_lore.lean_to = true;
         p.nature.sex = Sex::Female;
         p.last_wake_minute = start;
         p.position = p.hearth;
@@ -249,6 +251,71 @@ fn someone_alone_builds_a_shelter_for_one() {
     assert!(s.huts[0].leaves.0 > 0, "with leaves on it");
     assert_eq!(hut_over(&s, 0), Some(0));
     books_balance(&s);
+}
+
+/// [`people`] who have not thought of a shelter yet, and never will of themselves.
+fn unknowing(count: i32, in_camp: bool) -> ValleyState {
+    let mut s = people(count, spring(), in_camp);
+    s.config.idea_lean_to_per_mille = PerMille(0);
+    for p in &mut s.foragers {
+        p.shelter_lore.lean_to = false;
+    }
+    s
+}
+
+#[test]
+fn founders_know_nothing_of_shelters() {
+    let s = create_valley(ValleyConfig::default()).expect("create valley");
+    assert!(s.foragers.iter().all(|p| !knows_lean_to(p)));
+}
+
+#[test]
+fn nobody_builds_what_they_have_not_thought_of() {
+    let mut s = unknowing(1, false);
+    run(&mut s, 12 * HOUR);
+    assert!(s.huts.is_empty());
+}
+
+#[test]
+fn the_idea_of_a_shelter_comes_after_a_night_in_the_open() {
+    let mut s = unknowing(1, false);
+    s.config.idea_lean_to_per_mille = PerMille(1_000);
+    run(&mut s, 8 * HOUR);
+    assert!(!knows_lean_to(&s.foragers[0]), "not by day");
+    let events = run(&mut s, 24 * HOUR);
+    assert!(knows_lean_to(&s.foragers[0]));
+    let thoughts = |e: &&ValleyEvent| matches!(e, ValleyEvent::ShelterIdea(_));
+    assert_eq!(events.iter().filter(thoughts).count(), 1);
+}
+
+#[test]
+fn whoever_passes_a_shelter_sees_how_it_is_made() {
+    let mut s = unknowing(3, true);
+    give_shelter(&mut s, 0, 1);
+    let at = s.huts[0].position;
+    let away = |cm: i32| PointCm::new(Cm(at.x.0 + cm), at.y);
+    notice_shelters(&mut s, 1, &[(away(6_000), 0), (away(3_000), 60_000)]);
+    assert!(!knows_lean_to(&s.foragers[1]), "too far off to see");
+    notice_shelters(&mut s, 1, &[(away(6_000), 0), (away(500), 60_000)]);
+    assert!(knows_lean_to(&s.foragers[1]));
+    let child = child_of(&mut s, 0, 1, 6);
+    notice_shelters(&mut s, child, &[(away(6_000), 0), (away(500), 60_000)]);
+    assert!(
+        !knows_lean_to(&s.foragers[child]),
+        "a child learns it later"
+    );
+}
+
+#[test]
+fn whoever_works_on_a_shelter_is_shown_how() {
+    let mut s = people(2, spring(), true);
+    one_hearth(&mut s, &[0, 1]);
+    s.config.idea_lean_to_per_mille = PerMille(0);
+    s.foragers[1].shelter_lore.lean_to = false;
+    run(&mut s, 12 * HOUR);
+    assert_eq!(s.huts[0].builder_id, 0, "only one of them could begin it");
+    assert_eq!(s.huts[0].sleeps, 2);
+    assert!(knows_lean_to(&s.foragers[1]));
 }
 
 #[test]

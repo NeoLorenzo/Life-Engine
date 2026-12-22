@@ -41,6 +41,7 @@ use crate::places::{Harvest, PlaceStocks, PlaceTable, harvest_of, regrow_places}
 use crate::routes::{
     KnowledgeCache, NavMap, Route, SharedNavScratch, chunk_of, nav_from_layout_take,
 };
+use crate::shelter_ideas::{ShelterIdeaEvent, ShelterLore, knows_lean_to};
 use crate::skills::{
     DerivedSkills, IdeaEvent, SkillState, SkillsEvent, TaskSeconds, founder_skills,
 };
@@ -259,6 +260,7 @@ pub enum ValleyEvent {
     Built(BuiltEvent),
     Hung(HungEvent),
     Trap(TrapEvent),
+    ShelterIdea(ShelterIdeaEvent),
     Skin(SkinEvent),
     Gear(crate::cord::GearEvent),
     Together(TogetherEvent),
@@ -690,6 +692,7 @@ pub struct Forager {
     /// Their racks, and the floor under their store.
     pub larder: Larder,
     pub trapping: Trapping,
+    pub shelter_lore: ShelterLore,
     pub skins: Skins,
     /// Leaves they are carrying.
     pub leaves: Kg,
@@ -2702,6 +2705,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(gear.cord.0);
         combined_h.write_opt_i64(gear.tray.map(|m| m.0));
         combined_h.write_opt_i64(gear.strap.map(|m| m.0));
+        combined_h.write_bool(knows_lean_to(p));
     }
     for hut in &state.huts {
         combined_h.write_i32(hut.leaves.0);

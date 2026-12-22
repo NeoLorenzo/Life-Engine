@@ -21,6 +21,7 @@ use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
 use crate::leaves::{cover_of, drop_leaves, leaves_of_a_tree};
 use crate::nature::trait_factor;
 use crate::routes::learn_triangle;
+use crate::shelter_ideas::knows_lean_to;
 use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
 use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::TaskKind;
@@ -342,7 +343,7 @@ impl Evening<'_> {
             .sum();
         let left = (stored - load * i64::from(config.nut_kcal_per_kg.0)).max(0);
         // Without a roof they sleep colder, and eat more for it: for one night if they can build
-        // again, or every night when there are no leaves for it or building takes longer.
+        // again, or every night when they do not know how, there are no leaves or it takes longer.
         let colder = wind_kcal_per_hour(config, head).0;
         let cover = hut_over(state, head.id)
             .filter(|_| !has_hut_there)
@@ -354,7 +355,8 @@ impl Evening<'_> {
             / 1_000;
         let days = i64::from(config.home_outlook_days);
         let bare = chill * 60 / i64::from(head.skills.fish_rate.max(1));
-        let cold = if leaves_of_a_tree(config, state.minute) > Kg::ZERO {
+        let knows = home.people().any(|id| knows_lean_to(&state.foragers[id]));
+        let cold = if knows && leaves_of_a_tree(config, state.minute) > Kg::ZERO {
             let places = home
                 .people()
                 .filter(|&id| can_walk(config, &state.foragers[id]))

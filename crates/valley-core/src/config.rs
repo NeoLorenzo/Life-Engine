@@ -359,6 +359,8 @@ pub struct ValleyConfig {
     pub trap_stands_days: i32,
     /// How often somebody who finds the run of a hare hits on the idea of a trap.
     pub trap_idea_per_mille: PerMille,
+    /// How often somebody who slept in the open thinks of a roof of poles and leaves.
+    pub idea_lean_to_per_mille: PerMille,
     /// How often a hare that comes along the run of a set trap goes under it and trips it.
     pub trap_catch_per_mille: PerMille,
     /// Share of trapped hares killed at once. The others are only pinned.
@@ -782,6 +784,7 @@ impl Default for ValleyConfig {
             trap_reset_minutes: Minute(5),
             trap_stands_days: 30,
             trap_idea_per_mille: PerMille(20),
+            idea_lean_to_per_mille: PerMille(200),
             trap_catch_per_mille: PerMille(30),
             trap_kill_per_mille: PerMille(750),
             skin_hare_minutes: Minute(15),
@@ -2189,6 +2192,12 @@ impl ValleyConfig {
             ("hare_kcal_per_kg", self.hare_kcal_per_kg.0, 500, 5_000),
             ("trap_wood", self.trap_wood.0, 5, 60),
             ("trap_idea_per_mille", self.trap_idea_per_mille.0, 0, 1_000),
+            (
+                "idea_lean_to_per_mille",
+                self.idea_lean_to_per_mille.0,
+                0,
+                1_000,
+            ),
             (
                 "trap_catch_per_mille",
                 self.trap_catch_per_mille.0,

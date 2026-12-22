@@ -52,6 +52,7 @@ use crate::perception::{
     schedule_arrivals_scratch,
 };
 use crate::routes::{chunk_of, estimate_minutes, nearest_frontier_scratch, route_triangle};
+use crate::shelter_ideas::{look_round_at_home, notice_shelters, wake_with_an_idea};
 use crate::skills::{InventTarget, invent_after, practice_budget};
 use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
@@ -312,6 +313,7 @@ fn schedule_task(
                 ));
             }
             pass_through(state, minute, &way);
+            notice_shelters(state, id, &way);
             if notice_signs(state, id, minute, &way) {
                 before_events.push(ValleyEvent::Trap(TrapEvent {
                     minute,
@@ -929,6 +931,11 @@ fn credit_task(
         worked_at = picked.last;
         state.foragers[id].leaves.0 += picked.amount;
         state.totals.gathered_leaves += i64::from(picked.amount);
+    }
+    if task.kind == TaskKind::Sleep
+        && let Some(idea) = wake_with_an_idea(state, id, minute)
+    {
+        events.push(ValleyEvent::ShelterIdea(idea));
     }
     if task.kind == TaskKind::Trap {
         produced = work_on_trap(state, id, elapsed, minute, events);
@@ -1581,6 +1588,7 @@ pub(crate) fn person_wake_with_workspace(
     }
     if at_hearth(&state.foragers[id]) {
         show_catch(state, id);
+        look_round_at_home(state, id);
         put_by(state, id, minute, &mut events);
         if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
             drop_leaves(state, id);

@@ -36,6 +36,7 @@ pub mod perception;
 pub mod places;
 pub mod rng;
 pub mod routes;
+pub mod shelter_ideas;
 pub mod skills;
 pub mod sleep;
 pub mod social;

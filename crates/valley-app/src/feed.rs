@@ -7,6 +7,7 @@ use valley_core::calendar::{season_of, year_of};
 use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
 use valley_core::hides::SkinWork;
+use valley_core::huts::Tier;
 use valley_core::mesh::mesh_height;
 use valley_core::nature::Sex;
 use valley_core::tasks::ActionReason;
@@ -529,6 +530,13 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             };
             told(icon, &[e.forager_id], vec![who(e.forager_id), say(text)])
         }
+        ValleyEvent::ShelterIdea(e) => {
+            let text = match e.tier {
+                Tier::LeanTo => " thought of a roof of poles and leaves",
+            };
+            let line = vec![who(e.forager_id), say(text)];
+            told(Icon::Idea, &[e.forager_id], line)
+        }
         ValleyEvent::Skin(e) => told(
             Icon::Skin,
             &[e.forager_id],
@@ -671,6 +679,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Learnt(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
+        ValleyEvent::ShelterIdea(e) => e.minute,
         _ => state.minute,
     }
     .0

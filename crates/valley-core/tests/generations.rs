@@ -511,6 +511,7 @@ fn partners_in_one_camp_share_a_hearth_and_build_one_shelter() {
     s.foragers[1].position = s.foragers[1].hearth;
     for person in &mut s.foragers {
         person.wood = Kg(40);
+        person.shelter_lore.lean_to = true;
     }
     s.totals.initial_wood += 80;
     let mut next = step_valley(&s, Minute(s.minute.0 + 1));

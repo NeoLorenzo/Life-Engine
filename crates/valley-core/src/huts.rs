@@ -13,6 +13,7 @@ use crate::kin::{can_walk, carrier_of, closeness, parents_at_hearth};
 use crate::leaves::for_body;
 use crate::mesh::circle_walkable;
 use crate::nature::trait_factor;
+use crate::shelter_ideas::{knows_lean_to, work_teaches};
 use crate::social::{HUT_MIN_SPACING_CM, HUT_PLACE_CLEARANCE_CM, HUT_SHORE_CLEARANCE_CM};
 use crate::tasks::{ActionReason, TaskKind, position_at_map};
 use crate::ties::{Tie, goodwill_covers, put_tie, tie_of};
@@ -21,6 +22,13 @@ use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
 
 /// Sleepers the largest starter shelter covers.
 pub const MOST_SLEEPERS: i32 = 4;
+
+/// The kinds of shelter people make, each better than the one before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Tier {
+    /// A roof of poles and leaves with one side open to the fire.
+    LeanTo,
+}
 
 /// A shelter, or the frame of one that is going up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,7 +413,9 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
     };
     let roofless = |p: &&Forager| can_walk(config, p) && p.hut_id.is_none();
     let lacking = at_home().filter(roofless).count() as i32;
-    if lacking == 0 {
+    // Whoever cannot make one can still lend a hand with one that is going up.
+    let knows = knows_lean_to(person) || frame_at(&state.huts, person.hearth).is_some();
+    if lacking == 0 || !knows {
         return roof;
     }
     let days = i64::from(config.hut_days);
@@ -554,6 +564,7 @@ pub(crate) fn work_on_frame(
     if let Some(help) = help {
         thank(state, id, help, minutes, minute, events);
     }
+    work_teaches(state, id, Tier::LeanTo);
     let left = state.huts[hut].workable(&state.config).max(0);
     let frame = &mut state.huts[hut];
     frame.worked_minutes += minutes.min(left);
@@ -801,6 +812,7 @@ fn which_moves(
     if guests + hosts > MOST_SLEEPERS || !bare(mine) || home(mine).chain(home(other)).any(moving) {
         return None;
     }
+    let knows = || home(mine).chain(home(other)).any(knows_lean_to);
     let work = |sleepers: i32| shelter_minutes(config, sleepers);
     let rebuild = |hearth: PointCm| -> i64 {
         home(hearth)
@@ -821,7 +833,7 @@ fn which_moves(
     // Whoever would have the least to build again goes to live with the other.
     let (moves, saves) = if places >= guests + hosts {
         (mine, work(guests))
-    } else if bare(other) {
+    } else if bare(other) && knows() {
         let saves = work(guests) + work(hosts) - work(guests + hosts);
         if rebuild(mine) <= rebuild(other) {
             (mine, saves)
