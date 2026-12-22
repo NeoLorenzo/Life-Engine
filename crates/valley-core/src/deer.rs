@@ -267,6 +267,7 @@ pub struct Herd {
     pub(crate) nursery: Option<u16>,
     pub(crate) wary: Vec<(u16, i64)>,
     pub(crate) alarms: Vec<Alarm>,
+    /// The second it last drank.
     pub(crate) drank: i64,
 }
 
@@ -1006,11 +1007,13 @@ impl Deers {
             // It feeds a little as it goes.
             return (to, What::Feed, 300 + draw(3) % 600);
         }
-        let today = now.div_euclid(DAY_SECONDS);
-        let thirsty = today - herd.drank >= if warm { 1 } else { 2 };
+        // They are thirsty again after most of a day, or in the cold after nearly two.
+        let dry = if warm { 14 } else { 36 } * 3_600;
+        let thirst = dry + i64::from(hash(herd.id, herd.drank, 6)) % (dry / 2);
+        let thirsty = now - herd.drank >= thirst;
         let is_open = |a: u16, b: u16| !self.shut.way(a, b);
         if thirsty && let Some(shore) = land.shore(here).filter(|&s| is_open(here, s)) {
-            herd.drank = today;
+            herd.drank = now;
             let banks = land.banks(shore).len();
             let turns = herd.members.len().div_ceil(banks) as i64;
             return (shore, What::Drink, turns * DRINK_SECONDS + 60);

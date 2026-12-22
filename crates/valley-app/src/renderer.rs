@@ -3168,7 +3168,11 @@ mod tests {
                 wanted.push((species, doing));
             }
         }
-        for minute in (start..start + 22 * 60).step_by(2) {
+        for minute in (start..start + 3 * 1_440).step_by(2) {
+            // Only by good light.
+            if !(8 * 60..16 * 60).contains(&(minute % 1_440)) {
+                continue;
+            }
             advance_valley_with_cache(&mut state, Minute(minute), &mut workspace);
             let mut found = Vec::new();
             for &(species, doing) in &wanted {
@@ -3223,7 +3227,9 @@ mod tests {
         }
         println!("{season}, never seen: {wanted:?}");
 
-        // Somebody walks up to the biggest group.
+        // Somebody walks up to the biggest group, the next morning.
+        let next = (state.minute.0 / 1_440 + 1) * 1_440 + 10 * 60;
+        advance_valley_with_cache(&mut state, Minute(next), &mut workspace);
         for species in Species::ALL {
             let now = state.minute.0 * 60;
             let herds = state.deer.herds.iter().filter(|h| h.species == species);
@@ -3232,7 +3238,7 @@ mod tests {
             let from = PointCm::new(Cm(to.x.0 - 14_000), to.y);
             walk_past(&mut state, Minute(now / 60), &[(from, 0), (to, 120_000)]);
             let deer = state.deer.get(id).expect("lives");
-            let first = |doing| (now..now + 200).find(|&s| state.deer.pose(deer, s).doing == doing);
+            let first = |doing| (now..now + 600).find(|&s| state.deer.pose(deer, s).doing == doing);
             let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
             for (doing, wait) in [
                 (Doing::Watching, 4),

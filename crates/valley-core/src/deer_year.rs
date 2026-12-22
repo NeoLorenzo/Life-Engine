@@ -288,7 +288,7 @@ impl Deers {
             nursery: None,
             wary: Vec::new(),
             alarms: Vec::new(),
-            drank: second.div_euclid(DAY_SECONDS) - 1,
+            drank: second - i64::from(hash(id, second, 6)) % DAY_SECONDS,
         });
         self.herds.len() - 1
     }

@@ -233,6 +233,25 @@ fn groups_hold_together_and_calves_stay_beside_their_mothers() {
 }
 
 #[test]
+fn deer_drink_when_thirsty_and_not_by_the_clock() {
+    let mut s = emptied(valley(3));
+    let mut workspace = ValleyWorkspace::new();
+    go_on(&mut s, &mut workspace, 4);
+    let day = s.minute.0 - MINUTES_PER_DAY;
+    let mut quarters = [0; 4];
+    for m in (0..MINUTES_PER_DAY).step_by(2) {
+        for d in &s.deer.list {
+            let doing = s.deer.pose(d, (day + m) * 60).doing;
+            quarters[(m / 360) as usize] += i32::from(doing == Doing::Drinking);
+        }
+    }
+    let all: i32 = quarters.iter().sum();
+    for q in quarters {
+        assert!(q * 10 > all && q * 2 < all, "{quarters:?} by quarter day");
+    }
+}
+
+#[test]
 fn deer_drink_with_the_water_before_them() {
     let s = emptied(valley(3));
     let mut drinking = 0;
