@@ -56,6 +56,9 @@ pub struct NavMap {
     pub bank_chunk_slots: Vec<Vec<u32>>,
     /// Dense slot index in `access_banks` for shore half-edge `3 * t + e`, or `-1`.
     pub bank_slot_by_halfedge: Vec<i32>,
+    /// Fishing spot of each bank in `access_banks`: one for each water in each chunk, or
+    /// `u32::MAX` where the water is too small for fish.
+    pub bank_spots: Vec<u32>,
     pub bank_index: BankIndex,
     pub body_grid: BodyGrid,
     pub links: ChunkLinks,
@@ -910,6 +913,35 @@ fn build_access_banks(
     )
 }
 
+/// Numbers the [`NavMap::bank_spots`].
+fn build_bank_spots(
+    config: &ValleyConfig,
+    bank_index: &BankIndex,
+    bank_chunks: &[Vec<BankMemory>],
+    bank_chunk_slots: &[Vec<u32>],
+) -> Vec<u32> {
+    let mut spots = vec![u32::MAX; bank_chunks.iter().map(Vec::len).sum()];
+    let mut next = 0;
+    for (banks, slots) in bank_chunks.iter().zip(bank_chunk_slots) {
+        let mut waters: BTreeMap<i32, u32> = BTreeMap::new();
+        for (bank, &slot) in banks.iter().zip(slots) {
+            let too_small = bank_index
+                .body_boxes
+                .binary_search_by_key(&bank.body_id, |b| b.id)
+                .is_ok_and(|i| {
+                    bank_index.body_boxes[i].area_m2 < i64::from(config.fish_min_area_m2)
+                });
+            if !too_small {
+                spots[slot as usize] = *waters.entry(bank.body_id).or_insert_with(|| {
+                    next += 1;
+                    next - 1
+                });
+            }
+        }
+    }
+    spots
+}
+
 /// Builds a [`NavMap`] from an existing mesh, ground classes, and chunk links without rebuilding the mesh.
 pub fn build_nav_from_mesh(
     config: &ValleyConfig,
@@ -932,7 +964,8 @@ pub fn build_nav_from_mesh(
             bank_index.body_boxes[idx].area_m2 = body.area_m2;
         }
     }
-    let body_grid = build_body_grid(&bank_index);
+    let body_grid = build_body_grid(&bank_index, i64::from(config.fish_min_area_m2));
+    let bank_spots = build_bank_spots(config, &bank_index, &bank_chunks, &bank_chunk_slots);
     let mut min_s_by_halfedge = vec![0u32; mesh.triangles * 3];
     let mut edge_mx2 = vec![0i32; mesh.triangles * 3];
     let mut edge_my2 = vec![0i32; mesh.triangles * 3];
@@ -992,6 +1025,7 @@ pub fn build_nav_from_mesh(
         bank_chunks,
         bank_chunk_slots,
         bank_slot_by_halfedge,
+        bank_spots,
         bank_index,
         body_grid,
         links,

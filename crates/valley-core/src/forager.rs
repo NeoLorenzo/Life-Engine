@@ -7,7 +7,9 @@
 use std::collections::BTreeMap;
 
 use crate::axes::{HutPlan, farthest_on_the_way, nearest_known, sale_price, worth_to};
-use crate::bank_search::{body_box, body_distance_bound, is_puddle, nearest_banks_scratch};
+use crate::bank_search::{
+    body_box, body_distance_bound, is_puddle, knows_bank_within, nearest_banks_scratch,
+};
 use crate::body::water_thresholds;
 use crate::calendar::{day_of_year, days_to_window, dusk_minute, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
@@ -22,7 +24,7 @@ use crate::fire::campfire_burn;
 use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kcal, shelf_life_of};
 use crate::geometry::{distance, distance_sq};
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
-use crate::nature::{PersonNature, person_config, trait_factor};
+use crate::nature::{PersonNature, trait_factor};
 use crate::perception::{Checked, CropSeen};
 use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
 use crate::routes::{
@@ -32,7 +34,7 @@ use crate::routes::{
 use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
 use crate::stores::{day_kcal, store_kcal};
-use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, speed_for_load};
+use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, loaded_speed};
 use crate::tidy::{Mess, mess_bearable};
 use crate::trade::{buying_pays, known_terms, night_wood, selling_pays, spare_wood, wanted_wood};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
@@ -320,8 +322,14 @@ pub fn forager_load_kg(config: &ValleyConfig, forager: &Forager) -> Kg {
 /// Walking speed in cm/s under `forager`'s current load, reusing `tasks::speed_for_load`.
 #[inline]
 pub fn walk_speed(config: &ValleyConfig, forager: &Forager) -> i32 {
-    let pcfg = person_config(config, &forager.nature);
-    speed_for_load(&pcfg, forager_load_kg(config, forager)).0
+    let nature = &forager.nature;
+    loaded_speed(
+        config,
+        nature.weight_kg,
+        nature.walk_cm_per_second,
+        forager_load_kg(config, forager),
+    )
+    .0
 }
 
 /// Hunger flag update with hysteresis, for someone with this `nature`.
@@ -961,6 +969,8 @@ fn reachability(
 const fn ceil_div(num: i128, den: i128) -> i64 {
     if num <= 0 {
         0
+    } else if den > 0 && num + den <= i64::MAX as i128 {
+        (num as i64 + den as i64 - 1) / den as i64
     } else {
         ((num + den - 1).div_euclid(den)) as i64
     }
@@ -1002,14 +1012,18 @@ pub fn food_sources(
     let memory = &person.memory;
     let share = person.expected_share(config);
     // One spot to fish from for each water in each chunk of land.
-    let mut waters: Vec<Vec<i32>> = vec![Vec::new(); nav.chunk_cells * nav.chunk_cells];
+    let mut taken = vec![0u64; nav.access_banks.len().div_ceil(64)];
     let mut out = Vec::new();
     memory.known_banks.for_each_in(nav, |bank| {
-        let here = &mut waters[crate::routes::chunk_of(nav, bank.point)];
-        if here.contains(&bank.body_id) {
+        let spot = nav.bank_spots[nav.bank_slot_by_halfedge[bank.id] as usize];
+        if spot == u32::MAX {
             return;
         }
-        here.push(bank.body_id);
+        let (word, bit) = (spot as usize / 64, 1u64 << (spot % 64));
+        if taken[word] & bit != 0 {
+            return;
+        }
+        taken[word] |= bit;
         let (rate, stock_kcal) = match person.fish_memory.get(&bank.body_id) {
             Some(mem) => (
                 crate::fish::fish_rate(
@@ -1309,9 +1323,10 @@ fn food_goal_inner(
 fn catch_rate(view: &ForagerView<'_>, body_id: i32) -> i32 {
     let person = view.person;
     match person.fish_memory.get(&body_id) {
-        Some(mem) if mem.capacity > 0 => (i128::from(person.skills.fish_rate)
-            * i128::from(mem.stock))
-        .div_euclid(i128::from(mem.capacity)) as i32,
+        Some(mem) if mem.capacity > 0 => {
+            (i64::from(person.skills.fish_rate) * i64::from(mem.stock))
+                .div_euclid(i64::from(mem.capacity)) as i32
+        }
         Some(_) => 0,
         None if is_puddle(view.nav, view.config, body_id) => 0,
         None => untried_fish_rate(view.config, person),
@@ -1558,6 +1573,17 @@ fn fill_the_bundle(
 ) -> Option<TaskChoice> {
     let bundle = bundle_kcal(view);
     if view.person.hungry || raw_kcal(&view.person.carried) >= bundle {
+        return None;
+    }
+    if view.person.store_trip
+        || !dries_fish(view)
+        || !knows_bank_within(
+            view.nav,
+            &view.person.memory.known_banks,
+            view.person.position,
+            view.config.reach_cm,
+        )
+    {
         return None;
     }
     food_goal_inner(view, true, false, speed, kcache, shared, first_tri)
@@ -1965,7 +1991,7 @@ fn food_goal_body(
                         return;
                     }
                     let idx = (r as usize) * waters.columns + (c as usize);
-                    if let Some(cell) = waters.slot_cells.get(idx) {
+                    if let Some(cell) = waters.fishing_cells.get(idx) {
                         let boxes = &view.nav.bank_index.body_boxes;
                         let known_banks = &person.memory.known_banks;
                         for &slot_u32 in cell {

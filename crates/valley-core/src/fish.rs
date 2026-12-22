@@ -100,7 +100,10 @@ pub fn fish_rate(full_rate: i64, stock: i64, capacity: i64) -> i64 {
     if capacity <= 0 {
         0
     } else {
-        ((i128::from(full_rate) * i128::from(stock)) / i128::from(capacity)) as i64
+        match full_rate.checked_mul(stock) {
+            Some(product) => product / capacity,
+            None => ((i128::from(full_rate) * i128::from(stock)) / i128::from(capacity)) as i64,
+        }
     }
 }
 

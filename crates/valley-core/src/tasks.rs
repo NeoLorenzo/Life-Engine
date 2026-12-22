@@ -302,10 +302,20 @@ pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
 /// Walking speed under `load_mass` in cm/s, floored and clamped to at least `1` (`forager.ts:speedForLoad`).
 #[inline]
 pub fn speed_for_load(config: &ValleyConfig, load_mass: Kg) -> Cm {
-    let ref_body = i128::from(config.reference_body_kg.0);
+    loaded_speed(
+        config,
+        config.reference_body_kg,
+        config.walk_cm_per_second,
+        load_mass,
+    )
+}
+
+/// Walking speed under `load_mass` of someone who weighs `body` and walks at `unladen` without it.
+pub(crate) fn loaded_speed(config: &ValleyConfig, body: Kg, unladen: Cm, load_mass: Kg) -> Cm {
+    let ref_body = i128::from(body.0);
     let factor =
         1_000 * ref_body - i128::from(config.load_slowdown_per_mille.0) * i128::from(load_mass.0);
-    let speed = (i128::from(config.walk_cm_per_second.0) * factor).div_euclid(1_000 * ref_body);
+    let speed = (i128::from(unladen.0) * factor).div_euclid(1_000 * ref_body);
     Cm(1.max(speed as i32))
 }
 

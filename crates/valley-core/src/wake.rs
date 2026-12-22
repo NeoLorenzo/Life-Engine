@@ -63,6 +63,8 @@ use crate::work::{tend_fire, warmth_at};
 const fn ceil_div(num: i128, den: i128) -> i64 {
     if num <= 0 {
         0
+    } else if den > 0 && num + den <= i64::MAX as i128 {
+        (num as i64 + den as i64 - 1) / den as i64
     } else {
         ((num + den - 1).div_euclid(den)) as i64
     }
