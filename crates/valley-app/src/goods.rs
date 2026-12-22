@@ -11,6 +11,7 @@ use valley_core::cooking::Structure;
 use valley_core::food::FoodKind;
 
 use crate::camp::{Camps, Fire, Goods, Item, Plot, right_of, spit_line};
+use crate::fibre::{BUNCHES, nettles_mesh, scar_mesh};
 use crate::geometry::{ModelMeshData, terrain_basis};
 use crate::ground::Ground;
 use crate::people::{Part, part_mesh};
@@ -51,10 +52,19 @@ pub enum Thing {
     Stone,
     /// A heap of nuts from afar.
     Dome,
+    /// Bark or cord wound up, a metre a turn.
+    Coil,
+    Flake,
+    Tray,
+    /// Where a strip of bark came off a trunk.
+    Scar,
+    /// One nettle more than this, with leaves or dry.
+    Nettles(usize, bool),
     Nuts(usize),
 }
 
-pub const THINGS: usize = 8 + NUT_HEAP_KG.len();
+pub const THINGS: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len();
+const NETTLES: usize = 12;
 
 impl Thing {
     pub fn slot(self) -> usize {
@@ -67,7 +77,12 @@ impl Thing {
             Self::Axe => 5,
             Self::Stone => 6,
             Self::Dome => 7,
-            Self::Nuts(size) => 8 + size,
+            Self::Coil => 8,
+            Self::Flake => 9,
+            Self::Tray => 10,
+            Self::Scar => 11,
+            Self::Nettles(more, dry) => NETTLES + more + if dry { BUNCHES } else { 0 },
+            Self::Nuts(size) => NETTLES + 2 * BUNCHES + size,
         }
     }
 }
@@ -83,7 +98,14 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
         part_mesh(Part::Axe),
         stone_mesh(),
         dome_mesh(),
+        part_mesh(Part::Coil),
+        part_mesh(Part::Flake),
+        part_mesh(Part::Tray),
+        scar_mesh(),
     ];
+    for dry in [false, true] {
+        out.extend((0..BUNCHES).map(|more| nettles_mesh(more, dry)));
+    }
     out.extend(NUT_HEAP_KG.map(nut_heap_mesh));
     out
 }
@@ -100,6 +122,8 @@ const FRESH_FISH: [f32; 3] = [0.62, 0.68, 0.68];
 const DRY_FISH: [f32; 3] = [0.70, 0.46, 0.22];
 const ROAST_FISH: [f32; 3] = [0.66, 0.44, 0.24];
 const LEAVES: [f32; 3] = [0.43, 0.41, 0.20];
+/// Ties of bark.
+const TIE: [f32; 3] = [0.74, 0.58, 0.36];
 
 fn shade(c: [f32; 3], k: f32) -> [f32; 3] {
     c.map(|v| v * k)
@@ -493,6 +517,88 @@ fn hut_logs() -> Vec<Pole> {
     out
 }
 
+/// The ties of a hut: where each pair of rafters and of crossed logs meets the ridge, and where the
+/// rails lie on the rafters.
+///
+/// In the order they are tied: along one side and back along the other.
+fn hut_ties() -> Vec<Vec<Pole>> {
+    const CORD: f32 = 0.011;
+    let v = Vec3::new;
+    let round = |corners: &[Vec3]| -> Vec<Pole> {
+        let next = corners.iter().cycle().skip(1);
+        corners
+            .iter()
+            .zip(next)
+            .map(|(&a, &b)| (a, b, CORD))
+            .collect()
+    };
+    // Turns round two logs where they cross under the ridge.
+    let crossing = |z: f32| -> Vec<Pole> {
+        let turns = (0..4).map(|k| 1.555 + 0.022 * k as f32);
+        let turn = |y: f32| {
+            let (x, d) = (0.085 + 0.53 * (y - 1.595).abs(), 0.075);
+            [v(-x, y, -d), v(x, y, -d), v(x, y, d), v(-x, y, d)].map(|p| p + Vec3::Z * z)
+        };
+        turns.flat_map(|y| round(&turn(y))).collect()
+    };
+    // Turns round the ridge and the tips of two rafters.
+    let ridge = |z: f32| -> Vec<Pole> {
+        let turn = |z: f32| {
+            [
+                v(-0.120, 1.67, z),
+                v(-0.045, 1.80, z),
+                v(0.045, 1.80, z),
+                v(0.120, 1.67, z),
+                v(0.040, 1.605, z),
+                v(-0.040, 1.605, z),
+            ]
+        };
+        [-0.022, 0.0, 0.022]
+            .iter()
+            .flat_map(|d| round(&turn(z + d)))
+            .collect()
+    };
+    // Crosswise round a rail and the rafter it lies on.
+    let rail = |side: f32, z: f32| -> Vec<Pole> {
+        let (y, d) = (0.66, 0.055);
+        let turn = |up: f32| {
+            let at = |x: f32, up: f32, z: f32| v(side * x, y + up, z);
+            [
+                at(0.672, up, z - d),
+                at(0.672, -up, z + d),
+                at(0.495, -up, z + d),
+                at(0.495, up, z - d),
+            ]
+        };
+        [0.045, -0.045]
+            .into_iter()
+            .flat_map(|up| round(&turn(up)))
+            .collect()
+    };
+    let rafters = (0..7).map(|i| -0.96 + 0.32 * i as f32);
+    let mut out = vec![crossing(-1.28)];
+    for z in rafters.clone() {
+        out.extend([rail(1.0, z), ridge(z)]);
+    }
+    out.push(crossing(1.28));
+    out.extend(rafters.rev().map(|z| rail(-1.0, z)));
+    out
+}
+
+/// Where someone who has done this share of the ties of a hut stands, from its middle, on which side
+/// of it, and whether the tie they are at is above their head.
+pub fn hut_tie_at(share: f32) -> (Vec2, f32, bool) {
+    let ties = hut_ties();
+    let i = (part_of(ties.len(), share)).min(ties.len() - 1);
+    let tie = ties[i].iter().map(|&(a, _, _)| a).sum::<Vec3>() / ties[i].len() as f32;
+    let high = tie.y > 1.0;
+    let side = if tie.x < -0.1 { -1.0 } else { 1.0 };
+    // With their feet between two rafters.
+    let out = if high { 0.80 } else { 1.04 };
+    let z = if tie.z > 1.0 { 1.12 } else { tie.z + 0.16 };
+    (Vec2::new(side * out, z), side, high)
+}
+
 /// Where each bunch of leaves of a whole cover goes, from the ground up and from the back forward.
 fn hut_leaves() -> Vec<Mat4> {
     let mut out = Vec::new();
@@ -548,6 +654,14 @@ fn hut_leaves() -> Vec<Mat4> {
     out
 }
 
+/// Turn `i` of something wound up in a flat coil.
+pub fn coil_turn(i: usize) -> Mat4 {
+    let (layer, k) = (i / 6, i % 6);
+    let wide = 1.0 - 0.09 * k as f32;
+    let at = Vec3::Y * (0.008 + 0.012 * layer as f32);
+    Mat4::from_translation(at) * Mat4::from_scale(Vec3::new(wide, 1.0, wide))
+}
+
 /// How many of `all` pieces are there at a share of the whole.
 fn part_of(all: usize, share: f32) -> usize {
     let n = (all as f32 * share.clamp(0.0, 1.0)).round() as usize;
@@ -577,6 +691,18 @@ fn floor_sticks() -> Vec<Pole> {
         out.push((v(x, 0.145, back), v(x, 0.145, front), 0.015));
     }
     out
+}
+
+/// The ties of a floor: every stick of the deck that is laid, to both of those under it.
+fn floor_ties(laid: &[Pole]) -> Vec<Pole> {
+    let deck = laid.iter().skip(2).take(18);
+    let ties = deck.flat_map(|&(a, _, r)| {
+        [-0.27_f32, 0.27].map(|x| {
+            let at = Vec3::new(x, a.y, a.z);
+            (at - Vec3::X * 0.02, at + Vec3::X * 0.02, r + 0.005)
+        })
+    });
+    ties.collect()
 }
 
 /// The floor lies in the front part of a store, from here to here.
@@ -613,6 +739,32 @@ fn rack_sticks(plot: &Plot, mut ground: impl FnMut(Vec2) -> f32) -> Vec<Pole> {
         out.push((at(x, -0.24, y), at(x, 0.24, y), 0.017));
     }
     out
+}
+
+/// A tie round every place where two of the sticks of a rack that are up lie against each other.
+fn rack_ties(up: &[Pole]) -> Vec<Pole> {
+    let mut out = Vec::new();
+    for (i, &(a, b, r)) in up.iter().enumerate().skip(4) {
+        let way = (b - a).normalize();
+        for &(c, d, s) in &up[..i] {
+            let (at, gap) = nearest(a, b, c, d);
+            if gap < r + s + 0.03 {
+                out.push((at - way * 0.022, at + way * 0.022, r + 0.010));
+            }
+        }
+    }
+    out
+}
+
+/// The point of `a` to `b` nearest to the line from `c` to `d`, and how far off that is.
+fn nearest(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> (Vec3, f32) {
+    let (u, v, w) = (b - a, d - c, a - c);
+    let (uu, uv, vv) = (u.dot(u), u.dot(v), v.dot(v));
+    let flat = (uu * vv - uv * uv).max(1e-9);
+    let s = ((uv * v.dot(w) - vv * u.dot(w)) / flat).clamp(0.0, 1.0);
+    let at = a + u * s;
+    let t = ((at - c).dot(v) / vv.max(1e-9)).clamp(0.0, 1.0);
+    (at, at.distance(c + v * t))
 }
 
 const RACK_TOP: f32 = 1.48;
@@ -879,6 +1031,9 @@ fn draw_store(
             let c = shade(PEELED, 0.78 + 0.40 * hash(id * 37 + i, 63));
             put(Thing::Pole, floor * pole(a, b, r), c);
         }
+        for (a, b, r) in floor_ties(&sticks[..n]) {
+            put(Thing::Pole, floor * pole(a, b, r), TIE);
+        }
         // The rest wait along its side.
         let side = Mat4::from_translation(Vec3::new(0.58, 0.0, middle));
         let side = floor * side * Mat4::from_rotation_y(PI * 0.5);
@@ -938,6 +1093,38 @@ fn draw_store(
         let m = wood * Mat4::from_translation(at) * Mat4::from_rotation_y(-PI * 0.5 + 0.12);
         put(Thing::Axe, m, WHITE);
     }
+    // Bark and cord wound up, a tray, and flakes, on the far side of the floor.
+    if goods.tied_m > 0.0 {
+        let at = floor * Mat4::from_translation(Vec3::new(-0.62, 0.0, 0.10));
+        for i in 0..goods.tied_m.ceil() as usize {
+            put(
+                Thing::Coil,
+                at * coil_turn(i),
+                shade(TIE, 0.8 + 0.3 * hash(i, 80)),
+            );
+        }
+    }
+    if goods.tray {
+        let at = Mat4::from_translation(Vec3::new(-0.66, 0.0, 0.55));
+        put(
+            Thing::Tray,
+            floor * at * Mat4::from_rotation_y(PI * 0.5),
+            WHITE,
+        );
+    }
+    for i in 0..goods.flakes.max(0) as usize {
+        let at = Vec3::new(
+            0.56 + 0.07 * (i % 2) as f32,
+            0.012,
+            0.10 + 0.08 * (i / 2) as f32,
+        );
+        let turn = Mat4::from_rotation_y(hash(id * 61 + i, 81) * TAU);
+        put(
+            Thing::Flake,
+            floor * Mat4::from_translation(at) * turn,
+            WHITE,
+        );
+    }
     for i in 0..goods.stones.max(0) {
         let at = Vec3::new(0.50, 0.0, 0.85 - 0.18 * i as f32);
         put(Thing::Stone, floor * Mat4::from_translation(at), WHITE);
@@ -975,6 +1162,10 @@ fn draw_racks(
         let n = part_of(sticks.len(), share);
         for (i, &(a, b, r)) in sticks[..n].iter().enumerate() {
             let c = shade(PEELED, 0.72 + 0.36 * hash(id * 41 + i, 68));
+            put(Thing::Pole, pole(a, b, r), c);
+        }
+        for (i, (a, b, r)) in rack_ties(&sticks[..n]).into_iter().enumerate() {
+            let c = shade(TIE, 0.85 + 0.25 * hash(id * 73 + i, 79));
             put(Thing::Pole, pole(a, b, r), c);
         }
         let seat = lie(ground, plot.mid, plot.way, 0.5);
@@ -1071,11 +1262,13 @@ pub fn draw_roast(
     }
 }
 
-/// The logs of a hut and the leaves on it, both by how many there really are.
+/// The logs of a hut and the leaves on it, both by how many there really are. `tying` is how much of
+/// its ties are on when they are not all.
 pub fn draw_hut(
     ground: &mut Ground<'_>,
     hut: &HutSnap,
     logs_max: i32,
+    tying: f32,
     mut put: impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
     let at = Vec3::from_array(hut.world_pos);
@@ -1087,6 +1280,14 @@ pub fn draw_hut(
     for (i, &(a, b, r)) in logs[..n].iter().enumerate() {
         let c = shade(LOG_BARK, 0.82 + 0.34 * hash(hut.builder_id * 43 + i, 75));
         put(Thing::Pole, seat * pole(a, b, r), c);
+    }
+    let ties = hut_ties();
+    let n = part_of(ties.len(), if hut.tied { 1.0 } else { tying });
+    for (i, tie) in ties[..n].iter().enumerate() {
+        let c = shade(TIE, 0.85 + 0.25 * hash(hut.builder_id * 71 + i, 78));
+        for &(a, b, r) in tie {
+            put(Thing::Pole, seat * pole(a, b, r), c);
+        }
     }
     let leaves = hut_leaves();
     let n = part_of(leaves.len(), hut.covered);

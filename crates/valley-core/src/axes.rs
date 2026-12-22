@@ -1195,6 +1195,7 @@ mod tests {
             builder_id: builder,
             position: pos,
             logs: cfg.hut_logs,
+            tied: true,
             leaves: Kg::ZERO,
             begun_minute: Minute::ZERO,
             abandoned_minute: None,

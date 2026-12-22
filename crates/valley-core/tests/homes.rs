@@ -2,6 +2,7 @@
 
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
+use valley_core::cord::tied_cm;
 use valley_core::engine::{FishMemory, ValleyState, create_valley, step_valley};
 use valley_core::geometry::distance;
 use valley_core::invariants::check_valley_invariants;
@@ -246,6 +247,10 @@ fn a_camp_with_many_racks_stays_by_poorer_water() {
         p.larder.racks = 100;
         s.totals.initial_wood += p.larder.wood(&s.config);
     }
+    let tied = tied_cm(&s);
+    s.totals.cord.bark_cut = tied;
+    s.totals.cord.bark_regrown = tied;
+    s.totals.cord.strips_tied = tied;
     let old = s.groups[0].flag;
     let next = step_valley(&s, Minute(NEXT_NIGHT));
     assert_eq!(next.groups[0].flag, old);

@@ -40,6 +40,15 @@ const KINDS: [PlaceKind; 4] = [
     PlaceKind::StoneOutcrop,
 ];
 
+/// What sort of tree one is. Only a broad-leaved one, such as a lime, has bark that peels off in
+/// strips long and tough enough to tie with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TreeKind {
+    Pine,
+    Birch,
+    Broadleaf,
+}
+
 /// Every plant and loose stone, grouped by place. Places and plants are both in order of kind, so
 /// berry clumps and hazels are the first plants.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,9 +71,43 @@ pub struct PlaceTable {
     plant_start: Vec<u32>,
     pub plant_x: Vec<i32>,
     pub plant_y: Vec<i32>,
+    /// The first plant that is a tree, and the sort of each tree from there on.
+    first_tree: usize,
+    tree_kinds: Vec<TreeKind>,
+    /// Broad-leaved trees in each place.
+    broadleaves: Vec<i32>,
 }
 
 impl PlaceTable {
+    /// The sort of a tree. Every plant of a stand is one.
+    #[inline]
+    pub fn tree_kind(&self, tree: usize) -> TreeKind {
+        self.tree_kinds[tree - self.first_tree]
+    }
+
+    /// Broad-leaved trees in one place.
+    #[inline]
+    pub fn broadleaves(&self, id: usize) -> i32 {
+        self.broadleaves[id]
+    }
+
+    /// Makes each tree the sort that `kind_at` gives for where it stands.
+    pub(crate) fn set_tree_kinds(&mut self, kind_at: impl Fn(PointCm) -> TreeKind) {
+        for i in 0..self.tree_kinds.len() {
+            self.tree_kinds[i] = kind_at(self.plant_point(self.first_tree + i));
+        }
+        self.broadleaves = (0..self.count)
+            .map(|id| {
+                if self.kind[id] != PlaceKind::WoodStand {
+                    return 0;
+                }
+                self.plants(id)
+                    .filter(|&tree| self.tree_kind(tree) == TreeKind::Broadleaf)
+                    .count() as i32
+            })
+            .collect();
+    }
+
     /// The plants of one place.
     #[inline]
     pub fn plants(&self, id: usize) -> Range<usize> {
@@ -208,6 +251,8 @@ pub struct TreeState {
     pub felled: Option<Minute>,
     /// Leaves of this year taken from its low branches or from under it.
     pub leaves_taken: i32,
+    /// Strip peeled off it this year, in cm.
+    pub bark_taken: i32,
 }
 
 impl TreeState {
@@ -248,6 +293,8 @@ pub struct PlaceStocks {
     /// Trees that are not standing whole over all the fallen wood the ground keeps.
     pub trees: BTreeMap<u32, TreeState>,
     pub taken_stones: BTreeSet<u32>,
+    /// Stems of nettle cut this year at each berry clump.
+    pub nettles_cut: BTreeMap<u32, i32>,
 }
 
 impl PlaceStocks {
@@ -275,6 +322,7 @@ impl PlaceStocks {
             food: vec![0; places.plant_start[food_places] as usize],
             trees: BTreeMap::new(),
             taken_stones: BTreeSet::new(),
+            nettles_cut: BTreeMap::new(),
         }
     }
 
@@ -469,6 +517,7 @@ pub const fn whole_tree(config: &ValleyConfig) -> TreeState {
         wood: config.tree_wood_kg.0,
         felled: None,
         leaves_taken: 0,
+        bark_taken: 0,
     }
 }
 
@@ -493,6 +542,8 @@ pub struct RegrowSummary {
     pub overflow: [i64; 2],
     /// Picked leaves that grew back.
     pub leaves: i64,
+    /// Bark that grew back, as strip in cm.
+    pub bark: i64,
 }
 
 /// Patches along one side of a valley.
@@ -504,7 +555,8 @@ pub fn patches_across(valley_size_cm: Cm) -> usize {
 /// Groups plants (berry clumps, hazels, trees, stones) into one place for each patch, kind and bank.
 /// `bank_of` gives the bank a plant in a patch stands on, or `None` where nobody can walk to it;
 /// `split` marks the patches that water divides. People walk to the plant of a place that is
-/// nearest the middle of its patch.
+/// nearest the middle of its patch. Every tree is broad-leaved until `set_tree_kinds` tells them
+/// apart.
 pub fn build_places(
     valley_size_cm: Cm,
     plants: [&[PointCm]; 4],
@@ -525,6 +577,9 @@ pub fn build_places(
         plant_start: vec![0],
         plant_x: Vec::new(),
         plant_y: Vec::new(),
+        first_tree: plants[0].len() + plants[1].len(),
+        tree_kinds: vec![TreeKind::Broadleaf; plants[2].len()],
+        broadleaves: Vec::new(),
     };
     let mut in_patch: Vec<Vec<u32>> = vec![Vec::new(); patches * patches];
     for (kind, points) in KINDS.into_iter().zip(plants) {
@@ -565,6 +620,7 @@ pub fn build_places(
         table.patch_places.extend(ids);
     }
     table.patch_start.push(table.patch_places.len() as u32);
+    table.set_tree_kinds(|_| TreeKind::Broadleaf);
     table
 }
 
@@ -731,7 +787,7 @@ pub fn regrow_places(
     }
 
     let whole = whole_tree(config);
-    // Trees leaf anew each spring.
+    // Trees leaf anew each spring, and heal where a little bark was taken.
     let new_year = day == 0;
     let (wood_stock, log_stock) = (&mut stocks.wood_stock, &mut stocks.log_stock);
     stocks.trees.retain(|&tree, state| {
@@ -739,6 +795,8 @@ pub fn regrow_places(
         if new_year {
             summary.leaves += i64::from(state.leaves_taken);
             state.leaves_taken = 0;
+            summary.bark += i64::from(state.bark_taken);
+            state.bark_taken = 0;
         }
         if let Some(felled) = state.felled {
             if state.logs == 0 && minute.0 - felled.0 >= log_delay {

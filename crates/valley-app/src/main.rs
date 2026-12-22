@@ -5,6 +5,7 @@ mod camera;
 mod camp;
 mod charts;
 mod feed;
+mod fibre;
 mod flora;
 mod geometry;
 mod goods;

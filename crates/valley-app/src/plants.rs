@@ -9,14 +9,13 @@ use std::collections::BTreeMap;
 use glam::{Vec2, Vec3, Vec4};
 use valley_core::engine::ValleyState;
 use valley_core::mesh::mesh_height;
-use valley_core::places::{TreeState, capacity_of, whole_tree};
+use valley_core::places::{TreeKind, TreeState, capacity_of, whole_tree};
 use valley_core::view::PlaceKind;
 
 use crate::camera::Camera;
 use crate::flora::{self, FELLED_LOGS};
 use crate::geometry::ModelMeshData;
 use crate::ground::Ground;
-use crate::landscape::value_noise;
 use crate::season::visual_hash01;
 
 /// Floats per instance: foot and yaw, then width, height, state and look plus tint, then the ground
@@ -51,6 +50,8 @@ pub struct DrawnPlant {
     /// Foot of the plant in world metres.
     pub pos: Vec3,
     pub kind: PlantKind,
+    /// The sort of tree it is, or that a pile lies under.
+    pub tree: TreeKind,
     /// Size against an average one of its kind.
     pub size: f32,
     pub state: PlantState,
@@ -67,6 +68,10 @@ pub fn drawn_plants(state: &ValleyState, half_cm: f32) -> impl Iterator<Item = D
         DrawnPlant {
             pos: Camera::cm_to_world(x, mesh_height(mesh, x, y), y, half_cm),
             kind,
+            tree: match kind {
+                PlantKind::Tree | PlantKind::WoodPile => places.tree_kind(plant),
+                _ => TreeKind::Broadleaf,
+            },
             size: 0.82 + 0.36 * visual_hash01((plant as u32).wrapping_mul(16_645) ^ seed),
             state: PlantState::Standing,
         }
@@ -281,15 +286,11 @@ pub struct PlantScene {
 
 fn look_of(plant: &DrawnPlant) -> usize {
     match plant.kind {
-        PlantKind::Tree => {
-            let p = Vec2::new(plant.pos.x, plant.pos.z);
-            let mix = value_noise(p / 130.0, 13) * 0.6 + value_noise(p * 3.7, 14) * 0.4;
-            match mix {
-                m if m < 0.42 => 0,
-                m if m < 0.60 => 1,
-                _ => 2,
-            }
-        }
+        PlantKind::Tree => match plant.tree {
+            TreeKind::Pine => 0,
+            TreeKind::Birch => 1,
+            TreeKind::Broadleaf => 2,
+        },
         PlantKind::Hazel => HAZEL,
         PlantKind::Berry => BERRY,
         PlantKind::WoodPile => WOOD_PILE,
@@ -465,7 +466,7 @@ fn instance(plant: &DrawnPlant, look: usize) -> [f32; 8] {
     ]
 }
 
-fn is_felled(state: PlantState) -> bool {
+pub fn is_felled(state: PlantState) -> bool {
     matches!(state, PlantState::Felled { .. })
 }
 
@@ -686,6 +687,11 @@ pub fn synthetic_forest(valley_m: f32, per_ha: f32) -> Vec<DrawnPlant> {
             DrawnPlant {
                 pos: Vec3::new(p.x, 0.0, p.y),
                 kind,
+                tree: match i % 5 {
+                    0 | 1 => TreeKind::Pine,
+                    2 => TreeKind::Birch,
+                    _ => TreeKind::Broadleaf,
+                },
                 size: 0.8 + 0.4 * hash_cell(x, y, 3),
                 state,
             }
@@ -754,6 +760,9 @@ mod tests {
             for i in places.plants(id) {
                 let foot = (places.plant_x[i], places.plant_y[i]);
                 assert_eq!(plants[i].kind, expected);
+                if expected == PlantKind::Tree {
+                    assert_eq!(plants[i].tree, places.tree_kind(i));
+                }
                 assert_eq!((cm(plants[i].pos.x), cm(plants[i].pos.z)), foot);
                 if expected == PlantKind::Tree {
                     let pile = piles.next().expect("wood under each tree");

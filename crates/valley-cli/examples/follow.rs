@@ -64,6 +64,12 @@ fn main() {
                     t.production_per_hour
                 );
             }
+            if matches!(t.kind, TaskKind::Strip | TaskKind::Twist) {
+                moved += &format!(
+                    " about {} cm or stems",
+                    i64::from(t.production_per_hour) * took / 60
+                );
+            }
             if t.kind == TaskKind::Drink {
                 moved += &format!(" {} ml", e.paid.drank_ml);
             }

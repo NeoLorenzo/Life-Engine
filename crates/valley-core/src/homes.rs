@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
 use crate::cooking::{abandon_building, inherit_spits};
+use crate::cord::{Gear, Job, food_load, gear_minutes};
 use crate::engine::{Forager, ValleyEvent, ValleyState, ValleyWorkspace};
 use crate::food::kcal_per_kg_of;
 use crate::forager::{FoodSource, at_hearth, food_sources, route_for_scratch};
@@ -329,7 +330,7 @@ impl Evening<'_> {
         let load: i64 = home
             .heads
             .iter()
-            .map(|&id| i64::from(state.foragers[id].nature.load_capacity_kg.0))
+            .map(|&id| i64::from(food_load(config, &state.foragers[id]).0))
             .sum();
         let stored: i64 = home
             .people()
@@ -365,7 +366,12 @@ impl Evening<'_> {
             .heads
             .iter()
             .map(|&id| &state.foragers[id])
-            .map(|p| p.larder.rebuild_minutes(config, p.skills.wood_rate))
+            .map(|p| {
+                p.larder
+                    .rebuild_minutes(config, p.skills.wood_rate, |what| {
+                        gear_minutes(config, &Gear::default(), Job::Build(what), state.minute)
+                    })
+            })
             .sum();
         cold + (refill + lost + rebuild) / i64::from(config.home_outlook_days)
     }
@@ -923,7 +929,8 @@ fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
     lots.sort_by_key(|lot| std::cmp::Reverse(lot.harvest_tick));
     for &id in &home.heads {
         let person = &mut state.foragers[id];
-        let room = Kg((person.nature.load_capacity_kg.0 - person.child_kg.0).max(0));
+        let free = Kg((person.nature.load_capacity_kg.0 - person.child_kg.0).max(0));
+        let room = food_load(&state.config, person).min(free);
         // Grams, as foods weigh differently.
         let mut held = 0i64;
         while let Some(lot) = lots.first_mut() {

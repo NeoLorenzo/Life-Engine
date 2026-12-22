@@ -16,6 +16,7 @@ use valley_core::mesh::{GROUND_AREA, triangle_at};
 use valley_core::tasks::TaskKind;
 use valley_core::tidy::loose_wood;
 
+use crate::goods::hut_tie_at;
 use crate::plants::{PlantKind, PlantState, log_points};
 use crate::season::visual_hash01;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
@@ -50,6 +51,10 @@ pub struct Goods {
     pub axes: i32,
     pub stones: i32,
     pub logs: i32,
+    /// Flakes, bark strip, fibre and cord in metres, and a bark tray, while their owner is there.
+    pub flakes: i32,
+    pub tied_m: f32,
+    pub tray: bool,
     pub cooking: Option<Cooking>,
     /// The parent whose bed someone too small to walk shares.
     pub in_bed_of: Option<usize>,
@@ -82,6 +87,7 @@ impl Goods {
             (b.what, share.min(1.0))
         });
         let at_home = p.position == p.hearth;
+        let here = at_home && doing(TaskKind::Walk).is_none();
         let bed_kg = if p.bed.at == p.hearth {
             p.bed.leaves.0
         } else {
@@ -113,6 +119,9 @@ impl Goods {
             } else {
                 0
             },
+            flakes: if here { p.gear.flakes } else { 0 },
+            tied_m: if here { tied_m(p) } else { 0.0 },
+            tray: here && p.gear.tray.is_some(),
             cooking: doing(TaskKind::Cook).map(|t| Cooking {
                 on_spit: t.production_per_hour > by_hand_per_hour(config),
                 kg: kg(FoodKind::Fish, raw_kcal(&p.carried)),
@@ -127,7 +136,9 @@ impl Goods {
         self.floor
             || self.food_kg.iter().any(|&kg| kg > 0.0)
             || self.stacked_kg > 0
-            || self.axes + self.stones + self.logs > 0
+            || self.axes + self.stones + self.logs + self.flakes > 0
+            || self.tied_m > 0.0
+            || self.tray
             || matches!(self.building, Some((Structure::Floor, _)))
     }
 
@@ -136,6 +147,12 @@ impl Goods {
         let new = matches!(self.building, Some((Structure::Rack, _)));
         self.racks.max(0) as usize + usize::from(new)
     }
+}
+
+/// Metres of bark strip, nettle fibre and cord someone has.
+pub fn tied_m(p: &Forager) -> f32 {
+    let gear = &p.gear;
+    (gear.strips_cm().0 + gear.fibre.0 + gear.cord.0) as f32 * 0.01
 }
 
 /// An oriented rectangle on the plan. `way` is its own +z.
@@ -658,6 +675,10 @@ impl Camps {
             (TaskKind::Build, Some((Structure::Spit, _))) => {
                 let fire = self.fires.iter().find(|f| f.at == home.fire);
                 Some(spit_seat(home.fire, fire.map_or(0, |f| f.spits)))
+            }
+            (TaskKind::Build, Some((Structure::Hut, share))) => {
+                let (at, side, _) = hut_tie_at(share);
+                Some((home.house().at(at.x, at.y), -right_of(home.way) * side))
             }
             (TaskKind::Lay, _) if p.goods.bed_share >= 0.99 && home.hut => {
                 let side = if p.id.is_multiple_of(2) { 1.0 } else { -1.0 };

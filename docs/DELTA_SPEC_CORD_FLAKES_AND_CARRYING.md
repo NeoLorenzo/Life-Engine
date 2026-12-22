@@ -1,6 +1,6 @@
-# Step 19.5: Cord, cutting flakes, and something to carry in (proposed, not approved)
+# Step 19.6: Cord, cutting flakes, and something to carry in (built)
 
-Asked for by the owner: "surely they would need something like rope", and "a knife or something like that with sharpened stone". Nothing here is built. To be built in this order, each part tested and measured before the next.
+Asked for by the owner: "surely they would need something like rope", and "a knife or something like that with sharpened stone". Approved on 2026-12-22 with "yes" to all three questions at the end, and built. What was measured is in [CALIBRATION.md](CALIBRATION.md#step-196-cord-flakes-and-something-to-carry-in-2026-12-22).
 
 - **Mechanism & Why:**
   1. **Cutting flakes.** A blow on a stone knocks off a flake with an edge like a razor. It takes about a minute, and one axe stone gives several. A flake cuts bark, stems, fish and later hide, and goes blunt with use. This is the knife people had most: a hafted knife is only a flake in a handle, so it is left for later.
@@ -53,7 +53,7 @@ Asked for by the owner: "surely they would need something like rope", and "a kni
 - **For the hare step:** flakes and cord are plain amounts on a person (a count and metres), used through one function each, so that snares, traps and skinning can take them without new rules.
 - **Explicitly Left Out:** hafted knives, sinew and hide cord (they come with the hares), baskets woven from willow, pottery, retting bast in water, resin glue, and different tree kinds in the engine unless the owner wants them (see below).
 
-## For the owner to decide
+## Decided by the owner: yes to all three
 
 1. **Containers:** build trays and straps in the same step? Recommended: yes. The other choice leaves people carrying 30 kg of nuts in bare arms.
 2. **Which trees give bark:** the engine's trees are all alike, and the viewer picks what kind each looks like. Recommended: give each tree a real kind in the engine, and take bast from broad-leaved trees only. The cheap alternative is bast from every tree, which would show people peeling pines.

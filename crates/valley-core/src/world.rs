@@ -6,6 +6,7 @@ use crate::body::first_threshold_minute_map;
 use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::cooking::{cooks_at, light_fire};
+use crate::cord::wear_gear;
 use crate::drying::{dry_racks, lose_to_the_ground};
 use crate::engine::{
     FireTendEvent, FishRegrowthEvent, HarvestEvent, RateChangeEvent, RegrowthEvent,
@@ -96,6 +97,7 @@ pub(crate) fn world_wake_with_workspace(
 
         crush_beds_and_covers(state, minute);
         lose_damp_wood(state);
+        wear_gear(state, minute);
 
         // New year's harvest draw.
         if day_of_year(&state.config, minute) == 0 {
@@ -131,6 +133,7 @@ pub(crate) fn world_wake_with_workspace(
         state.totals.regrown_wood += grown.wood;
         state.totals.regrown_logs += grown.logs;
         state.totals.regrown_leaves += grown.leaves;
+        state.totals.cord.bark_regrown += grown.bark;
         state.today.crop_berries_kcal += grown.crop[0];
         state.today.crop_nuts_kcal += grown.crop[1];
         state.today.lost_berries_kcal += grown.lost[0];

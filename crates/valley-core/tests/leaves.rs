@@ -90,6 +90,10 @@ fn nobody_goes_for_leaves_before_there_are_any() {
 fn left_in_the_morning(change: impl Fn(&mut ValleyState)) -> i32 {
     let day = early_spring();
     let mut s = camp(1, day, 6);
+    // They have what an axe is bound with: there is no water here, and a morning out for nettles
+    // would leave them thirsty enough to wake in the night.
+    s.foragers[0].gear.flakes = 1;
+    s.foragers[0].gear.cord = s.config.axe_cord_cm;
     change(&mut s);
     let end = step_valley(&s, Minute((day + 1) * MINUTES_PER_DAY + 6 * 60));
     end.foragers[0].energy_kcal.0
@@ -112,6 +116,7 @@ fn a_hut_keeps_nobody_warm_until_it_is_covered() {
                 builder_id: 0,
                 position: s.foragers[0].hearth,
                 logs: s.config.hut_logs,
+                tied: true,
                 leaves: Kg(leaves),
                 begun_minute: Minute(0),
                 abandoned_minute: None,

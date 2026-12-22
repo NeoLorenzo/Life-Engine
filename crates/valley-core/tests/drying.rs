@@ -3,6 +3,7 @@
 
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
+use valley_core::cord::tied_cm;
 use valley_core::engine::{ValleyEvent, ValleyState, create_valley, step_valley};
 use valley_core::food::{FoodKind, FoodLot, carried_by_food, carried_kcal};
 use valley_core::invariants::check_valley_invariants;
@@ -20,6 +21,7 @@ fn at_home(lots: Vec<FoodLot>) -> ValleyState {
     s.stocks.food.fill(0);
     s.stocks.food_stock.fill(0);
     s.queue = WakeQueue::new();
+    let flakes = s.config.flakes_per_stone;
     let p = &mut s.foragers[0];
     p.memory.own_knowledge().fill_all();
     p.last_wake_minute = Minute(NOON);
@@ -27,6 +29,7 @@ fn at_home(lots: Vec<FoodLot>) -> ValleyState {
     p.energy_kcal = p.nature.reserve_max_kcal;
     p.wood = Kg(40);
     p.larder.racks = 1;
+    p.gear.flakes = flakes;
     p.carried = lots;
     s.queue.schedule(WakeEntry::new(
         Minute(NOON),
@@ -44,7 +47,18 @@ fn at_home(lots: Vec<FoodLot>) -> ValleyState {
     let p = &s.foragers[0];
     s.totals.initial_kcal = i64::from(p.energy_kcal.0) + carried_kcal(&p.carried) + s.fish_kcal;
     s.totals.initial_wood += 40 + p.larder.wood(&s.config);
+    s.totals.initial_stones += 1;
+    s.totals.cord.stones_flaked = 1;
+    count_ties(&mut s);
     s
+}
+
+/// Puts the bark that ties what they start with together into the books.
+fn count_ties(s: &mut ValleyState) {
+    let tied = tied_cm(s);
+    s.totals.cord.bark_cut = tied;
+    s.totals.cord.bark_regrown = tied;
+    s.totals.cord.strips_tied = tied;
 }
 
 fn books_balance(s: &ValleyState) {
@@ -141,6 +155,7 @@ fn a_store_loses_less_on_a_floor() {
         s.foragers[0].larder.floor = floor;
         if floor {
             s.totals.initial_wood += i64::from(s.config.floor_wood.0);
+            count_ties(&mut s);
         }
         let end = step_valley(&s, Minute(NOON + 13 * 60));
         books_balance(&end);

@@ -126,7 +126,9 @@ impl Scene<'_> {
                 let g = self.goods(id)?;
                 let any = g.floor
                     || g.food_kg.iter().any(|&kg| kg > 0.0)
-                    || g.axes + g.stones + g.logs > 0
+                    || g.axes + g.stones + g.logs + g.flakes > 0
+                    || g.tied_m > 0.0
+                    || g.tray
                     || matches!(g.building, Some((Structure::Floor, _)));
                 any.then_some(())?;
                 (part(store, 0.40, Vec2::new(0.45, 0.68)), 0.35)
@@ -298,12 +300,19 @@ impl Scene<'_> {
                     (g.axes, "axe", "axes"),
                     (g.stones, "stone", "stones"),
                     (g.logs, "log", "logs"),
+                    (g.flakes, "stone flake", "stone flakes"),
+                    (i32::from(g.tray), "bark tray", "bark trays"),
                 ] {
                     if n > 0 {
                         let much = count(n as usize, one, many);
                         line("Beside it", much.clone());
                         short.push(much);
                     }
+                }
+                if g.tied_m > 0.0 {
+                    let much = format!("{:.1} m of bark strip and cord", g.tied_m);
+                    line("Beside it", much.clone());
+                    short.push(much);
                 }
                 let floor = match g.building {
                     Some((Structure::Floor, share)) => {
@@ -360,6 +369,8 @@ impl Scene<'_> {
                 let kg = share * self.world.hut_leaves_max as f32;
                 let logs = format!("{} of {} logs", hut.logs, self.world.hut_logs_max);
                 line("Frame", logs.clone());
+                let tied = if hut.tied { "yes" } else { "not yet" };
+                line("Tied together", tied.to_string());
                 line("Cover", leaves(kg));
                 line("Covered", format!("{:.0}%", share * 100.0));
                 line("Built by", of(hut.builder_id));

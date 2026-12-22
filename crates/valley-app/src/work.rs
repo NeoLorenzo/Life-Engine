@@ -15,9 +15,10 @@ use valley_core::places::capacity_of;
 use valley_core::tasks::{TaskKind, load_of};
 use valley_core::view::PlaceKind;
 
-use crate::camp::{Camps, Goods, Item, plan};
+use crate::camp::{Camps, Goods, Item, plan, tied_m};
+use crate::fibre::{STRIP_CM, cut_spot, peel_spot};
 use crate::flora;
-use crate::goods::{FISH_KG, hung_at, loose_at};
+use crate::goods::{FISH_KG, hung_at, hut_tie_at, loose_at};
 use crate::people::{Carrying, PICK_M};
 use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
@@ -38,7 +39,7 @@ pub struct Work {
     pub lays: Vec<(LeafPlace, i32)>,
     pub full_bed: i32,
     pub full_cover: i32,
-    /// Sticks that can be stacked in the time, or fish that are hung.
+    /// Sticks that can be stacked in the time, fish that are hung, or metres of cord.
     pub kg: f32,
 }
 
@@ -56,6 +57,10 @@ impl Work {
         Some(match task.kind {
             TaskKind::Tidy => Self {
                 kg: made.div_euclid(60) as f32,
+                ..work
+            },
+            TaskKind::Twist => Self {
+                kg: made.div_euclid(60) as f32 * 0.01,
                 ..work
             },
             TaskKind::Hang => {
@@ -85,6 +90,8 @@ impl Work {
                 Self {
                     full: match (kind, place) {
                         (TaskKind::Leaves, _) => config.leaf_kg_per_year.0,
+                        (TaskKind::Strip, PlaceKind::BerryThicket) => config.nettles_per_bush,
+                        (TaskKind::Strip, _) => config.bark_cm_per_year.0,
                         (_, PlaceKind::WoodStand) => config.tree_wood_kg.0,
                         (_, PlaceKind::StoneOutcrop) => 1,
                         _ => capacity_of(config, place),
@@ -111,6 +118,11 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
     Carrying {
         sticks: load.wood.0.max(0) as usize,
         in_hand: false,
+        on_back: if p.gear.strap.is_some() {
+            load.wood.0.max(0) as usize
+        } else {
+            0
+        },
         log: load.log > 0,
         berries_kg: kg(FoodKind::Berries, load.berries_kcal.0),
         nuts_kg: kg(FoodKind::Nuts, load.nuts_kcal.0),
@@ -119,8 +131,15 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         stone: p.stone > 0,
         spit: goods.cooking.is_some_and(|c| c.on_spit),
         low: matches!(goods.building, Some((Structure::Floor, _))),
+        high: false,
         fallen: false,
         axe: p.axe.is_some(),
+        strap: p.gear.strap.is_some(),
+        // At home these lie by the store.
+        tray: p.gear.tray.is_some() && !goods.tray,
+        tied_m: if goods.tied_m > 0.0 { 0.0 } else { tied_m(p) },
+        peeled_m: 0.0,
+        twisted_m: 0.0,
     }
 }
 
@@ -192,6 +211,8 @@ pub struct Works {
     pub goods: BTreeMap<usize, Goods>,
     /// Share of the cover, by hut.
     pub covers: BTreeMap<usize, f32>,
+    /// What is off trees and nettle clumps by now, as in [`crate::fibre::Fibre::taken`].
+    pub fibre: BTreeMap<usize, i32>,
 }
 
 impl Works {
@@ -212,6 +233,7 @@ impl Works {
         self.plants.clear();
         let goods = std::mem::take(&mut self.goods);
         let covers = std::mem::take(&mut self.covers);
+        let fibre = std::mem::take(&mut self.fibre);
         if pace < MIDWAY_PACE {
             self.plans.retain(|id, plan| {
                 let is = |p: &PersonSnap| {
@@ -237,7 +259,7 @@ impl Works {
                 }
             }
         }
-        goods != self.goods || covers != self.covers
+        goods != self.goods || covers != self.covers || fibre != self.fibre
     }
 
     fn show(
@@ -264,6 +286,19 @@ impl Works {
                     self.plans.insert(p.id, Plan { key, steps });
                 }
                 self.pick_up(world, snap, p, minute, &mut doing);
+            }
+            Some(TaskKind::Strip) => self.cut_fibre(world, snap, work, share, &mut doing),
+            Some(TaskKind::Build) => {
+                if let Some((Structure::Hut, share)) = p.goods.building {
+                    doing.with.high = hut_tie_at(share).2;
+                }
+            }
+            Some(TaskKind::Twist) => {
+                doing.with.twisted_m = work.kg * share as f32;
+                if let Some(goods) = self.goods_of(snap, p.id) {
+                    // It is made of the strips and fibre lying there.
+                    goods.tied_m = (goods.tied_m - doing.with.twisted_m).max(0.0).ceil();
+                }
             }
             Some(TaskKind::Leaves) => self.strip(world, work, share as f32, &mut doing),
             Some(TaskKind::Pick | TaskKind::Nuts | TaskKind::Store) => {
@@ -453,7 +488,13 @@ impl Works {
                     Some(PlantKind::Stone) => 1,
                     _ => flora::STICKS as i32,
                 };
-                let left = (i32::from(percent) * whole + 99) / 100;
+                let mut left = (i32::from(percent) * whole + 99) / 100;
+                if now.is_none() {
+                    // Under a felled tree lies more than a whole pile shows.
+                    let takes = p.work.iter().flat_map(|w| &w.takes);
+                    let here = takes.filter(|t| world.plants.pile_of(t.plant) == i);
+                    left = here.map(|t| t.holds).fold(left, i32::max);
+                }
                 self.plants.insert(i, stock(left - n, whole));
             }
         }
@@ -470,6 +511,45 @@ impl Works {
             doing.plant = step.plant;
         }
         self.plans.get_mut(&p.id).expect("planned").steps = steps;
+    }
+
+    /// A strip of bark comes off a trunk after another, or one nettle after another is cut.
+    fn cut_fibre(
+        &mut self,
+        world: &StaticWorld,
+        snap: &LiveSnapshot,
+        work: &Work,
+        share: f64,
+        doing: &mut Doing,
+    ) {
+        let all: i32 = work.takes.iter().map(|s| s.takes).sum();
+        let mut left = (f64::from(all) * share) as i32;
+        for take in &work.takes {
+            let Some(plant) = world.plants.get(take.plant) else {
+                continue;
+            };
+            let done = left.min(take.takes);
+            left -= done;
+            let had = snap.fibre.taken.get(&take.plant).copied().unwrap_or(0);
+            doing.plant = Some(take.plant);
+            if plant.kind == PlantKind::Tree {
+                // Redrawn a hand's breadth at a time.
+                let off = had + done / 10 * 10;
+                self.fibre.insert(take.plant, off);
+                doing.with.tied_m += (done / STRIP_CM * STRIP_CM) as f32 * 0.01;
+                doing.with.peeled_m = (done % STRIP_CM).max(1) as f32 * 0.01;
+                doing.stand = Some(peel_spot(take.plant, plant, had + done));
+                doing.trunk = Some(plan(plant.pos));
+            } else {
+                self.fibre.insert(take.plant, had + done);
+                doing.with.tied_m += (done * snap.fibre.cord_cm) as f32 * 0.01;
+                let spot = cut_spot(take.plant, plant, had + done, snap.fibre.per_bush);
+                doing.stand = Some(spot);
+            }
+            if done < take.takes {
+                break;
+            }
+        }
     }
 
     /// Leaves come off one shoot after another, all the way round.

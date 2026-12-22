@@ -31,6 +31,7 @@ pub enum InvariantKind {
     LeafConservation,
     LogStockConservation,
     StoneStockConservation,
+    CordConservation,
     StructuralBounds,
     GenerationConsistency,
 }
@@ -404,12 +405,20 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
 
     let place_stones: i64 = state.stocks.stone_stock.iter().map(|&v| i64::from(v)).sum();
     let person_stones: i64 = state.foragers.iter().map(|p| i64::from(p.stone)).sum();
-    let stone_diff =
-        state.totals.initial_stones - (place_stones + person_stones + state.totals.stones_worked);
+    let stone_diff = state.totals.initial_stones
+        - (place_stones + person_stones + state.totals.stones_worked)
+        - state.totals.cord.stones_flaked;
     if stone_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::StoneStockConservation,
             format!("valley stone conservation discrepancy: {stone_diff}"),
+        ));
+    }
+
+    for fault in crate::cord::gear_faults(state) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::CordConservation,
+            fault,
         ));
     }
 

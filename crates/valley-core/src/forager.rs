@@ -16,13 +16,17 @@ use crate::cooking::{
     HomeFire, SPITS_ROUND_A_FIRE, Structure, by_hand_per_hour, cooks_later, on_spit_per_hour,
     spit_pays, with_cooking,
 };
+use crate::cord::{
+    Job, bark_peels, cord_per_hour, fibre_of, fibre_year_start, food_room_kcal, gear_minutes,
+    hands_full, nettles_stand, stick_load, strap_pays, tray_pays,
+};
 use crate::drying::{floor_pays, hang_per_hour, rack_pays};
 use crate::engine::{Forager, TripGoal};
 use crate::fire::campfire_burn;
 use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kcal, shelf_life_of};
 use crate::geometry::{distance, distance_sq};
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
-use crate::nature::{person_config, trait_factor, wood_armful};
+use crate::nature::{person_config, trait_factor};
 use crate::perception::{Checked, CropSeen};
 use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
 use crate::routes::{
@@ -165,6 +169,7 @@ pub struct ForagerView<'a> {
     fire: HomeFire,
     bedding: Bedding,
     mess: Mess,
+    hut_to_tie: bool,
 }
 
 impl<'a> ForagerView<'a> {
@@ -209,6 +214,7 @@ impl<'a> ForagerView<'a> {
             firelight: false,
             bedding: Bedding::default(),
             mess: Mess::default(),
+            hut_to_tie: false,
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -241,6 +247,13 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_mess(mut self, mess: Mess) -> Self {
         self.mess = mess;
+        self
+    }
+
+    /// Whether their hut has all its logs and nobody has tied it together yet or is at it.
+    #[inline]
+    pub fn with_hut_to_tie(mut self, untied: bool) -> Self {
+        self.hut_to_tie = untied;
         self
     }
 
@@ -588,11 +601,10 @@ pub fn fish_to_dry(view: &ForagerView<'_>) -> i64 {
         - person.larder.hanging_kcal()
 }
 
-/// Remaining nut calories a person could carry under their load capacity.
+/// Nuts someone still has something to carry in for, in kcal.
 #[inline]
 pub fn nut_room_kcal(config: &ValleyConfig, person: &Forager) -> i64 {
-    let cap = i64::from(person.nature.load_capacity_kg.0) * i64::from(config.nut_kcal_per_kg.0);
-    (cap - carried_by_food(&person.carried).nuts).max(0)
+    food_room_kcal(config, person, FoodKind::Nuts)
 }
 
 /// Pure decision output returned by [`decide_task`]. Side effects from TS `chooseTask`
@@ -613,6 +625,8 @@ pub struct TaskChoice {
     pub set_store_trip: bool,
     /// The camp a visitor sets out for.
     pub visit_group: Option<usize>,
+    /// The job this gets a flake or something to tie with for.
+    pub job: Option<Job>,
 }
 
 impl TaskChoice {
@@ -631,6 +645,7 @@ impl TaskChoice {
             set_trip: None,
             set_store_trip: false,
             visit_group: None,
+            job: None,
         }
     }
 
@@ -649,6 +664,7 @@ impl TaskChoice {
             set_trip: None,
             set_store_trip: false,
             visit_group: None,
+            job: None,
         }
     }
 
@@ -667,6 +683,7 @@ impl TaskChoice {
             set_trip: None,
             set_store_trip: false,
             visit_group: None,
+            job: None,
         }
     }
 }
@@ -786,6 +803,7 @@ fn work_at(
         set_trip: None,
         set_store_trip: false,
         visit_group: None,
+        job: None,
     }
 }
 
@@ -964,7 +982,7 @@ fn reachability(
 
 /// Exact integer ceil division for non-negative numerators and positive denominators.
 #[inline]
-const fn ceil_div(num: i128, den: i128) -> i64 {
+pub(crate) const fn ceil_div(num: i128, den: i128) -> i64 {
     if num <= 0 {
         0
     } else {
@@ -1198,6 +1216,7 @@ fn consider_food_candidate(
                     set_trip: None,
                     set_store_trip: false,
                     visit_group: None,
+                    job: None,
                 }
             } else {
                 TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToEatFromTheStore)
@@ -1479,13 +1498,25 @@ fn cook_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     if raw == 0 || !at_hearth(person) {
         return None;
     }
-    let spare = fish_to_hang(view, raw);
+    // Fish to dry has to be split, and nobody does that without an edge.
+    let gear = &person.gear;
+    let spare = if gear.flakes > 0 || gear.core > 0 || person.stone > 0 {
+        fish_to_hang(view, raw)
+    } else {
+        0
+    };
     if spare > 0 && person.hungry && dried_fish_due(view) > 0 {
         return meal_at_home(view);
     }
     let raw = raw - spare;
     // The hungry cook first.
     if raw == 0 || !view.fire.ready || (spare > 0 && !person.hungry) {
+        if spare > 0 && gear.flakes == 0 {
+            return Some(TaskChoice {
+                job: Some(Job::SplitFish),
+                ..strike_a_flake()
+            });
+        }
         return (spare > 0).then(|| TaskChoice {
             kind: TaskKind::Hang,
             production_per_hour: hang_per_hour(config),
@@ -1538,10 +1569,201 @@ fn dries_fish(view: &ForagerView<'_>) -> bool {
     skills.fish_rate > 0
         && need >= i64::from(skills.fish_rate)
         && (racks_have_room(view)
-            || rack_pays(view.config, need, skills.fish_rate, skills.wood_rate))
+            || rack_pays(
+                view.config,
+                need,
+                skills.fish_rate,
+                skills.wood_rate,
+                ties_minutes(view, Structure::Rack),
+            ))
 }
 
-/// Putting up `what` at home, fetching the wood for it first if there is too little to spare.
+/// Minutes someone still has to spend on what holds `what` together.
+fn ties_minutes(view: &ForagerView<'_>, what: Structure) -> i64 {
+    gear_minutes(
+        view.config,
+        &view.person.gear,
+        Job::Build(what),
+        view.minute,
+    )
+}
+
+fn strike_a_flake() -> TaskChoice {
+    TaskChoice {
+        kind: TaskKind::Knap,
+        ..TaskChoice::rest(ActionReason::StrikingAFlake)
+    }
+}
+
+/// What someone does about the flake, strips or cord that a job takes.
+enum GearStep {
+    /// They have it all.
+    Ready,
+    Do(Box<TaskChoice>),
+    /// They know of nowhere to get it.
+    Cannot,
+}
+
+/// The next step towards what `job` needs: a stone, a flake, bark or nettles, then cord.
+fn gear_step(
+    view: &ForagerView<'_>,
+    job: Job,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> GearStep {
+    let (config, person) = (view.config, view.person);
+    let needs = job.needs(config);
+    let lacks = person.gear.lacks(needs);
+    if lacks.nothing() {
+        return GearStep::Ready;
+    }
+    let step = |choice: Option<TaskChoice>| match choice {
+        Some(choice) => GearStep::Do(Box::new(TaskChoice {
+            job: Some(job),
+            ..choice
+        })),
+        None => GearStep::Cannot,
+    };
+    let to_cut = lacks.sheet.0 > 0 || lacks.cord > lacks.twistable;
+    if lacks.edge || (to_cut && person.gear.flakes == 0) {
+        if person.gear.core > 0 || person.stone > 0 {
+            return step(Some(strike_a_flake()));
+        }
+        return step(nearest_stone(view, speed).map(|id| {
+            let reason = ActionReason::FetchingAStoneForFlakes;
+            work_at(view, id, TaskKind::Gather, reason, 60, 1)
+        }));
+    }
+    if !to_cut {
+        return step(Some(if at_hearth(person) {
+            twist_cord(view, lacks.cord)
+        } else {
+            TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToTwistCord)
+        }));
+    }
+    if bark_peels(config, view.minute)
+        && let Some(bark) = cut_fibre(
+            view,
+            PlaceKind::WoodStand,
+            lacks.strips.0,
+            speed,
+            kcache,
+            shared,
+            first_tri,
+        )
+    {
+        return step(Some(bark));
+    }
+    if lacks.sheet.0 > 0 || !nettles_stand(config, view.minute) {
+        return GearStep::Cannot;
+    }
+    let stems = ceil_div(
+        i128::from(lacks.cord.0 - lacks.twistable.0),
+        i128::from(config.nettle_cord_cm.0),
+    ) as i32;
+    step(cut_fibre(
+        view,
+        PlaceKind::BerryThicket,
+        stems,
+        speed,
+        kcache,
+        shared,
+        first_tri,
+    ))
+}
+
+fn twist_cord(view: &ForagerView<'_>, length: Cm) -> TaskChoice {
+    TaskChoice {
+        kind: TaskKind::Twist,
+        production_per_hour: cord_per_hour(view.config, view.person),
+        expected_stock: length.0,
+        ..TaskChoice::rest(ActionReason::TwistingCord)
+    }
+}
+
+/// Peeling `wanted` cm of bark, or cutting that many stems of nettle, at the nearest place that
+/// still has some.
+fn cut_fibre(
+    view: &ForagerView<'_>,
+    kind: PlaceKind,
+    wanted: i32,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let (config, person) = (view.config, view.person);
+    let grown = fibre_year_start(config, kind, view.minute);
+    let expected = |id: usize| {
+        let gone = person
+            .memory
+            .checked_at(view.places, id)
+            .filter(|seen| seen.minute >= grown.0)
+            .map_or(0, |seen| seen.fibre_gone);
+        fibre_of(config, view.places, id) - gone
+    };
+    let (task_rate, reason) = if kind == PlaceKind::WoodStand {
+        (config.strip_cm_per_minute.0 * 60, ActionReason::PeelingBark)
+    } else {
+        (
+            60 / config.nettle_minutes.0 as i32,
+            ActionReason::CuttingNettles,
+        )
+    };
+    nearest_stand(view, kind, speed, expected, kcache, shared, first_tri).map(|(id, _)| {
+        work_at(
+            view,
+            id,
+            TaskKind::Strip,
+            reason,
+            task_rate,
+            expected(id).min(wanted),
+        )
+    })
+}
+
+/// Making a tray to carry food in or a strap to carry sticks with, once that saves more walking
+/// than it takes.
+fn carrying_gear(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let (config, person, places) = (view.config, view.person, view.places);
+    if person.nature.work_per_mille.0 < 1_000 {
+        return None;
+    }
+    let begun = person
+        .building
+        .filter(|b| b.at == person.hearth)
+        .map(|b| b.what);
+    if begun.is_some_and(|what| !matches!(what, Structure::Tray | Structure::Strap)) {
+        return None;
+    }
+    let mut wanted = |what: Structure, pays: bool| {
+        (begun == Some(what) || (begun.is_none() && pays))
+            .then(|| build_at_home(view, what, speed, kcache, shared, first_tri))
+            .flatten()
+    };
+    let tray = person.gear.tray.is_none()
+        && tray_pays(
+            config,
+            places,
+            view.nav,
+            person,
+            view.family_day_kcal,
+            view.minute,
+        );
+    let strap = person.gear.strap.is_none() && strap_pays(config, places, person, view.minute);
+    wanted(Structure::Tray, tray).or_else(|| wanted(Structure::Strap, strap))
+}
+
+/// Putting up `what` at home, first getting what ties it together and then the wood for it, if there
+/// is too little to spare.
 fn build_at_home(
     view: &ForagerView<'_>,
     what: Structure,
@@ -1554,13 +1776,21 @@ fn build_at_home(
     let begun = person
         .building
         .is_some_and(|b| b.what == what && b.at == person.hearth);
+    if !begun {
+        match gear_step(view, Job::Build(what), speed, kcache, shared, first_tri) {
+            GearStep::Ready => {}
+            GearStep::Do(step) => return Some(*step),
+            GearStep::Cannot => return None,
+        }
+    }
     // The fire comes first tonight.
     let tonight = if person.group_id.is_some() {
         night_wood(config).0 * campfire_burn(config).0 / config.fire_wood_per_hour.0.max(1)
     } else {
         night_wood(config).0
     };
-    if begun || view.fire.wood.0 >= what.wood(config).0 + tonight {
+    let wood = what.wood(config).0;
+    if begun || wood == 0 || view.fire.wood.0 >= wood + tonight {
         return Some(if at_hearth(person) {
             TaskChoice {
                 kind: TaskKind::Build,
@@ -1589,7 +1819,7 @@ fn store_work(
     let larder = &person.larder;
     let begun = person
         .building
-        .filter(|b| b.what != Structure::Spit && b.at == person.hearth);
+        .filter(|b| matches!(b.what, Structure::Rack | Structure::Floor) && b.at == person.hearth);
     let days = days_to_window(config, config.berry_season, view.minute);
     let food_rate = food_per_hour(config, &person.skills, view.minute);
     let wood_rate = person.skills.wood_rate;
@@ -1602,6 +1832,7 @@ fn store_work(
             days,
             food_rate,
             wood_rate,
+            ties_minutes(view, Structure::Floor),
         )
     {
         Some(Structure::Floor)
@@ -1628,6 +1859,12 @@ fn store_work(
         if raw_kcal(&person.carried) >= bundle {
             return None;
         }
+        // Something to split the catch with, before they have it in their hands.
+        match gear_step(view, Job::SplitFish, speed, kcache, shared, first_tri) {
+            GearStep::Ready => {}
+            GearStep::Do(step) => return Some(*step),
+            GearStep::Cannot => return None,
+        }
         choice.desired_carried_kcal = Some(bundle);
     }
     Some(choice)
@@ -1636,10 +1873,12 @@ fn store_work(
 /// Raw fish to bring home at a time for drying.
 fn bundle_kcal(view: &ForagerView<'_>) -> i64 {
     let (config, person) = (view.config, view.person);
-    let carry = i64::from(person.nature.load_capacity_kg.0) * i64::from(config.fish_kcal_per_kg.0);
+    if hands_full(config, person) {
+        return raw_kcal(&person.carried);
+    }
     fish_to_dry(view)
         .min(person.larder.room_kcal(config))
-        .min(carry)
+        .min(raw_kcal(&person.carried) + food_room_kcal(config, person, FoodKind::Fish))
 }
 
 /// Fishing on from the bank where a fed person stands until there is a bundle to hang.
@@ -1695,7 +1934,13 @@ fn food_goal_body(
         by_hand_per_hour(view.config)
     };
     let cooked = |catch: i32| with_cooking(catch, cook_rate);
-    let full_fish = cooked(person.skills.fish_rate);
+    // It has to be carried home to the fire.
+    let can_carry_fish = !hands_full(view.config, person);
+    let full_fish = if can_carry_fish {
+        cooked(person.skills.fish_rate)
+    } else {
+        0
+    };
     // Doubt ranks untried water last, it does not rule it out.
     let untried = cooked(untried_fish_rate(view.config, person)).max(full_fish.min(pick_cost + 1));
     let fish_rate_at = |body_id: i32| -> i32 {
@@ -2166,10 +2411,11 @@ fn food_goal_body(
     best
 }
 
-/// The nearest stand of trees they know where they expect something to pick up, and can go to and
+/// The nearest place of `kind` they know where they expect something to pick up, and can go to and
 /// come home from by dusk, with the minutes there and back.
 fn nearest_stand(
     view: &ForagerView<'_>,
+    kind: PlaceKind,
     speed: i32,
     expected: impl Fn(usize) -> i32,
     kcache: &mut KnowledgeCache,
@@ -2186,7 +2432,7 @@ fn nearest_stand(
         view.places,
         &person.memory,
         person.position,
-        PlaceKind::WoodStand,
+        kind,
         |id, _| {
             let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
             if expected(id) <= 0
@@ -2275,7 +2521,8 @@ fn leaf_work(
             .map_or(0, |seen| seen.leaves_gone);
         view.places.plant_count(id) * per_tree.0 - gone
     };
-    let goal = nearest_stand(view, speed, expected, kcache, shared, first_tri).filter(
+    let trees = PlaceKind::WoodStand;
+    let goal = nearest_stand(view, trees, speed, expected, kcache, shared, first_tri).filter(
         |&(_, there_and_back)| {
             let work = i64::from(load.0) * 60 / i64::from(rate)
                 + i64::from(load.0) * 60 / i64::from(config.leaf_lay_kg_per_hour.0);
@@ -2313,7 +2560,8 @@ fn wood_goal(
             * i64::from(person.expected_share(view.config).0))
         .div_euclid(1_000) as i32,
     };
-    nearest_stand(view, speed, expected, kcache, shared, first_tri).map(|(id, _)| {
+    let trees = PlaceKind::WoodStand;
+    nearest_stand(view, trees, speed, expected, kcache, shared, first_tri).map(|(id, _)| {
         work_at(
             view,
             id,
@@ -2372,7 +2620,7 @@ fn meal_at_home(view: &ForagerView<'_>) -> Option<TaskChoice> {
 }
 
 /// What someone does at home in the dark: sleep if their body wants it, else eat, work on an axe
-/// where a fire gives light, or sit up.
+/// or twist cord where a fire gives light, or sit up.
 fn night_task(view: &ForagerView<'_>) -> TaskChoice {
     let person = view.person;
     if sleepy(view.config, person, view.minute) {
@@ -2385,12 +2633,27 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
         && at_hearth(person)
         && person.nature.work_per_mille.0 >= 1_000
         && person.group_id.is_some()
-        && view.hut_plan == Some(HutPlan::Make)
     {
-        return TaskChoice {
-            kind: TaskKind::Make,
-            ..TaskChoice::rest(ActionReason::MakingAnAxe)
-        };
+        let axe = view.hut_plan == Some(HutPlan::Make);
+        if axe
+            && (person.making.is_some() || person.gear.lacks(Job::Axe.needs(view.config)).nothing())
+        {
+            return TaskChoice {
+                kind: TaskKind::Make,
+                ..TaskChoice::rest(ActionReason::MakingAnAxe)
+            };
+        }
+        // Whatever cord they are short of, as far as what they brought home goes.
+        if let Some(job) = person.job.or(axe.then_some(Job::Axe)) {
+            let lacks = person.gear.lacks(job.needs(view.config));
+            let length = lacks.cord.min(lacks.twistable);
+            if length.0 > 0 {
+                return TaskChoice {
+                    job: Some(job),
+                    ..twist_cord(view, length)
+                };
+            }
+        }
     }
     TaskChoice::rest(ActionReason::ByTheFire)
 }
@@ -2429,7 +2692,7 @@ fn children_first_goal(
     }
     let carried = carried_kcal(&person.carried);
     let take_home = || TaskChoice::walk_to(person.hearth, ActionReason::TakingFoodHomeToTheFamily);
-    if carried * 4 < view.family_day_kcal * 3 {
+    if carried * 4 < view.family_day_kcal * 3 && !hands_full(view.config, person) {
         if let Some(mut choice) =
             food_goal_inner(view, false, false, speed, kcache, shared, first_tri)
         {
@@ -2560,16 +2823,24 @@ pub fn decide_task_with_workspace(
     if let Some(choice) = children_first_goal(view, speed, kcache, shared, &mut first_tri) {
         return choice;
     }
-    let family = if view.home_store_kcal() >= FAMILY_STORE_DAYS * view.family_day_kcal {
+    let mut family = if view.home_store_kcal() >= FAMILY_STORE_DAYS * view.family_day_kcal {
         0
     } else {
         family_food_need(person, view.family_day_kcal)
     };
+    let full = hands_full(view.config, person);
+    if family > 0 && full {
+        if !raw && !at_hearth(person) {
+            return TaskChoice::walk_to(person.hearth, ActionReason::TakingFoodHomeToTheFamily);
+        }
+        // They can fetch no more until some of it is eaten.
+        family = 0;
+    }
     let take_catch_home = || TaskChoice::walk_to(person.hearth, ActionReason::TakingFishHomeToCook);
     let raw_afield = raw && !at_hearth(person);
     let enough = i64::from(person.energy_kcal.0) + carried_kcal(&person.carried)
         >= i64::from(person.nature.satiation_kcal.0);
-    if raw_afield && enough && family == 0 && !puts_off_cooking(view) {
+    if raw_afield && (enough || full) && family == 0 && !puts_off_cooking(view) {
         return fill_the_bundle(view, speed, kcache, shared, &mut first_tri)
             .unwrap_or_else(take_catch_home);
     }
@@ -2587,7 +2858,7 @@ pub fn decide_task_with_workspace(
     }
     if !person.hungry && person.store_trip && !at_hearth(person) {
         let home = TaskChoice::walk_to(person.hearth, ActionReason::TakingNutsHomeToStore);
-        return if nut_room_kcal(view.config, person) <= 0 {
+        return if full {
             home
         } else {
             food_goal_inner(view, true, false, speed, kcache, shared, &mut first_tri)
@@ -2608,6 +2879,15 @@ pub fn decide_task_with_workspace(
         && let Some(leaves) = leaf_work(view, speed, kcache, shared, &mut first_tri)
     {
         return leaves;
+    }
+
+    if !person.hungry
+        && !person.short_of_wood
+        && family == 0
+        && !raw
+        && let Some(gear) = carrying_gear(view, speed, kcache, shared, &mut first_tri)
+    {
+        return gear;
     }
 
     let store_choice = if !person.hungry && !person.short_of_wood {
@@ -2666,10 +2946,19 @@ pub fn decide_task_with_workspace(
             } else {
                 view.hut_plan
             };
+            // An axe takes a flake and cord to bind it, before they begin.
+            let binding = if plan == Some(HutPlan::Make) && person.making.is_none() {
+                gear_step(view, Job::Axe, speed, kcache, shared, &mut first_tri)
+            } else {
+                GearStep::Ready
+            };
+            let plan = plan.filter(|_| !matches!(binding, GearStep::Cannot));
             if let Some(hut_plan) = plan {
                 let mut choice = match hut_plan {
                     HutPlan::Make => {
-                        if at_hearth(person) {
+                        if let GearStep::Do(step) = binding {
+                            *step
+                        } else if at_hearth(person) {
                             TaskChoice {
                                 kind: TaskKind::Make,
                                 reason: ActionReason::MakingAnAxe,
@@ -2696,15 +2985,19 @@ pub fn decide_task_with_workspace(
                         1,
                     ),
                     HutPlan::BuyFood => {
-                        let mut c = food_goal_inner(
-                            view,
-                            false,
-                            true,
-                            speed,
-                            kcache,
-                            shared,
-                            &mut first_tri,
-                        )
+                        let mut c = if full {
+                            None
+                        } else {
+                            food_goal_inner(
+                                view,
+                                false,
+                                true,
+                                speed,
+                                kcache,
+                                shared,
+                                &mut first_tri,
+                            )
+                        }
                         .unwrap_or_else(|| TaskChoice::rest(ActionReason::WaitingToBuyAnAxe));
                         if !matches!(c.kind, TaskKind::Rest | TaskKind::Gather)
                             && let Some(ask) = person.heard_ask
@@ -2731,6 +3024,15 @@ pub fn decide_task_with_workspace(
                 };
                 choice.promote_spare_axe = promote_spare_axe;
                 return choice;
+            }
+            let free = person.building.is_none_or(|b| b.what == Structure::Hut);
+            if view.hut_to_tie
+                && free
+                && let Some(mut tie) =
+                    build_at_home(view, Structure::Hut, speed, kcache, shared, &mut first_tri)
+            {
+                tie.promote_spare_axe = promote_spare_axe;
+                return tie;
             }
         }
 
@@ -2766,7 +3068,7 @@ pub fn decide_task_with_workspace(
                 return c;
             }
         }
-        if let Some(mut practice) = practice_choice(view, speed) {
+        if let Some(mut practice) = practice_choice(view, speed, kcache, shared, &mut first_tri) {
             practice.promote_spare_axe = promote_spare_axe;
             return practice;
         }
@@ -2794,13 +3096,12 @@ pub fn decide_task_with_workspace(
                 for_trade,
                 trip,
             } => {
-                let actual_good = if good == Good::Wood
-                    && person.trip_wood >= wood_armful(view.config, &person.nature)
-                {
-                    Good::Food
-                } else {
-                    good
-                };
+                let actual_good =
+                    if good == Good::Wood && person.trip_wood >= stick_load(view.config, person) {
+                        Good::Food
+                    } else {
+                        good
+                    };
                 let mut choice = if actual_good == Good::Food {
                     food_goal_inner(
                         view,
@@ -2879,7 +3180,13 @@ pub fn decide_task_with_workspace(
     TaskChoice::rest(ActionReason::Satiated)
 }
 
-fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
+fn practice_choice(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
     let person = view.person;
     if person.nature.work_per_mille.0 < 1_000
         || person.practiced_today
@@ -2903,6 +3210,7 @@ fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
                 set_trip: None,
                 set_store_trip: false,
                 visit_group: None,
+                job: None,
             }
         } else {
             TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToPractise)
@@ -2917,13 +3225,32 @@ fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
         return None;
     }
     if person.stone >= 1 {
-        return Some(home(ActionReason::Practising, true));
+        return match gear_step(view, Job::Axe, speed, kcache, shared, first_tri) {
+            GearStep::Ready => Some(home(ActionReason::Practising, true)),
+            GearStep::Do(step) => Some(*step),
+            GearStep::Cannot => None,
+        };
     }
+    nearest_stone(view, speed).map(|id| {
+        work_at(
+            view,
+            id,
+            TaskKind::Gather,
+            ActionReason::FetchingAStoneToPractise,
+            60,
+            1,
+        )
+    })
+}
+
+/// The nearest outcrop someone knows with a stone to pick up that they can bring home by dusk.
+fn nearest_stone(view: &ForagerView<'_>, speed: i32) -> Option<usize> {
+    let person = view.person;
     let speed_i128 = i128::from(speed.max(1));
     let left = dusk_minute(view.config, view.minute)
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute);
-    let nearest = nearest_known(
+    nearest_known(
         view.places,
         &person.memory,
         person.position,
@@ -2936,17 +3263,8 @@ fn practice_choice(view: &ForagerView<'_>, speed: i32) -> Option<TaskChoice> {
                 && back <= person.nature.exploring_range_cm.0
                 && i128::from(cm) + i128::from(back) + speed_i128 <= i128::from(left) * speed_i128
         },
-    );
-    nearest.map(|(id, _)| {
-        work_at(
-            view,
-            id,
-            TaskKind::Gather,
-            ActionReason::FetchingAStoneToPractise,
-            60,
-            1,
-        )
-    })
+    )
+    .map(|(id, _)| id)
 }
 
 /// How long a visitor means to stay at another camp.
@@ -3048,17 +3366,17 @@ fn leisure_walk(
     None
 }
 
-/// Whether `person` has some sticks in their arms, and room for more.
+/// Whether `person` carries some sticks, and has room for more.
 #[inline]
 pub fn filling_load(config: &ValleyConfig, person: &Forager) -> bool {
-    person.trip_wood.0 > 0 && person.trip_wood < wood_armful(config, &person.nature)
+    person.trip_wood.0 > 0 && person.trip_wood < stick_load(config, person)
 }
 
-/// Whether `person` has all the sticks their arms hold.
+/// Whether `person` has all the sticks they can carry.
 #[inline]
 pub fn carrying_full_load(config: &ValleyConfig, person: &Forager) -> bool {
-    let armful = wood_armful(config, &person.nature);
-    armful.0 > 0 && person.trip_wood >= armful
+    let load = stick_load(config, person);
+    load.0 > 0 && person.trip_wood >= load
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3149,6 +3467,7 @@ pub fn choose_work(
         if carried
             < i64::from(wanted_wood(person.wood, person.nature.wood_stock_target).0)
                 * i64::from(kcal_per_wood)
+            && !hands_full(config, person)
         {
             return Work::Do {
                 good: Good::Food,
@@ -3220,6 +3539,7 @@ mod tests {
                     stock: 10_000,
                     logs: 0,
                     leaves_gone: 0,
+                    fibre_gone: 0,
                 }),
                 FULL,
                 now,

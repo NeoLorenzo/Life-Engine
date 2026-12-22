@@ -13,12 +13,14 @@ use eframe::egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use eframe::wgpu;
 use eframe::wgpu::util::DeviceExt;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
+use valley_core::cooking::Structure;
 use valley_core::mesh::{GROUND_AREA, GroundMesh, mesh_height, plane_height, triangle_at};
 use valley_core::tasks::TaskKind;
 use valley_core::terrain::{Terrain, height_at};
 
 use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
+use crate::fibre::draw_fibre;
 use crate::flora;
 use crate::geometry::{
     INSTANCE_FLOATS, LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, ModelMeshData,
@@ -1641,7 +1643,7 @@ pub fn build_frame_data(
         }
     }
 
-    scratch.refresh_goods(snap, world.hut_logs_max, eye, &mut ground);
+    scratch.refresh_goods(world, snap, eye, &mut ground);
     for (slot, floats) in scratch.goods.iter().enumerate() {
         scratch.buckets[MeshSlot::Things as usize + slot].extend_from_slice(floats);
     }
@@ -1887,16 +1889,17 @@ fn frustum_planes(vp: Mat4) -> [Vec4; 5] {
 }
 
 fn push_thing(lists: &mut [Vec<f32>], thing: Thing, at: Mat4, color: [f32; 3]) {
-    // Not foliage, however it is tinted.
-    push_instance(&mut lists[thing.slot()], at, color, -1.0);
+    // Not foliage, however it is tinted. Below -1.5 it is left out of the picture with its tree.
+    let flags = if thing == Thing::Scar { -2.0 } else { -1.0 };
+    push_instance(&mut lists[thing.slot()], at, color, flags);
 }
 
 impl FrameScratch {
     /// Lays out the things of the camps again when the simulation or the camera has moved on.
     fn refresh_goods(
         &mut self,
+        world: &StaticWorld,
         snap: &LiveSnapshot,
-        logs_max: i32,
         eye: Vec3,
         ground: &mut Ground<'_>,
     ) {
@@ -1914,8 +1917,24 @@ impl FrameScratch {
                 continue;
             }
             let covered = self.works.covers.get(&i).copied().unwrap_or(hut.covered);
-            draw_hut(ground, &HutSnap { covered, ..*hut }, logs_max, &mut put);
+            let at = plan(Vec3::from_array(hut.world_pos));
+            let tying = snap.persons.iter().find_map(|p| match p.goods.building {
+                Some((Structure::Hut, share)) => {
+                    let near = plan(Vec3::from_array(p.hearth_pos)).distance(at) < 1.0;
+                    near.then_some(share)
+                }
+                _ => None,
+            });
+            let hut = HutSnap { covered, ..*hut };
+            draw_hut(
+                ground,
+                &hut,
+                world.hut_logs_max,
+                tying.unwrap_or(0.0),
+                &mut put,
+            );
         }
+        draw_fibre(world, &snap.fibre, &self.works.fibre, ground, eye, &mut put);
     }
 
     /// Regrows the small plants round the camera's target when it has moved or the season turned.
@@ -2339,7 +2358,7 @@ mod tests {
     #[ignore = "pictures to look at; needs a graphics card"]
     fn camp_pictures() {
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 27] = [
+        let wishes: [(&str, i64, Wish); 35] = [
             ("gather", 0, |c, s| {
                 let v = at_plant(c, s, TaskKind::Gather)?;
                 Some(View {
@@ -2481,7 +2500,63 @@ mod tests {
                 walking(s, |p| p.carrying.leaves_kg > 0.0)
             }),
             ("fish", 5, |_, s| walking(s, |p| p.carrying.fish > 0)),
+            ("peel", 0, |_, s| fibre(s, true)),
+            ("nettles", 0, |_, s| fibre(s, false)),
+            ("knap", 0, |_, s| {
+                let is = |p: &&PersonSnap| by_day(s) && p.task == Some(TaskKind::Knap);
+                let p = s.persons.iter().find(is)?;
+                let at = plan(Vec3::from_array(p.world_pos));
+                let who = Some(p.id);
+                view(at, 0.5, Vec2::new(1.0, 0.4), 4.0, 0.3).map(|v| View { who, ..v })
+            }),
+            ("twist", 0, |_, s| {
+                let is = |p: &&PersonSnap| {
+                    let w = p.work.as_ref();
+                    p.task == Some(TaskKind::Twist) && w.is_some_and(|w| w.kg > 1.5) && by_day(s)
+                };
+                let p = s.persons.iter().find(is)?;
+                let at = plan(Vec3::from_array(p.world_pos));
+                let who = Some(p.id);
+                view(at, 0.5, Vec2::new(1.0, 0.4), 4.0, 0.3).map(|v| View { who, ..v })
+            }),
+            ("tie-hut", 5, |c, s| {
+                // From outside the hut, over their shoulder.
+                let ties = |p: &&PersonSnap| {
+                    matches!(p.goods.building, Some((Structure::Hut, 0.2..0.9)))
+                        && p.task == Some(TaskKind::Build)
+                };
+                let p = s.persons.iter().filter(|_| by_day(s)).find(ties)?;
+                let home = c.home_at(plan(Vec3::from_array(p.world_pos)))?;
+                let (at, way) = c.work_place(p, home)?;
+                view(at + way * 0.4, 1.0, right_of(way) - way * 0.9, 4.2, 0.25)
+            }),
+            ("tray", 1, |_, s| {
+                walking(s, |p| {
+                    p.carrying.tray && p.carrying.nuts_kg + p.carrying.berries_kg > 1.0
+                })
+            }),
+            ("strap", 1, |_, s| walking(s, |p| p.carrying.on_back > 8)),
+            ("cord-at-home", 1, |c, s| {
+                let p = s.persons.iter().find(|p| {
+                    by_day(s) && p.goods.tied_m > 1.0 && p.goods.flakes > 0 && p.goods.tray
+                })?;
+                a_store(c, p.id)
+            }),
         ];
+        fn fibre(s: &LiveSnapshot, tree: bool) -> Option<View> {
+            // A tree has metres of strip on it, a clump some tens of nettles.
+            let is = |p: &&PersonSnap| {
+                let w = p.work.as_ref();
+                p.task == Some(TaskKind::Strip)
+                    && !p.walking
+                    && w.is_some_and(|w| (w.full > 100) == tree)
+            };
+            let p = s.persons.iter().find(|p| by_day(s) && is(p))?;
+            let (at, who) = (plan(Vec3::from_array(p.world_pos)), Some(p.id));
+            let way = Vec2::from_array(p.facing_xz);
+            let from = right_of(way) - way * 0.6;
+            view(at, 0.9, from, 3.8, 0.2).map(|v| View { who, ..v })
+        }
         fn a_hut(s: &LiveSnapshot, covered: std::ops::Range<f32>) -> Option<View> {
             let fits = |h: &&crate::snapshot::HutSnap| {
                 by_day(s) && !h.abandoned && h.logs > 18 && covered.contains(&h.covered)
@@ -2524,7 +2599,14 @@ mod tests {
             )
         }
         /// Pictures in the strip, and frames of a fortieth of a second between them.
-        const STRIPS: [(&str, usize, usize); 13] = [
+        const STRIPS: [(&str, usize, usize); 20] = [
+            ("peel", 6, 300),
+            ("nettles", 6, 300),
+            ("knap", 3, 30),
+            ("twist", 4, 30),
+            ("tie-hut", 4, 30),
+            ("tray", 4, 8),
+            ("strap", 4, 8),
             ("gather", 8, 60),
             ("spit", 4, 30),
             ("cook-by-hand", 4, 30),
@@ -2881,6 +2963,7 @@ mod tests {
             normal: normal(hut_at),
             door_dir: (-side).to_array(),
             logs: world.hut_logs_max,
+            tied: true,
             abandoned: false,
             covered: 0.6,
         });

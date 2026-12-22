@@ -30,8 +30,14 @@ pub enum TaskKind {
     Lay,
     /// Stacking firewood that lies about.
     Tidy,
-    /// Putting up something out of sticks at home.
+    /// Putting up something out of sticks at home, or tying something together there.
     Build,
+    /// Striking a flake off a stone.
+    Knap,
+    /// Peeling strips of bark, or cutting nettles.
+    Strip,
+    /// Rolling strips or nettle fibre into cord.
+    Twist,
     Store,
     EatStore,
     Carried,
@@ -116,6 +122,12 @@ pub enum ActionReason {
     CoveringTheHut,
     StackingWood,
     GoingToStackWood,
+    StrikingAFlake,
+    FetchingAStoneForFlakes,
+    PeelingBark,
+    CuttingNettles,
+    TwistingCord,
+    GoingHomeToTwistCord,
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -335,14 +347,16 @@ pub fn task_rates(
         TaskKind::Pick | TaskKind::Nuts | TaskKind::Fish | TaskKind::Store => {
             personal.pick_kcal_per_hour
         }
-        TaskKind::Gather | TaskKind::Leaves => personal.gather_kcal_per_hour,
+        TaskKind::Gather | TaskKind::Leaves | TaskKind::Strip => personal.gather_kcal_per_hour,
         TaskKind::Cut => personal.chop_kcal_per_hour,
         TaskKind::Make
         | TaskKind::Cook
         | TaskKind::Hang
         | TaskKind::Build
         | TaskKind::Lay
-        | TaskKind::Tidy => personal.make_kcal_per_hour,
+        | TaskKind::Tidy
+        | TaskKind::Knap
+        | TaskKind::Twist => personal.make_kcal_per_hour,
         TaskKind::Rest | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
             personal.rest_kcal_per_hour
         }

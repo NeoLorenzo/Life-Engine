@@ -352,6 +352,11 @@ fn vs_instanced(in: ModelIn, inst: InstanceIn) -> ModelOut {
     let model = mat4x4<f32>(inst.col0, inst.col1, inst.col2, inst.col3);
     let world_pos = instance_world(in, inst);
     var out: ModelOut;
+    // What is on a trunk is left out with its tree, whose size it is stretched to.
+    if (inst.inst_color.w < -1.5 && tree_in_the_way(inst.col3.xyz, length(inst.col2.xyz))) {
+        out.clip_pos = HIDDEN;
+        return out;
+    }
     out.clip_pos = u.view_proj * vec4<f32>(world_pos, 1.0);
     out.world_pos = world_pos;
     out.normal = normalize((model * vec4<f32>(in.normal, 0.0)).xyz);
@@ -469,10 +474,16 @@ fn part_shown(mat_kind: f32, plant: PlantIn) -> bool {
 /// Standing trees between the camera and what it looks at are left out of the picture, close up only.
 /// Their shadows stay.
 fn in_the_way(plant: PlantIn) -> bool {
-    if (u.target_pos.w > 160.0 || plant.shape.w >= FIRST_BUSH || plant.shape.z < 1.5) {
+    if (plant.shape.w >= FIRST_BUSH || plant.shape.z < 1.5) {
         return false;
     }
-    let foot = plant.place.xyz;
+    return tree_in_the_way(plant.place.xyz, plant.shape.y);
+}
+
+fn tree_in_the_way(foot: vec3<f32>, size: f32) -> bool {
+    if (u.target_pos.w > 160.0) {
+        return false;
+    }
     let along = u.eye_pos.xyz - u.target_pos.xyz;
     let flat_len = max(length(along.xz), 0.1);
     let t = dot(foot.xz - u.target_pos.xz, along.xz) / (flat_len * flat_len);
@@ -480,7 +491,7 @@ fn in_the_way(plant: PlantIn) -> bool {
         return false;
     }
     let nearest = u.target_pos.xyz + along * t;
-    let top = foot.y + 14.0 * plant.shape.y;
+    let top = foot.y + 14.0 * size;
     let reach = 4.0 + 0.22 * u.target_pos.w * (1.0 - 0.6 * t);
     return distance(foot.xz, nearest.xz) < reach && top > nearest.y - 2.0;
 }

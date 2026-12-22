@@ -13,7 +13,8 @@ use crate::body::{BodyRoute, energy_at_map, water_at_map};
 use crate::calendar::{day_of, minute_of_day, year_of};
 use crate::clock::{WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
-use crate::cooking::{Building, BuiltEvent, CookedEvent, home_fire};
+use crate::cooking::{Building, BuiltEvent, CookedEvent, Structure, home_fire};
+use crate::cord::Job;
 use crate::drying::{HungEvent, Larder};
 use crate::fire::{FeedEvent, FireEvent};
 use crate::fish::{FishStock, fish_capacity};
@@ -31,7 +32,7 @@ use crate::layout::{
 };
 use crate::leaves::{Bed, bedding_of, leaf_load, leaves_of_a_tree};
 use crate::lifecycle::{BornEvent, ConceivedEvent, NewPersonParams, new_person, person_skills};
-use crate::nature::{PersonNature, SexMetrics, founder_metrics, trait_factor, wood_armful};
+use crate::nature::{PersonNature, SexMetrics, founder_metrics, trait_factor};
 use crate::nursing::{FedEvent, milk_only};
 use crate::perception::{ObservationEvent, PeopleIndex, PersonMemory, PersonPresence};
 use crate::places::{Harvest, PlaceStocks, PlaceTable, harvest_of, regrow_places};
@@ -262,6 +263,7 @@ pub enum ValleyEvent {
     Cooked(CookedEvent),
     Built(BuiltEvent),
     Hung(HungEvent),
+    Gear(crate::cord::GearEvent),
     Together(TogetherEvent),
     Gift(GiftEvent),
     Refusal(RefusalEvent),
@@ -317,6 +319,7 @@ impl ValleyEvent {
             Self::Cooked(e) => Some(e.forager_id),
             Self::Built(e) => Some(e.forager_id),
             Self::Hung(e) => Some(e.forager_id),
+            Self::Gear(e) => Some(e.giver_id),
             Self::Together(e) => Some(e.forager_id),
             Self::Gift(e) => Some(e.giver_id),
             Self::Refusal(e) => Some(e.forager_id),
@@ -397,6 +400,8 @@ pub struct ValleyTotals {
     pub regrown_leaves: i64,
     /// Leaves crushed in beds, rotted on huts, or dropped.
     pub rotted_leaves: i64,
+    /// Flakes, bark, strips, nettles and cord.
+    pub cord: crate::cord::CordTotals,
 }
 
 /// Per-day summary counters matching TypeScript `DaySummary`.
@@ -671,6 +676,10 @@ pub struct Forager {
     pub spits_at: PointCm,
     /// What they are putting up at home, if they have begun something.
     pub building: Option<Building>,
+    /// What they have for cutting and tying, and to carry things in.
+    pub gear: crate::cord::Gear,
+    /// The work they were last short of a flake, strips or cord for today.
+    pub job: Option<Job>,
     /// Their racks, and the floor under their store.
     pub larder: Larder,
     /// Leaves they are carrying.
@@ -1145,6 +1154,32 @@ impl ValleyState {
         )
     }
 
+    /// The hut of `id` or their household that has all its logs and is not tied yet.
+    pub(crate) fn untied_hut(&self, id: usize) -> Option<usize> {
+        let p = &self.foragers[id];
+        let parents = self.parent_huts(id);
+        crate::huts::raised_hut(&self.config, &self.huts, p.hut_id, p.hearth, &parents)
+            .filter(|hut| !hut.tied)
+            .map(|hut| hut.id)
+    }
+
+    /// Whether `id` can see that their hut still has to be tied together, and nobody they live with is
+    /// getting what that takes or is at it.
+    fn hut_to_tie(&self, id: usize) -> bool {
+        let p = &self.foragers[id];
+        p.group_id.is_some()
+            && p.nature.work_per_mille.0 >= 1_000
+            && self.untied_hut(id).is_some()
+            && !self.hut_whole(id)
+            && !self.foragers.iter().any(|o| {
+                o.id != id
+                    && o.alive
+                    && o.hearth == p.hearth
+                    && (o.job == Some(Job::Build(Structure::Hut))
+                        || o.building.is_some_and(|b| b.what == Structure::Hut))
+            })
+    }
+
     pub(crate) fn hut_whole(&self, id: usize) -> bool {
         let p = &self.foragers[id];
         let parents = self.parent_huts(id);
@@ -1287,7 +1322,7 @@ impl ValleyState {
                         position: person.position,
                         hearth: person.hearth,
                         group_id: person.group_id,
-                        hut_id: if !is_whole { None } else { person.hut_id },
+                        hut_id: person.hut_id,
                         parent_huts: &parent_huts,
                         nature: &person.nature,
                         known: person.known,
@@ -1394,6 +1429,7 @@ impl ValleyState {
         .with_home_fire(home_fire(self, id, minute))
         .with_bedding(bedding_of(self, id))
         .with_mess(mess_seen(self, id))
+        .with_hut_to_tie(self.hut_to_tie(id))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -1682,7 +1718,10 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
         | TaskKind::Build
         | TaskKind::Leaves
         | TaskKind::Lay
-        | TaskKind::Tidy => {
+        | TaskKind::Tidy
+        | TaskKind::Knap
+        | TaskKind::Strip
+        | TaskKind::Twist => {
             state.today.seconds.chores += seconds;
         }
         TaskKind::Sleep => {
@@ -1978,7 +2017,8 @@ pub fn plant_at_work(state: &ValleyState, id: usize, minute: Minute) -> Option<u
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlantShare {
     pub plant: usize,
-    /// What it had when the task began: kilograms of sticks or leaves, food in kcal, or 1 stone.
+    /// What it had when the task began: kilograms of sticks or leaves, food in kcal, bark in cm,
+    /// stems of nettle, or 1 stone.
     pub holds: i32,
     pub takes: i32,
 }
@@ -2004,11 +2044,12 @@ pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
     let wanted = match task.kind {
         TaskKind::Gather if stone => 1,
         TaskKind::Gather => made(person.gather_remainder).min(i64::from(
-            wood_armful(config, &person.nature).0 - person.trip_wood.0,
+            crate::cord::stick_load(config, person).0 - person.trip_wood.0,
         )),
         TaskKind::Leaves => made(0).min(i64::from(
             leaf_load(config, &person.nature).0 - person.leaves.0,
         )),
+        TaskKind::Strip => made(0),
         TaskKind::Pick | TaskKind::Nuts => made(person.pick_remainder),
         TaskKind::Store => {
             made(person.pick_remainder).min(task.room_kcal.map_or(0, |k| i64::from(k.0)))
@@ -2025,6 +2066,7 @@ pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
             TaskKind::Gather if stone => i32::from(!stocks.taken_stones.contains(&(plant as u32))),
             TaskKind::Gather => stocks.tree(config, plant).wood,
             TaskKind::Leaves => stocks.tree(config, plant).leaves_left(per_tree),
+            TaskKind::Strip => stocks.fibre_left(config, places, plant),
             _ => stocks.food[plant],
         };
         let takes = left.min(i64::from(holds)) as i32;
@@ -2690,6 +2732,9 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     h.write_i64(t.gathered_leaves);
     h.write_i64(t.regrown_leaves);
     h.write_i64(t.rotted_leaves);
+    for n in t.cord.all() {
+        h.write_i64(n);
+    }
 }
 
 /// Computes deterministic FNV-1a digests for `state.days`, `state.totals`, and the combined end state.
@@ -2726,9 +2771,19 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(p.leaves.0);
         combined_h.write_i32(p.bed.leaves.0);
         combined_h.write_i32(p.stacked.0);
+        let gear = &p.gear;
+        combined_h.write_i32(gear.flakes);
+        combined_h.write_i32(gear.core);
+        combined_h.write_i64(gear.cut_minutes);
+        combined_h.write_i32(gear.strips_cm().0);
+        combined_h.write_i32(gear.fibre.0);
+        combined_h.write_i32(gear.cord.0);
+        combined_h.write_opt_i64(gear.tray.map(|m| m.0));
+        combined_h.write_opt_i64(gear.strap.map(|m| m.0));
     }
     for hut in &state.huts {
         combined_h.write_i32(hut.leaves.0);
+        combined_h.write_bool(hut.tied);
     }
     ValleyDigest {
         days,

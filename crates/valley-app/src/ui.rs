@@ -1035,6 +1035,22 @@ impl ValleyApp {
                 "No axe".to_string()
             };
             kv_row(ui, "Tool", &axe_txt);
+            let gear = &d.gear;
+            let much = |cm: i32| match cm {
+                0 => "none".to_string(),
+                _ => format!("{:.1} m", cm as f32 * 0.01),
+            };
+            kv_row(ui, "Stone flakes", &gear.flakes.to_string());
+            kv_row(ui, "Bark strips", &much(gear.strips_cm().0));
+            kv_row(ui, "Nettle fibre", &much(gear.fibre.0));
+            kv_row(ui, "Cord", &much(gear.cord.0));
+            let carries = match (gear.tray.is_some(), gear.strap.is_some()) {
+                (true, true) => "A bark tray and a strap",
+                (true, false) => "A bark tray",
+                (false, true) => "A strap",
+                (false, false) => "Only their arms",
+            };
+            kv_row(ui, "To carry with", carries);
             for (bit, name) in [(0, "Flaked"), (1, "Tranchet"), (2, "Ground")] {
                 let status = if (d.axe_known_mask & (1 << bit)) != 0 {
                     format!("Known ({})", d.axe_proficiency[bit])

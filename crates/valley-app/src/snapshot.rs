@@ -8,6 +8,7 @@ use glam::{Vec2, Vec3};
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
+use valley_core::cord::Gear;
 use valley_core::engine::{DaySummary, DeathCause, Forager, ValleyState, plant_at_work};
 use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
@@ -26,6 +27,7 @@ use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
+use crate::fibre::Fibre;
 use crate::ground::Ground;
 use crate::landscape::build_terrain;
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
@@ -147,6 +149,8 @@ pub struct HutSnap {
     pub normal: [f32; 3],
     pub door_dir: [f32; 3],
     pub logs: i32,
+    /// Its ridge and rafters are tied together.
+    pub tied: bool,
     /// How much of it is covered with leaves, 0 to 1.
     pub covered: f32,
     pub abandoned: bool,
@@ -210,6 +214,7 @@ pub struct FollowedDetail {
     pub has_axe: bool,
     pub axe_logs_left: i32,
     pub has_spare_axe: bool,
+    pub gear: Gear,
     pub total_ties: usize,
     pub close_ties: usize,
     pub top_ties: Vec<TieSummary>,
@@ -306,6 +311,7 @@ pub struct LiveSnapshot {
     pub persons: Vec<PersonSnap>,
     pub groups: Vec<GroupSnap>,
     pub huts: Vec<HutSnap>,
+    pub fibre: Fibre,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
     pub plant_changes: Vec<(u32, PlantState)>,
     /// Active route polylines across all walking persons (capped for fast high-speed trails).
@@ -630,7 +636,7 @@ fn live_day(state: &ValleyState, before: &MacroDay) -> MacroDay {
     let whole_huts = state
         .huts
         .iter()
-        .filter(|h| h.abandoned_minute.is_none() && h.logs >= state.config.hut_logs)
+        .filter(|h| h.abandoned_minute.is_none() && h.logs >= state.config.hut_logs && h.tied)
         .count();
     MacroDay {
         day: state.minute.0 as f64 / valley_core::units::MINUTES_PER_DAY as f64,
@@ -911,7 +917,7 @@ pub fn extract_live_snapshot(
     let mut whole_huts = 0usize;
     for h in &state.huts {
         let abandoned = h.abandoned_minute.is_some();
-        if !abandoned && h.logs >= state.config.hut_logs {
+        if !abandoned && h.logs >= state.config.hut_logs && h.tied {
             whole_huts += 1;
         }
         let y_cm = mesh_height(mesh, h.position.x.0, h.position.y.0);
@@ -933,6 +939,7 @@ pub fn extract_live_snapshot(
             normal: n_vec.to_array(),
             door_dir,
             logs: h.logs,
+            tied: h.tied,
             covered: h.leaves.0 as f32 / state.config.hut_leaves.0.max(1) as f32,
             abandoned,
         });
@@ -995,6 +1002,7 @@ pub fn extract_live_snapshot(
         persons,
         groups,
         huts,
+        fibre: Fibre::of(state),
         plant_changes,
         active_trails,
         followed,
@@ -1164,6 +1172,7 @@ fn extract_followed_detail(
         has_axe: p.axe.is_some(),
         axe_logs_left: p.axe.map_or(0, |a| a.logs_left),
         has_spare_axe: p.spare_axe.is_some(),
+        gear: p.gear.clone(),
         total_ties,
         close_ties,
         top_ties: ties_vec,
@@ -1203,6 +1212,9 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Store) => "Storing nuts",
         Some(TaskKind::EatStore) => "Eating from store",
         Some(TaskKind::Carried) => "Being carried",
+        Some(TaskKind::Knap) => "Striking a flake",
+        Some(TaskKind::Strip) => "Cutting bark or nettles",
+        Some(TaskKind::Twist) => "Twisting cord",
         None => "Idle",
     }
 }
@@ -1266,6 +1278,21 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Building(Structure::Spit)) => "Building a cooking spit",
         Some(ActionReason::Building(Structure::Rack)) => "Building a drying rack",
         Some(ActionReason::Building(Structure::Floor)) => "Laying a floor for the store",
+        Some(ActionReason::Building(Structure::Hut)) => "Tying the hut together",
+        Some(ActionReason::Building(Structure::Tray)) => "Folding a bark tray",
+        Some(ActionReason::Building(Structure::Strap)) => "Knotting a carrying strap",
+        Some(ActionReason::GoingHomeToBuild(Structure::Hut)) => "Going home to tie the hut",
+        Some(ActionReason::GoingHomeToBuild(Structure::Tray)) => "Going home to fold a tray",
+        Some(ActionReason::GoingHomeToBuild(Structure::Strap)) => "Going home to knot a strap",
+        Some(ActionReason::FetchingWoodToBuild(
+            Structure::Hut | Structure::Tray | Structure::Strap,
+        )) => "Fetching wood to build with",
+        Some(ActionReason::StrikingAFlake) => "Striking a stone flake to cut with",
+        Some(ActionReason::FetchingAStoneForFlakes) => "Fetching stone for flakes",
+        Some(ActionReason::PeelingBark) => "Peeling bark to tie with",
+        Some(ActionReason::CuttingNettles) => "Cutting nettles for cord",
+        Some(ActionReason::TwistingCord) => "Twisting cord",
+        Some(ActionReason::GoingHomeToTwistCord) => "Going home to twist cord",
         Some(ActionReason::GoingHomeToBuild(Structure::Spit)) => "Going home to build a spit",
         Some(ActionReason::GoingHomeToBuild(Structure::Rack)) => "Going home to build a rack",
         Some(ActionReason::GoingHomeToBuild(Structure::Floor)) => "Going home to lay a floor",
