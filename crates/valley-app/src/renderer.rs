@@ -33,8 +33,8 @@ use crate::hares::{HareView, coat, draw_hares};
 use crate::hunt::draw_hunt;
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
-    Animator, Goal, PARTS, Tick, asleep_at, chop_reach_m, ease, lie_down, part_mesh, place_parts,
-    roast_turn, spell, step_m, work_spot,
+    Animator, Goal, PARTS, Tick, asleep_at, chop_reach_m, ease, half_lying, lie_down, part_mesh,
+    place_parts, roast_turn, spell, step_m, work_spot,
 };
 use crate::plants::{
     PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, is_felled, plant_meshes,
@@ -1907,13 +1907,12 @@ pub fn build_frame_data(
         if figure.lying > 0.0 {
             let n = ground.normal(draw_pos.x, draw_pos.z, 0.8);
             let lying = lie_down(Quat::from_mat3(&terrain_basis(n, facing)));
-            let k = ease(figure.lying);
             let own = person.goods.in_bed_of.unwrap_or(person.id);
             let bed = snap.persons.iter().find(|p| p.id == own);
             let soft = bed.map_or(0.0, |p| bed_lift(p.goods.bed_share));
             let down = asleep_at(draw_pos, n, lying, [w_scale, h_scale], soft);
-            root = Mat4::from_rotation_translation(yaw.slerp(lying, k), draw_pos.lerp(down, k))
-                * scale;
+            let size = Vec3::new(w_scale, h_scale, w_scale);
+            root = half_lying(&figure, (yaw, draw_pos), (lying, down), n, size, soft);
         }
         let with = &figure.with;
         let moving = figure.motion.moving;

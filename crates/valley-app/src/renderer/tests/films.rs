@@ -315,7 +315,7 @@ fn films_of_movements() {
         for task in tasks {
             set.snap.persons[0].task = task;
             for _ in 0..N {
-                set.go(eye, 0.15);
+                set.go(eye, if name == "lie" { 0.44 } else { 0.15 });
                 pictures.push(set.cut());
             }
             set.go(eye, 1.5);
