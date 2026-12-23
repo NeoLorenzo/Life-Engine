@@ -62,14 +62,13 @@ fn neighbours() -> ValleyState {
     s
 }
 
-#[test]
-fn two_who_see_each_other_meet_and_do_not_swap_places() {
-    let mut s = neighbours();
+/// How often they walk to each other in eight hours.
+fn walks_to_company(s: &mut ValleyState) -> usize {
     let mut walks = 0;
     for _ in 0..8 {
         let next = Minute(s.minute.0 + 60);
-        advance_valley(&mut s, next);
-        assert_eq!(check_valley_invariants(&s), Ok(()));
+        advance_valley(s, next);
+        assert_eq!(check_valley_invariants(s), Ok(()));
         walks += s
             .last_interval
             .iter()
@@ -78,6 +77,22 @@ fn two_who_see_each_other_meet_and_do_not_swap_places() {
             })
             .count();
     }
+    walks
+}
+
+#[test]
+fn whoever_chose_to_live_alone_does_not_go_looking_for_company() {
+    let mut s = neighbours();
+    for p in &mut s.foragers {
+        p.settled = true;
+    }
+    assert_eq!(walks_to_company(&mut s), 0);
+}
+
+#[test]
+fn two_who_see_each_other_meet_and_do_not_swap_places() {
+    let mut s = neighbours();
+    let walks = walks_to_company(&mut s);
     assert!((1..=8).contains(&walks), "{walks} walks to each other");
     assert!(s.foragers[0].memory.met_minute[1] >= 0);
     let camp = s.foragers[0].group_id;

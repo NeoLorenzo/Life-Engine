@@ -3748,7 +3748,9 @@ pub fn decide_task_with_workspace(
 
     if !person.hungry && !person.short_of_wood && store_choice.is_none() && family == 0 {
         let mut promote_spare_axe = false;
-        if person.group_id.is_none() {
+        if person.group_id.is_none() && person.settled {
+            // They chose to live alone.
+        } else if person.group_id.is_none() {
             // If both set out, they would only change places.
             if view.company_comes {
                 return TaskChoice::rest(ActionReason::WaitingForCompany);
