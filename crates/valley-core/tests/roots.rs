@@ -156,7 +156,7 @@ fn a_thinned_clump_grows_on_in_a_year_and_an_emptied_one_takes_many() {
 
 /// One person at six in the morning at their hearth on the moraine, with nothing to eat, who knows
 /// the whole land. All that grows but roots is bare and the lakes are empty.
-pub(crate) fn digger(per_mille: i64, skills: &[Skill]) -> ValleyState {
+fn digger(per_mille: i64, skills: &[Skill]) -> ValleyState {
     let mut config = moraine().skilled();
     config.founders = 1;
     let day = run_day_of(
@@ -213,7 +213,7 @@ pub(crate) fn digger(per_mille: i64, skills: &[Skill]) -> ValleyState {
 }
 
 /// Counts what there is now as what there was at the start.
-pub(crate) fn balance(s: &mut ValleyState) {
+fn balance(s: &mut ValleyState) {
     let food: i64 = s.stocks.food_stock.iter().map(|&v| i64::from(v)).sum();
     let p = &s.foragers[0];
     s.totals.initial_kcal =
@@ -228,11 +228,7 @@ pub(crate) fn balance(s: &mut ValleyState) {
         + valley_core::cooking::built_wood(s);
 }
 
-pub(crate) fn hours(
-    mut s: ValleyState,
-    hours: i64,
-    mut look: impl FnMut(&ValleyState),
-) -> ValleyState {
+fn hours(mut s: ValleyState, hours: i64, mut look: impl FnMut(&ValleyState)) -> ValleyState {
     for _ in 0..hours * 6 {
         s = step_valley(&s, Minute(s.minute.0 + 10));
         look(&s);

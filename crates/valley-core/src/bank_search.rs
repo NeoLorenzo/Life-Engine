@@ -665,7 +665,7 @@ fn nearest_banks_inner(
 
 #[allow(clippy::too_many_arguments)]
 /// Whether any of `known_banks` is within `reach` of `from`.
-pub fn knows_bank_within(
+pub(crate) fn knows_bank_within(
     nav: &NavMap,
     known_banks: &BankMemorySet,
     from: PointCm,

@@ -22,7 +22,7 @@ run out. People weigh all of it as they weigh berries: food for an hour of work,
 | Where | Glades and thin woods, in patches | Cells of land that touch a lake or stream |
 | Digging | 1,200 kcal an hour with a digging stick, 300 by hand | 250 by hand; a stick does not help in mud |
 | A clump holds | 1 kg of root, 720 kcal | 1.5 kg of starch, 5,000 kcal |
-| Comes back | four tenths of what is left grow on in a year, and one part in twenty is sown in from around | the same |
+| Comes back | half of what is left grows on in a year, and one part in twenty is sown in from around | the same |
 
 Digging thins a clump and can empty it. An empty clump is a dead one, and it takes years until seed
 fills it again. Roots are raw food: roasted like fish, eaten raw with a loss, dried on the rack. Fresh
@@ -32,11 +32,11 @@ digging stick, which wears out.
 ### Acorns
 
 Some broad-leaved trees are oaks, in woods of their own. Each oak drops a crop in autumn, of its own
-sort of year: some years next to none, some a great deal. Mice, jays and boar take a twentieth each
+sort of year: most years little, in one of four a great deal. Mice, jays and boar take a tenth each
 day. A felled oak bears nothing. Raw acorns are bitter and nobody eats them. **Skill:** leaching.
-Someone who has it gathers a load, takes it to the water, pounds and rinses it there (an hour a
-kilogram) and carries the sweet meal home to the store, where it keeps like nuts. Whoever has not found
-this out walks past them.
+Someone who has it carries acorns home, where they keep until the next summer; then they pound a load
+(an hour a kilogram), leave it in a basket in running or lake water for three days, and carry the meal
+back. Whoever has not found this out walks past them.
 
 ### Mushrooms
 
@@ -51,7 +51,7 @@ the harmful ones standing.
 
 Pairs of ducks live along the shores: they feed at the edge, rest on open water, and fly off when
 somebody comes within about 60 m. In spring each pair makes a nest on land near its stretch of shore,
-lays eight to eleven eggs, sits on them for four weeks, and leads the young on the water until they fly at
+lays about nine eggs, sits on them for four weeks, and leads the young on the water until they fly at
 eight weeks. A pair that loses its eggs early lays once more. They leave when winter begins and come
 back in spring; about four in ten old birds and half of the young are lost over a year, and a stretch
 of shore holds only so many pairs. **From birth:** taking the eggs from a nest somebody walks past.
@@ -84,7 +84,7 @@ pays for the walk. What this does to the lakes is measured and reported.
   from other trees by anybody.
 - Whether a mushroom clump is harmful reaches the view only for someone who knows mushrooms.
 - A nest is known only to someone who has walked past it.
-- Of their own traps, nets and nooses people know where they stand and since when. What is in
+- Of their own traps, nets and soaking acorns people know where they stand and since when. What is in
   them they find out at the water. What they expect comes from their own earlier catches.
 
 ## Config & Anchoring
@@ -111,7 +111,7 @@ is a third draw of `Harvest`, mushrooms a fourth.
 ## Conservation & Invariants
 
 - Everything eaten was picked, dug or caught from a counted stock: the energy sum of the valley gains
-  roots, acorns, mushrooms, eggs, ducks, and what stands in traps and nets.
+  roots, acorns, mushrooms, eggs, ducks, and what stands in traps, nets and leaching baskets.
 - What fish a net holds has left the lake; what is lost when it rots is counted as lost.
 - Eggs are those of a nest. An egg that is taken is not hatched.
 - Ducks born less dead less caught make the living ones.
@@ -150,7 +150,7 @@ Reported, never tuned to:
 - Mushrooms: Luke, https://jukuri.luke.fi (16 to 78 kg a hectare; good and poor years differ five
   times over).
 - Mallard: BTO BirdFacts, https://www.bto.org/understanding-birds/birdfacts/mallard ; pairs along
-  shores after Nummi and Pöysä 1995, https://ornisfennica.journal.fi/article/download/133889 ;
+  shores after Nummi and Pöysä 1995, https://ornisfennica.journal.fi/article/download/133782 ;
   distance at which they fly, https://pmc.ncbi.nlm.nih.gov/articles/PMC6634859
 - Basket traps: https://exarc.net/ark:/88735/10150
 - The Antrea net: https://en.wikipedia.org/wiki/Antrea_Net . Its cord and hours are worked out here

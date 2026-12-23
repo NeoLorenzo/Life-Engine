@@ -25,14 +25,10 @@ pub enum PlaceKind {
     Burdock,
     /// Reedmace at the edge of the water, pulled up for its rootstocks.
     Reedmace,
-    /// The ground under oaks, where their acorns fall. The oaks themselves are in a [`Self::WoodStand`].
-    Oak,
-    /// Mushrooms that come up in the woods in autumn, fit to eat or not.
-    Mushrooms,
 }
 
 impl PlaceKind {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 6;
 
     /// Whether what grows here is food.
     #[inline]

@@ -28,22 +28,10 @@ pub enum FoodKind {
     Roots = 11,
     CookedRoots = 12,
     DriedRoots = 13,
-    /// Acorns as they fell, too bitter to eat however hungry one is.
-    Acorns = 14,
-    /// Meal of acorns that somebody pounded and rinsed until it was sweet.
-    SweetAcorns = 15,
-    Mushrooms = 16,
-    /// Mushrooms of a sort that makes people ill. Only some people can tell them from the others.
-    BadMushrooms = 17,
-    Duck = 18,
-    CookedDuck = 19,
-    DriedDuck = 20,
-    /// Eggs of ducks, good to eat as they are.
-    Eggs = 21,
 }
 
 impl FoodKind {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 14] = [
         Self::Berries,
         Self::Nuts,
         Self::Fish,
@@ -58,14 +46,6 @@ impl FoodKind {
         Self::Roots,
         Self::CookedRoots,
         Self::DriedRoots,
-        Self::Acorns,
-        Self::SweetAcorns,
-        Self::Mushrooms,
-        Self::BadMushrooms,
-        Self::Duck,
-        Self::CookedDuck,
-        Self::DriedDuck,
-        Self::Eggs,
     ];
 
     #[inline]
@@ -73,19 +53,10 @@ impl FoodKind {
         self as usize
     }
 
-    /// Whether it has to be cooked before people eat it.
-    #[inline]
-    pub const fn is_raw(self) -> bool {
-        matches!(
-            self,
-            Self::Fish | Self::Hare | Self::Venison | Self::Roots | Self::Duck
-        )
-    }
-
     /// Whether people eat it as it is.
     #[inline]
     pub const fn is_ready(self) -> bool {
-        !self.is_raw() && !matches!(self, Self::Acorns)
+        !matches!(self, Self::Fish | Self::Hare | Self::Venison | Self::Roots)
     }
 
     /// Fish, meat or roots that were dried on a rack.
@@ -93,11 +64,7 @@ impl FoodKind {
     pub const fn is_dried(self) -> bool {
         matches!(
             self,
-            Self::DriedFish
-                | Self::DriedHare
-                | Self::DriedVenison
-                | Self::DriedRoots
-                | Self::DriedDuck
+            Self::DriedFish | Self::DriedHare | Self::DriedVenison | Self::DriedRoots
         )
     }
 
@@ -109,7 +76,6 @@ impl FoodKind {
             Self::Hare => Self::CookedHare,
             Self::Venison => Self::CookedVenison,
             Self::Roots => Self::CookedRoots,
-            Self::Duck => Self::CookedDuck,
             other => other,
         }
     }
@@ -122,7 +88,6 @@ impl FoodKind {
             Self::Hare => Self::DriedHare,
             Self::Venison => Self::DriedVenison,
             Self::Roots => Self::DriedRoots,
-            Self::Duck => Self::DriedDuck,
             other => other,
         }
     }
@@ -130,7 +95,7 @@ impl FoodKind {
     /// Whether it lasts long enough to put by for the winter.
     #[inline]
     pub const fn keeps(self) -> bool {
-        matches!(self, Self::Nuts | Self::SweetAcorns) || self.is_dried()
+        matches!(self, Self::Nuts) || self.is_dried()
     }
 }
 
@@ -187,16 +152,6 @@ pub struct FoodByKind {
     pub roots: i64,
     pub cooked_roots: i64,
     pub dried_roots: i64,
-    /// Bitter acorns, and the meal of them.
-    pub acorns: i64,
-    pub sweet_acorns: i64,
-    /// Mushrooms of either sort.
-    pub mushrooms: i64,
-    /// Raw duck.
-    pub duck: i64,
-    pub cooked_duck: i64,
-    pub dried_duck: i64,
-    pub eggs: i64,
 }
 
 /// Kilocalories grouped by origin: food from a store, or else fresh by what it is.
@@ -209,10 +164,6 @@ pub struct FoodBySource {
     pub hare: i64,
     pub venison: i64,
     pub roots: i64,
-    pub acorns: i64,
-    pub mushrooms: i64,
-    pub ducks: i64,
-    pub eggs: i64,
 }
 
 /// Daily eaten-food counters updated by [`count_eaten`].
@@ -225,10 +176,6 @@ pub struct EatenTotals {
     pub eaten_hare_kcal: i64,
     pub eaten_venison_kcal: i64,
     pub eaten_roots_kcal: i64,
-    pub eaten_acorns_kcal: i64,
-    pub eaten_mushrooms_kcal: i64,
-    pub eaten_ducks_kcal: i64,
-    pub eaten_eggs_kcal: i64,
 }
 
 /// Result of dropping spoiled lots from a FIFO lot list.
@@ -294,17 +241,14 @@ pub fn carried_kcal(lots: &[FoodLot]) -> i64 {
 /// Kilocalories across `lots` that someone can eat as they are.
 #[inline]
 pub fn ready_kcal(lots: &[FoodLot]) -> i64 {
-    lots.iter()
-        .filter(|lot| lot.food.is_ready())
-        .map(|lot| i64::from(lot.kcal.0))
-        .sum()
+    carried_kcal(lots) - raw_kcal(lots)
 }
 
 /// Kilocalories of raw fish, meat and roots across `lots`.
 #[inline]
 pub fn raw_kcal(lots: &[FoodLot]) -> i64 {
     lots.iter()
-        .filter(|lot| lot.food.is_raw())
+        .filter(|lot| !lot.food.is_ready())
         .map(|lot| i64::from(lot.kcal.0))
         .sum()
 }
@@ -314,7 +258,7 @@ pub fn raw_kcal(lots: &[FoodLot]) -> i64 {
 pub fn take_raw(lots: &mut Vec<FoodLot>, kcal: i64) -> Vec<(FoodKind, Kcal)> {
     let mut left = kcal;
     let mut taken: Vec<(FoodKind, Kcal)> = Vec::new();
-    for lot in lots.iter_mut().filter(|lot| lot.food.is_raw()) {
+    for lot in lots.iter_mut().filter(|lot| !lot.food.is_ready()) {
         let part = left.min(i64::from(lot.kcal.0)) as i32;
         if part == 0 {
             continue;
@@ -346,15 +290,6 @@ pub fn carried_by_food(lots: &[FoodLot]) -> FoodByKind {
             FoodKind::Roots => kcal.roots += i64::from(lot.kcal.0),
             FoodKind::CookedRoots => kcal.cooked_roots += i64::from(lot.kcal.0),
             FoodKind::DriedRoots => kcal.dried_roots += i64::from(lot.kcal.0),
-            FoodKind::Acorns => kcal.acorns += i64::from(lot.kcal.0),
-            FoodKind::SweetAcorns => kcal.sweet_acorns += i64::from(lot.kcal.0),
-            FoodKind::Mushrooms | FoodKind::BadMushrooms => {
-                kcal.mushrooms += i64::from(lot.kcal.0);
-            }
-            FoodKind::Duck => kcal.duck += i64::from(lot.kcal.0),
-            FoodKind::CookedDuck => kcal.cooked_duck += i64::from(lot.kcal.0),
-            FoodKind::DriedDuck => kcal.dried_duck += i64::from(lot.kcal.0),
-            FoodKind::Eggs => kcal.eggs += i64::from(lot.kcal.0),
         }
     }
     kcal
@@ -371,31 +306,23 @@ pub const fn shelf_life_of(config: &ValleyConfig, food: FoodKind) -> i32 {
         FoodKind::CookedFish
         | FoodKind::CookedHare
         | FoodKind::CookedVenison
-        | FoodKind::CookedRoots
-        | FoodKind::CookedDuck => config.cooked_fish_shelf_life_hours,
+        | FoodKind::CookedRoots => config.cooked_fish_shelf_life_hours,
         FoodKind::DriedFish
         | FoodKind::DriedHare
         | FoodKind::DriedVenison
-        | FoodKind::DriedRoots
-        | FoodKind::DriedDuck
-        | FoodKind::SweetAcorns => {
+        | FoodKind::DriedRoots => {
             24 * config.days_per_year * config.dried_fish_shelf_life_per_mille.0 / 1_000
         }
         FoodKind::Roots => config.wild.root_keeps_hours,
-        FoodKind::Acorns => config.wild.acorn_keeps_hours,
-        FoodKind::Mushrooms | FoodKind::BadMushrooms => config.wild.mushroom_keeps_hours,
-        FoodKind::Hare | FoodKind::Venison | FoodKind::Duck => config.hare_keeps_warm_hours,
-        FoodKind::Eggs => config.ducks.egg_keeps_hours,
+        FoodKind::Hare | FoodKind::Venison => config.hare_keeps_warm_hours,
     }
 }
 
 /// Hours `lot` keeps, by the half of the year it is from. `0` means it keeps indefinitely.
 #[inline]
 pub const fn keeps_hours(config: &ValleyConfig, lot: &FoodLot) -> i32 {
-    if matches!(
-        lot.food,
-        FoodKind::Hare | FoodKind::Venison | FoodKind::Duck
-    ) && !is_warm_half(config, lot.harvest_tick)
+    if matches!(lot.food, FoodKind::Hare | FoodKind::Venison)
+        && !is_warm_half(config, lot.harvest_tick)
     {
         config.hare_keeps_cold_hours
     } else {
@@ -425,14 +352,6 @@ pub const fn kcal_per_kg_of(config: &ValleyConfig, food: FoodKind) -> Kcal {
         FoodKind::DriedRoots => {
             Kcal(config.wild.root_kcal_per_kg.0 * 1_000 / config.dried_weight_per_mille.0)
         }
-        FoodKind::Acorns => config.wild.acorn_kcal_per_kg,
-        FoodKind::SweetAcorns => config.wild.meal_kcal_per_kg,
-        FoodKind::Mushrooms | FoodKind::BadMushrooms => config.wild.mushroom_kcal_per_kg,
-        FoodKind::Duck | FoodKind::CookedDuck => config.ducks.kcal_per_kg(),
-        FoodKind::DriedDuck => {
-            Kcal(config.ducks.kcal_per_kg().0 * 1_000 / config.dried_weight_per_mille.0)
-        }
-        FoodKind::Eggs => config.ducks.egg_kcal_per_kg(),
     }
 }
 
@@ -560,12 +479,6 @@ pub fn by_source(lots: &[FoodLot]) -> FoodBySource {
                 FoodKind::Roots | FoodKind::CookedRoots | FoodKind::DriedRoots => {
                     kcal.roots += amount;
                 }
-                FoodKind::Acorns | FoodKind::SweetAcorns => kcal.acorns += amount,
-                FoodKind::Mushrooms | FoodKind::BadMushrooms => kcal.mushrooms += amount,
-                FoodKind::Duck | FoodKind::CookedDuck | FoodKind::DriedDuck => {
-                    kcal.ducks += amount;
-                }
-                FoodKind::Eggs => kcal.eggs += amount,
             }
         }
     }
@@ -582,10 +495,6 @@ pub fn count_eaten(totals: &mut EatenTotals, lots: &[FoodLot]) {
     totals.eaten_hare_kcal += kcal.hare;
     totals.eaten_venison_kcal += kcal.venison;
     totals.eaten_roots_kcal += kcal.roots;
-    totals.eaten_acorns_kcal += kcal.acorns;
-    totals.eaten_mushrooms_kcal += kcal.mushrooms;
-    totals.eaten_ducks_kcal += kcal.ducks;
-    totals.eaten_eggs_kcal += kcal.eggs;
 }
 
 #[cfg(test)]
@@ -704,10 +613,6 @@ mod tests {
                 eaten_hare_kcal: 0,
                 eaten_venison_kcal: 0,
                 eaten_roots_kcal: 0,
-                eaten_acorns_kcal: 0,
-                eaten_mushrooms_kcal: 0,
-                eaten_ducks_kcal: 0,
-                eaten_eggs_kcal: 0,
             }
         );
     }

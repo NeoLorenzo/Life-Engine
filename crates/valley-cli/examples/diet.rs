@@ -13,9 +13,8 @@ use valley_core::engine::{
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
 const SEASONS: [&str; 4] = ["spring", "summer", "autumn", "winter"];
-const FOODS: [&str; 11] = [
-    "berries", "nuts", "store", "fish", "hare", "venison", "roots", "acorns", "mushroom", "duck",
-    "eggs",
+const FOODS: [&str; 7] = [
+    "berries", "nuts", "store", "fish", "hare", "venison", "roots",
 ];
 
 struct Lived {
@@ -33,10 +32,6 @@ fn eaten_on(state: &ValleyState) -> [i64; FOODS.len()] {
         eaten.eaten_hare_kcal,
         eaten.eaten_venison_kcal,
         eaten.eaten_roots_kcal,
-        eaten.eaten_acorns_kcal,
-        eaten.eaten_mushrooms_kcal,
-        eaten.eaten_ducks_kcal,
-        eaten.eaten_eggs_kcal,
     ]
 }
 
@@ -65,11 +60,10 @@ fn live(seed: u32, days: i64) -> Lived {
     let stock: i64 = state.fish.iter().map(|water| water.stock).sum();
     let full: i64 = state.fish.iter().map(|water| water.capacity).sum();
     let line = format!(
-        "seed {seed}: alive {}, starved {starved}, fish {}%, hares {}, ducks {}, {} ms a day",
+        "seed {seed}: alive {}, starved {starved}, fish {}%, hares {}, {} ms a day",
         state.foragers.iter().filter(|p| p.alive).count(),
         100 * stock / full.max(1),
         state.hares.list.len(),
-        state.ducks.list.len(),
         took.as_millis() / days.max(1) as u128,
     );
     Lived { eaten, line }

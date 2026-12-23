@@ -3,7 +3,6 @@
 #![deny(clippy::disallowed_types)]
 #![deny(clippy::disallowed_methods)]
 
-mod acorns;
 pub mod axes;
 pub mod bank_search;
 pub mod banks;
@@ -20,7 +19,6 @@ mod deer_land;
 mod deer_year;
 pub mod digging;
 pub mod drying;
-pub mod ducks;
 pub mod engine;
 pub mod fire;
 pub mod fish;
@@ -42,9 +40,7 @@ pub mod leaves;
 pub mod lifecycle;
 pub mod lore;
 pub mod mesh;
-pub mod mushrooms;
 pub mod nature;
-pub mod nets;
 pub mod nursing;
 pub mod perception;
 pub mod places;

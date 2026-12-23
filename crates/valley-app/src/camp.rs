@@ -26,7 +26,7 @@ use crate::season::visual_hash01;
 use crate::shelter::{PLACE_M, Shape};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
-/// A fish, half a hare, a cut of venison, a duck or a bunch of roots. What is left of one after a meal is drawn as a smaller one.
+/// A fish, half a hare, a cut of venison or a bunch of roots. What is left of one after a meal is drawn as a smaller one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Piece {
     /// What it weighed fresh.
@@ -39,15 +39,7 @@ impl Piece {
     /// in drying or over the fire but water.
     pub fn of(config: &ValleyConfig, food: FoodKind, kcal: i32) -> Vec<Self> {
         let per_kg = match food {
-            FoodKind::Berries
-            | FoodKind::Nuts
-            | FoodKind::Acorns
-            | FoodKind::SweetAcorns
-            | FoodKind::Mushrooms
-            | FoodKind::BadMushrooms
-            | FoodKind::Eggs => {
-                return Vec::new();
-            }
+            FoodKind::Berries | FoodKind::Nuts => return Vec::new(),
             FoodKind::Fish | FoodKind::CookedFish | FoodKind::DriedFish => config.fish_kcal_per_kg,
             FoodKind::Hare | FoodKind::CookedHare | FoodKind::DriedHare => config.hare_kcal_per_kg,
             FoodKind::Venison | FoodKind::CookedVenison | FoodKind::DriedVenison => {
@@ -55,9 +47,6 @@ impl Piece {
             }
             FoodKind::Roots | FoodKind::CookedRoots | FoodKind::DriedRoots => {
                 config.wild.root_kcal_per_kg
-            }
-            FoodKind::Duck | FoodKind::CookedDuck | FoodKind::DriedDuck => {
-                config.ducks.kcal_per_kg()
             }
         };
         Self::cut(Flesh::of(food), kcal as f32 / per_kg.0.max(1) as f32)
@@ -166,8 +155,6 @@ pub struct Goods {
     pub flakes: i32,
     pub tied_m: f32,
     pub trays: i32,
-    /// Baskets, square metres of net and rows of nooses that are not in the water yet.
-    pub sets: [i32; 3],
     /// Spears and poles for them, while their owner is there, and what they keep of deer.
     pub spears: usize,
     pub poles: usize,
@@ -205,7 +192,7 @@ impl Goods {
         });
         let pieces = |lot: &FoodLot| Piece::of(config, lot.food, lot.kcal.0);
         let kept_dry = |lot: &&FoodLot| lot.food.is_dried();
-        let raw: Vec<Piece> = (p.carried.iter().filter(|lot| lot.food.is_raw()))
+        let raw: Vec<Piece> = (p.carried.iter().filter(|lot| !lot.food.is_ready()))
             .flat_map(pieces)
             .collect();
         let doing = |kind: TaskKind| p.task.as_ref().filter(|t| t.kind == kind);
@@ -277,7 +264,6 @@ impl Goods {
             flakes: if here { p.gear.flakes } else { 0 },
             tied_m: if here { tied_m(p) } else { 0.0 },
             trays: i32::from(here && p.gear.tray.is_some()),
-            sets: if here { p.setting.ready } else { [0; 3] },
             spears: arms(p.weapons.spears, None),
             poles: arms(p.weapons.poles, Some(Craft::Spear)),
             bows: arms(p.weapons.bows, None),
@@ -321,7 +307,6 @@ impl Goods {
                 + self.flakes
                 + self.trays
                 > 0
-            || self.sets != [0; 3]
             || self.tied_m > 0.0
             || self.store_begun.is_some()
             || self.spears + self.poles + self.bows + self.staves + self.arrows + self.shafts > 0
@@ -359,7 +344,6 @@ pub fn household_goods(
         flakes: 0,
         tied_m: 0.0,
         trays: 0,
-        sets: [0; 3],
         ..now(p)
     };
     if p.household != p.id {
@@ -382,9 +366,6 @@ pub fn household_goods(
         all.flakes += goods.flakes;
         all.tied_m += goods.tied_m;
         all.trays += goods.trays;
-        for (all, n) in all.sets.iter_mut().zip(goods.sets) {
-            *all += n;
-        }
         match goods.building {
             Some((Structure::Rack, share)) => all.rack_begun = Some(share),
             Some((what, share)) => {

@@ -10,7 +10,6 @@ use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
 use valley_core::cord::Gear;
 use valley_core::deer::Deers;
-use valley_core::ducks::Ducks;
 use valley_core::engine::{DaySummary, DeathCause, Forager, ValleyState, plant_at_work};
 use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
@@ -42,11 +41,9 @@ use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_med
 use crate::people::Carrying;
 use crate::plants::{PlantScene, PlantState, PlantsSeen, drawn_plants};
 use crate::season::SkyParams;
-use crate::sets::{SetSnap, sets_of};
 use crate::shelter::Shape;
 use crate::traps::{TrapSnap, traps_of};
 use crate::work::{Work, carrying_of};
-use valley_core::nets::SetKind;
 use valley_core::weapons::Weapons;
 
 /// Minimap texture resolution (baked once per run).
@@ -346,10 +343,6 @@ pub struct MacroDay {
     pub eaten_hare: f64,
     pub eaten_venison: f64,
     pub eaten_roots: f64,
-    pub eaten_acorns: f64,
-    pub eaten_mushrooms: f64,
-    pub eaten_ducks: f64,
-    pub eaten_eggs: f64,
     pub food_on_land: f64,
     pub food_in_stores: f64,
     pub food_in_bodies: f64,
@@ -406,10 +399,8 @@ pub struct LiveSnapshot {
     pub groups: Vec<GroupSnap>,
     pub huts: Vec<HutSnap>,
     pub hares: Hares,
-    pub ducks: Ducks,
     pub deer: Deers,
     pub traps: Vec<TrapSnap>,
-    pub sets: Vec<SetSnap>,
     pub hunt: HuntSnap,
     pub fibre: Fibre,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
@@ -811,10 +802,6 @@ fn finished_day(state: &ValleyState, d: &DaySummary, before: &MacroDay) -> Macro
         eaten_hare: d.eaten.eaten_hare_kcal as f64,
         eaten_venison: d.eaten.eaten_venison_kcal as f64,
         eaten_roots: d.eaten.eaten_roots_kcal as f64,
-        eaten_acorns: d.eaten.eaten_acorns_kcal as f64,
-        eaten_mushrooms: d.eaten.eaten_mushrooms_kcal as f64,
-        eaten_ducks: d.eaten.eaten_ducks_kcal as f64,
-        eaten_eggs: d.eaten.eaten_eggs_kcal as f64,
         food_on_land: (d.bush_stock_kcal + d.hazel_stock_kcal + d.fish_kcal).max(0) as f64,
         food_in_stores: stored,
         food_in_bodies: energy.iter().sum(),
@@ -1091,7 +1078,7 @@ pub fn extract_live_snapshot(
         let px_cm = (p.world_pos[0] * 100.0 + half_cm).round() as i32;
         let py_cm = (p.world_pos[2] * 100.0 + half_cm).round() as i32;
 
-        if by_the_water(p.task) {
+        if matches!(p.task, Some(TaskKind::Fish | TaskKind::Drink)) {
             if let Some(dir) = toward_water(mesh, px_cm, py_cm) {
                 p.facing_xz = dir;
             }
@@ -1144,10 +1131,8 @@ pub fn extract_live_snapshot(
         groups,
         huts,
         hares: state.hares.clone(),
-        ducks: state.ducks.clone(),
         deer: state.deer.clone(),
         traps: traps_of(state, half_cm),
-        sets: sets_of(state, half_cm),
         hunt: HuntSnap::of(state, half_cm),
         fibre: Fibre::of(state),
         plant_changes,
@@ -1377,22 +1362,12 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Knap) => "Striking a flake",
         Some(TaskKind::Strip) => "Cutting bark or nettles",
         Some(TaskKind::Twist) => "Twisting cord",
-        Some(TaskKind::Leach) => "Rinsing acorns",
-        Some(TaskKind::Tend) => "Seeing to things by the water",
         Some(TaskKind::Shape) => "Shaping wood",
         Some(TaskKind::Wait) => "Keeping still",
         Some(TaskKind::Throw) => "Throwing",
         Some(TaskKind::Butcher) => "Cutting up an animal",
         None => "Idle",
     }
-}
-
-/// Whether a task is done at the edge of the water.
-pub fn by_the_water(task: Option<TaskKind>) -> bool {
-    matches!(
-        task,
-        Some(TaskKind::Fish | TaskKind::Drink | TaskKind::Leach)
-    )
 }
 
 pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
@@ -1411,12 +1386,6 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Foraging) => "Foraging",
         Some(ActionReason::GatheringNuts) => "Gathering nuts",
         Some(ActionReason::DiggingRoots) => "Digging up roots",
-        Some(ActionReason::PickingMushrooms) => "Picking mushrooms",
-        Some(ActionReason::TakingEggs) => "Taking eggs from a nest",
-        Some(ActionReason::BeingIll) => "Ill from bad mushrooms",
-        Some(ActionReason::GatheringAcorns) => "Picking up acorns",
-        Some(ActionReason::TakingAcornsToTheWater) => "Taking acorns to the water",
-        Some(ActionReason::LeachingAcorns) => "Rinsing the bitterness out of acorns",
         Some(ActionReason::Fishing) => "Fishing",
         Some(ActionReason::Gathering) => "Gathering firewood",
         Some(ActionReason::SeekingFood) => "Seeking food",
@@ -1514,19 +1483,6 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingToBuildATrap) => "Going to build a trap",
         Some(ActionReason::BuildingATrap) => "Building a trap",
         Some(ActionReason::CheckingTraps) => "Checking their traps",
-        Some(ActionReason::Making(SetKind::Basket)) => "Weaving a basket trap",
-        Some(ActionReason::Making(SetKind::Net)) => "Knotting a net",
-        Some(ActionReason::Making(SetKind::Nooses)) => "Tying nooses for ducks",
-        Some(ActionReason::GoingToSet(SetKind::Basket)) => "Going to set a basket trap",
-        Some(ActionReason::GoingToSet(SetKind::Net)) => "Going to set a net",
-        Some(ActionReason::GoingToSet(SetKind::Nooses)) => "Going to set nooses for ducks",
-        Some(ActionReason::Setting(SetKind::Basket)) => "Setting a basket trap",
-        Some(ActionReason::Setting(SetKind::Net)) => "Setting a net",
-        Some(ActionReason::Setting(SetKind::Nooses)) => "Setting nooses for ducks",
-        Some(ActionReason::CheckingSets) => "Going to see what they have caught",
-        Some(ActionReason::Emptying(SetKind::Basket)) => "Emptying a basket trap",
-        Some(ActionReason::Emptying(SetKind::Net)) => "Emptying and mending a net",
-        Some(ActionReason::Emptying(SetKind::Nooses)) => "Looking over their nooses",
         Some(ActionReason::SettingATrap) => "Setting a trap again",
         Some(ActionReason::SkinningAHare) => "Skinning a hare",
         Some(ActionReason::ScrapingASkin) => "Scraping a skin clean",
@@ -1573,7 +1529,6 @@ pub fn death_cause_label(cause: DeathCause) -> &'static str {
         DeathCause::Dehydration => "Dehydration",
         DeathCause::StarvationAndDehydration => "Starvation & Dehydration",
         DeathCause::Illness => "Illness",
-        DeathCause::Poisoning => "Poisonous mushrooms",
     }
 }
 

@@ -24,10 +24,6 @@ const AMBER: Color32 = Color32::from_rgb(0xc9, 0x85, 0x00);
 const VIOLET: Color32 = Color32::from_rgb(0x90, 0x85, 0xe9);
 const PINK: Color32 = Color32::from_rgb(0xd5, 0x51, 0x81);
 const BROWN: Color32 = Color32::from_rgb(0xa0, 0x74, 0x4e);
-const GREY: Color32 = Color32::from_rgb(0x8a, 0x90, 0x98);
-const CREAM: Color32 = Color32::from_rgb(0xdc, 0xd0, 0xb4);
-const TEAL: Color32 = Color32::from_rgb(0x3d, 0xb8, 0xb4);
-const YELLOW: Color32 = Color32::from_rgb(0xec, 0xd1, 0x4c);
 const SELECTED: Color32 = Color32::from_rgb(245, 195, 45);
 
 const MIN_CHART_W: f32 = 300.0;
@@ -302,7 +298,7 @@ pub fn draw_food_tab(ui: &mut Ui, snap: &LiveSnapshot) {
     let h = snap.history.as_slice();
     chart_grid(ui, 6, |ui, i, size| match i {
         0 => {
-            let bands: [Series; 11] = [
+            let bands: [Series; 7] = [
                 ("Fish", BLUE, |m| m.eaten_fish / 1e3),
                 ("Fresh nuts", ORANGE, |m| m.eaten_nuts / 1e3),
                 ("Berries", GREEN, |m| m.eaten_berries / 1e3),
@@ -310,10 +306,6 @@ pub fn draw_food_tab(ui: &mut Ui, snap: &LiveSnapshot) {
                 ("Hare", VIOLET, |m| m.eaten_hare / 1e3),
                 ("Venison", PINK, |m| m.eaten_venison / 1e3),
                 ("Roots", BROWN, |m| m.eaten_roots / 1e3),
-                ("Acorns", GREY, |m| m.eaten_acorns / 1e3),
-                ("Mushrooms", CREAM, |m| m.eaten_mushrooms / 1e3),
-                ("Duck", TEAL, |m| m.eaten_ducks / 1e3),
-                ("Eggs", YELLOW, |m| m.eaten_eggs / 1e3),
             ];
             stacked_chart(ui, size, "Food eaten", "thousand kcal a day", h, &bands);
         }

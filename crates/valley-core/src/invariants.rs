@@ -40,9 +40,6 @@ pub enum InvariantKind {
     StoneStockConservation,
     HareConservation,
     DeerConservation,
-    DuckConservation,
-    /// Baskets, nets and nooses, and what they caught.
-    SetConservation,
     HuntingConservation,
     CordConservation,
     StructuralBounds,
@@ -330,14 +327,12 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         + body_kcal
         + carried_total_kcal
         + stored_total_kcal
-        + hanging_kcal
-        + state.sets.held_kcal();
+        + hanging_kcal;
     let energy_diff = (state.totals.initial_kcal
         + state.totals.regrown_kcal
         + state.totals.fish_grown_kcal
         + state.totals.hare_kcal
-        + state.totals.venison_kcal
-        + state.totals.duck_kcal)
+        + state.totals.venison_kcal)
         - (end_energy_total
             + state.totals.metabolized_kcal
             + state.totals.lost_kcal
@@ -475,18 +470,6 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     for fault in state.deer.faults(config, state.minute) {
         violations.push(InvariantViolation::new(
             InvariantKind::DeerConservation,
-            fault,
-        ));
-    }
-    for fault in state.ducks.faults() {
-        violations.push(InvariantViolation::new(
-            InvariantKind::DuckConservation,
-            fault,
-        ));
-    }
-    for fault in crate::nets::set_faults(state) {
-        violations.push(InvariantViolation::new(
-            InvariantKind::SetConservation,
             fault,
         ));
     }

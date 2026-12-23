@@ -45,7 +45,7 @@ pub fn landings(
 }
 
 /// Food in the next fish that comes.
-pub(crate) fn a_fish(config: &ValleyConfig, sizes: &mut RngStream) -> Kcal {
+fn a_fish(config: &ValleyConfig, sizes: &mut RngStream) -> Kcal {
     let count = config.fish_sizes.iter().map(|size| size.count).sum::<i32>();
     let mut left = sizes.int(count as u32) as i32;
     let size = (config.fish_sizes.iter())
