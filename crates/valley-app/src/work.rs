@@ -14,12 +14,13 @@ use valley_core::gathering::catches;
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
 use valley_core::places::capacity_of;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
+use valley_core::units::Kcal;
 use valley_core::view::PlaceKind;
 
-use crate::camp::{Camps, Goods, Hung, Item, plan, skins_carried, tied_m};
+use crate::camp::{Camps, Goods, Hung, Item, Piece, plan, skins_carried, tied_m};
 use crate::fibre::{STRIP_CM, cut_spot, peel_spot};
 use crate::flora;
-use crate::goods::{FISH_KG, hung_at, hut_tie_at, loose_at};
+use crate::goods::{hung_at, hut_tie_at, loose_at};
 use crate::people::{BERRY_M, Carrying, NUT_M, PICK_M, thrust_at};
 use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
@@ -43,12 +44,12 @@ pub struct Work {
     /// Kcal picked in an hour, and what they had of the next one when they began.
     pub per_hour: f32,
     pub ahead: f32,
-    /// The minutes at which they land a fish.
-    pub catches: Vec<i64>,
+    /// The fish they land, and in which minute.
+    pub catches: Vec<(i64, Piece)>,
     /// Sticks that can be stacked in the time, or metres of cord.
     pub kg: f32,
-    /// What is hung, in kilograms, and whether it is hare.
-    pub hangs: Vec<(f32, bool)>,
+    /// What is hung, one after the other.
+    pub hangs: Vec<Piece>,
 }
 
 impl Work {
@@ -64,7 +65,12 @@ impl Work {
         };
         Some(match task.kind {
             TaskKind::Fish => Self {
-                catches: catches(state, p.id).iter().map(|m| m.0).collect(),
+                catches: (catches(state, p.id).iter())
+                    .flat_map(|fish| {
+                        let pieces = Piece::of(config, FoodKind::Fish, fish.kcal.0).into_iter();
+                        pieces.map(|piece| (fish.minute.0, piece))
+                    })
+                    .collect(),
                 ..work
             },
             TaskKind::Tidy => Self {
@@ -78,12 +84,9 @@ impl Work {
             TaskKind::Hang => {
                 let most = raw_kcal(&p.carried).min(p.larder.room_kcal(config));
                 let taken = take_raw(&mut p.carried.clone(), made.div_euclid(60).min(most));
-                let hangs = taken.into_iter().map(|(food, kcal)| {
-                    let kg = kcal.0 as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
-                    (kg, food == FoodKind::Hare)
-                });
+                let pieces = |(food, kcal): (FoodKind, Kcal)| Piece::of(config, food, kcal.0);
                 Self {
-                    hangs: hangs.collect(),
+                    hangs: taken.into_iter().flat_map(pieces).collect(),
                     ..work
                 }
             }
@@ -131,12 +134,14 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
     let load = load_of(&p.task_actor());
     let config = &state.config;
     let kg = |food: FoodKind, kcal: i32| kcal as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
-    let some = |kg: f32| (kg.round() as usize).max(usize::from(kg > 0.0));
-    let fresh = kg(FoodKind::Fish, load.fish_kcal.0) / FISH_KG;
-    // Dried, a fish weighs a quarter.
-    let dried = kg(FoodKind::DriedFish, load.dried_fish_kcal.0) / (FISH_KG * 0.25);
-    let hare = kg(FoodKind::Hare, load.hare_kcal.0) / FISH_KG;
-    let dried_hare = kg(FoodKind::DriedHare, load.dried_hare_kcal.0) / (FISH_KG * 0.25);
+    // What is still raw first: that is what they hang up.
+    let pieces = |raw: bool| {
+        let lots = p
+            .carried
+            .iter()
+            .filter(move |lot| lot.food.is_ready() != raw);
+        lots.flat_map(|lot| Piece::of(config, lot.food, lot.kcal.0))
+    };
     let doing = |reason| p.task.as_ref().is_some_and(|t| t.reason == reason);
     Carrying {
         sticks: load.wood.0.max(0) as usize,
@@ -149,15 +154,16 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         log: load.log > 0,
         berries_kg: kg(FoodKind::Berries, load.berries_kcal.0),
         nuts_kg: kg(FoodKind::Nuts, load.nuts_kcal.0),
-        fish: some(fresh) + some(dried),
-        hares: some(hare) + some(dried_hare),
-        hangs_hare: false,
+        strung: pieces(true).chain(pieces(false)).collect(),
+        hangs: None,
+        over_fire: (goods.cooking.as_ref().filter(|c| !c.on_spit))
+            .map_or_else(Vec::new, |c| c.food.clone()),
         skins: skins_carried(state, p) > 0,
         skinning: doing(ActionReason::SkinningAHare),
         rubbing: doing(ActionReason::SofteningASkin),
         leaves_kg: load.leaves.0 as f32,
         stone: p.stone > 0,
-        spit: goods.cooking.is_some_and(|c| c.on_spit),
+        spit: goods.cooking.as_ref().is_some_and(|c| c.on_spit),
         low: matches!(goods.building, Some((Structure::Floor, _))),
         high: false,
         fallen: false,
@@ -221,7 +227,7 @@ struct Plan {
 }
 
 /// How someone is shown at their task.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Doing {
     pub with: Carrying,
     /// The plant they are at.
@@ -285,15 +291,17 @@ impl Works {
             for p in &snap.persons {
                 if let Some(work) = &p.work {
                     let doing = self.show(world, snap, camps, p, work, (minute, pace));
-                    let still = Doing {
-                        stand: None,
-                        beat: None,
-                        trunk: None,
-                        ..doing
+                    let shown = if pace <= FAITHFUL_PACE {
+                        doing
+                    } else {
+                        Doing {
+                            stand: None,
+                            beat: None,
+                            trunk: None,
+                            ..doing
+                        }
                     };
-                    let faithful = pace <= FAITHFUL_PACE;
-                    self.doing
-                        .insert(p.id, if faithful { doing } else { still });
+                    self.doing.insert(p.id, shown);
                 }
             }
             if pace <= FAITHFUL_PACE {
@@ -315,7 +323,7 @@ impl Works {
         let long = (work.end - work.start).max(1) as f64;
         let share = ((minute - work.start as f64) / long).clamp(0.0, 1.0);
         let mut doing = Doing {
-            with: p.carrying,
+            with: p.carrying.clone(),
             plant: p.plant,
             ..Doing::default()
         };
@@ -346,10 +354,11 @@ impl Works {
                 self.pick(world, p, work, minute, &mut doing);
             }
             Some(TaskKind::Fish) => {
-                let landed = |at: &&i64| **at as f64 <= minute;
-                doing.with.fish += work.catches.iter().filter(landed).count();
+                let landed = work.catches.iter().filter(|(at, _)| *at as f64 <= minute);
+                doing.with.strung.extend(landed.map(|&(_, fish)| fish));
                 let mut thrusts = work.catches.iter();
-                doing.with.thrust = thrusts.find_map(|&at| thrust_at(minute - at as f64, pace));
+                doing.with.thrust =
+                    thrusts.find_map(|(at, _)| thrust_at(minute - *at as f64, pace));
             }
             Some(TaskKind::Lay) => self.lay(snap, camps, work, share as f32, &mut doing),
             Some(TaskKind::Hang) => self.hang(camps, p, work, share as f32, &mut doing),
@@ -732,53 +741,44 @@ impl Works {
         }
     }
 
-    /// Each fish or half hare is opened on the ground, then hung in the next free place.
+    /// Each fish or half hare is opened on the ground, then hung in the next free place. A heavy one
+    /// takes longer than a light one.
     fn hang(&mut self, camps: &Camps, p: &PersonSnap, work: &Work, share: f32, doing: &mut Doing) {
-        let kg: f32 = work.hangs.iter().map(|h| h.0).sum();
-        let n = (kg / FISH_KG).round().max(1.0);
-        let now = (share * n).min(n - 0.001);
+        let all: f32 = work.hangs.iter().map(|piece| piece.kg).sum();
+        let mut left = share * all;
+        let mut i = 0;
+        while i + 1 < work.hangs.len() && left >= work.hangs[i].kg {
+            left -= work.hangs[i].kg;
+            i += 1;
+        }
+        let Some(&piece) = work.hangs.get(i) else {
+            return;
+        };
         // Hanging it up is the last third, and it stays there from here on.
         const UP: f32 = 0.66;
         const LEFT: f32 = UP + (1.0 - UP) * 0.70;
-        let c = now.fract();
-        let hung = now.floor() + f32::from(u8::from(c >= LEFT));
+        let c = (left / piece.kg).min(0.999);
         doing.beat = Some(if c < UP {
             (c / UP * 9.0, true)
         } else {
             ((c - UP) / (1.0 - UP), false)
         });
+        doing.with.hangs = Some(piece);
+        let hung = i + usize::from(c >= LEFT);
         let in_hand = usize::from((0.20..0.70).contains(&((c - UP) / (1.0 - UP))));
-        // Whether the piece that is this far along is hare.
-        let is_hare = |i: usize| {
-            let mut upto = 0.0;
-            let at = (i as f32 + 0.5) * kg / n;
-            let lot = work.hangs.iter().find(|h| {
-                upto += h.0;
-                at < upto
-            });
-            lot.is_some_and(|h| h.1)
-        };
-        doing.with.hangs_hare = is_hare(now.floor() as usize);
-        let gone = hung as usize + in_hand;
-        let halves = (0..gone).filter(|&i| is_hare(i)).count();
-        doing.with.hares = doing.with.hares.saturating_sub(halves);
-        doing.with.fish = doing.with.fish.saturating_sub(gone - halves);
-        let mut goods = p.goods.clone();
-        let hanging = goods.hanging.iter().map(|h| h.kg).sum::<f32>() + now.floor();
-        if hung > 0.0 {
-            let mut left = kg * hung / n;
-            for &(most, hare) in &work.hangs {
-                let kg = most.min(left);
-                left -= kg;
-                if kg > 0.0 {
-                    let dry = 0.0;
-                    goods.hanging.push(Hung { kg, dry, hare });
-                }
-            }
+        for piece in &work.hangs[..hung + in_hand] {
+            take_off(&mut doing.with.strung, *piece);
+        }
+        let there = p.goods.hanging.iter().map(|h| h.piece);
+        let spots = hung_at(there.chain(work.hangs[..=i].iter().copied()), p.goods.racks);
+        let spot = spots[spots.len() - 1];
+        if hung > 0 {
+            let mut goods = p.goods.clone();
+            let fresh = |&piece: &Piece| Hung { piece, dry: 0.0 };
+            goods.hanging.extend(work.hangs[..hung].iter().map(fresh));
             self.goods.insert(p.id, goods);
         }
-        let (rack, across) = hung_at((hanging / FISH_KG).round() as usize, p.goods.racks);
-        doing.stand = camps.place(Item::Rack(p.id, rack)).map(|plot| {
+        doing.stand = camps.place(Item::Rack(p.id, spot.rack)).map(|plot| {
             // From the side away from the fire.
             let fire = camps.home(p.id).map_or(plot.mid, |h| h.fire);
             let out = if plot.way.dot(plot.mid - fire) < 0.0 {
@@ -786,9 +786,20 @@ impl Works {
             } else {
                 1.0
             };
-            (plot.at(across, out * 0.62), -plot.way * out)
+            (plot.at(spot.at.x, out * 0.62), -plot.way * out)
         });
     }
+}
+
+/// Takes as much as `piece` weighs off the string, of the same kind and from the first on.
+fn take_off(strung: &mut Vec<Piece>, piece: Piece) {
+    let mut left = piece.kg;
+    for there in strung.iter_mut().filter(|p| p.hare == piece.hare) {
+        let kg = there.kg.min(left);
+        there.kg -= kg;
+        left -= kg;
+    }
+    strung.retain(|p| p.kg > 0.001);
 }
 
 #[cfg(test)]
@@ -869,7 +880,7 @@ mod tests {
                 if before.persons.iter().any(|o| same(&o)) {
                     continue;
                 }
-                let shown = works.of(p.id).expect("shown").with;
+                let shown = &works.of(p.id).expect("shown").with;
                 let what = format!("{task:?} of {} at {end}", p.id);
                 match task {
                     TaskKind::Gather => {
@@ -887,7 +898,7 @@ mod tests {
                     }
                     TaskKind::Pick | TaskKind::Nuts => {
                         let kg = |c: &Carrying| c.berries_kg + c.nuts_kg;
-                        let off = kg(&shown) - kg(&settled.carrying);
+                        let off = kg(shown) - kg(&settled.carrying);
                         assert!(off.abs() < 0.3, "{what}: {off} kg");
                     }
                     _ => continue,
@@ -939,8 +950,8 @@ mod tests {
         }
     }
 
-    /// Days with ripe nuts and with ripe berries.
-    const RIPE: [i64; 2] = [12, 92];
+    /// Days on which people pick nuts to store, and berries and nuts to eat.
+    const RIPE: [i64; 2] = [12, 101];
 
     #[test]
     fn hands_fill_as_the_engine_says_minute_by_minute() {
@@ -951,21 +962,21 @@ mod tests {
                 works.update(world, before, camps, end as f64, 1.0);
                 let early = before.persons.iter().filter_map(|p| {
                     let work = p.work.as_ref()?;
-                    Some((p.id, (p.task?, work.start, works.of(p.id)?.with)))
+                    Some((p.id, (p.task?, work.start, works.of(p.id)?.with.clone())))
                 });
                 let early: BTreeMap<usize, _> = early.collect();
                 works.update(world, after, camps, end as f64, 1.0);
                 for p in &after.persons {
-                    let Some(&(task, start, shown)) = early.get(&p.id) else {
+                    let Some((task, start, shown)) = early.get(&p.id) else {
                         continue;
                     };
                     // Those still at it have in hand what this minute's state says, those who
                     // stopped what the engine gave them.
                     let now = match &p.work {
-                        Some(work) if work.start == start => works.of(p.id).expect("shown").with,
-                        _ => p.carrying,
+                        Some(work) if work.start == *start => &works.of(p.id).expect("shown").with,
+                        _ => &p.carrying,
                     };
-                    let stopped = p.work.as_ref().is_none_or(|w| w.start != start);
+                    let stopped = p.work.as_ref().is_none_or(|w| w.start != *start);
                     let what = format!("{task:?} of {} at {end}", p.id);
                     match task {
                         TaskKind::Pick | TaskKind::Nuts | TaskKind::Store => {
@@ -980,8 +991,12 @@ mod tests {
                         }
                         TaskKind::Fish => {
                             // Someone may be handed it, or cook it, as soon as they stop.
-                            let gave = stopped && shown.fish > now.fish;
-                            assert!(gave || shown.fish == now.fish, "{what}");
+                            let kg = |c: &Carrying| c.strung.iter().map(|f| f.kg).sum::<f32>();
+                            let gave = stopped && kg(shown) > kg(now) + 0.001;
+                            let same = |(a, b): (&Piece, &Piece)| (a.kg - b.kg).abs() < 0.001;
+                            let same = shown.strung.len() == now.strung.len()
+                                && shown.strung.iter().zip(&now.strung).all(same);
+                            assert!(gave || same, "{what}: {shown:?} {now:?}");
                             if gave {
                                 continue;
                             }
@@ -1013,7 +1028,7 @@ mod tests {
                         continue;
                     };
                     at_it += 1;
-                    let with = works.of(p.id).expect("shown").with;
+                    let with = &works.of(p.id).expect("shown").with;
                     held += (with.food_kg() - p.carrying.food_kg()) * work.kcal_per_kg;
                     for take in &work.takes {
                         holds.insert(take.plant, (take.holds, work.full));
@@ -1088,11 +1103,14 @@ mod tests {
                     else {
                         continue;
                     };
-                    let shown = works.of(p.id).expect("shown").with;
-                    let by_now = work.catches.iter().filter(|&&at| at as f64 <= now).count();
-                    assert_eq!(shown.fish, p.carrying.fish + by_now);
+                    let shown = &works.of(p.id).expect("shown").with;
+                    let by_now = work.catches.iter().filter(|(at, _)| *at as f64 <= now);
+                    let fish: Vec<Piece> = by_now.map(|&(_, fish)| fish).collect();
+                    let had = p.carrying.strung.len();
+                    assert_eq!(shown.strung[..had], p.carrying.strung);
+                    assert_eq!(shown.strung[had..], fish);
                     let near = (work.catches.iter())
-                        .map(|&at| (at as f64 - now).abs() * 60.0)
+                        .map(|(at, _)| (*at as f64 - now).abs() * 60.0)
                         .fold(f64::INFINITY, f64::min);
                     if near < 0.1 {
                         let thrust = shown.thrust.expect("a thrust");

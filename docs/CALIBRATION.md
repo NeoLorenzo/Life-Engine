@@ -120,11 +120,35 @@ Added in Life 9.7, after every forager starved in Life 9.6's valley of berries a
 | `fishKgPerHectare` | 100 kg a hectare, 1,800,000 kcal for the lake | Perch alone 16 to 44 kg a hectare in a Finnish lake [34]; a whole fish community up to about 540 kg a hectare in a rich reservoir [34] | Measured, then estimate |
 | Fish yield | `fishGrowthPercentPerYear` 40: at most 10 kg a hectare a year, at half the stock | 166 northern Finnish lakes yielded 0.2 to 43 kg a hectare a year [29] | Measured, then derived |
 | `fishKcalPerKg` | 600 kcal a kg of whole fish | Raw perch and pike flesh about 900 kcal a kg [27]; about two thirds of a fish is eaten with its roe and liver | Measured, then estimate |
-| `fish_grams` | 1,000 | Every fish is 1 kg and is landed at its own moment. Perch are smaller and pike larger | Estimate |
+| `fish_sizes` | 50 g to 12.8 kg, 247 g on average, most of them small | Fish netted in four Swedish lakes, see [Sizes of fish](#sizes-of-fish) | Measured, then a choice at both ends |
 | `fishKcalPerHour` | 600 at a full lake, 1 kg of fish | Anglers after perch catch 4 to 7 fish an hour [35], about 0.5 to 1 kg | Measured, then derived |
 | `fishShelfLifeHours` | 24 | Fresh fish spoils within a day unchilled | Estimate |
 | Work at either | `pickKcalPerHour`, 200 | Fishing from a bank and gathering nuts are light work, as picking fruit is | Estimate |
 | `skillMinPercent`, `skillMaxPercent` | 75, 125 | Return rates differ widely between individual foragers of the same age and sex [32] | Measured, qualitative |
+
+### Sizes of fish
+
+Every fish landed draws its own weight. First its class, as often as the count says, then any weight within the class.
+
+| Weight | Fish counted [80] | In the valley | Share of the catch by weight |
+|---|---|---|---|
+| Under 50 g | 1,131 | left out | |
+| 50 to 100 g | 354 | 354 | 15% |
+| 100 to 200 g | 191 | 191 | 16% |
+| 200 to 400 g | 106 | 106 | 18% |
+| 400 to 800 g | 45 | 45 | 15% |
+| 800 g to 1.6 kg | 30 | 30 | 20% |
+| 1.6 to 3.2 kg | 3 | 3 | 4% |
+| 3.2 to 6.4 kg | 0 | 3 | 8% |
+| 6.4 to 12.8 kg | 0 | 1 | 5% |
+
+- **Measured.** The counts are 1,861 fish from survey nets of many mesh sizes, set in four small lakes at Forsmark, on the Swedish coast north of Stockholm, in August 2003 [80]. They were mostly roach and perch, with some pike. The lengths there were turned into weights with one formula for all kinds and another for pike of 50 cm and more; that gives 178 kg, against 155 kg weighed in the survey. One length that looked like a misreading was left out.
+- **Chosen: nothing under 50 g.** Such fish are about 15 cm long or less. A net holds them, but a person with a spear or bare hands hardly gets one.
+- **Chosen: four big pike in 733 fish.** The nets caught none over 3.2 kg, and survey nets catch few big pike. At Ringkloster, an inland camp in Denmark from the end of the Mesolithic, 17 pike could be measured from their bones and were 27 to 130 cm long; two thirds of the pike vertebrae came from fish of 50 to 96 cm and a third from bigger ones [81]. A pike of 85 cm weighs about 4 kg and one of 115 cm about 10 kg.
+- **Check.** At 1 kg an hour this gives a fish every fifteen minutes. Anglers after perch catch 4 to 7 an hour [35], which was not used to choose the sizes.
+- **Lake or stream.** No count of whole catches from small northern streams was found, so streams use the same sizes.
+- **Drawn.** Length goes with the cube root of weight, and the drawn fish is 40 cm at 1 kg. A perch of 1 kg is about 42 cm and one of 247 g about 27 cm [82]; here it is 25 cm.
+- **Hands or spears.** No measured comparison of what the two catch was found. There are only hints: at some sites prongs of fishing spears lay with the jaws of big pike, and heaps of small fish are put down to traps and nets. So a spear may take bigger ones. Nothing is built on that.
 
 Lakes in a northern climate yield little fish for their area, so the lake gives at most 180,000 kcal a year, about 70 days of food for one forager: a reserve that can be fished down, not a staple. The hazels give 4.8 million kcal a year, and with the berries and the lake the valley feeds about seven. Hazel yields swing between heavy and light years [31], and nuts ripen in one season; both are spread evenly over the year until seasons arrive.
 
@@ -478,7 +502,7 @@ What someone carries without a container: an armful of 12 sticks (`wood_armful`)
 | Spit | Push in two forked sticks, lay a third across | 20 minutes | 10 minutes | Includes finding and trimming the forks | Estimate |
 | Drying rack | Two trestles and a row of sticks, 15 pieces | 2 hours | 1 hour | 4 minutes a piece with its tie | Estimate |
 | Store floor | 15 sticks side by side on two bearers | 1 hour | 20 minutes | A minute or so a stick; its ties are cut and peeled first | Estimate |
-| Hang fish | Gut, split and hang one fish of 1 kg | 6 minutes | 3 minutes | Practised hands | Estimate |
+| Hang fish | Gut, split and hang 1 kg of fish | 6 minutes | 3 minutes | Practised hands | Estimate |
 | Cook | A batch over the fire | 30 minutes | 30 minutes | Set by the fire, not by the cook | Estimate |
 | Drink | Half a litre | 50 seconds | 50 seconds | Swallows of cupped water | Estimate |
 | Cut a log | Fell and trim a 14 cm pole | 30 minutes | 30 minutes | Experiments with stone axes [15] | Measured, then derived |
@@ -557,28 +581,32 @@ With step 19.5 joined to it (hares, traps, and hares skinned with a flake), 900 
 
 In the joined valley 0.23 to 0.41 hares are caught per 100 trap nights, hares fall to between 104 and 290, and they are 1.4 to 2.9% of winter food.
 
-With step 19.7 on top (fish one by one, fruit off the bush as it is picked, bark that stays off), people alive after 900 days, one run each. The last two columns undo one rule at a time:
+With step 19.7 on top (fish one by one and each of its own size, fruit off the bush as it is picked, bark that stays off), people alive after 900 days, one run each. The last three columns are trials with other rules, made before fish had sizes: every fish 1 kg, every fish 100 g, and fish of 1 kg with bark that is back each year.
 
-| Valley | Before | Step 19.7 | 19.7 with fish of 100 g | 19.7 with bark back each year |
-|---|---|---|---|---|
-| Default (20260813) | 17 | 3 | 11 | 8 |
-| Seed 1 | 31 | 13 | 37 | 15 |
-| Seed 2 | 25 | 30 |  |  |
-| Seed 3 | 52 | 53 |  |  |
-| Seed 4 | 8 | 10 |  |  |
-| Seed 5 | 42 | 39 | 46 | 28 |
-| Seed 6 | 19 | 1 | 17 | 20 |
-| Seed 7 | 4 | 2 | 4 | 3 |
-| Seed 8 | 29 | 18 | 19 | 3 |
-| Seed 9 | 13 | 12 |  |  |
-| Seed 10 | 14 | 5 |  |  |
-| Seed 11 | 7 | 7 |  |  |
-| All twelve | 261 | 193 | | |
-| The six tried four ways | 142 | 76 | 134 | 77 |
+| Valley | Before | Step 19.7 | All fish 1 kg | All fish 100 g | 1 kg, bark back each year |
+|---|---|---|---|---|---|
+| Default (20260813) | 17 | 13 | 3 | 11 | 8 |
+| Seed 1 | 31 | 18 | 13 | 37 | 15 |
+| Seed 2 | 25 | 29 | 30 |  |  |
+| Seed 3 | 52 | 47 | 53 |  |  |
+| Seed 4 | 8 | 6 | 10 |  |  |
+| Seed 5 | 42 | 28 | 39 | 46 | 28 |
+| Seed 6 | 19 | 13 | 1 | 17 | 20 |
+| Seed 7 | 4 | 2 | 2 | 4 | 3 |
+| Seed 8 | 29 | 19 | 18 | 19 | 3 |
+| Seed 9 | 13 | 17 | 12 |  |  |
+| Seed 10 | 14 | 12 | 5 |  |  |
+| Seed 11 | 7 | 0 | 7 |  |  |
+| All twelve | 261 | 204 | 193 | | |
+| The six tried in every way | 142 | 93 | 76 | 134 | 77 |
 
-Fewer people live through the famines at the end: fewer in eight valleys, more in three, the same in one. Whole fish of 1 kg do it, not the bark. The catch an hour is the same on average, and so is the food gathered per person and day for eight years (2,389 before and 2,428 kcal after in years 5 and 6, 2,252 and 2,260 in years 7 and 8). But when lakes are fished down and nuts fail, someone now catches a whole fish or nothing, and a hungry person can have too many empty hours in a row; before, every hour brought its exact share. In years 9 and 10 food per person and day is 4% lower. The six valleys were picked mostly because they had lost people, so trust the comparison between the last columns more than its size. Nothing was tuned in answer. Real catches are of many sizes, and small fish would even out the luck.
+Fewer people live through the famines at the end: fewer in ten valleys than before, more in two. Mixed sizes hardly help: against fish of 1 kg there are more people in six valleys, fewer in five, and the difference of 11 is no more than chance. Fish that come one at a time do it, not the bark. The food gathered per person and day is as good as before for eight years (2,389 before and 2,421 kcal now in years 5 and 6, 2,252 and 2,303 in years 7 and 8) and 3% lower in years 9 and 10. But when lakes are fished down and nuts fail, a catch is now luck, and a hungry person can have too many bad days in a row; before, every hour brought its exact share.
 
-Ties do not run short. Over ten years in the twelve valleys people peeled 34,192 m of bark, against 33,436 m before, and used 53,532 m of ties, against 52,849 m (from 12% less to 23% more in a single valley). At the end 224 to 342 of about 313,000 to 344,000 broad-leaved trees in a valley stood peeled.
+Small fish were expected to even out that luck, and they do not. Someone who can expect 1 kg in a day goes home with nothing on 2% of days, against 37% when every fish weighs 1 kg. But over a third of the catch by weight is in the one fish in twenty that is heavier than 800 g, so on most days there is less than the average and now and then much more: they get less than half of what they could expect on 37% of days either way (20,000 days drawn by lot for each). With fish of 100 g it is 3%. That sharing a big fish would help is likely, and not tested.
+
+The six valleys were picked mostly because they had lost people, so trust the comparison between columns more than its size. Nothing was tuned in answer.
+
+Ties do not run short. Over ten years in the twelve valleys people peeled 36,322 m of bark, against 33,436 m before, and used 54,600 m of ties, against 52,849 m (from 17% less to 17% more in a single valley). At the end 226 to 329 of about 313,000 to 344,000 broad-leaved trees in a valley stood peeled.
 
 74. Sally Pointer, a maker of prehistoric textiles. https://sallypointer.blogspot.com/2021
 75. Cordage and basketry at La Draga, about 5300 BC: lime bast and nettle were both twisted into cord. https://ddd.uab.cat/pub/artpub/2023/7df72699be6e/1-s2.0-S2352409X23002675-main.pdf
@@ -586,3 +614,6 @@ Ties do not run short. Over ten years in the twelve valleys people peeled 34,192
 77. Making cordage by hand. https://primitiveways.com/cordage.html
 78. T. Jelonek and others, wounds of bark-stripped beech, Forests 13 (2022) 1531; the closing rate is cited from an earlier study. https://www.mdpi.com/1999-4907/13/10/1531/html
 79. C. Delvaux and others, 925 debarked trees in Benin followed for two years, Biological Conservation 143 (2010) 2664 to 2671. https://www.africamuseum.be/publication_docs/Delvaux%20et%20al%202010_Biological%20Conservation.pdf
+80. Fish survey of four lakes at Forsmark, August 2003, SKB report P-04-06, appendix 1. https://skb.se/publikation/21400/P-04-06webb.pdf
+81. I. B. Enghoff, fishing at the inland Ertebølle settlement of Ringkloster, Journal of Danish Archaeology 12, 99 to 106. https://tidsskrift.dk/jda/article/download/127778/174029/269959
+82. Lengths and weights of perch, pike and roach, FishBase. https://www.fishbase.se/summary/Perca-fluviatilis.html , https://www.fishbase.se/summary/Esox-lucius.html , https://www.fishbase.se/summary/Rutilus-rutilus.html

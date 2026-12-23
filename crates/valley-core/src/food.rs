@@ -231,8 +231,8 @@ pub fn raw_kcal(lots: &[FoodLot]) -> i64 {
         .sum()
 }
 
-/// Takes `kcal` of the raw food in `lots` out of them, the oldest first. Returns how much of each
-/// kind that was.
+/// Takes `kcal` of the raw food in `lots` out of them, the oldest first. Returns every piece that
+/// was, a fish or a hare or part of one.
 pub fn take_raw(lots: &mut Vec<FoodLot>, kcal: i64) -> Vec<(FoodKind, Kcal)> {
     let mut left = kcal;
     let mut taken: Vec<(FoodKind, Kcal)> = Vec::new();
@@ -243,10 +243,7 @@ pub fn take_raw(lots: &mut Vec<FoodLot>, kcal: i64) -> Vec<(FoodKind, Kcal)> {
         }
         lot.kcal = Kcal(lot.kcal.0 - part);
         left -= i64::from(part);
-        match taken.iter_mut().find(|(food, _)| *food == lot.food) {
-            Some((_, kcal)) => kcal.0 += part,
-            None => taken.push((lot.food, Kcal(part))),
-        }
+        taken.push((lot.food, Kcal(part)));
     }
     lots.retain(|lot| lot.kcal.0 > 0);
     taken

@@ -441,9 +441,9 @@ pub fn food_room_kcal(config: &ValleyConfig, person: &Forager, food: FoodKind) -
     food_room_grams(config, person) * i64::from(kcal_per_kg_of(config, food).0) / 1_000
 }
 
-/// How many fish more someone can carry.
-pub fn fish_room(config: &ValleyConfig, person: &Forager) -> i64 {
-    food_room_kcal(config, person, FoodKind::Fish) / i64::from(config.fish_kcal())
+/// Whether someone can carry one more fish of average weight.
+pub fn fits_a_fish(config: &ValleyConfig, person: &Forager) -> bool {
+    food_room_kcal(config, person, FoodKind::Fish) >= i64::from(config.mean_fish_kcal())
 }
 
 /// Whether someone has about all the food they can carry.

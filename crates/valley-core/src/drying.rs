@@ -10,7 +10,7 @@ use crate::forager::at_hearth;
 use crate::stores::{put_into_store, store_kcal};
 use crate::units::{Kcal, Minute, PointCm};
 
-/// Raw food of one kind hung up in one go, and how far it has dried.
+/// A raw fish or hare hung up, or part of one, and how far it has dried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hanging {
     pub food: FoodKind,
@@ -187,14 +187,10 @@ pub(crate) fn put_by(
     let person = &mut state.foragers[id];
     let done = |h: &&Hanging| h.dried >= enough;
     let mut dry = 0;
-    for food in [FoodKind::Fish, FoodKind::Hare] {
-        let hung = person.larder.hanging.iter().filter(done);
-        let kcal: i32 = hung.filter(|h| h.food == food).map(|h| h.kcal.0).sum();
-        if kcal > 0 {
-            let lot = FoodLot::new(food.dried(), Kcal(kcal), minute);
-            person.carried.push(lot);
-            dry += i64::from(kcal);
-        }
+    for hung in person.larder.hanging.iter().filter(done) {
+        let lot = FoodLot::new(hung.food.dried(), hung.kcal, minute);
+        person.carried.push(lot);
+        dry += i64::from(hung.kcal.0);
     }
     if dry > 0 {
         person.larder.hanging.retain(|h| h.dried < enough);
@@ -239,14 +235,9 @@ pub(crate) fn take_down(state: &mut ValleyState, id: usize, minute: Minute) -> V
     if old.floor {
         lose_ties(state, Structure::Floor);
     }
-    let mut lots: Vec<FoodLot> = Vec::new();
-    for hung in old.hanging {
-        match lots.iter_mut().find(|lot| lot.food == hung.food) {
-            Some(lot) => lot.kcal.0 += hung.kcal.0,
-            None => lots.push(FoodLot::new(hung.food, hung.kcal, minute)),
-        }
-    }
-    lots
+    let hung = old.hanging.into_iter();
+    hung.map(|hung| FoodLot::new(hung.food, hung.kcal, minute))
+        .collect()
 }
 
 /// The racks and floor of someone who has died pass to `heir` at the same hearth. With nobody to

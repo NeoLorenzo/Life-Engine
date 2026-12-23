@@ -12,9 +12,10 @@
 
 use std::f32::consts::{PI, TAU};
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec3, Vec4};
 use valley_core::tasks::TaskKind;
 
+use crate::camp::Piece;
 use crate::fibre::push_nettle;
 use crate::geometry::ModelMeshData;
 use crate::goods::{FUR, coil_turn, fish_mesh, meat_mesh, push_leaf, skin_mesh};
@@ -48,16 +49,17 @@ pub enum Part {
     Nuts,
     Log,
     Cobble,
-    /// A fish on a stick to hold over the fire.
+    /// A stick to hold over the fire.
     Skewer,
     /// The green twig fish are strung on by the gills, and halves of hare by the leg.
     Twig,
     OneFish,
     /// A full bundle of leaves, `LEAF_BUNDLE_KG`.
     Leaves,
-    /// The same with half a hare.
-    HareSkewer,
     OneHalf,
+    /// The same off the fire.
+    RoastFish,
+    RoastHalf,
     /// A hare's skin hanging from the hand.
     Pelt,
     /// A sharp flake struck off a stone.
@@ -76,7 +78,7 @@ pub enum Part {
     /// The two loops of a strap for the back, round the shoulders.
     Strap,
 }
-pub const PARTS: [Part; 28] = [
+pub const PARTS: [Part; 29] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -94,8 +96,9 @@ pub const PARTS: [Part; 28] = [
     Part::Twig,
     Part::OneFish,
     Part::Leaves,
-    Part::HareSkewer,
     Part::OneHalf,
+    Part::RoastFish,
+    Part::RoastHalf,
     Part::Pelt,
     Part::Flake,
     Part::Ribbon,
@@ -227,7 +230,7 @@ impl Pose {
 
 /// What a person has with them, which changes how they move and what they hold. Without a strap or a
 /// tray everything is in their arms or put down beside them.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Carrying {
     /// Sticks of firewood, a kilogram each, and whether the last is still in the right hand.
     pub sticks: usize,
@@ -237,11 +240,12 @@ pub struct Carrying {
     pub log: bool,
     pub berries_kg: f32,
     pub nuts_kg: f32,
-    pub fish: usize,
-    /// Halves of hare.
-    pub hares: usize,
-    /// What they are just hanging up is hare.
-    pub hangs_hare: bool,
+    /// Fish and halves of hare, each by itself.
+    pub strung: Vec<Piece>,
+    /// What they are just hanging up.
+    pub hangs: Option<Piece>,
+    /// What they hold over the fire on a stick.
+    pub over_fire: Vec<Piece>,
     /// Raw skins on the way home.
     pub skins: bool,
     /// Takes the skin off a hare.
@@ -326,7 +330,7 @@ fn leg_to(z: f32, knee: f32) -> [f32; 2] {
 }
 
 /// The foot on the ground goes back exactly as fast as the body goes forward, so it does not slide.
-fn walking(m: Motion, carrying: Carrying) -> Pose {
+fn walking(m: Motion, carrying: &Carrying) -> Pose {
     let reach = m.stride * 0.25;
     let leg = |phase: f32| {
         let p = (m.strides + phase).rem_euclid(1.0) * 2.0;
@@ -945,7 +949,7 @@ pub fn repeats_per_s(pace: f32, (hz, calm): (f32, f32)) -> f32 {
 const MOST_A_FRAME: f32 = 0.2;
 
 /// The pose for `task` at a moment of its movement.
-pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) -> Pose {
+pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -> Pose {
     if m.moving && task != Some(TaskKind::Carried) {
         return walking(m, with);
     }
@@ -984,7 +988,7 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: Carrying) ->
 }
 
 /// Tools and food in the hands during a task.
-fn props(task: Option<TaskKind>, m: Motion, with: Carrying) -> Vec<Held> {
+fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
     let mut out = Vec::new();
     let working = !m.moving;
     match task {
@@ -992,41 +996,43 @@ fn props(task: Option<TaskKind>, m: Motion, with: Carrying) -> Vec<Held> {
         Some(TaskKind::Fish) => out.push(Held::RightHand(Part::Spear)),
         Some(TaskKind::Strip) if working && with.peeled_m > 0.0 => {}
         Some(TaskKind::Strip) if working => {
-            out.push(Held::Below(0, Part::Nettle));
+            out.push(Held::Below(0, Part::Nettle, 1.0));
             out.push(Held::RightHand(Part::Flake));
         }
         Some(TaskKind::Hang) if working && m.pause => out.push(Held::RightHand(Part::Flake)),
-        Some(TaskKind::Twist) if working => out.push(Held::Between(Part::Twine)),
+        Some(TaskKind::Twist) if working => out.push(Held::Between(Part::Twine, Mat4::IDENTITY)),
         Some(TaskKind::Make | TaskKind::Knap) if working => {
             out.push(Held::RightHand(Part::Cobble));
             out.push(Held::LeftHand(Part::Cobble));
         }
-        // Raw fish and raw hare are cooked together: the fish is what shows.
         Some(TaskKind::Cook) if working && !with.spit => {
-            out.push(Held::Between(if with.hares > 0 && with.fish == 0 {
-                Part::HareSkewer
-            } else {
-                Part::Skewer
-            }));
+            let still = Mat4::IDENTITY;
+            out.push(Held::Between(Part::Skewer, still));
+            out.extend(on_a_stick(&with.over_fire).map(|(part, at)| Held::Between(part, at)));
         }
         // On its way up to the pole.
         Some(TaskKind::Hang) if working && !m.pause && (0.20..0.70).contains(&m.cycle.fract()) => {
-            let half = with.hangs_hare;
-            out.push(Held::Below(
-                1,
-                if half { Part::OneHalf } else { Part::OneFish },
-            ));
+            if let Some(piece) = with.hangs {
+                let part = if piece.hare {
+                    Part::OneHalf
+                } else {
+                    Part::OneFish
+                };
+                out.push(Held::Below(1, part, piece.size()));
+            }
         }
         Some(TaskKind::Trap) if working && with.skinning => {
             out.push(Held::RightHand(Part::Flake));
         }
-        Some(TaskKind::Skins) if working && with.rubbing => out.push(Held::Between(Part::Pelt)),
+        Some(TaskKind::Skins) if working && with.rubbing => {
+            out.push(Held::Between(Part::Pelt, Mat4::IDENTITY))
+        }
         Some(TaskKind::Skins) if working => out.push(Held::RightHand(Part::Cobble)),
         Some(TaskKind::Walk) => {
             if with.skins && !with.armful() {
-                out.push(Held::Below(0, Part::Pelt));
+                out.push(Held::Below(0, Part::Pelt, 1.0));
             }
-            if with.axe && !with.log && !with.armful() && with.fish + with.hares == 0 {
+            if with.axe && !with.log && !with.armful() && with.strung.is_empty() {
                 out.push(Held::RightHand(Part::Axe));
             }
         }
@@ -1038,10 +1044,52 @@ fn props(task: Option<TaskKind>, m: Motion, with: Carrying) -> Vec<Held> {
 enum Held {
     RightHand(Part),
     LeftHand(Part),
-    /// Straight down from hand 0 or 1.
-    Below(usize, Part),
-    /// Midway between the hands, turned as the body is.
-    Between(Part),
+    /// Straight down from hand 0 or 1, at this size.
+    Below(usize, Part, f32),
+    /// Midway between the hands, turned as the body is, and from there as given.
+    Between(Part, Mat4),
+}
+
+/// The way the stick someone holds over the fire points, from the middle between the hands.
+fn stick_way() -> Vec3 {
+    Vec3::new(0.0, 0.10, 1.0).normalize()
+}
+
+/// Where what is cooked on a stick held in the hand sits on it: one alone lengthwise, with the stick
+/// through its back, and several side by side across the end of it.
+fn on_a_stick(food: &[Piece]) -> impl Iterator<Item = (Part, Mat4)> {
+    let along = stick_way();
+    let alone = food.len() == 1;
+    let thick: f32 = food.iter().map(Piece::size).sum::<f32>() * 0.075;
+    let close: f32 = (0.55 / thick).min(1.0);
+    let mut out = 0.95;
+    food.iter().map(move |piece| {
+        let size = piece.size();
+        let part = if piece.hare {
+            Part::RoastHalf
+        } else {
+            Part::RoastFish
+        };
+        let wide = 0.075 * size * close;
+        let up = if alone { along } else { Vec3::X.cross(-along) };
+        let side = if alone { Vec3::X } else { along };
+        let turn = Mat4::from_cols(
+            up.cross(side).extend(0.0),
+            up.extend(0.0),
+            side.extend(0.0),
+            Vec4::W,
+        );
+        let at = if alone {
+            along * 0.96
+        } else {
+            along * (out - 0.5 * wide) + up * 0.24 * size
+        };
+        out -= wide;
+        (
+            part,
+            Mat4::from_translation(at) * turn * Mat4::from_scale(Vec3::splat(size)),
+        )
+    })
 }
 
 /// Where the sticks of an armful lie on the forearms: up and forward from the chest, four abreast and
@@ -1060,7 +1108,7 @@ fn armful_of(n: usize) -> impl Iterator<Item = (f32, f32)> {
 fn loads(
     task: Option<TaskKind>,
     m: Motion,
-    with: Carrying,
+    with: &Carrying,
     [root, torso, left, right]: [Mat4; 4],
     turn: Mat4,
     put: &mut impl FnMut(Part, Mat4),
@@ -1177,7 +1225,7 @@ fn loads(
         };
         put(Part::Leaves, seat * Mat4::from_scale(Vec3::splat(size)));
     }
-    if with.fish + with.hares > 0 && task != Some(TaskKind::Cook) {
+    if !with.strung.is_empty() && task != Some(TaskKind::Cook) {
         // From the left hand while they fish or hang them up, and with the arms full too.
         let hand = match task {
             Some(TaskKind::Fish | TaskKind::Hang) => Some(left),
@@ -1190,7 +1238,8 @@ fn loads(
             _ => root * at(0.62, 0.05, -0.25) * Mat4::from_rotation_x(-PI * 0.5),
         };
         put(Part::Twig, string);
-        for i in 0..with.fish + with.hares {
+        let mut down = 0.04;
+        for (i, piece) in with.strung.iter().enumerate() {
             let a = i as f32 * 2.4 + 0.4;
             let out = Vec3::new(
                 a.cos(),
@@ -1202,13 +1251,15 @@ fn loads(
             } else {
                 Vec3::new(a.cos(), 0.0, a.sin())
             };
-            let down = 0.04 + 0.022 * i as f32;
-            let m =
-                Mat4::from_translation(out * 0.035 - Vec3::Y * down) * Mat4::from_rotation_y(-a);
-            let part = if i < with.fish {
-                Part::OneFish
-            } else {
+            let size = piece.size();
+            let m = Mat4::from_translation(out * 0.035 - Vec3::Y * down)
+                * Mat4::from_rotation_y(-a)
+                * Mat4::from_scale(Vec3::splat(size));
+            down += 0.022 * size;
+            let part = if piece.hare {
                 Part::OneHalf
+            } else {
+                Part::OneFish
             };
             put(part, string * m);
         }
@@ -1232,7 +1283,7 @@ pub fn place_parts(
     root: Mat4,
     task: Option<TaskKind>,
     motion: Motion,
-    with: Carrying,
+    with: &Carrying,
     head_scale: f32,
     mut put: impl FnMut(Part, Mat4),
 ) {
@@ -1271,8 +1322,10 @@ pub fn place_parts(
     let turn = Mat4::from_rotation_y(pose.twist);
     for held in props(task, motion, with) {
         match held {
-            Held::Below(i, p) => put(p, root * at(palm(i))),
-            Held::Between(p) => put(p, root * at((palm(0) + palm(1)) * 0.5) * turn),
+            Held::Below(i, p, size) => {
+                put(p, root * at(palm(i)) * Mat4::from_scale(Vec3::splat(size)));
+            }
+            Held::Between(p, on) => put(p, root * at((palm(0) + palm(1)) * 0.5) * turn * on),
             Held::LeftHand(p) => put(p, hands[0]),
             Held::RightHand(p) => put(p, hands[1]),
         }
@@ -1318,7 +1371,7 @@ pub struct Tick {
 }
 
 /// Where the simulation has someone, and what they are doing there.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Goal {
     pub pos: Vec3,
     pub facing: Vec3,
@@ -1341,7 +1394,7 @@ pub struct Goal {
 }
 
 /// Someone as shown.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Figure {
     pub pos: Vec3,
     pub task: Option<TaskKind>,
@@ -1379,7 +1432,7 @@ impl Figure {
         let mut f = Self {
             pos: to.pos,
             task: to.task,
-            with: to.with,
+            with: to.with.clone(),
             carried_by: to.carried_by,
             motion: Motion {
                 cycle: (id as f32 * 0.618_034).fract(),
@@ -1408,7 +1461,7 @@ impl Figure {
 
     fn take(&mut self, to: &Goal) {
         self.task = to.task;
-        self.with = to.with;
+        self.with.clone_from(&to.with);
         self.carried_by = to.carried_by;
     }
 
@@ -1440,7 +1493,7 @@ impl Figure {
         self.lying = f32::from(u8::from(to.task == Some(TaskKind::Sleep)));
         self.riding = f32::from(u8::from(to.carried_by.is_some()));
         self.key = self.key(id);
-        self.pose = pose_for(self.task, self.motion, id, self.with);
+        self.pose = pose_for(self.task, self.motion, id, &self.with);
         self.blend = 1.0;
     }
 
@@ -1562,7 +1615,7 @@ impl Figure {
         let still = !self.motion.moving;
         self.lying = toward(self.lying, still && self.task == Some(TaskKind::Sleep));
         self.riding = toward(self.riding, self.carried_by.is_some());
-        let target = pose_for(self.task, self.motion, id, self.with);
+        let target = pose_for(self.task, self.motion, id, &self.with);
         let key = self.key(id);
         if key != self.key {
             self.key = key;
@@ -1971,15 +2024,9 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
         Part::Cobble => {
             m.push_blob(v(0.0, -0.02, 0.03), 0.05, 0.04, 0.055, 6, 4, ROCK_GREY, 0.0);
         }
-        Part::Skewer | Part::HareSkewer => {
-            let (hare, color) = match part {
-                Part::HareSkewer => (true, [0.48, 0.25, 0.13]),
-                _ => (false, [0.66, 0.44, 0.24]),
-            };
-            let along = v(0.0, 0.10, 1.0).normalize();
+        Part::Skewer => {
+            let along = stick_way();
             m.push_pole(along * -0.22, along * 0.98, 0.011, 0.008, 5, HUT_LOG, 0.0);
-            // On the stick through its back, belly to the fire.
-            push_catch(&mut m, hare, along * 0.96, -along, Vec3::X, color);
         }
         Part::Twig => {
             m.push_pole(
@@ -2090,6 +2137,14 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                     m.push_pole(ends[0], ends[1], 0.009, 0.009, 5, BAST, 0.0);
                 }
             }
+        }
+        Part::RoastFish => {
+            let color = [0.66, 0.44, 0.24];
+            push_catch(&mut m, false, Vec3::ZERO, -Vec3::Y, Vec3::X, color);
+        }
+        Part::RoastHalf => {
+            let color = [0.48, 0.25, 0.13];
+            push_catch(&mut m, true, Vec3::ZERO, -Vec3::Y, Vec3::X, color);
         }
         Part::OneFish => push_catch(&mut m, false, Vec3::ZERO, -Vec3::Y, Vec3::X, FRESH),
         Part::OneHalf => push_catch(&mut m, true, Vec3::ZERO, -Vec3::Y, Vec3::X, FRESH_HARE),
@@ -2214,7 +2269,7 @@ mod tests {
                 moving,
                 ..Motion::default()
             },
-            with,
+            &with,
             1.0,
             |part, m| {
                 if part == Part::Shin {
@@ -2228,7 +2283,7 @@ mod tests {
     /// Feet, knees and hands of a pose, in metres above the ground.
     fn heights(task: Option<TaskKind>, moving: bool, t: f32, id: usize) -> Vec<(Part, f32)> {
         let with = Carrying::default();
-        let pose = pose_for(task, motion(task, moving, t), id, with);
+        let pose = pose_for(task, motion(task, moving, t), id, &with);
         let mut out = Vec::new();
         place_parts(
             &pose,
@@ -2238,7 +2293,7 @@ mod tests {
                 moving,
                 ..Motion::default()
             },
-            with,
+            &with,
             1.0,
             |part, m| {
                 let end = match part {
@@ -2263,8 +2318,21 @@ mod tests {
             }
         };
         let still = Motion::default();
-        place_parts(pose, Mat4::IDENTITY, None, still, with, 1.0, put);
+        place_parts(pose, Mat4::IDENTITY, None, still, &with, 1.0, put);
         [out[0], out[1]]
+    }
+
+    #[test]
+    fn many_small_fish_fit_side_by_side_on_a_stick() {
+        let fish = Piece {
+            kg: 0.06,
+            hare: false,
+        };
+        let at: Vec<f32> = on_a_stick(&[fish; 16])
+            .map(|(_, m)| m.transform_point3(Vec3::Y * -0.24).dot(stick_way()))
+            .collect();
+        assert!(at.windows(2).all(|w| w[0] - w[1] > 0.02), "{at:?}");
+        assert!(at[0] < 0.97 && at[15] > 0.25, "{at:?}");
     }
 
     #[test]
@@ -2286,7 +2354,7 @@ mod tests {
         for task in TASKS {
             let with = Carrying::default();
             let moving = task == Some(TaskKind::Walk);
-            let pose = |t: f32| pose_for(task, motion(task, moving, t), 3, with);
+            let pose = |t: f32| pose_for(task, motion(task, moving, t), 3, &with);
             let differs = (1..40).any(|i| pose(i as f32 * 0.1) != pose(0.0));
             assert!(differs, "{task:?} is frozen");
         }
@@ -2299,14 +2367,14 @@ mod tests {
         let head = |c: f32| {
             let mut m = motion(task, false, 0.0);
             m.cycle = c;
-            let pose = pose_for(task, m, 1, with);
+            let pose = pose_for(task, m, 1, &with);
             let mut at = Vec3::ZERO;
             place_parts(
                 &pose,
                 Mat4::IDENTITY,
                 task,
                 Motion::default(),
-                with,
+                &with,
                 1.0,
                 |part, m| {
                     if part == Part::Axe {
@@ -2353,7 +2421,7 @@ mod tests {
         for stride in [0.5, 1.0, 1.35, 1.65] {
             m.stride = stride;
             let foot = |strides: f32, i: usize| {
-                let pose = pose_for(None, Motion { strides, ..m }, 1, with);
+                let pose = pose_for(None, Motion { strides, ..m }, 1, &with);
                 feet(&pose, true)[i] + Vec3::Z * strides * stride
             };
             // The left foot is down for the first half of a stride, the right for the second.
@@ -2389,15 +2457,15 @@ mod tests {
         let mut a = Animator::default();
         a.step(1, &goal(TaskKind::Rest, 0.0), None, &[]);
         let there = goal(TaskKind::Gather, 8.0);
-        let (mut seconds, mut last) = (0.0, *a.get(1).unwrap());
+        let (mut seconds, mut last) = (0.0, a.get(1).unwrap().clone());
         while last.pos.x < 7.9 {
             a.step(1, &there, Some(tick(LIFE)), &[]);
-            let now = *a.get(1).unwrap();
+            let now = a.get(1).unwrap().clone();
             assert!(now.pos.distance(last.pos) <= STROLL_MPS * DT + 1e-4);
             assert!((now.yaw - last.yaw).abs() <= TURN_RAD_S * DT + 1e-4);
             seconds += DT;
             last = now;
-            assert!(seconds < 12.0, "still at {}", now.pos);
+            assert!(seconds < 12.0, "still at {}", last.pos);
         }
         assert!(seconds > 6.0, "8 m in {seconds} s");
     }
@@ -2424,7 +2492,7 @@ mod tests {
         a.step(1, &goal(TaskKind::Rest, 0.0), None, &[]);
         let there = goal(TaskKind::Drink, 30.0);
         a.step(1, &there, Some(tick(LIFE)), &[]);
-        let before = *a.get(1).unwrap();
+        let before = a.get(1).unwrap().clone();
         let paused = Tick {
             dt: 0.0,
             pace: LIFE,
@@ -2483,7 +2551,7 @@ mod tests {
                 thrust,
                 ..Carrying::default()
             };
-            pose_for(task, motion(task, false, t), 1, with).elbow[1]
+            pose_for(task, motion(task, false, t), 1, &with).elbow[1]
         };
         let ready = arm(0.0, None);
         for second in 0..1_000 {

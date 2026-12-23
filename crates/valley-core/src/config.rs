@@ -230,6 +230,36 @@ pub fn integer_cholesky<const N: usize>(pairs: &[PerMille]) -> Result<[[i32; N];
     integer_cholesky_matrix(&corr)
 }
 
+/// Fish of about one weight: from `from_grams` to just under `to_grams`, and how many there are of
+/// them against the other sizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FishSize {
+    pub from_grams: i32,
+    pub to_grams: i32,
+    pub count: i32,
+}
+
+/// Counted in four Swedish lakes; see "Sizes of fish" in docs/CALIBRATION.md.
+const DEFAULT_FISH_SIZES: [FishSize; 8] = {
+    let counts = [354, 191, 106, 45, 30, 3, 3, 1];
+    let none = FishSize {
+        from_grams: 0,
+        to_grams: 0,
+        count: 0,
+    };
+    let mut out = [none; 8];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = FishSize {
+            from_grams: 50 << i,
+            to_grams: 100 << i,
+            count: counts[i],
+        };
+        i += 1;
+    }
+    out
+};
+
 /// Complete Life 19 configuration required to build and run a deterministic valley.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValleyConfig {
@@ -401,8 +431,8 @@ pub struct ValleyConfig {
     pub berry_kcal_per_kg: Kcal,
     pub nut_kcal_per_kg: Kcal,
     pub fish_kcal_per_kg: Kcal,
-    /// Weight of every fish people land.
-    pub fish_grams: i32,
+    /// How heavy the fish are that people land, the lightest first.
+    pub fish_sizes: [FishSize; 8],
     /// Fish one person cooks at a time on a stick in the hand.
     pub cook_hand_kg: Kg,
     /// Fish one person cooks at a time on a spit.
@@ -808,7 +838,7 @@ impl Default for ValleyConfig {
             berry_kcal_per_kg: Kcal(600),
             nut_kcal_per_kg: Kcal(2_500),
             fish_kcal_per_kg: Kcal(600),
-            fish_grams: 1_000,
+            fish_sizes: DEFAULT_FISH_SIZES,
             cook_hand_kg: Kg(1),
             cook_spit_kg: Kg(5),
             spit_wood: Kg(3),
@@ -2151,9 +2181,28 @@ impl ValleyConfig {
         self
     }
 
-    /// Food in one fish.
-    pub const fn fish_kcal(&self) -> i32 {
-        self.fish_grams * self.fish_kcal_per_kg.0 / 1_000
+    /// The least and the most food in a fish of `size`.
+    pub const fn fish_kcal(&self, size: FishSize) -> (i64, i64) {
+        let per_kg = self.fish_kcal_per_kg.0 as i64;
+        let from = size.from_grams as i64 * per_kg / 1_000;
+        (from, size.to_grams as i64 * per_kg / 1_000 - 1)
+    }
+
+    /// Twice the food in all the fish of `fish_sizes`, and twice how many those are. The one by the
+    /// other is exactly what a fish holds on average.
+    pub fn fish_kcal_and_count(&self) -> (i64, i64) {
+        let kcal = self.fish_sizes.iter().map(|&size| {
+            let (least, most) = self.fish_kcal(size);
+            i64::from(size.count) * (least + most)
+        });
+        let count = self.fish_sizes.iter().map(|size| i64::from(size.count));
+        (kcal.sum(), 2 * count.sum::<i64>())
+    }
+
+    /// Food in a fish of average weight, to the nearest kcal.
+    pub fn mean_fish_kcal(&self) -> i32 {
+        let (kcal, count) = self.fish_kcal_and_count();
+        ((kcal + count / 2) / count) as i32
     }
 
     /// Validates all declarative timing/rate bounds and cross-field physical constraints.
@@ -2553,7 +2602,17 @@ impl ValleyConfig {
             || self.berry_kcal_per_kg <= Kcal(0)
             || self.nut_kcal_per_kg <= Kcal(0)
             || self.fish_kcal_per_kg <= Kcal(0)
-            || !(100..=10_000).contains(&self.fish_grams)
+            || self.fish_sizes.iter().any(|&size| {
+                let (least, most) = self.fish_kcal(size);
+                !(1..=1_000_000).contains(&size.count)
+                    || !(1..=100_000).contains(&size.to_grams)
+                    || least <= 0
+                    || most < least
+            })
+            || self
+                .fish_sizes
+                .windows(2)
+                .any(|s| s[0].to_grams > s[1].from_grams)
             || self.cook_hand_kg <= Kg(0)
             || self.cook_spit_kg <= self.cook_hand_kg
             || self.spit_wood <= Kg(0)

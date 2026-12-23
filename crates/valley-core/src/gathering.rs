@@ -7,35 +7,72 @@ use crate::config::ValleyConfig;
 use crate::engine::{PlantShare, ValleyState};
 use crate::forager::ceil_div;
 use crate::places::{PlaceStocks, Taken};
-use crate::rng::{StreamKind, chance_in, derive_stream_seed};
+use crate::rng::{RngStream, StreamKind, chance_in, derive_stream_seed};
 use crate::tasks::{TaskKind, TaskRecord};
-use crate::units::Minute;
+use crate::units::{Kcal, Minute};
 
-/// The minutes from which someone fishing has one more fish, where `rate` kcal an hour is what the
-/// water gives them on average. A fish may come in any minute, however long they have waited.
+/// A fish out of the water, and the minute from which it is somebody's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Landed {
+    pub minute: Minute,
+    pub kcal: Kcal,
+}
+
+/// The fish someone lands where `rate` kcal an hour is what the water gives them on average. A fish
+/// may come in any minute, however long they have waited. The lighter the fish are, the more often
+/// they come, so that the average is `rate` whatever the sizes.
 pub fn landings(
     config: &ValleyConfig,
     id: usize,
     rate: i32,
     from: Minute,
     until: Minute,
-) -> impl Iterator<Item = Minute> {
+) -> impl Iterator<Item = Landed> {
     let seed = config.seed;
-    let hour = 60 * i64::from(config.fish_kcal());
-    (from.0..until.0)
-        .filter(move |&minute| {
-            let stream = StreamKind::Fish {
-                minute: Minute(minute),
-                forager_id: id as u32,
-            };
-            let draw = derive_stream_seed(seed, stream);
-            chance_in(draw, rate.max(0) as u64, hour as u64).0
+    let (kcal, count) = config.fish_kcal_and_count();
+    // Fish in a minute, as `due` parts of `of`.
+    let (due, of) = (i64::from(rate.max(0)) * count, 60 * kcal);
+    (from.0..until.0).flat_map(move |minute| {
+        let (minute, forager_id) = (Minute(minute), id as u32);
+        let draw = derive_stream_seed(seed, StreamKind::Fish { minute, forager_id });
+        let one_more = chance_in(draw, (due % of) as u64, of as u64).0;
+        let mut sizes = RngStream::for_substream(seed, StreamKind::FishSize { minute, forager_id });
+        (0..due / of + i64::from(one_more)).map(move |_| Landed {
+            minute: Minute(minute.0 + 1),
+            kcal: a_fish(config, &mut sizes),
         })
-        .map(|minute| Minute(minute + 1))
+    })
 }
 
-/// The minutes from which someone fishing has one more fish, as far as their task goes on.
-pub fn catches(state: &ValleyState, id: usize) -> Vec<Minute> {
+/// Food in the next fish that comes.
+fn a_fish(config: &ValleyConfig, sizes: &mut RngStream) -> Kcal {
+    let count = config.fish_sizes.iter().map(|size| size.count).sum::<i32>();
+    let mut left = sizes.int(count as u32) as i32;
+    let size = (config.fish_sizes.iter())
+        .find(|size| {
+            left -= size.count;
+            left < 0
+        })
+        .expect("a fish is of one of the sizes");
+    let (least, most) = config.fish_kcal(*size);
+    Kcal(least as i32 + sizes.int((most - least + 1) as u32) as i32)
+}
+
+/// Those of `fish` that are in a water with `stock` kcal of them. None is heavier than all that is
+/// left.
+pub(crate) fn from_water(
+    fish: impl Iterator<Item = Landed>,
+    mut stock: i64,
+) -> impl Iterator<Item = Landed> {
+    fish.filter(move |fish| {
+        let there = i64::from(fish.kcal.0) <= stock;
+        stock -= if there { i64::from(fish.kcal.0) } else { 0 };
+        there
+    })
+}
+
+/// The fish someone lands as far as their task goes on.
+pub fn catches(state: &ValleyState, id: usize) -> Vec<Landed> {
     let person = &state.foragers[id];
     let fishing = person.task.as_ref().filter(|t| t.kind == TaskKind::Fish);
     let bank = |place| person.memory.known_banks.get_in(&state.nav, place);
@@ -43,11 +80,9 @@ pub fn catches(state: &ValleyState, id: usize) -> Vec<Minute> {
         return Vec::new();
     };
     let water = state.fish.iter().find(|w| w.body_id == bank.body_id);
-    let stock = water.map_or(0, |w| w.stock / i64::from(state.config.fish_kcal()));
     let (rate, from) = (task.production_per_hour, task.start_minute);
-    landings(&state.config, id, rate, from, task.end_minute)
-        .take(stock.max(0) as usize)
-        .collect()
+    let fish = landings(&state.config, id, rate, from, task.end_minute);
+    from_water(fish, water.map_or(0, |w| w.stock)).collect()
 }
 
 /// Someone picking berries or nuts: how fast, and which fruit they have settled on.

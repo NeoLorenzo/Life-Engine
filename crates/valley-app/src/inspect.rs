@@ -5,9 +5,9 @@ use valley_core::cooking::Structure;
 use valley_core::food::FoodKind;
 
 use crate::camera::Camera;
-use crate::camp::{Camps, Goods, Item, Plot, plan};
+use crate::camp::{Camps, Goods, Hung, Item, Plot, plan};
 use crate::flora;
-use crate::goods::{FISH_ON_A_RACK, food_hanging};
+use crate::goods::food_hanging;
 use crate::ground::Ground;
 use crate::plants::{PlantKind, PlantState};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
@@ -392,12 +392,11 @@ impl Scene<'_> {
                         ("Drying rack", short)
                     }
                     _ => {
-                        let racks = g.racks.max(1) as usize;
-                        let here: Vec<(f32, bool)> = (food_hanging(g).into_iter().enumerate())
-                            .filter(|(k, _)| (k / FISH_ON_A_RACK) % racks == i)
-                            .map(|(_, food)| food)
+                        let here: Vec<Hung> = (food_hanging(g).into_iter())
+                            .filter(|(_, spot)| spot.rack == i)
+                            .map(|(hung, _)| hung)
                             .collect();
-                        let halves = here.iter().filter(|(_, hare)| *hare).count();
+                        let halves = here.iter().filter(|h| h.piece.hare).count();
                         let mut short = count(here.len() - halves, "fish", "fish");
                         line("Fish", (here.len() - halves).to_string());
                         if halves > 0 {
@@ -405,8 +404,9 @@ impl Scene<'_> {
                             line("Halves of hare", halves.to_string());
                         }
                         if !here.is_empty() {
-                            let dry = here.iter().map(|h| h.0).sum::<f32>() / here.len() as f32;
-                            line("Weight when fresh", kilos(here.len() as f32));
+                            let kg: f32 = here.iter().map(|h| h.piece.kg).sum();
+                            let dry = here.iter().map(|h| h.dry * h.piece.kg).sum::<f32>() / kg;
+                            line("Weight when fresh", kilos(kg));
                             line("Dried so far", format!("{:.0}%", dry * 100.0));
                         }
                         ("Drying rack", short)

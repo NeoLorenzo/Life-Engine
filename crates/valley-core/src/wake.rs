@@ -13,8 +13,8 @@ use crate::cooking::{
     light_fire, spent_before_eating, wood_seen, work_on_building,
 };
 use crate::cord::{
-    ask_for_gear, bind_axe, cut, fish_room, food_room_kcal, knap, pass_on_gear, stick_load, strip,
-    twist, unbind_axe,
+    ask_for_gear, bind_axe, cut, food_room_kcal, knap, pass_on_gear, stick_load, strip, twist,
+    unbind_axe,
 };
 use crate::drying::{HungEvent, hang_carried, pass_on, put_by};
 use crate::engine::{
@@ -25,13 +25,14 @@ use crate::engine::{
 };
 use crate::fire::{campfire_burn, feed_fire, fire_care};
 use crate::food::{
-    FoodKind, add_lots, carried_kcal, count_eaten, eat_carried, raw_kcal, ready_kcal, spoil,
+    FoodKind, FoodLot, add_lots, carried_kcal, count_eaten, eat_carried, raw_kcal, ready_kcal,
+    spoil,
 };
 use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, next_hungry, nut_room_kcal,
     route_for_scratch, walk_speed,
 };
-use crate::gathering::{landings, settle_on_fruit, settle_picked};
+use crate::gathering::{from_water, landings, settle_on_fruit, settle_picked};
 use crate::geometry::distance_sq;
 use crate::hares::pass_through;
 use crate::hides::{SkinEvent, SkinWork, skin_work_left, work_on_skin};
@@ -417,12 +418,7 @@ fn schedule_task(
         let room = match choice.kind {
             TaskKind::Pick => room.min(eats + carry(FoodKind::Berries)),
             TaskKind::Nuts => room.min(eats + carry(FoodKind::Nuts)),
-            // Fish come whole.
-            TaskKind::Fish => {
-                let one = i128::from(state.config.fish_kcal());
-                let fits = fish_room(&state.config, person).max(1);
-                i128::from(ceil_div(room, one).clamp(1, fits)) * one
-            }
+            TaskKind::Fish => room.min(carry(FoodKind::Fish)).max(1),
             _ => room,
         };
         let net = match choice.kind {
@@ -430,16 +426,26 @@ fn schedule_task(
             TaskKind::Fish if choice.reason == ActionReason::FishingToDry => rate,
             _ => rate - i128::from(person.nature.rates.pick_kcal_per_hour.0),
         };
-        let duration = ceil_div(stock * 60, rate.max(1)).min(ceil_div(room * 60, net.max(1)));
+        // Nobody gives it less time than a fish takes to come.
+        let least = i128::from(match choice.kind {
+            TaskKind::Fish => state.config.mean_fish_kcal(),
+            _ => 0,
+        });
+        let duration =
+            ceil_div(stock * 60, rate.max(1)).min(ceil_div(room.max(least) * 60, net.max(1)));
         let left = dusk_min - person.dusk_margin(&state.config).0 - mod_min - home;
         end = minute.0 + duration.min(left).max(1);
         if choice.kind == TaskKind::Fish {
-            // They stop with the last one they want.
-            let last = (room / i128::from(state.config.fish_kcal())) as usize - 1;
+            // They stop with the fish that makes it enough, however big it is.
             let rate = choice.production_per_hour;
-            end = landings(&state.config, id, rate, minute, Minute(end))
-                .nth(last)
-                .map_or(end, |landed| landed.0);
+            let fish = landings(&state.config, id, rate, minute, Minute(end));
+            let mut caught = 0;
+            end = from_water(fish, stock as i64)
+                .find(|fish| {
+                    caught += i128::from(fish.kcal.0);
+                    caught >= room
+                })
+                .map_or(end, |fish| fish.minute.0);
         }
     }
     if choice.kind == TaskKind::EatStore {
@@ -743,6 +749,7 @@ fn credit_task(
         task.kind,
         TaskKind::Pick | TaskKind::Nuts | TaskKind::Fish | TaskKind::Store
     ) {
+        let mut got: Vec<FoodLot> = Vec::new();
         if task.kind == TaskKind::Fish {
             let pid = task.place_id.expect("fish requires bank id");
             let body_id = state.foragers[id]
@@ -756,10 +763,13 @@ fn credit_task(
                 .iter_mut()
                 .find(|b| b.body_id == body_id)
                 .expect("fish body must exist");
-            let one = i64::from(state.config.fish_kcal());
             let rate = task.production_per_hour;
-            let landed = landings(&state.config, id, rate, task.start_minute, minute).count();
-            let caught = (landed as i64).min(fish.stock / one) * one;
+            let landed = landings(&state.config, id, rate, task.start_minute, minute);
+            // One lot for each, so that a fish stays one fish until it is eaten.
+            got = from_water(landed, fish.stock)
+                .map(|fish| FoodLot::new(FoodKind::Fish, fish.kcal, fish.minute))
+                .collect();
+            let caught = carried_kcal(&got);
             fish.stock -= caught;
             fish.caught += caught;
             state.fish_kcal -= caught;
@@ -779,22 +789,16 @@ fn credit_task(
             let taken = settle_picked(state, id, minute);
             worked_at = taken.last;
             produced.kcal = i64::from(taken.amount);
-        }
-        if produced.kcal > 0 {
             let food = match task.kind {
                 TaskKind::Pick => FoodKind::Berries,
-                TaskKind::Fish => FoodKind::Fish,
                 _ => FoodKind::Nuts,
             };
-            let added = add_lots(
-                &state.foragers[id].carried,
-                &[crate::food::FoodLot::new(
-                    food,
-                    Kcal(produced.kcal as i32),
-                    minute,
-                )],
-            );
-            state.foragers[id].carried = added;
+            if taken.amount > 0 {
+                got.push(FoodLot::new(food, Kcal(taken.amount), minute));
+            }
+        }
+        if !got.is_empty() {
+            state.foragers[id].carried = add_lots(&state.foragers[id].carried, &got);
         }
         state.totals.gathered_kcal += produced.kcal;
         state.today.gathered_kcal += produced.kcal;

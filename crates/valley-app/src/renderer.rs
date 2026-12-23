@@ -279,8 +279,8 @@ impl FrameScratch {
         let wet = shown.map_or(0.0, |f| {
             Shallows::of(world).depth_m(f.pos.x, f.pos.z).unwrap_or(0.0)
         });
-        let doing = self.works.of(person.id).copied().unwrap_or(Doing {
-            with: person.carrying,
+        let doing = self.works.of(person.id).cloned().unwrap_or(Doing {
+            with: person.carrying.clone(),
             plant: person.plant,
             ..Doing::default()
         });
@@ -1803,7 +1803,7 @@ pub fn build_frame_data(
     let mut followed_pos: Option<Vec3> = None;
 
     for (i, person) in snap.persons.iter().enumerate() {
-        let Some(&figure) = scratch.animator.get(person.id) else {
+        let Some(figure) = scratch.animator.get(person.id).cloned() else {
             continue;
         };
         let mut draw_pos = scratch.person_pos[i];
@@ -1856,17 +1856,16 @@ pub fn build_frame_data(
             root = Mat4::from_rotation_translation(yaw.slerp(lying, k), draw_pos.lerp(down, k))
                 * scale;
         }
-        let with = figure.with;
+        let with = &figure.with;
         let moving = figure.motion.moving;
-        if let Some(cooking) = person.goods.cooking
+        if let Some(cooking) = &person.goods.cooking
             && figure.task == Some(TaskKind::Cook)
             && !moving
             && let Some(spit) = scratch.camps.spit_of(person.id)
         {
             let turn = roast_turn(figure.motion.cycle);
             let buckets = &mut scratch.buckets;
-            let what = (cooking.kg, cooking.hare);
-            draw_roast(&mut ground, spit, what, turn, |thing, m, c| {
+            draw_roast(&mut ground, spit, &cooking.food, turn, |thing, m, c| {
                 push_thing(&mut buckets[MeshSlot::Things as usize..], thing, m, c);
             });
         }
@@ -2560,18 +2559,22 @@ mod tests {
                 let mut people = s.persons.iter();
                 let p = people.find(|p| {
                     let next = p.work.as_ref().and_then(|w| w.catches.first());
-                    by_day(s) && next == Some(&(s.minute + 1))
+                    by_day(s) && next.is_some_and(|(at, _)| *at == s.minute + 1)
                 })?;
                 let at = plan(Vec3::from_array(p.world_pos));
                 let who = Some(p.id);
                 view(at, 0.7, Vec2::new(1.0, 0.4), 5.0, 0.3).map(|v| View { who, ..v })
             }),
             ("hare-home", 3, |_, s| {
-                walking(s, |p| p.carrying.hares > 0 && p.carrying.skins)
+                walking(s, |p| {
+                    p.carrying.strung.iter().any(|f| f.hare) && p.carrying.skins
+                })
             }),
             ("hare-spit", 3, |c, s| {
                 let mut people = s.persons.iter();
-                let p = people.find(|p| p.goods.cooking.is_some_and(|k| k.on_spit && k.hare))?;
+                let p = people.find(|p| {
+                    (p.goods.cooking.as_ref()).is_some_and(|k| k.on_spit && k.food[0].hare)
+                })?;
                 let (at, way) = c.cook_seat(p.id)?;
                 view(at + way * 0.8, 0.5, right_of(way), 3.6, 0.30)
             }),
@@ -2618,8 +2621,8 @@ mod tests {
                 let mut people = s.persons.iter();
                 let p = people.find(|p| {
                     by_day(s) && {
-                        let hung = p.goods.hanging.iter().filter(|h| h.hare);
-                        hung.map(|h| h.kg).sum::<f32>() > 1.4
+                        let hung = p.goods.hanging.iter().filter(|h| h.piece.hare);
+                        hung.map(|h| h.piece.kg).sum::<f32>() > 1.4
                     }
                 })?;
                 let plot = c.place(Item::Rack(p.id, 0))?;
@@ -2670,7 +2673,7 @@ mod tests {
                 let full = |p: &&PersonSnap| {
                     by_day(s)
                         && p.goods.racks > 0
-                        && p.goods.hanging.iter().map(|h| h.kg).sum::<f32>() > 7.0
+                        && p.goods.hanging.iter().map(|h| h.piece.kg).sum::<f32>() > 7.0
                 };
                 let p = s.persons.iter().find(full)?;
                 let plot = c.place(Item::Rack(p.id, 0))?;
@@ -2684,16 +2687,21 @@ mod tests {
             }),
             ("spit", 10, |c, s| {
                 let p = s.persons.iter().find(|p| {
-                    by_day(s) && p.goods.cooking.is_some_and(|k| k.on_spit && k.kg > 1.0)
+                    by_day(s)
+                        && (p.goods.cooking.as_ref()).is_some_and(|k| k.on_spit && k.food.len() > 3)
                 })?;
                 let (at, way) = c.cook_seat(p.id)?;
                 view(at + way * 0.8, 0.5, right_of(way), 4.6, 0.30)
             }),
             ("cook-by-hand", 1, |c, s| {
-                at_work(c, s, |p| p.goods.cooking.is_some_and(|k| !k.on_spit))
+                at_work(c, s, |p| {
+                    p.goods.cooking.as_ref().is_some_and(|k| !k.on_spit)
+                })
             }),
             ("hang", 10, |c, s| {
-                at_work(c, s, |p| p.task == Some(TaskKind::Hang))
+                let hangs = |p: &PersonSnap| p.task == Some(TaskKind::Hang);
+                let who = s.persons.iter().find(|p| hangs(p)).map(|p| p.id);
+                at_work(c, s, hangs).map(|v| View { who, ..v })
             }),
             ("tidy", 5, |c, s| {
                 at_work(c, s, |p| p.task == Some(TaskKind::Tidy))
@@ -2766,7 +2774,9 @@ mod tests {
             ("leaves", 5, |_, s| {
                 walking(s, |p| p.carrying.leaves_kg > 0.0)
             }),
-            ("fish", 5, |_, s| walking(s, |p| p.carrying.fish > 0)),
+            ("fish", 5, |_, s| {
+                walking(s, |p| p.carrying.strung.len() > 3)
+            }),
             ("peel", 0, |_, s| fibre(s, true)),
             ("nettles", 0, |_, s| fibre(s, false)),
             ("knap", 0, |_, s| {
@@ -3361,16 +3371,23 @@ mod tests {
             p.world_pos = at.to_array();
             p.hearth_pos = at.to_array();
             p.group_id = Some(snap.groups[0].id);
+            let fish = crate::camp::Piece {
+                kg: 0.5,
+                hare: false,
+            };
             p.goods = Goods {
                 floor: true,
                 stacked_kg: 20,
                 loose_kg: 6,
                 racks: 1,
-                hanging: vec![crate::camp::Hung {
-                    kg: 7.0,
-                    dry: 0.5,
-                    hare: false,
-                }],
+                hanging: vec![
+                    crate::camp::Hung {
+                        piece: fish,
+                        dry: 0.5
+                    };
+                    14
+                ],
+                dried: vec![fish; 24],
                 bed_kg: 5,
                 bed_share: 1.0,
                 ..Goods::default()

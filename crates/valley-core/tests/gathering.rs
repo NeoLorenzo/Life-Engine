@@ -8,7 +8,8 @@ use valley_core::engine::{
     TaskEndEvent, ValleyEvent, ValleyState, ValleyWorkspace, advance_valley_with_cache,
     create_valley,
 };
-use valley_core::gathering::{landings, picked};
+use valley_core::food::{FoodKind, FoodLot};
+use valley_core::gathering::{Landed, catches, landings, picked};
 use valley_core::invariants::{InvariantKind, check_valley_invariants};
 use valley_core::tasks::TaskKind;
 use valley_core::units::{Cm, Kcal, Minute, PointCm};
@@ -68,18 +69,42 @@ fn stopped(state: &ValleyState, id: usize, stop: Minute) -> (TaskEndEvent, Valle
     (end.expect("ended"), state)
 }
 
+/// Weights of a fish that there can be, in kcal, from the lightest to the heaviest.
+fn fish_there_are(config: &ValleyConfig) -> std::ops::RangeInclusive<i32> {
+    let kcal = |grams: i32| grams * config.fish_kcal_per_kg.0 / 1_000;
+    let sizes = config.fish_sizes;
+    kcal(sizes[0].from_grams)..=kcal(sizes[sizes.len() - 1].to_grams)
+}
+
 #[test]
-fn only_whole_fish_come_out_of_the_water() {
-    let fish = i64::from(ValleyConfig::default().fish_kcal());
-    let (mut trips, mut caught) = (0, 0);
+fn every_fish_landed_is_in_the_hand_at_its_own_weight() {
+    let (mut trips, mut weights) = (0, BTreeSet::new());
+    let mut fishing: BTreeMap<usize, Vec<Landed>> = BTreeMap::new();
     watch(6, |state| {
         for end in ended(state).filter(|e| e.task.kind == TaskKind::Fish) {
-            assert_eq!(end.produced.kcal % fish, 0, "{:?}", end.produced);
+            // They may have been called away before the last ones.
+            let mut caught = fishing.remove(&end.forager_id).unwrap_or_default();
+            caught.retain(|fish| fish.minute <= end.minute);
+            let whole: i64 = caught.iter().map(|fish| i64::from(fish.kcal.0)).sum();
+            assert_eq!(end.produced.kcal, whole);
+            let carried = &state.foragers[end.forager_id].carried;
+            for kcal in caught {
+                let kcal = kcal.kcal.0;
+                assert!(fish_there_are(&state.config).contains(&kcal), "{kcal}");
+                let is_it = |l: &&FoodLot| l.food == FoodKind::Fish && l.kcal.0 == kcal;
+                assert!(carried.iter().any(|l| is_it(&l)), "{kcal} in {carried:?}");
+                weights.insert(kcal);
+            }
             trips += 1;
-            caught += end.produced.kcal / fish;
+        }
+        for p in &state.foragers {
+            let at_it = p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Fish);
+            if at_it {
+                fishing.insert(p.id, catches(state, p.id));
+            }
         }
     });
-    assert!(trips > 20 && caught > 10, "{trips} trips, {caught} fish");
+    assert!(trips > 20 && weights.len() > 10, "{trips} {weights:?}");
 }
 
 #[test]
@@ -97,17 +122,18 @@ fn a_fisher_called_away_keeps_what_they_had_landed_by_then() {
             if task.start_minute != state.minute || task.end_minute.0 - state.minute.0 < 40 {
                 continue;
             }
-            let fish = i64::from(state.config.fish_kcal());
             let (start, end) = (task.start_minute, task.end_minute);
             let landed = |by: Minute| {
-                landings(&state.config, p.id, task.production_per_hour, start, by).count() as i64
+                landings(&state.config, p.id, task.production_per_hour, start, by)
+                    .map(|fish| i64::from(fish.kcal.0))
+                    .sum::<i64>()
             };
             let whole = landed(end);
             for part in 1..=4 {
                 let stop = Minute(start.0 + (end.0 - start.0) * part / 4);
                 let (had, _) = stopped(state, p.id, stop);
                 if had.minute == stop {
-                    assert_eq!(had.produced.kcal, fish * landed(stop));
+                    assert_eq!(had.produced.kcal, landed(stop));
                     some_way += i32::from(landed(stop) > 0 && landed(stop) < whole);
                 }
             }
@@ -120,30 +146,111 @@ fn a_fisher_called_away_keeps_what_they_had_landed_by_then() {
 #[test]
 fn over_many_hours_the_catch_is_the_hourly_rate() {
     let config = ValleyConfig::default();
-    for rate in [150, 600, 900] {
-        let hours = 20_000;
-        let end = Minute(hours * 60);
-        let fish = landings(&config, 3, rate, Minute(0), end).count() as i64;
-        let (caught, due) = (
-            fish * i64::from(config.fish_kcal()),
-            i64::from(rate) * hours,
+    // From the bare hand to more than a fish a minute.
+    for rate in [40, 150, 600, 900, 20_000] {
+        // As many fish at any rate.
+        let hours = 40_000 * 600 / i64::from(rate);
+        let (mut caught, due) = (0, i64::from(rate) * hours);
+        for id in 0..4 {
+            let end = Minute(hours * 60 / 4);
+            let fish = landings(&config, id, rate, Minute(0), end);
+            caught += fish.map(|fish| i64::from(fish.kcal.0)).sum::<i64>();
+        }
+        assert!(
+            (caught - due).abs() * 100 < due * 2,
+            "{rate}: {caught} of {due}"
         );
-        assert!((caught - due).abs() * 100 < due * 4, "{caught} of {due}");
+    }
+}
+
+#[test]
+fn small_fish_are_common_and_big_ones_rare() {
+    let config = ValleyConfig::default();
+    let hours = 40_000;
+    let fish: Vec<i32> = landings(&config, 3, 600, Minute(0), Minute(hours * 60))
+        .map(|fish| fish.kcal.0)
+        .collect();
+    let all = fish.len() as i64;
+    let whole: i64 = config.fish_sizes.iter().map(|s| i64::from(s.count)).sum();
+    for size in config.fish_sizes {
+        let kcal = |grams: i32| grams * config.fish_kcal_per_kg.0 / 1_000;
+        let class = kcal(size.from_grams)..kcal(size.to_grams);
+        let seen = fish.iter().filter(|kcal| class.contains(kcal)).count() as i64;
+        let due = all * i64::from(size.count) / whole;
+        // Four times what chance alone gives.
+        assert!(
+            (seen - due).pow(2) < 16 * due.max(1),
+            "{size:?}: {seen}, {due}"
+        );
+    }
+    assert_eq!(fish.iter().filter(|f| **f < 30).count(), 0);
+    let mean = fish.iter().map(|&f| i64::from(f)).sum::<i64>() / all;
+    assert!(
+        (mean - i64::from(config.mean_fish_kcal())).abs() < 5,
+        "{mean}"
+    );
+}
+
+/// Every fish somebody has, on the way, on the racks and in the store, is no heavier than the
+/// biggest there is, and many are there at the weight they came out of the water with.
+#[test]
+fn a_fish_stays_one_fish_until_it_is_eaten() {
+    let mut landed = BTreeSet::new();
+    let mut kept: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    watch(24, |state| {
+        let most = *fish_there_are(&state.config).end();
+        for end in ended(state).filter(|e| e.task.kind == TaskKind::Fish) {
+            let (task, id) = (&end.task, end.forager_id);
+            let rate = task.production_per_hour;
+            let fish = landings(&state.config, id, rate, task.start_minute, end.minute);
+            landed.extend(fish.map(|fish| fish.kcal.0));
+        }
+        if state.minute.0 % 60 != 0 {
+            return;
+        }
+        let mut see = |what, kcal: i32| {
+            assert!(kcal <= most, "{what}: {kcal}");
+            let of = kept.entry(what).or_default();
+            of.0 += 1;
+            of.1 += usize::from(landed.contains(&kcal));
+        };
+        for p in &state.foragers {
+            for lot in p.carried.iter().chain(&p.store) {
+                match lot.food {
+                    FoodKind::Fish => see("fresh", lot.kcal.0),
+                    FoodKind::CookedFish => see("cooked", lot.kcal.0),
+                    FoodKind::DriedFish => see("dried", lot.kcal.0),
+                    _ => {}
+                }
+            }
+            for h in &p.larder.hanging {
+                if h.food == FoodKind::Fish {
+                    see("hung", h.kcal.0);
+                }
+            }
+        }
+    });
+    for what in ["fresh", "cooked", "hung", "dried"] {
+        let (all, whole) = kept.get(what).copied().unwrap_or_default();
+        assert!(all > 0 && whole * 2 > all, "{what}: {whole} of {all} whole");
     }
 }
 
 #[test]
 fn a_fish_comes_at_no_minute_anyone_could_foretell() {
     let config = ValleyConfig::default();
-    let of = |id| -> Vec<Minute> { landings(&config, id, 600, Minute(0), Minute(1_440)).collect() };
+    let of = |id| -> Vec<Landed> { landings(&config, id, 600, Minute(0), Minute(1_440)).collect() };
     assert_ne!(of(1), of(2));
-    let gaps: Vec<i64> = of(1).windows(2).map(|w| w[1].0 - w[0].0).collect();
+    let gaps: Vec<i64> = of(1)
+        .windows(2)
+        .map(|w| w[1].minute.0 - w[0].minute.0)
+        .collect();
     assert!(
-        gaps.iter().any(|&g| g < 30) && gaps.iter().any(|&g| g > 90),
+        gaps.iter().any(|&g| g < 7) && gaps.iter().any(|&g| g > 22),
         "{gaps:?}"
     );
     // Cutting the time in two changes nothing.
-    let mut halves: Vec<Minute> = landings(&config, 1, 600, Minute(0), Minute(700)).collect();
+    let mut halves: Vec<Landed> = landings(&config, 1, 600, Minute(0), Minute(700)).collect();
     halves.extend(landings(&config, 1, 600, Minute(700), Minute(1_440)));
     assert_eq!(halves, of(1));
 }
@@ -157,9 +264,11 @@ fn pickers(state: &ValleyState) -> impl Iterator<Item = (usize, TaskKind)> {
         .filter_map(move |p| Some((p.id, p.task.as_ref().map(|t| t.kind).filter(at_work)?)))
 }
 
-/// A year of 24 days has berries and nuts within the first of them.
+/// A year of 24 days has berries and nuts within the first of them. In this valley people pick
+/// berries and nuts to eat and nuts to store, all three.
 fn short_year() -> ValleyConfig {
     ValleyConfig {
+        seed: 9,
         days_per_year: 24,
         ..valley()
     }

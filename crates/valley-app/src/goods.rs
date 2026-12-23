@@ -10,7 +10,7 @@ use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use valley_core::cooking::Structure;
 use valley_core::food::FoodKind;
 
-use crate::camp::{Camps, Fire, Goods, Item, Plot, SkinPiles, right_of, spit_line};
+use crate::camp::{Camps, Fire, Goods, Hung, Item, Piece, Plot, SkinPiles, right_of, spit_line};
 use crate::fibre::{BUNCHES, nettles_mesh, scar_mesh};
 use crate::geometry::{ModelMeshData, terrain_basis};
 use crate::ground::Ground;
@@ -19,10 +19,8 @@ use crate::people::{Part, part_mesh};
 use crate::season::{ROCK_GREY, visual_hash01};
 use crate::snapshot::{HutSnap, LiveSnapshot};
 
-/// Fresh weight of one drawn fish. Dried, it weighs `DRIED_FISH_KG` and is still one fish.
-pub const FISH_KG: f32 = 1.0;
-const DRIED_FISH_KG: f32 = 0.25;
-/// Length of a drawn fish.
+/// Length of the drawn fish, one of a kilogram: a perch of that weight is 40 cm long. Others are as
+/// much longer and thicker as [`Piece::size`] says.
 const FISH_M: f32 = 0.40;
 /// A stick of firewood weighs a kilogram: 80 cm long and 5 cm thick.
 const FIREWOOD_M: f32 = 0.80;
@@ -917,43 +915,64 @@ fn nearest(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> (Vec3, f32) {
 const RACK_TOP: f32 = 1.48;
 const RAIL_Y: f32 = 0.92;
 const RAIL_Z: f32 = 0.195;
-/// Fish on the top pole and on each rail.
-const HUNG: [(f32, f32, usize); 3] = [
-    (0.0, RACK_TOP, 8),
-    (RAIL_Z, RAIL_Y, 6),
-    (-RAIL_Z, RAIL_Y, 6),
-];
-pub const FISH_ON_A_RACK: usize = 20;
+/// Where the top pole and the rails are.
+const POLES: [(f32, f32); 3] = [(0.0, RACK_TOP), (RAIL_Z, RAIL_Y), (-RAIL_Z, RAIL_Y)];
+/// How much of each is hung with fish.
+const POLE_M: f32 = 1.24;
+/// Room on it for a fish of a kilogram.
+const APART_M: f32 = 0.125;
+/// Fish hung on a rack before the next one, by weight.
+const RACK_KG: f32 = 20.0;
+/// Something this long would lie on the ground if it hung from a rail.
+const RAIL_FISH_M: f32 = 0.85;
 
-/// The rack where fish `i` hangs, and how far along it.
-pub fn hung_at(i: usize, racks: i32) -> (usize, f32) {
-    let rack = (i / FISH_ON_A_RACK) % racks.max(1) as usize;
-    let mut k = i % FISH_ON_A_RACK;
-    for (_, _, n) in HUNG {
-        if k < n {
-            return (rack, hung_x(k, n));
-        }
-        k -= n;
-    }
-    (rack, 0.0)
+/// Where a fish or half a hare hangs: on which rack, and where there, along it, up and across.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spot {
+    pub rack: usize,
+    pub at: Vec3,
 }
 
-/// Fish `i` of the `n` side by side on one pole.
-fn hung_x(i: usize, n: usize) -> f32 {
-    1.24 * (i as f32 / (n - 1) as f32 - 0.5)
-}
-
-/// Fish and halves of hare shown for each lot on the racks, one for each kilogram: how dry each is,
-/// and whether it is hare.
-pub fn food_hanging(goods: &Goods) -> Vec<(f32, bool)> {
-    let mut out = Vec::new();
+/// Where each of `pieces` hangs, in the order they were hung up. Racks fill one after another. On
+/// each, the next goes to the pole with the most room, and when there is no more, between those that
+/// hang there.
+pub fn hung_at(pieces: impl IntoIterator<Item = Piece>, racks: i32) -> Vec<Spot> {
+    let racks = racks.max(1) as usize;
+    let mut used = vec![[0.0f32; POLES.len()]; racks];
     let mut kg = 0.0;
-    for lot in &goods.hanging {
-        kg += lot.kg;
-        let n = ((kg / FISH_KG).round() as usize).max(usize::from(kg > 0.0));
-        out.resize(n.max(out.len()), (lot.dry, lot.hare));
+    let mut out = Vec::new();
+    for piece in pieces {
+        let rack = (kg / RACK_KG) as usize % racks;
+        kg += piece.kg;
+        let long = FISH_M * piece.size() > RAIL_FISH_M;
+        let poles = if long { 1 } else { POLES.len() };
+        let row = &mut used[rack][..poles];
+        let k = (0..poles).fold(0, |best, k| if row[k] < row[best] { k } else { best });
+        let wide = (APART_M * piece.size()).min(POLE_M);
+        let layer = (row[k] / POLE_M).floor();
+        if row[k] + wide > (layer + 1.0) * POLE_M + 0.001 {
+            row[k] = (layer + 1.0) * POLE_M;
+        }
+        let layer = ((row[k] + 0.001) / POLE_M).floor();
+        let x = row[k] - layer * POLE_M + 0.5 * (wide - POLE_M);
+        row[k] += wide;
+        // In front of and behind the first by turns.
+        let side = if layer as i32 % 2 == 1 { 1.0 } else { -1.0 };
+        let off = side * 0.03 * (layer / 2.0).ceil();
+        let (z, y) = POLES[k];
+        out.push(Spot {
+            rack,
+            at: Vec3::new(x, y - 0.012, z + off),
+        });
     }
     out
+}
+
+/// Everything on the racks, and where it hangs.
+pub fn food_hanging(goods: &Goods) -> Vec<(Hung, Spot)> {
+    let pieces = goods.hanging.iter().map(|h| h.piece);
+    let spots = hung_at(pieces, goods.racks);
+    goods.hanging.iter().copied().zip(spots).collect()
 }
 
 /// Where the sticks of a stack lie: how far to the side and how high, row on row. Rows get shorter
@@ -981,34 +1000,56 @@ fn stack(kg: i32, widest: usize) -> Vec<Vec2> {
     out
 }
 
-/// A fish lying flat with its tail at `at`, its head along `way`.
-fn lying_fish(at: Vec3, way: Vec3, flat: f32) -> Mat4 {
+/// A fish of `size` lying flat with its tail at `at`, its head along `way`.
+fn lying_fish(at: Vec3, way: Vec3, size: f32) -> Mat4 {
     let side = (-way).cross(Vec3::Y);
     Mat4::from_cols(
-        (side * 0.86).extend(0.0),
-        (-way).extend(0.0),
-        (Vec3::Y * flat).extend(0.0),
+        (side * 0.86 * size).extend(0.0),
+        (-way * size).extend(0.0),
+        (Vec3::Y * 0.52 * size).extend(0.0),
         at.extend(1.0),
     )
 }
 
-/// Dried fish on the floor: laid side by side over the width of it, row on row, heads to the front
-/// and to the back by turns.
-fn fish_stack(n: usize) -> Vec<Mat4> {
+/// Dried fish of these sizes on the floor: laid side by side over the width of it, row on row, heads
+/// to the front and to the back by turns.
+fn fish_stack(sizes: &[f32]) -> Vec<Mat4> {
+    const WIDE: f32 = 0.080;
     // A few make a row of their own; many fill the floor.
-    let row = n.div_ceil(4).clamp(4, 10);
-    (0..n)
-        .map(|i| {
-            let (layer, k) = (i / row, i % row);
-            let odd = layer % 2 == 1;
+    let all: f32 = sizes.iter().map(|s| s * WIDE).sum();
+    let row = (all / 4.0).clamp(4.0 * WIDE, 9.5 * WIDE);
+    let mut out = Vec::with_capacity(sizes.len());
+    let (mut layer, mut up) = (0, 0.0);
+    while out.len() < sizes.len() {
+        let rest = &sizes[out.len()..];
+        let mut wide = 0.0;
+        let fits = |s: &&f32| {
+            wide += **s * WIDE;
+            wide <= row + 0.001
+        };
+        let n = rest.iter().take_while(fits).count().max(1);
+        let here = &rest[..n];
+        let thick = here.iter().copied().fold(0.0, f32::max);
+        let odd = layer % 2 == 1;
+        let mut x = -0.5 * here.iter().map(|s| s * WIDE).sum::<f32>();
+        for &size in here {
+            let i = out.len();
             let way = Quat::from_rotation_y(0.07 * (hash(i, 33) - 0.5)) * Vec3::Z;
             let way = if odd { -way } else { way };
-            // Each lies between two of the row below.
-            let x = (k as f32 - (row - 1) as f32 * 0.5 + if odd { 0.22 } else { -0.22 }) * 0.080;
-            let mid = Vec3::new(x, 0.014 + layer as f32 * 0.024, 0.02 * (hash(i, 34) - 0.5));
-            lying_fish(mid - way * FISH_M * 0.5, way, 0.52)
-        })
-        .collect()
+            // One too long for its part of the floor sticks out in front.
+            let out_front = (0.5 * FISH_M * size - 0.25).max(0.0);
+            let mid = Vec3::new(
+                x + 0.5 * size * WIDE,
+                up + 0.014 * size,
+                0.02 * (hash(i, 34) - 0.5) + out_front,
+            );
+            out.push(lying_fish(mid - way * FISH_M * 0.5 * size, way, size));
+            x += size * WIDE;
+        }
+        up += 0.024 * thick;
+        layer += 1;
+    }
+    out
 }
 
 /// Calls `put` with everything at the hearths near `eye`. `midway` has the things of those someone
@@ -1321,26 +1362,25 @@ fn draw_store(
             put(Thing::Dome, at * Mat4::from_scale(half * s), WHITE);
         }
     }
-    let pieces = |food: FoodKind| {
-        let kg = goods.food_kg[food.index()];
-        ((kg / DRIED_FISH_KG).round() as usize).max(usize::from(kg > 0.0))
-    };
-    let fish = pieces(FoodKind::DriedFish);
-    let n = fish + pieces(FoodKind::DriedHare);
-    if n > 0 {
+    if !goods.dried.is_empty() {
         let at = floor * Mat4::from_translation(Vec3::new(0.0, top(20.0), FISH_Z));
-        for (i, m) in fish_stack(n).into_iter().enumerate() {
+        let sizes: Vec<f32> = goods.dried.iter().map(Piece::size).collect();
+        let mut up = 0.0;
+        for (i, m) in fish_stack(&sizes).into_iter().enumerate() {
             let h = |k: usize| hash(id * 53 + i, k);
+            let size = sizes[i];
             let m = if goods.floor {
                 m
             } else {
                 // Thrown down in a heap.
                 let way = Quat::from_rotation_y(h(64) * TAU) * Vec3::Z;
                 let out = Vec2::from_angle(h(65) * TAU) * h(66).sqrt() * 0.17;
-                let mid = Vec3::new(out.x, 0.016 + 0.022 * (i / 4) as f32, out.y);
-                lying_fish(mid - way * FISH_M * 0.5, way, 0.52)
+                let mid = Vec3::new(out.x, 0.016 * size + up, out.y);
+                // Four lie side by side.
+                up += 0.022 * size / 4.0;
+                lying_fish(mid - way * FISH_M * 0.5 * size, way, size)
             };
-            let hare = i >= fish;
+            let hare = goods.dried[i].hare;
             let c = shade(DRY[usize::from(hare)], 0.80 + 0.38 * h(67));
             put(flesh(hare), at * m, c);
         }
@@ -1435,25 +1475,16 @@ fn draw_racks(
 
         let foot = ground.height(plot.mid.x, plot.mid.y);
         let turn = Mat4::from_rotation_y(plot.way.x.atan2(plot.way.y));
-        let spots = HUNG
-            .iter()
-            .flat_map(|&(z, y, n)| (0..n).map(move |i| Vec3::new(hung_x(i, n), y - 0.012, z)));
-        // Racks fill up one after another; more than they were built for hangs between.
-        for (i, &(dry, hare)) in food.iter().enumerate() {
-            let whose = (i / FISH_ON_A_RACK) % racks.max(1);
+        for (i, &(Hung { piece, dry }, Spot { rack: whose, at })) in food.iter().enumerate() {
             if whose != rack {
                 continue;
             }
-            let Some(at) = spots.clone().nth(i % FISH_ON_A_RACK) else {
-                continue;
-            };
-            let extra = (i / (FISH_ON_A_RACK * racks.max(1))) as f32;
-            let at = at + Vec3::X * 0.085 * extra;
+            let hare = piece.hare;
             let h = |k: usize| hash(id * 59 + i, k);
             let p = plot.at(at.x, at.z);
             // Three quarters of fish and meat is water: it dries thin and brown.
             let thin = Vec3::new(1.0 - 0.18 * dry, 1.0 - 0.06 * dry, 1.0 - 0.50 * dry);
-            let size = 0.92 + 0.16 * h(69);
+            let size = piece.size();
             let m = Mat4::from_translation(Vec3::new(p.x, foot + at.y, p.y))
                 * turn
                 * Mat4::from_rotation_y((h(70) - 0.5) * 0.7)
@@ -1498,12 +1529,11 @@ fn spit_sticks(fire: Vec2, k: usize, foot: f32) -> Vec<Pole> {
     out
 }
 
-/// The fish or halves of hare of someone at a spit, turned by `turn`: one for each kilogram, side by
-/// side on the stick.
+/// The fish or halves of hare of someone at a spit, turned by `turn`, side by side on the stick.
 pub fn draw_roast(
     ground: &mut Ground<'_>,
     (fire, k): (Vec2, usize),
-    (kg, hare): (f32, bool),
+    food: &[Piece],
     turn: f32,
     mut put: impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
@@ -1511,16 +1541,22 @@ pub fn draw_roast(
     let foot = ground.height(fire.x, fire.y);
     let along = (near - far).normalize();
     let mid = far + along * 0.86;
-    let n = ((kg / FISH_KG).ceil() as usize).min(5);
     let axis = Vec3::new(along.x, 0.0, along.y);
-    for i in 0..n {
-        let x = (i as f32 - (n - 1) as f32 * 0.5) * 0.165;
+    let all: f32 = food.iter().map(Piece::size).sum();
+    // Pushed up against each other when there are many small ones.
+    let wide = (1.24 / all).min(0.165);
+    let mut x = -0.5 * all * wide;
+    for (i, piece) in food.iter().enumerate() {
+        let (size, hare) = (piece.size(), piece.hare);
+        x += 0.5 * size * wide;
         let p = mid + along * x;
         let spin = Quat::from_axis_angle(axis, turn + 0.25 * (hash(i, 73) - 0.5));
         // Broad side along the stick, which goes through the thick of the back.
         let lay = Quat::from_mat3(&glam::Mat3::from_cols(axis, Vec3::Y, axis.cross(Vec3::Y)));
         let m = Mat4::from_rotation_translation(spin * lay, Vec3::new(p.x, foot + up, p.y))
+            * Mat4::from_scale(Vec3::splat(size))
             * Mat4::from_translation(Vec3::Y * FISH_M * 0.60);
+        x += 0.5 * size * wide;
         put(
             flesh(hare),
             m,
@@ -1572,7 +1608,6 @@ pub fn draw_hut(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::camp::Hung;
 
     #[test]
     fn a_stack_has_a_stick_for_every_kilogram_and_none_goes_through_another() {
@@ -1607,11 +1642,13 @@ mod tests {
     #[test]
     fn dried_fish_lie_on_their_own_part_of_the_floor() {
         for n in [1, 5, 40, 120] {
-            let fish = fish_stack(n);
+            let sizes: Vec<f32> = (0..n).map(|i| 0.4 + 0.15 * (i % 6) as f32).collect();
+            let fish = fish_stack(&sizes);
             assert_eq!(fish.len(), n);
-            for m in fish {
-                for y in [0.0, -FISH_M] {
-                    let p = m.transform_point3(Vec3::Y * y);
+            for (m, size) in fish.into_iter().zip(sizes) {
+                let [tail, head] = [0.0, -FISH_M].map(|y| m.transform_point3(Vec3::Y * y));
+                assert!((tail.distance(head) - FISH_M * size).abs() < 0.001);
+                for p in [tail, head] {
                     assert!(p.x.abs() < 0.42, "{n}: {p}");
                     assert!(p.y > 0.0, "{n}: {p}");
                     assert!(FISH_Z + p.z > PARTING_Z, "{n}: {p}");
@@ -1621,18 +1658,35 @@ mod tests {
         }
     }
 
+    fn a_fish(kg: f32) -> Piece {
+        Piece { kg, hare: false }
+    }
+
     #[test]
-    fn a_fish_hangs_for_every_kilogram_and_is_as_dry_as_its_lot() {
-        let goods = Goods {
-            hanging: [(4.0, 0.9, false), (2.6, 0.2, true)]
-                .map(|(kg, dry, hare)| Hung { kg, dry, hare })
-                .to_vec(),
-            ..Goods::default()
-        };
-        let (old, new) = ((0.9, false), (0.2, true));
-        assert_eq!(food_hanging(&goods), [old, old, old, old, new, new, new]);
-        assert!(food_hanging(&Goods::default()).is_empty());
-        assert_eq!(HUNG.iter().map(|h| h.2).sum::<usize>(), FISH_ON_A_RACK);
+    fn a_fish_eight_times_as_heavy_is_twice_as_long() {
+        assert_eq!(a_fish(1.0).size(), 1.0);
+        assert!((a_fish(0.125).size() - 0.5).abs() < 0.001);
+        assert!((a_fish(8.0).size() - 2.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn every_fish_hangs_in_its_own_place_clear_of_the_ground() {
+        // Small ones for the most part, a few big ones, and more than one rack is meant for.
+        let kg = |i: usize| [0.07, 0.1, 0.06, 0.3, 0.15, 0.08, 0.7, 0.12, 9.0, 0.2][i % 10];
+        let pieces: Vec<Piece> = (0..60).map(|i| a_fish(kg(i))).collect();
+        let spots = hung_at(pieces.clone(), 2);
+        assert_eq!(spots.len(), pieces.len());
+        assert!((0..2).all(|rack| spots.iter().any(|s| s.rack == rack)));
+        for (i, (a, p)) in spots.iter().zip(&pieces).enumerate() {
+            assert!(a.at.y - FISH_M * p.size() > 0.0, "{i} lies on the ground");
+            assert!(a.at.x.abs() <= 0.5 * POLE_M, "{i} hangs beside the pole");
+            for b in &spots[..i] {
+                let same = a.rack == b.rack && a.at.distance(b.at) < 0.02;
+                assert!(!same, "{i}: {a:?} {b:?}");
+            }
+        }
+        // Those already there stay where they are when more are hung.
+        assert_eq!(hung_at(pieces[..25].to_vec(), 2), spots[..25]);
     }
 
     #[test]
