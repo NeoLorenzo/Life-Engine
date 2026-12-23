@@ -2200,6 +2200,8 @@ fn camp_ring_radius_m(g: &crate::snapshot::GroupSnap, snap: &LiveSnapshot) -> f3
 
 #[cfg(test)]
 mod tests {
+    mod films;
+
     use super::*;
     use crate::camp::{Goods, Item};
     use crate::goods::Flesh;
