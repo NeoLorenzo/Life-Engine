@@ -377,6 +377,7 @@ pub struct ValleyConfig {
     /// Lakes smaller than this that no river meets have dried up: their hollows are bare clearings.
     pub pool_min_area_m2: i32,
     pub fish_min_area_m2: i32,
+    /// Fish that a hectare of lake holds in life. A year of the valley has its share: see `crate::year`.
     pub fish_kg_per_hectare: i32,
     pub initial_water_deficit_ml: Ml,
 
@@ -799,6 +800,7 @@ pub struct ValleyConfig {
     pub tree_deadfall_kg_per_year: Kg,
     /// Leaves one tree grows each year within reach of the ground.
     pub leaf_kg_per_year: Kg,
+    /// By how much a small stock of fish grows in a year of any length.
     pub fish_growth_percent_per_year: i32,
     pub berry_year_factors: CropFactors,
     pub hazel_year_factors: CropFactors,

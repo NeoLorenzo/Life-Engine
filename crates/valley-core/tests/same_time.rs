@@ -1,0 +1,95 @@
+//! Ratios of time that must not change with the length of the year. What each stands for, and why
+//! these, is in `docs/DELTA_SPEC_SAME_TIME.md`.
+
+use crate::shared_land::create_valley;
+use valley_core::config::ValleyConfig;
+use valley_core::engine::ValleyState;
+use valley_core::fish::{FishStock, grow_lake, lake_capacity};
+use valley_core::units::{MINUTES_PER_DAY, Minute};
+
+const YEARS: [i32; 3] = [90, 180, 365];
+
+fn small(days_per_year: i32) -> ValleyState {
+    create_valley(ValleyConfig {
+        days_per_year,
+        founders: 1,
+        ..ValleyConfig::flat_land()
+    })
+    .expect("flat valley")
+}
+
+fn day_at(day: i64) -> Minute {
+    Minute(day * MINUTES_PER_DAY)
+}
+
+/// Whether all of `found`, one for each of [`YEARS`], are within `percent` of the last.
+fn alike(what: &str, found: &[i64], percent: i64) {
+    let last = found[found.len() - 1];
+    assert!(last > 0, "{what}: nothing to compare in {found:?}");
+    for &one in found {
+        assert!(
+            (one - last).abs() * 100 <= last * percent,
+            "{what} for {YEARS:?} days a year: {found:?}"
+        );
+    }
+}
+
+/// A valley with one lake of 10 hectares.
+fn by_a_lake(days_per_year: i32) -> ValleyState {
+    let mut state = small(days_per_year);
+    let capacity = lake_capacity(&state.config, 100_000).expect("a small lake");
+    state.fish = vec![FishStock {
+        body_id: 0,
+        capacity,
+        stock: capacity,
+        remainder: 0,
+        grown: 0,
+        caught: 0,
+    }];
+    state
+}
+
+/// Thousandths of a year until the lake has gone from `from` to `to` per mille of what it can hold
+/// when people take `kcal` a day.
+fn milli_years(state: &mut ValleyState, (from, to): (i64, i64), kcal: i64) -> i64 {
+    let full = state.fish[0].capacity;
+    state.fish[0].stock = full * from / 1_000;
+    let goal = full * to / 1_000;
+    let year = i64::from(state.config.days_per_year);
+    for day in 1..60 * year {
+        grow_lake(&state.config, &mut state.fish[0], day_at(day));
+        state.fish[0].stock -= kcal.min(state.fish[0].stock);
+        if (state.fish[0].stock - goal) * (to - from).signum() >= 0 {
+            return day * 1_000 / year;
+        }
+    }
+    panic!("the lake never got to {to} per mille")
+}
+
+#[test]
+fn a_lake_is_fished_down_and_recovers_in_as_many_years() {
+    // Food for three people each day, where the lake can give about two for ever.
+    let down = YEARS.map(|y| milli_years(&mut by_a_lake(y), (1_000, 300), 3_000));
+    alike("years to fish a lake down", &down, 3);
+    let back = YEARS.map(|y| milli_years(&mut by_a_lake(y), (100, 500), 0));
+    alike("years for a lake to recover", &back, 2);
+    // The logarithm of nine over 40% a year.
+    assert!((back[0] - 5_490).abs() < 150, "{back:?}");
+}
+
+#[test]
+fn a_lake_gives_as_much_for_ever_for_each_day() {
+    let most = YEARS.map(|y| {
+        let mut state = by_a_lake(y);
+        state.fish[0].stock = state.fish[0].capacity / 2;
+        let grown: i64 = (1..=i64::from(y))
+            .map(|day| {
+                let before = state.fish[0].stock;
+                grow_lake(&state.config, &mut state.fish[0], day_at(day));
+                std::mem::replace(&mut state.fish[0].stock, before) - before
+            })
+            .sum();
+        grown / i64::from(y)
+    });
+    alike("fish a lake can give each day", &most, 2);
+}

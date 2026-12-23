@@ -3,7 +3,7 @@
 
 use crate::config::ValleyConfig;
 use crate::units::Minute;
-use crate::year::REAL_DAYS;
+use crate::year::{REAL_DAYS, natural_days, share_of_year};
 
 /// JS `Number.MAX_SAFE_INTEGER` parity ceiling (`2^53 - 1`) kept from Life 19.
 const MAX_SAFE_CAPACITY_SCALED: i128 = 9_007_199_254_740_991;
@@ -55,30 +55,32 @@ pub fn fish_capacity(
         .map_err(|_| "fish capacity exceeds supported stock/remainder limits".to_string())
 }
 
-/// The most fish a lake of `area_m2` holds, in kcal.
+/// The most fish a lake of `area_m2` holds, in kcal: food for as many years as a real lake's, and so
+/// for as many days of eating as a year here has. See [`crate::year`].
 pub fn lake_capacity(config: &ValleyConfig, area_m2: i64) -> Result<i64, String> {
-    fish_capacity(
+    let real = fish_capacity(
         area_m2,
         i64::from(config.fish_min_area_m2),
         i64::from(config.fish_kg_per_hectare),
         i64::from(config.fish_kcal_per_kg.0),
-    )
+    )?;
+    Ok(share_of_year(config.days_per_year, real))
 }
 
-/// Lets the fish in a lake grow for the day that `minute` ends or begins. Returns what grew.
-pub fn grow_lake(config: &ValleyConfig, fish: &mut FishStock, _minute: Minute) -> i64 {
+/// Lets the fish in a lake grow for the day of `minute`, by the whole yearly rate in every year.
+/// Returns what grew.
+pub fn grow_lake(config: &ValleyConfig, fish: &mut FishStock, minute: Minute) -> i64 {
     let percent = i64::from(config.fish_growth_percent_per_year);
-    let growth = fish_growth(
-        fish.capacity,
-        fish.stock,
-        fish.remainder,
-        percent,
-        REAL_DAYS,
-    );
-    fish.stock += growth.grown;
-    fish.grown += growth.grown;
-    fish.remainder = growth.remainder;
-    growth.grown
+    let before = fish.stock;
+    for _ in natural_days(config, minute) {
+        let (capacity, stock) = (fish.capacity, fish.stock);
+        let growth = fish_growth(capacity, stock, fish.remainder, percent, REAL_DAYS);
+        fish.stock += growth.grown;
+        fish.remainder = growth.remainder;
+    }
+    let grown = fish.stock - before;
+    fish.grown += grown;
+    grown
 }
 
 /// Exact logistic growth using `i128` intermediate products so large populations stay exact.
