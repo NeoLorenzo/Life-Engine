@@ -9,6 +9,7 @@ use crate::huts::{Tier, hut_over};
 use crate::lore::{How, ONE, Skill, learn, occurs_to, wonder};
 use crate::rng::{RngStream, StreamKind};
 use crate::units::{MINUTES_PER_DAY, Minute, PointCm};
+use crate::year::in_a_day;
 
 /// How near someone has to pass to see how a shelter is made.
 const SEEN_CM: i64 = 1_500;
@@ -133,7 +134,8 @@ pub fn notice_shelters(
         minute,
         forager_id: id as u32,
     };
-    let chance = state.config.shelter_seen_per_mille.0.max(0) as u64;
+    let chance = i64::from(state.config.shelter_seen_per_mille.0.max(0));
+    let chance = in_a_day(&state.config, chance) as u64;
     if next == Tier::LeanTo
         || RngStream::for_substream(state.config.seed, kind).chance_in(chance, 1_000)
     {

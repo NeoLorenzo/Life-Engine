@@ -24,6 +24,7 @@ use crate::tasks::{ActionReason, TaskKind, TaskRecord};
 use crate::units::{Cm, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::weapons::Craft;
+use crate::year::in_a_day;
 
 /// Something people can know how to do. Each comes after what it needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -234,7 +235,8 @@ impl SkillSet {
     }
 }
 
-/// How readily a skill is found out and passed on, for someone of average openness.
+/// How readily a skill is found out and passed on, for someone of average openness in a year of 365
+/// days. An hour counts for more in a shorter one: see [`crate::year`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SkillRule {
     /// Chance of the idea in one hour, one night or one occasion of what suggests it.
@@ -529,6 +531,7 @@ pub(crate) fn occurs_to(
         return false;
     }
     let chance = i64::from(ease) * i64::from(person.nature.openness_invent.0.max(0)) * amount;
+    let chance = in_a_day(&state.config, chance);
     let mut rng = RngStream::for_substream(
         state.config.seed,
         StreamKind::Idea {
@@ -807,7 +810,8 @@ fn lesson(
         }
         None => return,
     };
-    if !rng.chance_in((i64::from(per_mille.0) * minutes) as u64, 60_000) {
+    let chance = in_a_day(config, i64::from(per_mille.0) * minutes);
+    if !rng.chance_in(chance as u64, 60_000) {
         return;
     }
     let child = to.nature.work_per_mille.0 < 1_000;
@@ -922,6 +926,39 @@ mod tests {
             e,
             ValleyEvent::Skill(s) if s.first && s.how == How::Invented && s.from.is_none()
         )));
+    }
+
+    #[test]
+    fn as_much_is_thought_of_and_learned_by_the_same_age_in_a_year_of_any_length() {
+        let mut state = quick();
+        state.config.skill_rules[Skill::Flakes as usize].idea_per_million = 100_000;
+        state.config.skill_rules[Skill::Flakes as usize].seen_per_mille = PerMille(100);
+        learn(
+            &mut state,
+            0,
+            Skill::Flakes,
+            How::Invented,
+            None,
+            Minute(0),
+            &mut Vec::new(),
+        );
+        let knapping = at(&state, TaskKind::Knap, ActionReason::Satiated);
+        // One occasion and one hour beside someone a day, for 40 years.
+        for days_per_year in [90, 180, 365] {
+            state.config.days_per_year = days_per_year;
+            let (mut ideas, mut lessons) = (0, 0);
+            for day in 1..=40 * i64::from(days_per_year) {
+                let now = Minute::from_days(day);
+                ideas += i32::from(occurs_to(&state, 1, Skill::Flakes, ONE, now));
+                state.foragers[2].birth_minute = Minute(now.0 - (1 << 24));
+                lesson(&mut state, 0, &knapping, 2, 60, now, &mut Vec::new());
+                lessons += i32::from(state.foragers[2].knows(Skill::Flakes));
+                state.foragers[2].lore = state.foragers[1].lore.clone();
+            }
+            for found in [ideas, lessons] {
+                assert!((found - 1_460).abs() < 150, "{days_per_year}: {found}");
+            }
+        }
     }
 
     #[test]

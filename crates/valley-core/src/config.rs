@@ -424,9 +424,10 @@ pub struct ValleyConfig {
     pub trap_reset_minutes: Minute,
     /// Days a trap stands that its owner does not come to.
     pub trap_stands_days: i32,
-    /// How often somebody who finds the run of a hare hits on the idea of a trap.
+    /// How often somebody who finds the run of a hare hits on the idea of a trap, in a year of 365 days.
+    /// Ideas come more readily in a short year, as skill does: see `crate::year`.
     pub trap_idea_per_mille: PerMille,
-    /// How often someone who walks past a closed shelter sees how it is made.
+    /// How often someone who walks past a closed shelter sees how it is made, by the same rule.
     pub shelter_seen_per_mille: PerMille,
     // Spears & hunting
     /// Work to cut and peel a pole, and to point it and harden the point over the fire.

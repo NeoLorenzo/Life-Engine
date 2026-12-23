@@ -540,6 +540,8 @@ fn deer_change_nothing_for_people_yet() {
             ..ValleyConfig::default()
         })
         .expect("create valley");
+        // Nobody thinks of hunting in those days.
+        s.config.skill_rules[Skill::Hunting as usize].idea_per_million = 0;
         go_on(&mut s, &mut ValleyWorkspace::new(), 6);
         assert_eq!(s.deer.list.is_empty(), per_km2 == 0);
         let digest = valley_digest(&s);
