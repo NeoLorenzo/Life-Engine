@@ -33,8 +33,8 @@ use crate::hares::{HareView, coat, draw_hares};
 use crate::hunt::draw_hunt;
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
-    Animator, Goal, PARTS, Tick, asleep_at, chop_reach_m, ease, lie_down, part_mesh, place_parts,
-    roast_turn, spell, step_m, work_spot,
+    Animator, Figure, Goal, PARTS, Tick, asleep_at, chop_reach_m, ease, lie_down, part_mesh,
+    place_parts, roast_turn, spell, step_m, work_spot,
 };
 use crate::plants::{
     PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, is_felled, plant_meshes,
@@ -166,7 +166,17 @@ pub struct FrameScratch {
     goods_at: Option<(i32, i32)>,
 }
 
+/// Depth of the water at a point, or `None` on land.
+pub fn water_depth_m(world: &StaticWorld, x: f32, z: f32) -> Option<f32> {
+    Shallows::of(world).depth_m(x, z)
+}
+
 impl FrameScratch {
+    /// Everyone as last drawn.
+    pub fn figures(&self) -> impl Iterator<Item = (usize, &Figure)> {
+        self.animator.iter()
+    }
+
     /// Where a person was last drawn, which for someone at work is beside the plant of their place.
     pub fn drawn_pos(&self, id: usize) -> Option<Vec3> {
         let slot = *self.person_slot_by_id.get(id)?;
