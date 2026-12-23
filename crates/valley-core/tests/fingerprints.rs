@@ -656,8 +656,8 @@ fingerprint_test!(
         ScenarioKind::Forty,
         20_260_813,
         90,
-        0x59f222581d3cfc9a,
-        0x9412433815b4cf2c,
+        0x46d1b1507da1423e,
+        0x04deabd6fa864fb9,
         true,
         true,
         false, // See `people_make_axes_and_trade_wood_within_a_season`
@@ -707,8 +707,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         20_260_813,
         8,
-        0x3c3c2da4c1736ea4,
-        0x11ea5bab5f557c31,
+        0xba0e015d35280915,
+        0xafac335ec6d996b3,
         true,
         true,
         false, // Eight people spread over 7 km rarely meet to trade
@@ -722,8 +722,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         2,
         8,
-        0x21746f2030766503,
-        0x2961360aa4553eb1,
+        0xaec9ef5092c8b873,
+        0xb8b389c754ba2b54,
         true,
         true,
         false, // Eight people spread over 7 km rarely meet to trade

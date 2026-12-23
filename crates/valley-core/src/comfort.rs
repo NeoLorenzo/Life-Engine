@@ -211,13 +211,24 @@ pub(crate) fn of_a_first_roof(config: &ValleyConfig, person: &Forager, places: i
     worth(config, person, gain)
 }
 
-/// What `person` would lose in comfort by leaving `hut` for a night in the open, in thousandths of a
-/// minute a day. It counts from how they would feel by then.
-pub(crate) fn of_leaving(config: &ValleyConfig, person: &Forager, hut: &Hut) -> i64 {
-    let floor = floor_each(config, hut.tier, hut.sleeps, hut.sleeps);
+/// What `person` would lose in comfort by leaving `hut` for a new shelter of the kind `next`, or for
+/// a night in the open, in thousandths of a minute a day. It counts from how they would feel by then.
+pub(crate) fn of_leaving(
+    config: &ValleyConfig,
+    person: &Forager,
+    hut: &Hut,
+    next: Option<Tier>,
+) -> i64 {
+    let floor = |tier| Some(floor_each(config, tier, hut.sleeps, hut.sleeps));
     let cover = cover_of(config, hut);
-    let loss = roof_part(Some((hut.tier, cover)), Some(floor)) - roof_part(None, None)
-        + warmer(config, wind_kcal_per_hour(config, person)) * i64::from(cover.0) / 1_000;
+    let after = next.map_or_else(
+        || roof_part(None, None),
+        |tier| roof_part(Some((tier, PerMille(1_000))), floor(tier)),
+    );
+    let wind = if next.is_some() { 0 } else { cover.0 };
+    let loss = roof_part(Some((hut.tier, cover)), floor(hut.tier)) - after
+        + warmer(config, wind_kcal_per_hour(config, person)) * i64::from(wind) / 1_000;
+    let loss = loss.max(0);
     let mut later = person.clone();
     later.set_comfort(person.comfort().unwrap_or(FULL) - loss);
     worth(config, &later, loss)

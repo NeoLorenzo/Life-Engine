@@ -7,6 +7,7 @@
 //! where they do not, and moves when enough of them would rather be elsewhere.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter::successors;
 
 use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
 use crate::comfort::of_leaving;
@@ -344,33 +345,38 @@ impl Evening<'_> {
             .sum();
         let left = (stored - load * i64::from(config.nut_kcal_per_kg.0)).max(0);
         // Without a roof they sleep colder and eat more for it, and less comfortably: for one night
-        // if they can build again what they had, or every night when they do not know how, there is
-        // nothing to build it of or it takes longer.
+        // if they can build again, or every night when they do not know how, there is nothing to
+        // build it of or it takes longer. Under a plainer roof than they had they miss the rest.
         let colder = wind_kcal_per_hour(config, head).0;
         let hut = hut_over(state, head.id)
             .filter(|_| !has_hut_there)
             .map(|hut| &state.huts[hut]);
         let cover = hut.map_or(0, |hut| cover_of(config, hut).0);
         let people = || home.people().map(|id| &state.foragers[id]);
-        let missed: i64 = hut.map_or(0, |hut| {
-            people().map(|p| of_leaving(config, p, hut)).sum::<i64>() / 1_000
-        });
+        let missed = |next: Option<Tier>| -> i64 {
+            hut.map_or(0, |hut| {
+                let each = people().map(|p| of_leaving(config, p, hut, next));
+                each.sum::<i64>() / 1_000
+            })
+        };
         let chill = i64::from(colder)
             * i64::from(NIGHT_HOURS)
             * home.people().count() as i64
             * i64::from(cover)
             / 1_000;
         let days = i64::from(config.home_outlook_days);
-        let bare = chill * 60 / i64::from(head.skills.fish_rate.max(1)) + missed;
-        let tier = hut.map_or(Tier::LeanTo, |hut| hut.tier);
-        let grows = leaves_of_a_tree(config, state.minute) > Kg::ZERO
-            && (!tier.closed() || bark_peels(config, state.minute));
-        let cold = if grows && people().any(|p| knows(p, tier)) {
-            let places = people().filter(|p| can_walk(config, p)).count();
-            bare.min((bare + whole_minutes(config, tier, places as i32)) / days)
-        } else {
-            bare
+        let bare = chill * 60 / i64::from(head.skills.fish_rate.max(1)) + missed(None);
+        let places = people().filter(|p| can_walk(config, p)).count() as i32;
+        let can_build = |tier: &Tier| {
+            leaves_of_a_tree(config, state.minute) > Kg::ZERO
+                && (!tier.closed() || bark_peels(config, state.minute))
+                && people().any(|p| knows(p, *tier))
         };
+        let had = hut.map_or(Tier::LeanTo, |hut| hut.tier);
+        let cold = successors(Some(had), |tier| tier.plainer())
+            .filter(can_build)
+            .map(|tier| (bare + whole_minutes(config, tier, places)) / days + missed(Some(tier)))
+            .fold(bare, i64::min);
         let speed = i64::from(head.nature.walk_cm_per_second.0.max(1)) * 60;
         let walk = i64::from(distance(head.hearth, place).0) / speed;
         let refill = left * 60 / i64::from(head.skills.nut_rate.max(1));

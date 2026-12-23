@@ -1,15 +1,16 @@
 //! Choosing where to live: leaving, joining, moving and splitting camps.
 
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
-use valley_core::config::ValleyConfig;
-use valley_core::cord::tied_cm;
+use valley_core::config::{SeasonWindow, ValleyConfig};
+use valley_core::cord::{bark_peels, tied_cm};
 use valley_core::engine::{FishMemory, ValleyState, create_valley, step_valley};
 use valley_core::geometry::distance;
+use valley_core::huts::Tier;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::nature::Sex;
 use valley_core::social::{choose_camp_flag, new_group};
 use valley_core::ties::{NO_TIE, Tie};
-use valley_core::units::{Cm, Kcal, Kg, Minute, PointCm};
+use valley_core::units::{Cm, Kcal, Kg, Minute, PerMille, PointCm};
 
 mod common;
 use common::give_shelter;
@@ -255,6 +256,38 @@ fn shelters_do_not_hold_a_camp_to_empty_water() {
     fish_out(&mut s, 280_000);
     for id in 0..8 {
         give_shelter(&mut s, id, 1);
+    }
+    let old = s.groups[0].flag;
+    let next = step_valley(&s, Minute(NEXT_NIGHT));
+    assert!(distance(next.groups[0].flag, old).0 > 200_000);
+    books_balance(&next);
+}
+
+/// Bark peels for only a third of the year. Whoever leaves a good house in the rest of it can still
+/// put up a roof of leaves, so they do not weigh every night to come as a night in the open.
+#[test]
+fn good_houses_do_not_hold_a_camp_to_empty_water_when_no_bark_peels() {
+    let mut cfg = ValleyConfig::default().sized(Cm(700_000));
+    cfg.bark_season = SeasonWindow {
+        start_per_mille: PerMille(980),
+        end_per_mille: PerMille(1_000),
+    };
+    // A harsher wind than the valley's, as above.
+    cfg.fire_sleep_kcal_per_hour = Kcal(120);
+    cfg.hut_sleep_kcal_per_hour = Kcal(120);
+    cfg.cold_sleep_kcal_per_hour = Kcal(140);
+    let mut s = evening_camp_in(cfg);
+    assert!(!bark_peels(&s.config, s.minute));
+    friends(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]);
+    // Far enough that they still want to go although they will miss their houses a little.
+    fish_out(&mut s, 340_000);
+    for id in 0..8 {
+        let hut = give_shelter(&mut s, id, 1);
+        s.huts[hut].tier = Tier::PostHouse;
+        s.huts[hut].becomes = Tier::PostHouse;
+        s.foragers[id].shelter_lore.lean_to = true;
+        s.foragers[id].shelter_lore.bark_hut = true;
+        s.foragers[id].shelter_lore.post_house = true;
     }
     let old = s.groups[0].flag;
     let next = step_valley(&s, Minute(NEXT_NIGHT));
