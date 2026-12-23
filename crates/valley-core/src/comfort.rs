@@ -21,7 +21,7 @@ pub const FULL: i64 = 1_000;
 /// What each part brings at most. Together they are [`FULL`].
 const SHELTER: i64 = 350;
 const WARMTH: i64 = 300;
-const LEAVES: i64 = 150;
+pub(crate) const LEAVES: i64 = 150;
 const SKINS: i64 = 100;
 const ROOM: i64 = 100;
 /// Floor for each sleeper beyond which more makes no difference.
@@ -75,7 +75,7 @@ fn of_warmth(part: i64, whole: i64) -> i64 {
     WARMTH * part.clamp(0, whole) / whole.max(1)
 }
 
-pub(crate) fn bed_part(leaves: PerMille, skins: PerMille) -> i64 {
+fn bed_part(leaves: PerMille, skins: PerMille) -> i64 {
     (LEAVES * i64::from(leaves.0) + SKINS * i64::from(skins.0)) / FULL
 }
 

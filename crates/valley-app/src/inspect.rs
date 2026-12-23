@@ -151,8 +151,10 @@ impl Scene<'_> {
             }
             Found::Rack(id, i) => (*self.camps.place(Item::Rack(id, i))?, 1.5),
             Found::Bed(id) => {
-                (self.goods(id)?.bed_kg > 0).then_some(())?;
-                (self.camps.bed(self.person(id)?)?, 0.25)
+                let g = self.goods(id)?;
+                (g.bed_kg > 0 || g.skins.soft > 0).then_some(())?;
+                let high = if g.bed_kg > 0 { 0.25 } else { 0.08 };
+                (self.camps.bed(self.person(id)?)?, high)
             }
             Found::Hut(i) => {
                 let hut = self.snap.huts.get(i)?;
@@ -437,9 +439,16 @@ impl Scene<'_> {
                 let full = self.world.bed_leaves_max as f32;
                 let kg = g.bed_share * full;
                 line("Leaves", leaves(kg));
-                line("A full bed", kilos(full));
+                line("Leaves in a full bed", kilos(full));
+                let hides = count(g.skins.soft, "hide", "hides");
+                line("Soft hides", hides.clone());
                 line("Belongs to", of(id));
-                ("Leaf bed", leaves(kg))
+                let short = match (kg > 0.0, g.skins.soft > 0) {
+                    (true, true) => format!("{} under {hides}", leaves(kg)),
+                    (false, true) => hides,
+                    _ => leaves(kg),
+                };
+                (bed_name(kg > 0.0, g.skins.soft > 0), short)
             }
             Found::Hut(i) => {
                 let hut = self.snap.huts.get(i)?;
@@ -506,6 +515,16 @@ impl Scene<'_> {
             short,
             lines,
         })
+    }
+}
+
+/// What someone lies on.
+pub fn bed_name(leaves: bool, hides: bool) -> &'static str {
+    match (leaves, hides) {
+        (false, false) => "Bare ground",
+        (true, false) => "Bed of leaves",
+        (false, true) => "Hides on the ground",
+        (true, true) => "Hides over leaves",
     }
 }
 
@@ -661,11 +680,15 @@ mod tests {
             match thing {
                 Found::Stack(id) => assert!(sticks(state.foragers[id].stacked.0), "{facts:?}"),
                 Found::Bed(id) => {
-                    let kg = state.foragers[id].bed.leaves.0;
-                    assert!(
-                        facts.short.starts_with(&format!("{kg} kg of leaves")),
-                        "{facts:?}"
-                    );
+                    let p = &state.foragers[id];
+                    let kg = p.bed.leaves.0;
+                    let starts = if kg > 0 {
+                        format!("{kg} kg of leaves")
+                    } else {
+                        count(p.skins.soft as usize, "hide", "hides")
+                    };
+                    assert!(facts.short.starts_with(&starts), "{facts:?}");
+                    assert_eq!(facts.title, bed_name(kg > 0, p.skins.soft > 0));
                 }
                 _ => {}
             }

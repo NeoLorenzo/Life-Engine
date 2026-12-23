@@ -2565,8 +2565,8 @@ fn tidy_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     })
 }
 
-/// Fetching leaves for the beds and the hut, once that saves more food in warmer nights than they
-/// would find in the time.
+/// Fetching leaves for the beds and the hut, once the food that saves in warmer nights and the
+/// comfort of it are worth more than what they would find in the time.
 fn leaf_work(
     view: &ForagerView<'_>,
     speed: i32,

@@ -3363,6 +3363,79 @@ mod tests {
         }
     }
 
+    /// Pictures of each kind of bed, empty and slept on, saved as `target/pictures/beds-*.png`.
+    /// `cargo test --release -p valley-app bed_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn bed_pictures() {
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        advance_valley_with_cache(&mut state, Minute(5 * 60), &mut workspace);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+        snap.minute = 11 * 60;
+        snap.huts.clear();
+        let trees = |p: &PersonSnap| {
+            let at = plan(Vec3::from_array(p.hearth_pos));
+            let near = world.plants.near(at, 9.0);
+            near.filter(|p| p.kind == PlantKind::Tree).count()
+        };
+        let i = (0..snap.persons.len())
+            .filter(|&i| snap.persons[i].age_years > 16.0)
+            .min_by_key(|&i| trees(&snap.persons[i]))
+            .expect("grown people");
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        for (name, kg, soft) in [
+            ("ground", 0, 0),
+            ("leaves", 10, 0),
+            ("few-hides", 0, 4),
+            ("hides", 0, 10),
+            ("both-few", 10, 4),
+            ("both", 10, 10),
+        ] {
+            for (how, task) in [("empty", TaskKind::Rest), ("asleep", TaskKind::Sleep)] {
+                let p = &mut snap.persons[i];
+                p.world_pos = p.hearth_pos;
+                p.group_id = None;
+                (p.route, p.plant, p.work) = (None, None, None);
+                (p.roof, p.frame, p.walking) = (None, None, false);
+                p.task = Some(task);
+                p.goods = Goods {
+                    bed_kg: kg,
+                    bed_share: kg as f32 / 10.0,
+                    ..Goods::default()
+                };
+                p.goods.skins.soft = soft;
+                studio.scratch = FrameScratch::default();
+                studio.scratch.camps.update(&world, &snap);
+                let plot = studio.scratch.camps.bed(&snap.persons[i]).expect("a bed");
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                let y = Ground::new(&world.nav.mesh, half_cm).height(plot.mid.x, plot.mid.y);
+                camera.target = Vec3::new(plot.mid.x, y + 0.1, plot.mid.y);
+                (camera.distance, camera.pitch) = (3.0, 0.65);
+                let from = plot.way + right_of(plot.way) * 0.7;
+                camera.yaw = from.x.atan2(from.y);
+                studio.frame(&mut world, &snap, &camera, 0.0);
+                let path = dir.join(format!("beds-{name}-{how}.png"));
+                image::save_buffer(
+                    &path,
+                    &studio.picture(),
+                    WIDTH,
+                    HEIGHT,
+                    image::ColorType::Rgba8,
+                )
+                .expect("saved");
+            }
+        }
+    }
+
     /// Pictures of sticks, logs, stones, a camp and people on steep ground, saved as
     /// `target/slope-*.png`. The camp is moved there and the trees felled for the picture only.
     /// `cargo test --release -p valley-app slope_pictures -- --ignored --nocapture`

@@ -2,6 +2,7 @@
 //! cover they put over their huts.
 
 use crate::calendar::{day_of_year, window_days};
+use crate::comfort::{LEAVES, worth};
 use crate::config::ValleyConfig;
 use crate::engine::{Forager, ValleyState};
 use crate::forager::at_hearth;
@@ -35,9 +36,15 @@ pub enum LeafPlace {
 pub struct Bedding {
     /// Leaves that would fill the beds and cover the hut.
     pub missing: Kg,
+    /// How many of those would keep someone warmer. They go down first; the rest only make a bed of
+    /// skins softer.
+    pub colder: Kg,
     /// Food the missing leaves have cost in cold nights since the beds and hut last had them all.
     pub cost_kcal: i64,
-    /// Where the next leaves go: the thinnest bed, and then the hut.
+    /// Work that the comfort of a soft bed was worth over the same nights, in thousandths of a
+    /// minute.
+    pub comfort: i64,
+    /// Where the next leaves go.
     pub next: Option<LeafPlace>,
     /// Leaves others of the household are bringing already.
     pub coming: Kg,
@@ -184,20 +191,66 @@ pub(crate) fn night_rate(
     Kcal(rate)
 }
 
-/// Whether a load of leaves saves more food in warmer nights than its picker would find in the
-/// `minutes` it takes them.
+/// Whether a load of leaves is worth more, in food saved in warmer nights and in comfort, than what
+/// its picker would find in the `minutes` it takes them.
 pub fn leaves_pay(bedding: &Bedding, load: Kg, minutes: i64, food_per_hour: i32) -> bool {
     let needed = bedding.missing.0 - bedding.coming.0;
     if needed <= 0 {
         return false;
     }
-    bedding.cost_kcal * i64::from(needed.min(load.0)) * 60
-        > minutes * i64::from(food_per_hour) * i64::from(bedding.missing.0)
+    let food_per_hour = i64::from(food_per_hour);
+    let share = |of: Kg| i64::from((of.0 - bedding.coming.0).clamp(0, load.0));
+    let (colder, missing) = (
+        i64::from(bedding.colder.0).max(1),
+        i64::from(bedding.missing.0).max(1),
+    );
+    let warmth = bedding.cost_kcal * 60 * share(bedding.colder) * missing;
+    let comfort = bedding.comfort * food_per_hour / 1_000 * share(bedding.missing) * colder;
+    warmth + comfort > minutes * food_per_hour * missing * colder
 }
 
 /// Nights of one kg that `missing` kg have been lacking, if they went one at a time every `days`.
 fn nights_missed(missing: i32, days: i32) -> i64 {
     i64::from(days) * i64::from(missing) * i64::from(missing + 1) / 2
+}
+
+/// Leaves in kg that the bed of `who` lacks, and how many of those would keep them warmer. Soft
+/// skins keep the cold of the ground out as well as leaves do, but are not as soft to lie on.
+fn bed_lacks(state: &ValleyState, who: usize) -> (i32, i32) {
+    let full = state.config.bed_leaves.0;
+    let sleeper = &state.foragers[who];
+    let leaves = leaves_in(sleeper, sleeper.hearth).0;
+    let warm = bed_of(state, who).0;
+    ((full - leaves).max(0), (full - warm).max(0))
+}
+
+/// Where the leaves `id` brings go, in order, and how many kg each place has room for: the beds that
+/// are cold, the thinnest first, then the hut, and last under the skins of those who are warm.
+fn leaves_go(state: &ValleyState, id: usize) -> Vec<(LeafPlace, i32)> {
+    let person = &state.foragers[id];
+    let beds: Vec<(usize, i32, i32)> = std::iter::once(id)
+        .chain(children_at_home(&state.foragers, person))
+        .filter(|&who| can_walk(&state.config, &state.foragers[who]))
+        .map(|who| {
+            let (missing, colder) = bed_lacks(state, who);
+            (who, colder.min(missing), missing - colder.min(missing))
+        })
+        .collect();
+    let mut cold: Vec<_> = beds.iter().map(|b| (LeafPlace::Bed(b.0), b.1)).collect();
+    cold.sort_by_key(|&(_, kg)| std::cmp::Reverse(kg));
+    let mut soft: Vec<_> = beds.iter().map(|b| (LeafPlace::Bed(b.0), b.2)).collect();
+    soft.sort_by_key(|&(_, kg)| std::cmp::Reverse(kg));
+    let hut = hut_over(state, id).map(|hut| {
+        (
+            LeafPlace::Hut(hut),
+            state.huts[hut].leaves_missing(&state.config),
+        )
+    });
+    cold.into_iter()
+        .chain(hut)
+        .chain(soft)
+        .filter(|&(_, kg)| kg > 0)
+        .collect()
 }
 
 /// What `id` knows of the beds and the hut they see to: their own bed, those of their children who
@@ -207,23 +260,21 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
     let person = &state.foragers[id];
     let mut found = Bedding::default();
     let children = children_at_home(&state.foragers, person);
-    let mut thinnest = config.bed_leaves.0;
     for who in std::iter::once(id).chain(children) {
         let sleeper = &state.foragers[who];
         if !can_walk(config, sleeper) {
             continue;
         }
-        let leaves = bed_of(state, who).0;
-        let missing = (config.bed_leaves.0 - leaves).max(0);
+        let (missing, colder) = bed_lacks(state, who);
         let night = for_body(config, &sleeper.nature, config.bare_ground_kcal_per_hour)
             * i64::from(NIGHT_HOURS);
         found.missing.0 += missing;
+        found.colder.0 += colder.min(missing);
         found.cost_kcal +=
-            night * nights_missed(missing, config.bed_kg_days) / i64::from(config.bed_leaves.0);
-        if leaves < thinnest {
-            thinnest = leaves;
-            found.next = Some(LeafPlace::Bed(who));
-        }
+            night * nights_missed(colder, config.bed_kg_days) / i64::from(config.bed_leaves.0);
+        found.comfort += worth(config, sleeper, LEAVES)
+            * nights_missed(missing, config.bed_kg_days)
+            / i64::from(config.bed_leaves.0);
     }
     if let Some(hut) = hut_over(state, id) {
         let full = state.huts[hut].full_cover(config).0;
@@ -236,13 +287,12 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
             .map(|p| for_body(config, &p.nature, wind))
             .sum::<i64>();
         found.missing.0 += missing;
+        found.colder.0 += missing;
         found.cost_kcal +=
             sleepers * i64::from(NIGHT_HOURS) * nights_missed(missing, cover_kg_days(config, full))
                 / i64::from(full);
-        if missing > 0 && found.next.is_none() {
-            found.next = Some(LeafPlace::Hut(hut));
-        }
     }
+    found.next = leaves_go(state, id).first().map(|&(place, _)| place);
     // The careful feel a thin bed sooner.
     found.cost_kcal = found.cost_kcal
         * i64::from(trait_factor(
@@ -274,13 +324,10 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
 /// Lays up to `kg` of the leaves `id` carries where they are most needed.
 pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
     let mut left = kg.min(state.foragers[id].leaves.0);
-    while left > 0
-        && let Some(place) = bedding_of(state, id).next
-    {
-        let room = match place {
-            LeafPlace::Bed(who) => state.config.bed_leaves.0 - bed_of(state, who).0,
-            LeafPlace::Hut(hut) => state.huts[hut].leaves_missing(&state.config),
-        };
+    for (place, room) in leaves_go(state, id) {
+        if left <= 0 {
+            break;
+        }
         let pile = match place {
             LeafPlace::Bed(who) => {
                 let hearth = state.foragers[who].hearth;
@@ -304,9 +351,8 @@ pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
 }
 
 /// Where the leaves someone is laying will be by the end of the task, in the order they go down. As
-/// `lay_leaves`, which settles it then: the thinnest bed is filled first, and the hut last.
+/// `lay_leaves`, which settles it then.
 pub fn task_lays(state: &ValleyState, id: usize) -> Vec<(LeafPlace, Kg)> {
-    let config = &state.config;
     let person = &state.foragers[id];
     let Some(task) = person.task.as_ref().filter(|t| t.kind == TaskKind::Lay) else {
         return Vec::new();
@@ -314,27 +360,17 @@ pub fn task_lays(state: &ValleyState, id: usize) -> Vec<(LeafPlace, Kg)> {
     let minutes = task.end_minute.0 - task.start_minute.0;
     let made = (i64::from(task.production_per_hour) * minutes).div_euclid(60) as i32;
     let mut left = made.min(person.leaves.0);
-    let mut places: Vec<(LeafPlace, i32)> = std::iter::once(id)
-        .chain(children_at_home(&state.foragers, person))
-        .filter(|&who| can_walk(config, &state.foragers[who]))
-        .map(|who| {
-            (
-                LeafPlace::Bed(who),
-                config.bed_leaves.0 - bed_of(state, who).0,
-            )
-        })
-        .collect();
-    places.sort_by_key(|&(_, missing)| std::cmp::Reverse(missing));
-    if let Some(hut) = hut_over(state, id) {
-        let missing = state.huts[hut].leaves_missing(config);
-        places.push((LeafPlace::Hut(hut), missing));
+    let mut lays: Vec<(LeafPlace, Kg)> = Vec::new();
+    for (at, room) in leaves_go(state, id) {
+        let laid = left.min(room);
+        left -= laid;
+        match lays.iter_mut().find(|(place, _)| *place == at) {
+            _ if laid == 0 => {}
+            Some((_, kg)) => kg.0 += laid,
+            None => lays.push((at, Kg(laid))),
+        }
     }
-    places.retain_mut(|(_, missing)| {
-        *missing = left.min(*missing).max(0);
-        left -= *missing;
-        *missing > 0
-    });
-    places.into_iter().map(|(at, kg)| (at, Kg(kg))).collect()
+    lays
 }
 
 /// Midnight pass: beds are crushed and hut covers rot, a kg at a time and on different days for

@@ -2,14 +2,15 @@
 
 mod common;
 
-use common::{days, give_shelter, one_hearth, people, spring};
+use common::{days, give_shelter, one_hearth, people, run, spring};
 use valley_core::comfort::{FULL, Rest};
 use valley_core::config::ValleyConfig;
 use valley_core::cord::Job;
 use valley_core::engine::ValleyState;
 use valley_core::huts::{Tier, hut_floor_dm2, parts};
+use valley_core::leaves::bed_parts;
 use valley_core::shelter_ideas::knows_bark_hut;
-use valley_core::units::PerMille;
+use valley_core::units::{Kg, PerMille};
 
 const ALL: PerMille = PerMille(1_000);
 const NONE: PerMille = PerMille(0);
@@ -180,6 +181,55 @@ fn an_uncomfortable_night_may_give_the_idea_of_a_better_shelter() {
     };
     assert!(thinks(0));
     assert!(!thinks(FULL));
+}
+
+/// Someone at home with a whole bed of soft skins and no leaves.
+fn on_skins(comfort: i64) -> ValleyState {
+    let mut s = people(1, spring(), false);
+    give_shelter(&mut s, 0, 1);
+    s.config.idea_bark_hut_per_mille = NONE;
+    let skins = s.config.bed_skins;
+    let p = &mut s.foragers[0];
+    p.skins.soft = skins;
+    p.set_comfort(comfort);
+    p.bed.leaves = Kg(0);
+    s
+}
+
+#[test]
+fn the_uncomfortable_put_leaves_under_their_skins() {
+    let lays = |comfort: i64| {
+        let mut s = on_skins(comfort);
+        assert_eq!(bed_parts(&s, 0), (NONE, ALL));
+        // Until the evening: a night without leaves is less comfortable again.
+        run(&mut s, 12 * 60);
+        bed_parts(&s, 0)
+    };
+    let (leaves, skins) = lays(200);
+    assert!(
+        leaves > PerMille(500) && skins == ALL,
+        "{leaves:?} {skins:?}"
+    );
+    // The skins keep them warm enough without.
+    assert_eq!(lays(FULL), (NONE, ALL));
+}
+
+#[test]
+fn leaves_go_over_the_roof_before_they_go_under_skins() {
+    let mut s = on_skins(200);
+    let gone = s.huts[0].leaves.0 / 2;
+    s.huts[0].leaves.0 -= gone;
+    s.totals.rotted_leaves += i64::from(gone);
+    let whole = s.huts[0].leaves.0 + gone;
+    let covered = (0..48).find_map(|_| {
+        run(&mut s, 30);
+        (s.foragers[0].bed.leaves.0 > 0).then(|| s.huts[0].leaves.0)
+    });
+    // A kg may rot in the night between.
+    assert!(
+        covered.is_some_and(|kg| kg >= whole - 1),
+        "{covered:?} of {whole}"
+    );
 }
 
 #[test]

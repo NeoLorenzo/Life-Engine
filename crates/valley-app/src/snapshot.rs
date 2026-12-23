@@ -14,7 +14,7 @@ use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
 use valley_core::hares::Hares;
 use valley_core::huts::{Hut, Tier, hut_over, parts};
-use valley_core::leaves::leaves_of_a_tree;
+use valley_core::leaves::{bed_parts, leaves_of_a_tree};
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
 use valley_core::places::CropClass;
@@ -31,6 +31,7 @@ use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
 use crate::fibre::{Fibre, STRIP_WIDE_M};
 use crate::ground::Ground;
+use crate::inspect::bed_name;
 use crate::landscape::{Land, build_land};
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
 use crate::people::Carrying;
@@ -241,6 +242,8 @@ pub struct FollowedDetail {
     pub melatonin_pct: i64,
     /// How comfortable their last nights were, once they have slept.
     pub comfort_pct: Option<i64>,
+    /// What they lie on at home.
+    pub bed: &'static str,
     pub load_kg: i32,
     pub load_cap_kg: i32,
     pub carried_food_kcal: i64,
@@ -1229,6 +1232,10 @@ fn extract_followed_detail(
         sleep_pressure_pct: sleep::pressure_now(&state.config, p, state.minute) * 100 / sleep::FULL,
         melatonin_pct: sleep::melatonin_per_mille(&state.config, p, state.minute) / 10,
         comfort_pct: p.comfort().map(|felt| felt / 10),
+        bed: {
+            let (leaves, skins) = bed_parts(state, p.id);
+            bed_name(leaves.0 > 0, skins.0 > 0)
+        },
         load_kg: cur_load_kg,
         load_cap_kg: p.nature.load_capacity_kg.0.max(1),
         carried_food_kcal: carried_total,

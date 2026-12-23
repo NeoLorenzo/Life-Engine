@@ -924,7 +924,7 @@ impl ValleyApp {
                 d.comfort_pct.unwrap_or(0) as f32 / 100.0,
                 d.comfort_pct.map_or_else(
                     || "not slept yet".to_owned(),
-                    |pct| format!("{pct}%, from their last nights"),
+                    |pct| format!("{pct}%, on {}", d.bed.to_lowercase()),
                 ),
                 ACCENT_MOSS,
             );
