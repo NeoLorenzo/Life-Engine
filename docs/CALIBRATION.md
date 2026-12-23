@@ -870,7 +870,7 @@ Measured before this step was joined with the others of the day; the chances of 
 | `post_house_logs`, `post_house_place_logs` | 7, and 1 a sleeper | Corner and ridge posts, ridge and wall beams | Derived |
 | `post_house_place_dm2` | 1.8 m² a sleeper | Near the 20 square feet a person that Cook and Heizer (1965) are cited for [145]; their own formula was not checked | Second-hand |
 | `post_house_minutes_per_m2` | 300 minutes | A reconstructed Mesolithic house at Howick went up in a fortnight [146]; one dug into the ground at Toruń took about 64 person-days with a ground stone axe [147]. Those are larger and heavier. This one is not dug in and has no turf | **Estimate, on the low side** |
-| `post_house_days` | 900 days | Howick stood about eight years [146]; Toruń was still sound after four with slight repair [147]. Nobody here repairs | Estimate |
+| `post_house_days` | 900 days | Howick stood about eight years [146]; Toruń was still sound after four with slight repair [147]. This is how long one stands that nobody mends | Estimate |
 | Lean-to: chance of the idea, per mille | 200 a night in the open | An easy idea, as the owner asked | Judgment |
 | Bark hut: the same | 50 each time they peel bark, and up to 50 a night under a lean-to, by how uncomfortable they are | Need or related work | Judgment |
 | Post house: the same | 100 each time they work with an axe or on one | Related work | Judgment |
@@ -1123,3 +1123,25 @@ Sources added for step 19.15:
 139. Morin and Winterhalder, 2024: running down prey. https://escholarship.org/content/qt09p20578/qt09p20578.pdf
 140. Making a point: wood- versus stone-tipped projectiles, Antiquity.
 141. Hawkes, O'Connell and Blurton Jones, 2014: more lessons from the Hadza about men's work.
+
+## Wear, mending and burial, 2026-12-23
+
+What it does is in the [spec](DELTA_SPEC_WEAR_AND_BURIAL.md). The lifetimes themselves (`hut_days`, `bark_hut_days`, `post_house_days`, `hut_cover_days`) are not changed here.
+
+| Setting | Default | Basis | Quality |
+|---|---|---|---|
+| `hut_fall_per_mille` | 500 | A shelter comes down once fewer than half its poles or ties are sound. Roofs sag and fall when the posts that hold them rot ([Friesem et al. 2014](https://edisciplinas.usp.br/pluginfile.php/4936226/mod_resource/content/1/Where%20are%20the%20roofs%20%28Friesem%20et%20al%202014%29.pdf)); no source gives a share | Estimate |
+| Loss a day | So that an untouched shelter falls on the last day of its lifetime | Untreated stakes in the ground last one to four years ([Springer](https://link.springer.com/article/10.1186/s10086-021-01976-6), [US Forest Service](https://research.fs.usda.gov/treesearch/33204)), so half a year for a lean-to is short and 900 days for a house is inside the range | Derived |
+| Poles, ties, bark and logs go at one pace | | No source separates them for a hut | Judgment |
+| Loss of a ruin | The same pace | A birch log on the forest floor loses about 6.6% of what is left each year (Shorohova 2008), so thick wood lies far longer than this. Thin poles, sticks and bark go faster | Estimate, **too fast for the logs of a house** |
+| `hut_mend_minutes` | 30 minutes | To look it over and get at the bad parts, besides the work on each part | Estimate |
+| `grave_minutes` | 240 minutes | A shallow pit for a grown body of 60 kg, and filling it, with an antler. **No source found** for how deep these graves were dug or how fast people dig with antler | Estimate |
+| `grave_bare_hands_per_mille` | 2,000 | Twice as long without an antler. Red deer antler works as a mattock in replication ([study](https://www.researchgate.net/publication/367617837)) | Estimate |
+| `grave_cover_minutes`, `grave_cover_wood` | 120 minutes, 40 kg | Branches and earth over a grown body | Estimate |
+| `grave_away_cm`, `body_near_cm` | 40 m, 60 m | Early forager burials lie under or beside a camp ([review](https://pmc.ncbi.nlm.nih.gov/articles/PMC6971134)); Skateholm's 87 graves lie beside a settlement | Estimate |
+| `body_minutes_per_day` | 60 minutes | As much as a whole life of comfort is worth to someone who has none | Judgment |
+| `mourning_days` | 7 days | Grief brings tiredness and withdrawal ([study of people today](https://pmc.ncbi.nlm.nih.gov/articles/PMC3384448/table/T1)); no figure for foragers | Estimate |
+| `graveside_minutes` | 30 minutes | | Estimate |
+| A mound sinks in 2 years and is green in 1; leaves hide an unburied body in 60 days | Drawing only | | Estimate |
+
+Sources were read as search extracts or in part, not in full.
