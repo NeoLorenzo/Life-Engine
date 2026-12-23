@@ -20,7 +20,7 @@ use valley_core::tasks::{ActionReason, TaskKind};
 use crate::camp::Piece;
 use crate::fibre::push_nettle;
 use crate::geometry::ModelMeshData;
-use crate::goods::{FUR, Flesh, SHEET_BARK, coil_turn, push_leaf, skin_mesh};
+use crate::goods::{FUR, Flesh, INNER_BARK, SHEET_BARK, TIE, coil_turn, push_leaf, skin_mesh};
 use crate::hunt::{
     BRACED_M, DRAWN_M, HALF_ARROW_M, antlers_mesh, arrow_mesh, bow_mesh, bow_pieces, joint_mesh,
     limb_mesh, lying_bow, rolled_hide_mesh, spear_mesh, stave_mesh, string_mesh,
@@ -2467,9 +2467,6 @@ pub fn asleep_at(at: Vec3, up: Vec3, lying: Quat, [wide, tall]: [f32; 2], soft: 
     at + up * (0.21 * wide + soft) - lying * (Vec3::new(0.0, 0.95, ASLEEP_MID_M) * tall)
 }
 
-/// The inside of bark, and what is made of it.
-const BAST: [f32; 3] = [0.74, 0.58, 0.36];
-
 /// A fish, or half a hare, with its tail at `tail` and its head along `way`; `side` is its flat side's
 /// normal.
 fn push_catch(
@@ -2742,21 +2739,23 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
             for turn in 0..3 {
                 let r = 0.105 - 0.026 * turn as f32;
                 for i in 0..ROUND {
-                    let at = |i: usize, z: f32| {
+                    let on = |i: usize, z: f32, thick: f32| {
                         let a = i as f32 / ROUND as f32 * TAU;
-                        let r = r - 0.006 * i as f32 / ROUND as f32;
+                        let r = r - 0.006 * i as f32 / ROUND as f32 - thick;
                         v(a.cos() * r, a.sin() * r, z)
                     };
+                    let at = |i, z| on(i, z, 0.0);
+                    let within = |i, z| on(i, z, 0.004);
                     let shade = 0.80 + 0.30 * visual_hash01((turn * 31 + i) as u32 * 7_919);
                     let (z, w) = (-0.42 + 0.02 * turn as f32, 0.58 - 0.03 * turn as f32);
                     let c = SHEET_BARK.map(|c| c * shade);
-                    m.push_quad(at(i, z), at(i, w), at(i + 1, w), at(i + 1, z), c, 0.0);
+                    m.push_quad(at(i, z), at(i + 1, z), at(i + 1, w), at(i, w), c, 0.0);
                     m.push_quad(
-                        at(i, z),
-                        at(i + 1, z),
-                        at(i + 1, w),
-                        at(i, w),
-                        [0.62, 0.45, 0.29],
+                        within(i, z),
+                        within(i, w),
+                        within(i + 1, w),
+                        within(i + 1, z),
+                        INNER_BARK,
                         0.0,
                     );
                 }
@@ -2798,8 +2797,10 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
         Part::Ribbon => {
             let (a, b) = (v(0.026, 0.0, 0.0), v(-0.026, 0.0, 0.0));
             let (c, d) = (v(-0.024, -1.0, 0.0), v(0.024, -1.0, 0.0));
-            m.push_quad(a, b, c, d, FRESH, 0.0);
-            m.push_quad(d, c, b, a, RIND, 0.0);
+            // As thick as bark, so that each side shows its own colour.
+            let [e, f, g, h] = [a, b, c, d].map(|p| p + Vec3::Z * 0.003);
+            m.push_quad(a, b, c, d, RIND, 0.0);
+            m.push_quad(h, g, f, e, FRESH, 0.0);
         }
         Part::Nettle => push_nettle(
             &mut m,
@@ -2816,7 +2817,7 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 0.004,
                 0.004,
                 5,
-                BAST,
+                TIE,
                 0.0,
             );
         }
@@ -2833,11 +2834,11 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 v(a.cos() * x, 0.0, a.sin() * z)
             };
             for i in 0..SIDES {
-                m.push_pole(on(i), on(i + 1), 0.006, 0.006, 4, BAST, 0.0);
+                m.push_pole(on(i), on(i + 1), 0.006, 0.006, 4, TIE, 0.0);
             }
         }
         Part::Tray => {
-            let (bark, inside) = ([0.42, 0.32, 0.22], [0.70, 0.55, 0.34]);
+            let (bark, inside) = (SHEET_BARK, INNER_BARK);
             let floor = [
                 v(-0.15, 0.02, -0.10),
                 v(0.15, 0.02, -0.10),
@@ -2860,7 +2861,7 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 m.push_quad(floor[i], floor[j], rim[j], rim[i], inside, 0.0);
                 m.push_quad(edge[i], edge[j], under[j], under[i], bark, 0.0);
                 // Tied where two sides meet.
-                m.push_blob(rim[i] * 0.97, 0.012, 0.016, 0.012, 5, 3, BAST, 0.0);
+                m.push_blob(rim[i] * 0.97, 0.012, 0.016, 0.012, 5, 3, TIE, 0.0);
             }
         }
         Part::Strap => {
@@ -2875,7 +2876,7 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                     v(side * 0.10, 0.10, -0.13),
                 ];
                 for ends in round.windows(2) {
-                    m.push_pole(ends[0], ends[1], 0.009, 0.009, 5, BAST, 0.0);
+                    m.push_pole(ends[0], ends[1], 0.009, 0.009, 5, TIE, 0.0);
                 }
             }
         }

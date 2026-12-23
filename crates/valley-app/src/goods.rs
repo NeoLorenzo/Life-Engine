@@ -211,12 +211,12 @@ pub const BARK: [f32; 3] = [0.44, 0.33, 0.23];
 pub const PEELED: [f32; 3] = [0.58, 0.45, 0.29];
 /// The end of a spear, hardened in the fire.
 const CHAR: [f32; 3] = [0.12, 0.10, 0.09];
-pub const LOG_BARK: [f32; 3] = [0.47, 0.35, 0.24];
+pub const LOG_BARK: [f32; 3] = [0.42, 0.33, 0.25];
 /// Weathered bark, and width and length of a sheet: half of what comes off a tree in a year.
 pub const SHEET_BARK: [f32; 3] = [0.37, 0.32, 0.26];
 pub const SHEET_M: Vec2 = Vec2::new(0.55, 1.0);
 /// The side that was on the wood.
-const INNER_BARK: [f32; 3] = [0.66, 0.47, 0.30];
+pub const INNER_BARK: [f32; 3] = crate::wound::INNER;
 const NUT: [f32; 3] = [0.62, 0.41, 0.20];
 const FRESH_FISH: [f32; 3] = [0.62, 0.68, 0.68];
 const DRY_FISH: [f32; 3] = [0.70, 0.46, 0.22];

@@ -524,6 +524,29 @@ mod tests {
         (closed.len(), closed.iter().filter(|v| **v < 0.0).count())
     }
 
+    /// Of two sides in the same place only one shows, and which one can change from frame to frame.
+    #[test]
+    fn bark_has_a_side_of_each_colour() {
+        use crate::people::Part;
+        for part in [Part::Ribbon, Part::BarkRoll, Part::Tray] {
+            let mesh = crate::people::part_mesh(part);
+            let mut faces: Vec<(Vec<[i32; 3]>, [i32; 3])> = mesh
+                .floats
+                .chunks(30)
+                .map(|t| {
+                    let at = |v: &[f32]| [0, 1, 2].map(|i| (v[i] * 10_000.0).round() as i32);
+                    let mut corners: Vec<_> = t.chunks(10).map(at).collect();
+                    corners.sort_unstable();
+                    (corners, [6, 7, 8].map(|i| (t[i] * 255.0) as i32))
+                })
+                .collect();
+            faces.sort_unstable();
+            for two in faces.windows(2) {
+                assert!(two[0].0 != two[1].0 || two[0].1 == two[1].1, "{part:?}");
+            }
+        }
+    }
+
     #[test]
     fn light_falls_on_the_outside_of_everything() {
         let mut m = ModelMeshData::default();
