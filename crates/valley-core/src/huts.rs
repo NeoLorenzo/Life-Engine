@@ -21,6 +21,7 @@ use crate::tasks::{ActionReason, TaskKind, position_at_map};
 use crate::ties::{Tie, goodwill_covers, put_tie, tie_of};
 use crate::trade::{NIGHT_HOURS, night_wood};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
+use crate::year::days_by_year;
 
 /// Sleepers the largest starter shelter covers.
 pub const MOST_SLEEPERS: i32 = 4;
@@ -290,13 +291,14 @@ pub(crate) const fn added_ties(config: &ValleyConfig, tier: Tier, sleepers: i32)
     }
 }
 
-/// Days a shelter of this kind stands.
+/// Days a shelter of this kind stands: as many winters in a year of any length.
 pub const fn stand_days(config: &ValleyConfig, tier: Tier) -> i32 {
-    match tier {
+    let real = match tier {
         Tier::LeanTo => config.hut_days,
         Tier::BarkHut => config.bark_hut_days,
         Tier::PostHouse => config.post_house_days,
-    }
+    };
+    days_by_year(config.days_per_year, real as i64) as i32
 }
 
 impl Hut {
@@ -616,7 +618,7 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
     if !knows {
         return roof;
     }
-    let days = i64::from(config.hut_days);
+    let days = i64::from(stand_days(config, Tier::LeanTo));
     let stands = |hut: &Hut| days - (minute.0 - hut.begun_minute.0) / MINUTES_PER_DAY;
     let widened = || {
         state

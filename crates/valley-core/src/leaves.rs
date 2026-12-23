@@ -14,6 +14,7 @@ use crate::tasks::{ActionReason, TaskKind, Warmth, night_cost_of};
 use crate::trade::NIGHT_HOURS;
 use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::work::warmth_at;
+use crate::year::{natural_days, share_of_year};
 
 /// A pile of leaves someone sleeps on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,7 +290,7 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
         found.missing.0 += missing;
         found.colder.0 += missing;
         found.cost_kcal +=
-            sleepers * i64::from(NIGHT_HOURS) * nights_missed(missing, cover_kg_days(config, full))
+            sleepers * i64::from(NIGHT_HOURS) * nights_uncovered(config, missing, full)
                 / i64::from(full);
     }
     found.next = leaves_go(state, id).first().map(|&(place, _)| place);
@@ -387,17 +388,25 @@ pub(crate) fn crush_beds_and_covers(state: &mut ValleyState, minute: Minute) {
     // Leaves under bark stay dry.
     for hut in state.huts.iter_mut().filter(|hut| !hut.tier.closed()) {
         let full = hut_leaves(&state.config, hut.sleeps.max(1)).0;
-        if hut.leaves.0 > 0 && due(hut.builder_id, cover_kg_days(&state.config, full)) {
-            hut.leaves.0 -= 1;
-            state.totals.rotted_leaves += 1;
-        }
+        let days = i64::from(cover_kg_days(&state.config, full));
+        let due = |day: &i64| (day + hut.builder_id as i64).rem_euclid(days) == 0;
+        let rotted = natural_days(&state.config, minute).filter(due).count() as i32;
+        let rotted = rotted.min(hut.leaves.0);
+        hut.leaves.0 -= rotted;
+        state.totals.rotted_leaves += i64::from(rotted);
     }
 }
 
-/// Days in which a kg of a cover that takes `full` kg rots.
+/// Natural days in which a kg of a cover that takes `full` kg rots.
 const fn cover_kg_days(config: &ValleyConfig, full: i32) -> i32 {
     let days = config.hut_cover_days / full;
     if days < 1 { 1 } else { days }
+}
+
+/// Nights of one kg missing from a cover that takes `full` kg, which rots by nature's clock.
+fn nights_uncovered(config: &ValleyConfig, missing: i32, full: i32) -> i64 {
+    let natural = nights_missed(missing, cover_kg_days(config, full));
+    share_of_year(config.days_per_year, natural)
 }
 
 /// How much of the cover over the places a shelter has is there.

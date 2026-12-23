@@ -723,20 +723,20 @@ pub struct ValleyConfig {
     pub damp_loss_per_mille: PerMille,
     pub floor_loss_per_mille: PerMille,
     pub terms_memory_hours: i32,
-    /// Days until the frame of a shelter falls in.
+    /// Natural days until the frame of a shelter falls in.
     pub hut_days: i32,
-    /// Days until the same poles rot through under a whole skin of bark.
+    /// Natural days until the same poles rot through under a whole skin of bark.
     pub bark_hut_days: i32,
-    /// Days until the posts of a house rot through where they stand in the ground.
+    /// Natural days until the posts of a house rot through where they stand in the ground.
     pub post_house_days: i32,
-    /// Days in which the whole cover of a shelter rots away.
+    /// Natural days in which the whole cover of a shelter rots away.
     pub hut_cover_days: i32,
     /// Days in which a sleeper crushes one kg of their bed.
     pub bed_kg_days: i32,
     pub leisure_walk_days: i32,
     /// Days between visits to another camp, for a person of average extraversion.
     pub visit_days: i32,
-    /// Days ahead people look when they weigh where to live.
+    /// Natural days ahead people look when they weigh where to live.
     pub home_outlook_days: i32,
     /// Days of food one gift from a store holds at most.
     pub store_gift_days: i32,
@@ -1275,7 +1275,7 @@ impl Default for ValleyConfig {
             bed_kg_days: 3,
             leisure_walk_days: 7,
             visit_days: 10,
-            home_outlook_days: 15,
+            home_outlook_days: 61,
             store_gift_days: 3,
             store_keep_days: 10,
             wood_stock_nights: 2,
@@ -1639,8 +1639,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "hut_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 1,
         max: 3_650,
         default: 180,
@@ -1648,8 +1648,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "bark_hut_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 1,
         max: 3650,
         default: 360,
@@ -1657,8 +1657,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "post_house_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 1,
         max: 3650,
         default: 900,
@@ -1711,11 +1711,11 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "home_outlook_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 1,
         max: 365,
-        default: 15,
+        default: 61,
         get: |c| i64::from(c.home_outlook_days),
     },
     TimingSpec {
@@ -2206,8 +2206,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "hut_cover_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 1,
         max: 1000,
         default: 200,
