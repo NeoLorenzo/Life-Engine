@@ -62,6 +62,9 @@ pub enum TimingScale {
     NaturalRate,
     /// Amount of a real year, that people use up by the day: a year of the valley has its share.
     AnnualYield365,
+    /// The same where it is too little to be counted by the year: each day of the valley brings the
+    /// 365th part.
+    DailyPart365,
     /// Annual rate per mille/percent spread over `days_per_year`.
     AnnualRate,
 }
@@ -96,6 +99,7 @@ impl TimingSpec {
             | TimingScale::FixedRate
             | TimingScale::NaturalRate
             | TimingScale::AnnualYield365
+            | TimingScale::DailyPart365
             | TimingScale::AnnualRate => None,
         }
     }
@@ -480,7 +484,7 @@ pub struct ValleyConfig {
     pub stones_per_hectare: i32,
     pub camp_clearing_cm: Cm,
     pub hut_ring_cm: Cm,
-    /// Fallen wood lying under each tree of untouched woodland.
+    /// Fallen wood lying under each tree of untouched woodland in life. See `places::fallen_wood`.
     pub tree_wood_kg: Kg,
     pub fell_wood: Kg,
     /// All that someone of average strength can carry far, however it is held.
@@ -2230,7 +2234,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     TimingSpec {
         name: "tree_deadfall_kg_per_year",
         anchor: Anchor::Year,
-        scale: TimingScale::AnnualRate,
+        scale: TimingScale::DailyPart365,
         min: 0,
         max: 50_000,
         default: 2,
@@ -3331,6 +3335,7 @@ mod tests {
                 | TimingScale::NaturalHours
                 | TimingScale::NaturalRate
                 | TimingScale::AnnualYield365
+                | TimingScale::DailyPart365
                 | TimingScale::AnnualRate => {
                     assert_eq!(
                         spec.anchor,

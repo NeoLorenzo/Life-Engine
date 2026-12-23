@@ -11,7 +11,7 @@ use glam::{Vec2, Vec3, Vec4};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::mesh::mesh_height;
-use valley_core::places::{TreeKind, TreeState, capacity_of, whole_tree};
+use valley_core::places::{TreeKind, TreeState, capacity_of, fallen_wood, whole_tree};
 use valley_core::view::PlaceKind;
 
 use crate::camera::Camera;
@@ -139,7 +139,7 @@ fn standing_state(config: &ValleyConfig, tree: &TreeState) -> PlantState {
 }
 
 fn pile_state(config: &ValleyConfig, tree: &TreeState) -> PlantState {
-    stock(tree.wood, config.tree_wood_kg.0)
+    stock(tree.wood, fallen_wood(config).0)
 }
 
 /// The indices of all plants of one kind, which follow each other.

@@ -8,7 +8,7 @@ use valley_core::engine::ValleyState;
 use valley_core::fish::{FishStock, grow_lake, lake_capacity};
 use valley_core::food::{FoodKind, shelf_life_of};
 use valley_core::places::{PlaceStocks, harvest_of, regrow_places};
-use valley_core::units::{MINUTES_PER_DAY, Minute};
+use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 use valley_core::view::PlaceKind;
 
 const YEARS: [i32; 3] = [90, 180, 365];
@@ -129,6 +129,29 @@ fn as_many_nuts_lie_there_when_the_harvest_ends() {
     let left = YEARS.map(nuts_left);
     alike("nuts left at the end of the harvest", &left.map(|l| l.0), 8);
     assert!(left.iter().all(|l| l.1 < 100), "{left:?}");
+}
+
+#[test]
+fn as_many_years_of_fallen_wood_lie_under_a_tree() {
+    let found = YEARS.map(|y| {
+        let state = small(y);
+        let (config, places) = (&state.config, &state.layout.places);
+        let mut stocks = PlaceStocks::untouched(config, places);
+        let wood = |stocks: &PlaceStocks| stocks.wood_stock.iter().map(|&kg| i64::from(kg)).sum();
+        let whole: i64 = wood(&stocks);
+        for id in (0..places.count).filter(|&id| places.kind[id] == PlaceKind::WoodStand) {
+            let at = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
+            stocks.take_wood(config, places, id, i32::MAX, at);
+        }
+        assert_eq!(wood(&stocks), 0);
+        for day in 1..=4 * i64::from(y) {
+            regrow_places(config, places, &mut stocks, day_at(day), None);
+        }
+        let year = wood(&stocks) / 4;
+        (whole / i64::from(y), year / i64::from(y))
+    });
+    alike("fallen wood for each day of a year", &found.map(|f| f.0), 3);
+    alike("wood that falls each day", &found.map(|f| f.1), 3);
 }
 
 /// Young hares for each grown female in a year, in hundredths, and thousandths of a year until one
