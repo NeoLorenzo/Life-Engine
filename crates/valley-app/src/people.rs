@@ -265,6 +265,26 @@ impl Pose {
         let along = -dx.hypot(along);
         self.hand(i, along * s + front * c + sz, along * c - front * s + sy)
     }
+
+    /// As `reach`, but turning the arm in at the shoulder and not letting it hang, for what is in
+    /// front of the chest or higher. For a body that is not twisted.
+    fn grab(mut self, i: usize, (x, z, y): Spot) -> Self {
+        let side = if i == 0 { 1.0 } else { -1.0 };
+        let (s, c) = self.lean.sin_cos();
+        let (dz, dy) = (z, y - self.hip_height());
+        // Against the chest, from the shoulder.
+        let up = dy * c + dz * s - (SPINE - 0.03);
+        let front = dz * c - dy * s;
+        let aside = x - side * SHOULDER_HALF;
+        let ahead = front.hypot(aside);
+        let far = ahead.hypot(up).clamp(0.12, UPPER_ARM + FOREARM - 0.01);
+        let cos = |a: f32, b: f32, c: f32| ((a * a + b * b - c * c) / (2.0 * a * b)).acos();
+        self.arm_out[i] = 0.0;
+        self.arm_in[i] = (-side * aside).atan2(front);
+        self.elbow[i] = PI - cos(UPPER_ARM, FOREARM, far);
+        self.shoulder[i] = ahead.atan2(-up) - cos(UPPER_ARM, far, FOREARM);
+        self
+    }
 }
 
 /// What a person has with them, which changes how they move and what they hold. Without a strap or a
@@ -1075,7 +1095,10 @@ fn cooking(c: f32) -> Pose {
         ..STANDING
     };
     // Both hands on the stick, the right in front.
-    p.hand(0, 0.36, 0.50).hand(1, 0.52, 0.50 + 0.03 * turn)
+    let middle = Vec3::new(0.0, 0.50 + 0.015 * turn, 0.44);
+    let on = |far: f32| (middle + stick_way() * far).to_array();
+    let [[_, low, near], [_, high, far]] = [on(-0.09), on(0.09)];
+    p.grab(0, (0.0, near, low)).grab(1, (0.0, far, high))
 }
 
 /// Taking a fish off the string in the left hand and hanging it over the top pole of a rack.
@@ -1345,7 +1368,7 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
             out.push(Held::RightHand(Part::Flake));
         }
         Some(TaskKind::Hang) if working && m.pause => out.push(Held::RightHand(Part::Flake)),
-        Some(TaskKind::Twist) if working => out.push(Held::Between(Part::Twine, Mat4::IDENTITY)),
+        Some(TaskKind::Twist) if working => out.push(Held::FromHandToHand(Part::Twine)),
         Some(TaskKind::Make | TaskKind::Knap) if working => {
             out.push(Held::RightHand(Part::Cobble));
             out.push(Held::LeftHand(Part::Cobble));
@@ -1539,6 +1562,8 @@ enum Held {
     LeftHand(Part),
     /// Straight down from hand 0 or 1, at this size.
     Below(usize, Part, f32),
+    /// A metre of it, stretched from the left hand to the right.
+    FromHandToHand(Part),
     /// Midway between the hands, turned as the body is, and from there as given.
     Between(Part, Mat4),
 }
@@ -1866,6 +1891,15 @@ pub fn place_parts(
         match held {
             Held::Below(i, p, size) => {
                 put(p, root * at(palm(i)) * Mat4::from_scale(Vec3::splat(size)));
+            }
+            Held::FromHandToHand(p) => {
+                let (a, b) = (palm(0), palm(1));
+                let turned = Quat::from_rotation_arc(Vec3::X, (b - a).normalize_or(Vec3::X));
+                let long = Vec3::new(a.distance(b), 1.0, 1.0);
+                put(
+                    p,
+                    root * Mat4::from_scale_rotation_translation(long, turned, a),
+                );
             }
             Held::Between(p, on) => put(p, root * at((palm(0) + palm(1)) * 0.5) * turn * on),
             Held::LeftHand(p) => put(p, hands[0]),
@@ -2636,10 +2670,10 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
             );
             let flint = [0.36, 0.36, 0.37];
             for (a, b, c) in [(end, l, top), (l, tip, top), (tip, r, top), (r, end, top)] {
-                m.push_tri(a, b, c, flint, 0.0);
+                m.push_tri(a, c, b, flint, 0.0);
             }
-            m.push_tri(end, tip, l, flint, 0.0);
-            m.push_tri(end, r, tip, flint, 0.0);
+            m.push_tri(end, l, tip, flint, 0.0);
+            m.push_tri(end, tip, r, flint, 0.0);
         }
         Part::Ribbon => {
             let (a, b) = (v(0.026, 0.0, 0.0), v(-0.026, 0.0, 0.0));
@@ -2657,8 +2691,8 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
         ),
         Part::Twine => {
             m.push_pole(
-                v(-0.16, 0.0, 0.0),
-                v(0.16, 0.0, 0.0),
+                v(0.0, 0.0, 0.0),
+                v(1.0, 0.0, 0.0),
                 0.004,
                 0.004,
                 5,
