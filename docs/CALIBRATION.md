@@ -619,3 +619,103 @@ Sources added for step 19.7. Numbers start at 101 because other branches of the 
 110. Kamler and others, 2007: activity of red deer in Białowieża; read as a search summary.
 111. Red deer, a tertiary source. https://en.wikipedia.org/wiki/Red_deer
 112. Isle of Rum red deer project: population ecology. https://biology.ed.ac.uk/rumdeer/current-research/population-ecology
+
+## Step 19.9: hunting with spears and bows, 2026-12-23
+
+[Specification](DELTA_SPEC_HUNTING.md). Nothing was tuned towards a number of deer killed. "Estimate" means that no figure was found; several figures come from people of our time with modern arrowheads or dogs, which is said where it matters.
+
+| Setting | Value | Reason | Quality |
+|---|---|---|---|
+| Spear in the air | 16 m/s, let go at 170 cm | Trained throwers with 760 and 800 g copies let go at 15.9 m/s on average, 11.8 to 20.1 [113] | Measured |
+| Aim with a spear | Fitted so that 150 throws of practice hit about as in the trial | 58, 25, 25, 17 and 0% at 5, 10, 15, 20 and 25 m on a bale of 105 by 55 cm [113] | Fitted to a measurement |
+| Distance people try for with a spear | 8 m, 13 m at most when the animal leaves | Recent hunters threw from 7.8 m on average, give or take 2.2 [114] | Measured, read as a summary |
+| Arrow in the air | 35 m/s, let go at 145 cm | 43 m/s for a 30 g arrow from a 42 lb copy of the Meare Heath bow [115], 45 m/s for Hadza bows of 70 lb [116]; less for a hazel bow and a 45 g arrow | Estimate from measurements |
+| Aim with a bow | Fitted: a lifelong archer hits a chest 24 cm across about 60, 20 and 5% of the time at 10, 15 and 20 m | No trial with arrows without feathers was found. An early 20th-century archer called them erratic beyond 10 yards [117]; long front-heavy ones from New Guinea still hit at 20 yards [118] | Estimate |
+| Distance people try for with a bow | 12 m, 18 m at most | As above | Estimate |
+| `pole_minutes`, `spear_minutes` | 30 and 90 min | No timed copy was found. Hardening a point over the fire takes about half an hour [119] | Estimate |
+| `stave_minutes`, `bow_minutes` | 45 min and 25 h | 23 h for a bow with stone tools from green wood [120]; an expert needs far less | Measured, one maker |
+| `bow_cord_cm` | 540 cm of cord | Twisted from nettle, the oldest bowstring known [121]. In the trial a string took 7 h [120] | Estimate |
+| `shaft_minutes`, `arrow_minutes` | 4 min and 2.5 h | 10 h for an arrow with feathers and a stone tip [120], 1 to 2 h among the Tsimane [122]; these have neither | Between two sources |
+| `bow_lasts_shots` | 1,500 on average | The elm bows of Tybrind Vig often broke [123] | Estimate |
+| Spears and arrows that break | Spears 10% on wood, 25% on bone, 1% on the ground; arrows 20, 40 and 3% | | Estimate |
+| Arrows that nobody finds again | 20% of those that miss away from home | Young Ache lose several on one hunt [124] | Estimate |
+| Startled by the shot | 85% of animals, after 0.07 to 0.15 s | Reaction times of white-tailed deer to a bow | Secondary |
+| A hit in heart or lungs | Dies in 4 to 25 s | Deer hit with a bow ran 60 m on average, half of them under 45 m [125] | Measured with modern arrowheads |
+| Hits that do not kill | All in leg and shoulder, 60 to 70% of those in neck, head and haunch | Of 22 deer hit with traditional bows 11 were found, 3 died unfound and 8 lived [126] | Pattern measured, shares estimated |
+| Weights | Red stag 170 kg, hind 110; roe 26 and 24 | Stags 90 to 260 kg, hinds under 150 [111] | Tertiary |
+| Meat and fat of the living weight | 45% (red), 50% (roe) | A carcass is 51 to 65% of a red deer [127]; what can be eaten is 57% of a roe [128] | Measured |
+| `venison_kcal_per_kg` | 1,050 | Roe 950 [129]; a little more for fat | Measured, rounded up |
+| Cutting up | 27 min at least, then 1,180 kcal a minute | A young doe took about 95 min of cutting, and half an hour the second time [130] | Measured, two animals |
+
+What was left out and why:
+
+- **Running a sound deer down.** The well-described cases are kudu at 39 to 42 °C [131], deer in deep snow, and red deer before hounds, half of which got away. A survey found the method among 40% of forest peoples, and snow helped in a third of the cases [132]. The valley has no snow, no dogs and mild summers, so people only follow deer that they have wounded.
+- **Stone tips.** They go in about 10% deeper than sharpened wood [133] and need glue, which the valley does not have.
+- **Feathers.** The valley has no birds. This is what limits the bow most: beyond 10 m an arrow swings, and its spread grows with the square of the distance.
+- **Elm and yew.** Early northern bows are of elm. The valley has no elm, so a stave is a hazel stem about 5 cm thick. Hazel makes a weaker bow.
+- **No plain hunting spear from the Mesolithic was found.** Barbed points and arrows are what survives, so the bow was probably the main weapon. Spears come first here because they need less.
+
+Hits by distance, in trials without an animal (400 shots each):
+
+| | 5 m | 10 m | 15 m | 20 m | 25 m |
+|---|---|---|---|---|---|
+| Spear at a bale of 105 by 55 cm, 150 throws of practice | 64% | 19% | 10% | 6% | 2% |
+| The same in Milks 2019 [113] | 58% | 25% | 25% | 17% | 0% |
+| Spear at the bale, first throws | 34% | 8% | 3% | 1% | 2% |
+| Arrow at the bale, 1,000 shots of practice | 100% | 96% | 60% | 23% | 10% |
+| Arrow at a chest 24 cm across, lifelong archer | 99% | 58% | 17% | 6% | 2% |
+| The same as assumed from the sources | | 60% | 20% | 5% | |
+| Arrow at a chest, first shots | 23% | 5% | 1% | 0% | 0% |
+
+At 15 and 20 m the spears here hit less often than in the trial, which had 24 and 18 throws there. Nobody in the valley throws at an animal from so far.
+
+Ten years in two valleys, where nobody knows any of this at the start:
+
+| | Seed 20260813 | Seed 3 |
+|---|---|---|
+| Deer killed (red and roe) | 59 (23 and 36) | 45 (19 and 26) |
+| Killed in the best and the worst year | 17 and 0 | 12 and 1 |
+| Venison in all food eaten | 1.3% | 0.7% |
+| Best year | 3.8% | 3.9% |
+| Hunter-days for a deer | 28 | 41 |
+| Red deer per km², lowest and highest at the end of a year | 2.59 and 3.11 | 2.58 and 3.34 |
+| Roe deer per km² | 2.25 and 3.17 | 1.99 and 3.51 |
+| Hares hit | 1 | 1 |
+
+Among the Hadza, with better bows, 3.4% of hunter-days ended with a large animal [134]; here 3.6 and 2.4%. The herds hold in both valleys. Without hunting they ran from 1.84 to 4.05 red and from 2.68 to 3.86 roe (step 19.7), so roe stand somewhat lower where they are hunted.
+
+Throws and shots at live animals, both valleys together (hits of tries):
+
+| | under 5 m | 5 to 10 m | 10 to 15 m | 15 to 20 m | further |
+|---|---|---|---|---|---|
+| Spear at a deer | 1 of 5 | 8 of 37 | 1 of 7 | none tried | none tried |
+| Arrow at a deer | 6 of 6 | 57 of 94 | 129 of 270 | 1 of 23 | 0 of 2 |
+| Spear at a hare | 0 of 1 | 0 of 2 | none tried | none tried | none tried |
+| Arrow at a hare | 1 of 2 | 0 of 2 | 1 of 9 | none tried | 0 of 1 |
+
+People tried for a hare 17 times in twenty years of both valleys. A hare sits tight and is hard to see, and one that is seen is small, so hunting them seldom works and snares stay the way to catch them.
+
+Sources added for step 19.9:
+
+113. Milks and others, 2019: external ballistics of Pleistocene hand-thrown spears. https://doi.org/10.1038/s41598-018-37904-w
+114. Churchill, 1993: weapon technology and prey size; read as a search summary.
+115. Somerset Archaeology and Natural History Society: a copy of the Meare Heath bow.
+116. Hadza bows; abstract. https://scholars.duke.edu/publication/1323613
+117. Pope, Hunting with the Bow and Arrow, 1923.
+118. Ashby on arrows of New Guinea, on the site of a maker of arrows.
+119. Ennos and Chan, 2016: fire-hardening spear wood does slightly harden it, but makes it much weaker and more brittle; the time read as a search summary.
+120. A bow, a string and arrows made with stone tools for the Kierikki centre, EXARC Journal. https://exarc.net/ark:/88735/10538
+121. The bowstrings of La Draga, read in a news report.
+122. Tsimane bows and arrows; read as a search summary.
+123. Bows and arrows of Tybrind Vig, Journal of Danish Archaeology. https://tidsskrift.dk/jda/article/download/126204/172585/265976
+124. Hill and Hawkes, 1983: hunting among the Ache. https://www.unm.edu/~robwal/achehunt.pdf
+125. Bow hunting of roe deer in Denmark, technical report 218. https://dce2.au.dk/pub/TR218.pdf
+126. Ditchkoff and others, 1998: wounding of white-tailed deer by traditional archery.
+127. FAO: deer farming, carcass yields. https://www.fao.org/4/X6529E/X6529E08.htm
+128. Weiner, 1973: dressing percentage and composition of roe deer; Acta Theriologica.
+129. Norwegian food composition table. https://www.matvaretabellen.no
+130. Butchering a deer with stone tools, University of California Archaeological Research Facility 33.
+131. Liebenberg, 2006: persistence hunting by modern hunter-gatherers; page read.
+132. Morin and Winterhalder, 2024: running down prey. https://escholarship.org/content/qt09p20578/qt09p20578.pdf
+133. Making a point: wood- versus stone-tipped projectiles, Antiquity.
+134. Hawkes, O'Connell and Blurton Jones, 2014: more lessons from the Hadza about men's work.

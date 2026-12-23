@@ -780,7 +780,7 @@ fn bows_break_in_the_end() {
 
 /// Ten years of people who start out knowing nothing of any of this: how many deer they kill, what
 /// that gives them, how often they hit from how far, and whether the herds last.
-/// `cargo test --release -p valley-core --test hunting ten_years -- --ignored --nocapture`
+/// `cargo test --release -p valley-core --test all ten_years -- --ignored --nocapture`
 fn ten_years(seed: u32) {
     let mut s = create_valley(ValleyConfig {
         seed,
