@@ -1,12 +1,11 @@
 //! People pick leaves for the beds and shelters that keep them warm at night.
 
-mod common;
-
-use common::give_shelter;
+use crate::common::give_shelter;
+use crate::shared_land::create_valley;
 use valley_core::calendar::run_day_of;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
-use valley_core::engine::{ValleyState, create_valley, step_valley};
+use valley_core::engine::{ValleyState, step_valley};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;
 use valley_core::units::{Kg, MINUTES_PER_DAY, Minute};

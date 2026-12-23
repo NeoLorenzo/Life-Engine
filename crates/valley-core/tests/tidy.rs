@@ -1,11 +1,10 @@
 //! Firewood lies where it was dropped, and those it bothers stack it.
 
-mod common;
-
-use common::give_shelter;
+use crate::common::give_shelter;
+use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
-use valley_core::engine::{ValleyState, create_valley, step_valley};
+use valley_core::engine::{ValleyState, step_valley};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::nature::derive_nature;
 use valley_core::tidy::loose_wood;

@@ -81,7 +81,7 @@ cargo test --workspace
 Run the full canonical 24-scenario fingerprint suite in release mode (including all 3 seeds per configuration, the 40-founder valley, and `days_per_year = 8 / 365`):
 
 ```bash
-cargo test --release -p valley-core --test fingerprints -- --include-ignored --test-threads=1
+cargo test --release -p valley-core --test all fingerprints:: -- --include-ignored
 ```
 
 ## Documentation

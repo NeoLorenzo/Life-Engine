@@ -438,3 +438,18 @@ fn config_and_local_view_purity_harness() {
         AgentIntent::Forage { place: PlaceId(2) }
     );
 }
+
+/// A test file missing from `tests/all.rs` would never run, and nothing would say so.
+#[test]
+fn every_test_file_is_part_of_the_one_test_program() {
+    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let all = fs::read_to_string(tests.join("all.rs")).expect("read tests/all.rs");
+    for entry in fs::read_dir(&tests).expect("read tests directory") {
+        let path = entry.expect("directory entry").path();
+        let name = path.file_stem().and_then(|s| s.to_str()).expect("name");
+        assert!(
+            name == "all" || all.lines().any(|line| line == format!("mod {name};")),
+            "add `mod {name};` to tests/all.rs"
+        );
+    }
+}

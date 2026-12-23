@@ -1,8 +1,9 @@
 //! People who live alone and see each other come together.
 
+use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::{SeasonWindow, ValleyConfig};
-use valley_core::engine::{ValleyEvent, ValleyState, advance_valley, create_valley};
+use valley_core::engine::{ValleyEvent, ValleyState, advance_valley};
 use valley_core::food::{FoodKind, FoodLot};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::tasks::ActionReason;

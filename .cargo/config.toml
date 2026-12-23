@@ -1,0 +1,3 @@
+# Each running test can hold a whole valley. One test per processor thread filled the computer's memory.
+[env]
+RUST_TEST_THREADS = "4"

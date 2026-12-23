@@ -1,12 +1,13 @@
 //! Starter shelters: who fits under one, who builds one, who shares one, and who helps.
 
-mod common;
-
-use common::{HOUR, books_balance, give_shelter, one_hearth, people, rebalance, run, spring};
+use crate::common::{
+    HOUR, books_balance, give_shelter, one_hearth, people, rebalance, run, spring,
+};
+use crate::shared_land::create_valley;
 use valley_core::calendar::run_day_of;
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
-    Pregnancy, ValleyEvent, ValleyState, ValleyWorkspace, advance_valley_with_cache, create_valley,
+    Pregnancy, ValleyEvent, ValleyState, ValleyWorkspace, advance_valley_with_cache,
 };
 use valley_core::geometry::distance;
 use valley_core::huts::{

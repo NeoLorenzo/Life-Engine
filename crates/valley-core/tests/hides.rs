@@ -1,12 +1,11 @@
 //! People scrape and dry the skins of the hares they trap, soften them by the fire, and sleep on
 //! them.
 
-mod common;
-
-use common::give_shelter;
+use crate::common::give_shelter;
+use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
-use valley_core::engine::{ValleyState, advance_valley, create_valley};
+use valley_core::engine::{ValleyState, advance_valley};
 use valley_core::food::{FoodKind, FoodLot};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;

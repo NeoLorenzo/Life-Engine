@@ -1,8 +1,6 @@
 //! Better shelters: what each tier takes and gives, who comes to know it, and who builds it.
 
-mod common;
-
-use common::{HOUR, books_balance, days, give_shelter, one_hearth, people, run, spring};
+use crate::common::{HOUR, books_balance, days, give_shelter, one_hearth, people, run, spring};
 use valley_core::axes::Axe;
 use valley_core::calendar::run_day_of;
 use valley_core::config::ValleyConfig;

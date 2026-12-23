@@ -1,13 +1,12 @@
 //! Stage F generation tests ported from `archive/ts-browser-life19:src/valley/generations.test.ts`.
 
-mod common;
-
-use common::give_shelter;
+use crate::common::give_shelter;
+use crate::shared_land::create_valley;
 use valley_core::calendar::{day_of, run_day_of};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
-    DeathCause, DeathEvent, ValleyEvent, ValleyState, clone_valley, create_valley, step_valley,
+    DeathCause, DeathEvent, ValleyEvent, ValleyState, clone_valley, step_valley,
 };
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::forager::{decide_task, family_food_need, in_range};

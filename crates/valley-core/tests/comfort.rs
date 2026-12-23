@@ -1,8 +1,6 @@
 //! Comfort: what it is made of, how it follows the nights, and what the uncomfortable do about it.
 
-mod common;
-
-use common::{days, give_shelter, one_hearth, people, run, spring};
+use crate::common::{days, give_shelter, one_hearth, people, run, spring};
 use valley_core::comfort::{FULL, Rest};
 use valley_core::config::ValleyConfig;
 use valley_core::cord::Job;

@@ -1,9 +1,10 @@
 //! Choosing where to live: leaving, joining, moving and splitting camps.
 
+use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::{SeasonWindow, ValleyConfig};
 use valley_core::cord::{bark_peels, tied_cm};
-use valley_core::engine::{FishMemory, ValleyState, create_valley, step_valley};
+use valley_core::engine::{FishMemory, ValleyState, step_valley};
 use valley_core::geometry::distance;
 use valley_core::huts::Tier;
 use valley_core::invariants::check_valley_invariants;
@@ -12,8 +13,7 @@ use valley_core::social::{choose_camp_flag, new_group};
 use valley_core::ties::{NO_TIE, Tie};
 use valley_core::units::{Cm, Kcal, Kg, Minute, PerMille, PointCm};
 
-mod common;
-use common::give_shelter;
+use crate::common::give_shelter;
 
 const EVENING: i64 = 1_440 + 1_200;
 const NEXT_NIGHT: i64 = 2 * 1_440 + 1_300;
