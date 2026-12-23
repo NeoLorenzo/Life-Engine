@@ -750,6 +750,11 @@ fn spare_for(config: &ValleyConfig, giver: &Forager, asker: &Forager) -> (i32, C
     if arms.staves > 0 && arms.bows == 0 && giver.job != Some(Job::Bow) {
         own.cord.0 += config.bow_cord_cm.0;
     }
+    // A house on posts takes logs, so whoever has no axe keeps the cord to bind one.
+    let posts = matches!(giver.job, Some(Job::Better { tier, .. }) if tier == Tier::PostHouse);
+    if posts && giver.axe.is_none() && giver.spare_axe.is_none() && giver.making.is_none() {
+        own.cord.0 += config.axe_cord_cm.0;
+    }
     // Nobody gives away the flake they cut with.
     let edge = lacks.edge && asker.gear.core == 0 && asker.stone == 0 && giver.gear.flakes > 1;
     let cord = (giver.gear.cord.0 - own.cord.0).clamp(0, lacks.cord.0);
@@ -1051,6 +1056,33 @@ mod tests {
             ..crate::ties::NO_TIE
         };
         s.foragers[one].ties.insert(other, tie);
+    }
+
+    #[test]
+    fn whoever_needs_an_axe_for_a_house_on_posts_keeps_the_cord_for_it() {
+        let given = |has_axe: bool| {
+            let mut s = two_people();
+            knows_well(&mut s, 1, 0);
+            let cord = s.config.axe_cord_cm;
+            s.foragers[1].gear = gear(0, cord.0);
+            s.foragers[1].axe = has_axe.then_some(crate::axes::Axe {
+                id: 0,
+                technique: 0,
+                quality: 100,
+                logs_left: 9,
+                maker_id: 1,
+                made_minute: Minute(0),
+            });
+            s.foragers[1].job = Some(Job::Better {
+                tier: Tier::PostHouse,
+                sleeps: 2,
+            });
+            s.foragers[0].job = Some(Job::Axe);
+            ask_for_gear(&mut s, 0, &[1], Minute(0), &mut Vec::new());
+            s.foragers[0].gear.cord
+        };
+        assert_eq!(given(false), Cm(0));
+        assert!(given(true) > Cm(0));
     }
 
     #[test]
