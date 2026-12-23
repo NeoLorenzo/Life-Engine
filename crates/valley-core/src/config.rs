@@ -7,6 +7,7 @@
 use crate::geometry::{isqrt_u64, ring_of};
 use crate::lore::{ASSUMED, SKILL_RULES, Skill, SkillRule, SkillSet};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PerMille};
+use crate::wild_foods::WildFoods;
 
 /// Exact !Kung Siler mean yearly mortality hazards per million for ages `0..=110`
 /// (Gurven & Kaplan 2007, Table 2; `b1 = 0.913`), sourced in `docs/CALIBRATION.md`.
@@ -802,6 +803,9 @@ pub struct ValleyConfig {
     pub weak_per_mille: PerMille,
     /// Share of a full reserve at which hunger overrides every other caution.
     pub starving_per_mille: PerMille,
+
+    /// Roots and whatever else grows or lives wild besides berries, hazels, fish, hares and deer.
+    pub wild: WildFoods,
 }
 
 impl Default for ValleyConfig {
@@ -1333,6 +1337,8 @@ impl Default for ValleyConfig {
             fecund_reserve_kcal: Kcal(56_000),
             weak_per_mille: PerMille(600),
             starving_per_mille: PerMille(300),
+
+            wild: WildFoods::default(),
         }
     }
 }
@@ -2479,6 +2485,7 @@ impl ValleyConfig {
         self.validate_hares(&mut errors);
         self.validate_stores(&mut errors);
         self.validate_lore(&mut errors);
+        self.wild.validate(&mut errors);
 
         if errors.is_empty() {
             Ok(())

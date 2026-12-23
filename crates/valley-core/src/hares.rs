@@ -15,7 +15,6 @@ use crate::places::{PATCH_CM, PlaceTable};
 use crate::rng::{RngStream, StreamKind, mix_seed};
 use crate::routes::line_corridor;
 use crate::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
-use crate::view::PlaceKind;
 
 /// Feeding spots on one hare's round.
 pub const ROUND: usize = 8;
@@ -473,7 +472,7 @@ fn hollows_of(places: &PlaceTable, spot: PointCm, tag: u32) -> [PointCm; HOLLOWS
     let mut cover = Vec::new();
     places.for_each_patch_within(spot.x.0, spot.y.0, SPOT_RADIUS_CM + PATCH_CM, |patch| {
         for id in places.places_in(patch) {
-            if places.kind[id] != PlaceKind::StoneOutcrop {
+            if places.kind[id].is_cover() {
                 cover.extend(
                     places
                         .plants(id)

@@ -17,6 +17,7 @@ use crate::config::ValleyConfig;
 use crate::cooking::{Building, BuiltEvent, CookedEvent, Structure, home_fire};
 use crate::cord::Job;
 use crate::deer::Deers;
+use crate::digging::{DiggingStick, StickTotals};
 use crate::drying::{HungEvent, Larder};
 use crate::fire::{FeedEvent, FireEvent};
 use crate::fish::{FishStock, fish_capacity};
@@ -422,6 +423,7 @@ pub struct ValleyTotals {
     /// Flakes, bark, strips, nettles and cord.
     pub cord: crate::cord::CordTotals,
     pub spears: crate::spear::SpearTotals,
+    pub digging_sticks: StickTotals,
 }
 
 /// Per-day summary counters matching TypeScript `DaySummary`.
@@ -462,6 +464,7 @@ pub struct DaySummary {
     pub gathered_fish_kcal: i64,
     pub gathered_hare_kcal: i64,
     pub gathered_venison_kcal: i64,
+    pub gathered_roots_kcal: i64,
     pub cooked_kcal: i64,
     pub dried_kcal: i64,
     pub wood_stock: i64,
@@ -712,6 +715,7 @@ pub struct Forager {
     pub larder: Larder,
     pub trapping: Trapping,
     pub spear: Option<Spear>,
+    pub digging_stick: Option<DiggingStick>,
     /// How comfortable the last nights were, in millionths. `None` until they have slept once.
     pub comfort: Option<i32>,
     pub skins: Skins,
@@ -771,7 +775,6 @@ impl Forager {
     }
 
     pub fn task_actor(&self) -> TaskActor<'_> {
-        let food = carried_by_food(&self.carried);
         TaskActor {
             nature: &self.nature,
             position: self.position,
@@ -785,14 +788,7 @@ impl Forager {
             water_time_remainder: self.water_time_remainder,
             carried_wood: self.wood,
             trip_wood: self.trip_wood,
-            berries_kcal: Kcal(food.berries as i32),
-            nuts_kcal: Kcal(food.nuts as i32),
-            fish_kcal: Kcal((food.fish + food.cooked_fish) as i32),
-            dried_fish_kcal: Kcal(food.dried_fish as i32),
-            hare_kcal: Kcal((food.hare + food.cooked_hare) as i32),
-            venison_kcal: Kcal((food.venison + food.cooked_venison) as i32),
-            dried_hare_kcal: Kcal(food.dried_hare as i32),
-            dried_venison_kcal: Kcal(food.dried_venison as i32),
+            food: carried_by_food(&self.carried),
             log: self.log,
             bark: self.bark,
             leaves: self.leaves,
@@ -1445,13 +1441,13 @@ fn sum_slice(values: &[i32], from: usize, to: usize) -> i64 {
 }
 
 fn food_stocks(stocks: &PlaceStocks, places: &PlaceTable) -> (i64, i64) {
-    let berries = places
-        .kind
-        .partition_point(|&k| k == PlaceKind::BerryThicket);
-    (
-        sum_slice(&stocks.food_stock, 0, berries),
-        sum_slice(&stocks.food_stock, berries, places.count),
-    )
+    let of = |kind: PlaceKind| -> i64 {
+        let held = places.kind.iter().zip(&stocks.food_stock);
+        held.filter(|&(&k, _)| k == kind)
+            .map(|(_, &kcal)| i64::from(kcal))
+            .sum()
+    };
+    (of(PlaceKind::BerryThicket), of(PlaceKind::HazelThicket))
 }
 
 fn places_known(person: &Forager) -> i64 {
@@ -1531,6 +1527,7 @@ fn empty_day(
         gathered_fish_kcal: 0,
         gathered_hare_kcal: 0,
         gathered_venison_kcal: 0,
+        gathered_roots_kcal: 0,
         cooked_kcal: 0,
         dried_kcal: 0,
         wood_stock: sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len()),
@@ -1956,8 +1953,10 @@ fn settle_valley(
             .map(|p| i64::from(p.energy_kcal.0))
             .sum::<i64>();
     let spears = crate::spear::held(&foragers);
+    let sticks = crate::digging::held(&foragers);
     let initial_wood = sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len())
-        + crate::spear::spear_wood(&config, &foragers);
+        + crate::spear::spear_wood(&config, &foragers)
+        + crate::digging::stick_wood(&config, &foragers);
     let initial_logs = sum_slice(&stocks.log_stock, 0, stocks.log_stock.len());
     let initial_stones = sum_slice(&stocks.stone_stock, 0, stocks.stone_stock.len());
 
@@ -1999,6 +1998,10 @@ fn settle_valley(
             initial_stones,
             spears: crate::spear::SpearTotals {
                 made: spears,
+                gone: 0,
+            },
+            digging_sticks: StickTotals {
+                made: sticks,
                 gone: 0,
             },
             ..ValleyTotals::default()
@@ -2640,6 +2643,7 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.gathered_fish_kcal);
     h.write_i64(d.gathered_hare_kcal);
     h.write_i64(d.gathered_venison_kcal);
+    h.write_i64(d.gathered_roots_kcal);
     h.write_i64(d.cooked_kcal);
     h.write_i64(d.dried_kcal);
     h.write_i64(d.wood_stock);
@@ -2699,6 +2703,7 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.eaten.eaten_fish_kcal);
     h.write_i64(d.eaten.eaten_hare_kcal);
     h.write_i64(d.eaten.eaten_venison_kcal);
+    h.write_i64(d.eaten.eaten_roots_kcal);
     h.write_i64(d.fire_dark_hours);
     h.write_i64(d.logs_cut);
     h.write_i64(d.axes_made);
@@ -2832,6 +2837,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         person.skins.digest(&mut |v| combined_h.write_i64(v));
         person.lore.digest(&mut |v| combined_h.write_i64(v));
         combined_h.write_opt_i64(person.spear.map(|s| s.used));
+        combined_h.write_opt_i64(person.digging_stick.map(|s| s.used));
     }
     ValleyDigest {
         days,

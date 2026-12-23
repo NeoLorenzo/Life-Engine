@@ -344,7 +344,7 @@ pub(crate) fn plants_ahead(
                 PlaceKind::WoodStand => (TRUNK_CM, i64::MAX),
                 PlaceKind::HazelThicket => (STEMS_CM, i64::MAX),
                 PlaceKind::BerryThicket => (BUSH_CM, BUSH_HIGH_CM),
-                PlaceKind::StoneOutcrop => continue,
+                _ => continue,
             };
             for plant in places.plants(id) {
                 let p = places.plant_point(plant);

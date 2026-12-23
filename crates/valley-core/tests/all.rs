@@ -24,6 +24,7 @@ mod leaves;
 mod nearest_water;
 mod plants;
 mod pools;
+mod roots;
 mod shared_land;
 mod shelters;
 mod shots;

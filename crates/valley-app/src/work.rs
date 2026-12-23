@@ -19,6 +19,7 @@ use valley_core::units::Cm;
 use valley_core::units::Kcal;
 use valley_core::units::PointCm;
 use valley_core::view::PlaceKind;
+use valley_core::wild_foods::food_of;
 
 use crate::camp::{Camps, Goods, Hung, Item, Piece, plan, right_of, skins_carried, tied_m};
 use crate::fibre::{STRIP_CM, cut_spot, peel_spot};
@@ -27,6 +28,7 @@ use crate::goods::{Flesh, hung_at, loose_at};
 use crate::people::{Act, BERRY_M, Carrying, NUT_M, PICK_M, thrust_at};
 use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
+use crate::wild;
 
 /// The task someone is at, and all of what it does by its end.
 #[derive(Debug, Clone, Default)]
@@ -107,10 +109,7 @@ impl Work {
                 let picking = state.stocks.pickers.get(&p.id);
                 let place =
                     state.layout.places.kind[task.place_id.filter(|_| !takes.is_empty())?];
-                let food = match place {
-                    PlaceKind::BerryThicket => FoodKind::Berries,
-                    _ => FoodKind::Nuts,
-                };
+                let food = food_of(place).unwrap_or(FoodKind::Nuts);
                 Self {
                     full: match (kind, place) {
                         (TaskKind::Leaves, _) => config.leaf_kg_per_year.0,
@@ -136,7 +135,7 @@ impl Work {
 pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying {
     let load = load_of(&p.task_actor());
     let config = &state.config;
-    let kg = |food: FoodKind, kcal: i32| kcal as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
+    let kg = |food: FoodKind, kcal: i64| kcal as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
     // What is still raw first: that is what they hang up.
     let pieces = |raw: bool| {
         let lots = p
@@ -156,13 +155,15 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         },
         log: load.log > 0,
         bark: load.bark > Cm(0),
-        berries_kg: kg(FoodKind::Berries, load.berries_kcal.0),
-        nuts_kg: kg(FoodKind::Nuts, load.nuts_kcal.0),
+        berries_kg: kg(FoodKind::Berries, load.food.berries),
+        nuts_kg: kg(FoodKind::Nuts, load.food.nuts),
         strung: (pieces(true).chain(pieces(false)))
             .filter(|piece| piece.flesh != Flesh::Venison)
             .collect(),
-        venison_kg: kg(FoodKind::Venison, load.venison_kcal.0)
-            + kg(FoodKind::DriedVenison, load.dried_venison_kcal.0),
+        venison_kg: kg(
+            FoodKind::Venison,
+            load.food.venison + load.food.cooked_venison,
+        ) + kg(FoodKind::DriedVenison, load.food.dried_venison),
         hangs: None,
         over_fire: (goods.cooking.as_ref().filter(|c| !c.on_spit))
             .map_or_else(Vec::new, |c| c.food.clone()),
@@ -221,6 +222,8 @@ const STICK_S: f64 = 2.4;
 const HEAP_S: f64 = 1.7;
 const STONE_S: f64 = 3.0;
 const DOWN_S: f64 = 2.6;
+/// A root of burdock, or a length of the rootstock of reedmace.
+const ROOT_KG: f32 = 0.23;
 /// Three hazelnuts, which mostly grow two to four together.
 const CLUSTER_KG: f32 = 0.0072;
 /// Loose sticks carried to the stack at once.
@@ -451,21 +454,27 @@ impl Works {
         let hours = (minute - work.start as f64) / 60.0;
         let got = f64::from(work.ahead) + f64::from(work.per_hour) * hours.max(0.0);
         let kind = |t: &PlantShare| world.plants.get(t.plant).map(|p| p.kind);
-        let berries = work.takes.first().and_then(kind) == Some(PlantKind::Berry);
-        // A kcal of berries is what a hand closes round once.
-        let (hands, at_once) = match berries {
-            true => (2.0, 1.0),
-            false => (1.0, f64::from((CLUSTER_KG * work.kcal_per_kg).round())),
+        let of = work.takes.first().and_then(kind);
+        let heavy = |kg: f32| f64::from((kg * work.kcal_per_kg).round());
+        // A kcal of berries is what a hand closes round once. A root takes many a push of the stick.
+        let (hands, at_once) = match of {
+            Some(PlantKind::Berry) => (Some(2.0), 1.0),
+            Some(PlantKind::Burdock | PlantKind::Reedmace) => (None, heavy(ROOT_KG)),
+            _ => (Some(1.0), heavy(CLUSTER_KG)),
         };
-        doing.beat = Some(((got / at_once / hands) as f32, false));
+        doing.beat = hands.map(|hands| ((got / at_once / hands) as f32, false));
         let mut left = match got >= f64::from(all) {
             true => all,
             false => ((got / at_once).floor() * at_once) as i32,
         };
         let kg = left as f32 / work.kcal_per_kg.max(1.0);
-        match berries {
-            true => doing.with.berries_kg += kg,
-            false => doing.with.nuts_kg += kg,
+        match of {
+            Some(PlantKind::Berry) => doing.with.berries_kg += kg,
+            Some(PlantKind::Burdock | PlantKind::Reedmace) if left == 0 => {}
+            Some(PlantKind::Burdock | PlantKind::Reedmace) => {
+                doing.with.strung.extend(Piece::cut(Flesh::Root, kg));
+            }
+            _ => doing.with.nuts_kg += kg,
         }
         for take in &work.takes {
             let done = left.min(take.takes);
@@ -502,6 +511,8 @@ impl Works {
             let next = |of| flora::fruit_left(percent, of).saturating_sub(1 + *others * 3);
             let (fruit, reach) = match plant.kind {
                 PlantKind::Berry => (flora::berry(next(flora::BERRIES)), BERRY_M),
+                PlantKind::Burdock => (wild::burdock(next(wild::BURDOCKS)), BERRY_M),
+                PlantKind::Reedmace => (wild::reeds(next(wild::REEDS)), BERRY_M),
                 _ => (flora::nut(next(flora::NUTS)), NUT_M),
             };
             *others += 1;
@@ -1024,7 +1035,7 @@ mod tests {
                         assert_eq!(now.unwrap_or(of(before)), of(after), "{what}");
                     }
                     TaskKind::Pick | TaskKind::Nuts => {
-                        let kg = |c: &Carrying| c.berries_kg + c.nuts_kg;
+                        let kg = |c: &Carrying| c.food_kg() + roots_kg(c);
                         let off = kg(shown) - kg(&settled.carrying);
                         assert!(off.abs() < 0.3, "{what}: {off} kg");
                     }
@@ -1115,7 +1126,8 @@ mod tests {
                     match task {
                         TaskKind::Pick | TaskKind::Nuts | TaskKind::Store => {
                             // A cluster of nuts may be only half off.
-                            let off = shown.food_kg() - now.food_kg();
+                            let kg = |c: &Carrying| c.food_kg() + roots_kg(c);
+                            let off = kg(shown) - kg(now);
                             // The hungry eat from their hands as they stop.
                             let ate = stopped && off > 0.0;
                             assert!(ate || off.abs() < 0.0076, "{what}: {off} kg");
@@ -1199,6 +1211,12 @@ mod tests {
                         panic!("a bush has a stock");
                     };
                     let (all, reach): (Vec<Vec3>, f32) = match plant.kind {
+                        PlantKind::Burdock => {
+                            ((0..wild::BURDOCKS).map(wild::burdock).collect(), BERRY_M)
+                        }
+                        PlantKind::Reedmace => {
+                            ((0..wild::REEDS).map(wild::reeds).collect(), BERRY_M)
+                        }
                         PlantKind::Berry => {
                             ((0..flora::BERRIES).map(flora::berry).collect(), BERRY_M)
                         }
@@ -1256,6 +1274,11 @@ mod tests {
             }
         });
         assert!(landed > 5, "{landed} fish");
+    }
+
+    fn roots_kg(with: &Carrying) -> f32 {
+        let roots = with.strung.iter().filter(|p| p.flesh == Flesh::Root);
+        roots.map(|p| p.kg).sum()
     }
 
     fn picks(task: Option<TaskKind>) -> bool {

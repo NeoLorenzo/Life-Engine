@@ -11,7 +11,7 @@ use glam::{Vec2, Vec3, Vec4};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::mesh::mesh_height;
-use valley_core::places::{TreeKind, TreeState, capacity_of, whole_tree};
+use valley_core::places::{KINDS, TreeKind, TreeState, capacity_of, whole_tree};
 use valley_core::view::PlaceKind;
 
 use crate::camera::Camera;
@@ -19,6 +19,7 @@ use crate::flora::{self, FELLED_LOGS};
 use crate::geometry::ModelMeshData;
 use crate::ground::Ground;
 use crate::season::visual_hash01;
+use crate::wild;
 
 /// Floats per instance: foot and yaw, then width, height, state and look plus tint, then the ground
 /// round it as in [`ground_words`].
@@ -35,6 +36,8 @@ pub enum PlantKind {
     Berry,
     WoodPile,
     Stone,
+    Burdock,
+    Reedmace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +89,8 @@ pub fn drawn_plants(state: &ValleyState, half_cm: f32) -> impl Iterator<Item = D
             PlaceKind::HazelThicket => PlantKind::Hazel,
             PlaceKind::WoodStand => PlantKind::Tree,
             PlaceKind::StoneOutcrop => PlantKind::Stone,
+            PlaceKind::Burdock => PlantKind::Burdock,
+            PlaceKind::Reedmace => PlantKind::Reedmace,
         };
         places.plants(id).map(move |plant| at(plant, kind))
     });
@@ -145,8 +150,9 @@ fn pile_state(config: &ValleyConfig, tree: &TreeState) -> PlantState {
 /// The indices of all plants of one kind, which follow each other.
 fn all_of(state: &ValleyState, kind: PlaceKind) -> Range<usize> {
     let places = &state.layout.places;
-    let first = places.kind.partition_point(|&k| (k as u8) < kind as u8);
-    let end = places.kind.partition_point(|&k| k as u8 <= kind as u8);
+    let rank = |kind: PlaceKind| KINDS.iter().position(|&k| k == kind);
+    let first = places.kind.partition_point(|&k| rank(k) < rank(kind));
+    let end = places.kind.partition_point(|&k| rank(k) <= rank(kind));
     if first == end {
         return 0..0;
     }
@@ -166,6 +172,8 @@ pub fn plant_states(state: &ValleyState) -> impl Iterator<Item = PlantState> {
     let piles = tree_states(state).map(move |tree| pile_state(config, &tree));
     food(PlaceKind::BerryThicket)
         .chain(food(PlaceKind::HazelThicket))
+        .chain(food(PlaceKind::Burdock))
+        .chain(food(PlaceKind::Reedmace))
         .chain(standing)
         .chain(stones)
         .chain(piles)
@@ -202,7 +210,12 @@ impl PlantsSeen {
                 changes.push((index as u32, state));
             }
         };
-        for kind in [PlaceKind::BerryThicket, PlaceKind::HazelThicket] {
+        for kind in [
+            PlaceKind::BerryThicket,
+            PlaceKind::HazelThicket,
+            PlaceKind::Burdock,
+            PlaceKind::Reedmace,
+        ] {
             let full = capacity_of(config, kind);
             let bushes = all_of(state, kind);
             // Most stretches are as they were, and comparing them whole is quick.
@@ -248,12 +261,14 @@ const NEAR_M: f32 = 110.0;
 const MID_M: f32 = 900.0;
 
 /// How a plant looks. The engine has no tree species, so a tree's is only for variety.
-const LOOKS: usize = 7;
+const LOOKS: usize = 9;
 const TREE_LOOKS: usize = 3;
 const HAZEL: usize = 3;
 const BERRY: usize = 4;
 const WOOD_PILE: usize = 5;
 const STONE: usize = 6;
+const BURDOCK: usize = 7;
+const REEDMACE: usize = 8;
 
 /// Meshes of each look from near to far, as indices into [`plant_meshes`].
 const MODELS: [[usize; 3]; LOOKS] = [
@@ -264,6 +279,8 @@ const MODELS: [[usize; 3]; LOOKS] = [
     [11, 12, 12],
     [13, 13, 13],
     [14, 14, 14],
+    [16, 17, 17],
+    [18, 19, 19],
 ];
 const FELLED_MODEL: usize = 15;
 
@@ -277,6 +294,8 @@ const REACH_M: [f32; LOOKS] = [
     1_200.0,
     250.0,
     120.0,
+    400.0,
+    1_200.0,
 ];
 
 /// What a camera can see and what its sun shades.
@@ -310,6 +329,10 @@ pub fn plant_meshes() -> Vec<ModelMeshData> {
         flora::wood_pile(),
         flora::loose_stone(),
         flora::felled_tree(),
+        wild::burdock_clump(),
+        wild::burdock_far(),
+        wild::reedmace(),
+        wild::reedmace_far(),
     ]
 }
 
@@ -362,6 +385,8 @@ fn look_of(plant: &DrawnPlant) -> usize {
         PlantKind::Berry => BERRY,
         PlantKind::WoodPile => WOOD_PILE,
         PlantKind::Stone => STONE,
+        PlantKind::Burdock => BURDOCK,
+        PlantKind::Reedmace => REEDMACE,
     }
 }
 
@@ -374,8 +399,8 @@ fn ground_points() -> [Vec<Vec2>; LOOKS] {
     let ends = |wood: &[flora::Lying]| wood.iter().flat_map(|w| w.ends).collect::<Vec<_>>();
     let sides = || [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].map(|d| d * SIDE_M);
     std::array::from_fn(|look| match look {
-        HAZEL => Vec::new(),
-        BERRY | STONE => sides().to_vec(),
+        HAZEL | REEDMACE => Vec::new(),
+        BERRY | STONE | BURDOCK => sides().to_vec(),
         WOOD_PILE => ends(&flora::sticks()),
         _ => ends(&flora::logs()),
     })
@@ -428,7 +453,7 @@ fn ground_words(
         let (px, pz) = spot(*p);
         *rise = ground.height(px, pz) - y;
     }
-    if look != BERRY && look != STONE {
+    if ![BERRY, STONE, BURDOCK].contains(&look) {
         for (ends, p) in rises
             .as_chunks_mut::<2>()
             .0
@@ -833,6 +858,8 @@ mod tests {
                 PlaceKind::HazelThicket => PlantKind::Hazel,
                 PlaceKind::WoodStand => PlantKind::Tree,
                 PlaceKind::StoneOutcrop => PlantKind::Stone,
+                PlaceKind::Burdock => PlantKind::Burdock,
+                PlaceKind::Reedmace => PlantKind::Reedmace,
             };
             for i in places.plants(id) {
                 let foot = (places.plant_x[i], places.plant_y[i]);

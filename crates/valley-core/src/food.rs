@@ -24,10 +24,14 @@ pub enum FoodKind {
     Venison = 8,
     CookedVenison = 9,
     DriedVenison = 10,
+    /// Roots of burdock and reedmace, too tough to eat until they are roasted.
+    Roots = 11,
+    CookedRoots = 12,
+    DriedRoots = 13,
 }
 
 impl FoodKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::Berries,
         Self::Nuts,
         Self::Fish,
@@ -39,6 +43,9 @@ impl FoodKind {
         Self::Venison,
         Self::CookedVenison,
         Self::DriedVenison,
+        Self::Roots,
+        Self::CookedRoots,
+        Self::DriedRoots,
     ];
 
     #[inline]
@@ -49,13 +56,16 @@ impl FoodKind {
     /// Whether people eat it as it is.
     #[inline]
     pub const fn is_ready(self) -> bool {
-        !matches!(self, Self::Fish | Self::Hare | Self::Venison)
+        !matches!(self, Self::Fish | Self::Hare | Self::Venison | Self::Roots)
     }
 
-    /// Fish or meat that was dried on a rack.
+    /// Fish, meat or roots that were dried on a rack.
     #[inline]
     pub const fn is_dried(self) -> bool {
-        matches!(self, Self::DriedFish | Self::DriedHare | Self::DriedVenison)
+        matches!(
+            self,
+            Self::DriedFish | Self::DriedHare | Self::DriedVenison | Self::DriedRoots
+        )
     }
 
     /// What it is once someone has cooked it.
@@ -65,6 +75,7 @@ impl FoodKind {
             Self::Fish => Self::CookedFish,
             Self::Hare => Self::CookedHare,
             Self::Venison => Self::CookedVenison,
+            Self::Roots => Self::CookedRoots,
             other => other,
         }
     }
@@ -76,6 +87,7 @@ impl FoodKind {
             Self::Fish => Self::DriedFish,
             Self::Hare => Self::DriedHare,
             Self::Venison => Self::DriedVenison,
+            Self::Roots => Self::DriedRoots,
             other => other,
         }
     }
@@ -136,9 +148,13 @@ pub struct FoodByKind {
     pub venison: i64,
     pub cooked_venison: i64,
     pub dried_venison: i64,
+    /// Raw roots.
+    pub roots: i64,
+    pub cooked_roots: i64,
+    pub dried_roots: i64,
 }
 
-/// Kilocalories grouped by origin (fresh berries, fresh nuts, food from a store, fish, hares, deer).
+/// Kilocalories grouped by origin: food from a store, or else fresh by what it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FoodBySource {
     pub berries: i64,
@@ -147,6 +163,7 @@ pub struct FoodBySource {
     pub fish: i64,
     pub hare: i64,
     pub venison: i64,
+    pub roots: i64,
 }
 
 /// Daily eaten-food counters updated by [`count_eaten`].
@@ -158,6 +175,7 @@ pub struct EatenTotals {
     pub eaten_fish_kcal: i64,
     pub eaten_hare_kcal: i64,
     pub eaten_venison_kcal: i64,
+    pub eaten_roots_kcal: i64,
 }
 
 /// Result of dropping spoiled lots from a FIFO lot list.
@@ -226,7 +244,7 @@ pub fn ready_kcal(lots: &[FoodLot]) -> i64 {
     carried_kcal(lots) - raw_kcal(lots)
 }
 
-/// Kilocalories of raw fish and hare across `lots`.
+/// Kilocalories of raw fish, meat and roots across `lots`.
 #[inline]
 pub fn raw_kcal(lots: &[FoodLot]) -> i64 {
     lots.iter()
@@ -269,6 +287,9 @@ pub fn carried_by_food(lots: &[FoodLot]) -> FoodByKind {
             FoodKind::Venison => kcal.venison += i64::from(lot.kcal.0),
             FoodKind::CookedVenison => kcal.cooked_venison += i64::from(lot.kcal.0),
             FoodKind::DriedVenison => kcal.dried_venison += i64::from(lot.kcal.0),
+            FoodKind::Roots => kcal.roots += i64::from(lot.kcal.0),
+            FoodKind::CookedRoots => kcal.cooked_roots += i64::from(lot.kcal.0),
+            FoodKind::DriedRoots => kcal.dried_roots += i64::from(lot.kcal.0),
         }
     }
     kcal
@@ -282,12 +303,17 @@ pub const fn shelf_life_of(config: &ValleyConfig, food: FoodKind) -> i32 {
         FoodKind::Berries => config.berry_shelf_life_hours,
         FoodKind::Nuts => config.nut_shelf_life_hours,
         FoodKind::Fish => config.fish_shelf_life_hours,
-        FoodKind::CookedFish | FoodKind::CookedHare | FoodKind::CookedVenison => {
-            config.cooked_fish_shelf_life_hours
-        }
-        FoodKind::DriedFish | FoodKind::DriedHare | FoodKind::DriedVenison => {
+        FoodKind::CookedFish
+        | FoodKind::CookedHare
+        | FoodKind::CookedVenison
+        | FoodKind::CookedRoots => config.cooked_fish_shelf_life_hours,
+        FoodKind::DriedFish
+        | FoodKind::DriedHare
+        | FoodKind::DriedVenison
+        | FoodKind::DriedRoots => {
             24 * config.days_per_year * config.dried_fish_shelf_life_per_mille.0 / 1_000
         }
+        FoodKind::Roots => config.wild.root_keeps_hours,
         FoodKind::Hare | FoodKind::Venison => config.hare_keeps_warm_hours,
     }
 }
@@ -321,6 +347,10 @@ pub const fn kcal_per_kg_of(config: &ValleyConfig, food: FoodKind) -> Kcal {
         FoodKind::Venison | FoodKind::CookedVenison => config.venison_kcal_per_kg,
         FoodKind::DriedVenison => {
             Kcal(config.venison_kcal_per_kg.0 * 1_000 / config.dried_weight_per_mille.0)
+        }
+        FoodKind::Roots | FoodKind::CookedRoots => config.wild.root_kcal_per_kg,
+        FoodKind::DriedRoots => {
+            Kcal(config.wild.root_kcal_per_kg.0 * 1_000 / config.dried_weight_per_mille.0)
         }
     }
 }
@@ -446,6 +476,9 @@ pub fn by_source(lots: &[FoodLot]) -> FoodBySource {
                 FoodKind::Venison | FoodKind::CookedVenison | FoodKind::DriedVenison => {
                     kcal.venison += amount;
                 }
+                FoodKind::Roots | FoodKind::CookedRoots | FoodKind::DriedRoots => {
+                    kcal.roots += amount;
+                }
             }
         }
     }
@@ -461,6 +494,7 @@ pub fn count_eaten(totals: &mut EatenTotals, lots: &[FoodLot]) {
     totals.eaten_fish_kcal += kcal.fish;
     totals.eaten_hare_kcal += kcal.hare;
     totals.eaten_venison_kcal += kcal.venison;
+    totals.eaten_roots_kcal += kcal.roots;
 }
 
 #[cfg(test)]
@@ -578,6 +612,7 @@ mod tests {
                 eaten_fish_kcal: 400,
                 eaten_hare_kcal: 0,
                 eaten_venison_kcal: 0,
+                eaten_roots_kcal: 0,
             }
         );
     }

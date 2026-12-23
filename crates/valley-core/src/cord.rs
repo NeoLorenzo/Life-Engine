@@ -111,7 +111,9 @@ impl Job {
         };
         match self {
             // Charred wood scrapes to a point on any rough stone.
-            Self::Build(Structure::Spit | Structure::Spear | Structure::Hut) => Needs {
+            Self::Build(
+                Structure::Spit | Structure::Spear | Structure::DiggingStick | Structure::Hut,
+            ) => Needs {
                 edge: false,
                 ..none
             },
@@ -346,7 +348,7 @@ pub fn fibre_of(config: &ValleyConfig, places: &PlaceTable, id: usize) -> i32 {
     match places.kind[id] {
         PlaceKind::WoodStand => places.broadleaves(id) * config.bark_cm_per_tree.0,
         PlaceKind::BerryThicket => places.plant_count(id) * config.nettles_per_bush,
-        PlaceKind::HazelThicket | PlaceKind::StoneOutcrop => 0,
+        _ => 0,
     }
 }
 
@@ -366,7 +368,7 @@ impl PlaceStocks {
             PlaceKind::BerryThicket => {
                 config.nettles_per_bush - self.nettles_cut.get(&(plant as u32)).unwrap_or(&0)
             }
-            PlaceKind::HazelThicket | PlaceKind::StoneOutcrop => 0,
+            _ => 0,
         }
     }
 
@@ -384,7 +386,7 @@ impl PlaceStocks {
                 })
                 .sum(),
             PlaceKind::BerryThicket => self.nettles_cut.range(range).map(|(_, &n)| n).sum(),
-            PlaceKind::HazelThicket | PlaceKind::StoneOutcrop => 0,
+            _ => 0,
         }
     }
 

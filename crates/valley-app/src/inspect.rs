@@ -156,7 +156,14 @@ impl Scene<'_> {
                 let g = self.goods(id)?;
                 let any = g.tier > StoreTier::Heap
                     || g.food_kg.iter().any(|&kg| kg > 0.0)
-                    || g.axes + g.fish_spears + g.stones + g.logs + g.flakes + g.trays > 0
+                    || g.axes
+                        + g.fish_spears
+                        + g.digging_sticks
+                        + g.stones
+                        + g.logs
+                        + g.flakes
+                        + g.trays
+                        > 0
                     || g.tied_m > 0.0
                     || g.store_begun.is_some();
                 any.then_some(())?;
@@ -387,6 +394,7 @@ impl Scene<'_> {
                 for (n, one, many) in [
                     (g.axes, "axe", "axes"),
                     (g.fish_spears, "fishing spear", "fishing spears"),
+                    (g.digging_sticks, "digging stick", "digging sticks"),
                     (g.stones, "stone", "stones"),
                     (g.logs, "log", "logs"),
                     (g.flakes, "stone flake", "stone flakes"),
@@ -445,6 +453,14 @@ impl Scene<'_> {
                             short +=
                                 &format!(", {}", count(cuts, "cut of venison", "cuts of venison"));
                             line("Cuts of venison", cuts.to_string());
+                        }
+                        let roots = of(Flesh::Root);
+                        if roots > 0 {
+                            short += &format!(
+                                ", {}",
+                                count(roots, "bunch of roots", "bunches of roots")
+                            );
+                            line("Bunches of roots", roots.to_string());
                         }
                         if halves > 0 {
                             short += &format!(", {}", count(halves, "half hare", "half hares"));
@@ -572,6 +588,9 @@ fn food_name(food: FoodKind) -> &'static str {
         FoodKind::Venison => "Fresh venison",
         FoodKind::DriedVenison => "Dried venison",
         FoodKind::CookedVenison => "Cooked venison",
+        FoodKind::Roots => "Fresh roots",
+        FoodKind::CookedRoots => "Roasted roots",
+        FoodKind::DriedRoots => "Dried roots",
     }
 }
 

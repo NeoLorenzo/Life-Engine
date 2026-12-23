@@ -277,10 +277,15 @@ fn two_pickers_cannot_overdraw_a_thicket_and_full_wood_load_heads_home() {
 
 #[test]
 fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
+    // Nor are there roots: how many there are depends on the length of the year.
+    let mut wild = ValleyConfig::default().wild;
+    wild.burdock_per_hectare = 0;
+    wild.reedmace_per_mille = PerMille::ZERO;
     let run = |dpy: i32| {
         let cfg = ValleyConfig {
             founders: 8,
             days_per_year: dpy,
+            wild: wild.clone(),
             berry_kcal_per_year: Kcal::ZERO,
             hazel_kcal_per_year: Kcal::ZERO,
             // Nor is fish worth drying: how much people store depends on the length of the winter.

@@ -61,13 +61,15 @@ pub enum Skill {
     Bow,
     Arrows,
     Shooting,
+    /// A stick with a hardened point, to dig with.
+    DiggingStick,
 }
 
 /// The skill of making an axe by each technique, in the order of `config.axe_techniques`.
 pub const AXES: [Skill; 3] = [Skill::FlakedAxe, Skill::TranchetAxe, Skill::GroundAxe];
 
 impl Skill {
-    pub const COUNT: usize = 24;
+    pub const COUNT: usize = 25;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Fire,
         Self::FishSpear,
@@ -93,6 +95,7 @@ impl Skill {
         Self::Bow,
         Self::Arrows,
         Self::Shooting,
+        Self::DiggingStick,
     ];
 
     /// What someone has to know before this can occur to them, or be shown to them.
@@ -100,7 +103,7 @@ impl Skill {
         match self {
             Self::Fire | Self::Flakes => &[],
             // The point is hardened in the fire.
-            Self::FishSpear | Self::Spit => &[Self::Fire],
+            Self::FishSpear | Self::Spit | Self::DiggingStick => &[Self::Fire],
             Self::Bark | Self::Traps | Self::SoftSkins => &[Self::Flakes],
             Self::Cord | Self::Rack | Self::Floor => &[Self::Flakes, Self::Bark],
             Self::Crib => &[Self::Flakes, Self::Bark, Self::Floor],
@@ -173,6 +176,7 @@ impl Skill {
             Self::Bow => "making a bow",
             Self::Arrows => "making arrows",
             Self::Shooting => "shooting with a bow",
+            Self::DiggingStick => "digging with a stick",
         }
     }
 
@@ -187,6 +191,7 @@ impl Skill {
             Structure::Tray => Self::Tray,
             Structure::Strap => Self::Strap,
             Structure::Spear => Self::FishSpear,
+            Structure::DiggingStick => Self::DiggingStick,
         }
     }
 
@@ -279,6 +284,7 @@ pub const SKILL_RULES: [SkillRule; Skill::COUNT] = [
     rule(10_000, 100, 50),  // Bow: for each hour of work on wood or cord
     rule(100_000, 200, 100), // Arrows: the same, once they know of the bow
     rule(0, 300, 0),        // Shooting: comes from trying a bow, and nobody learns it from talk
+    rule(20_000, 300, 200), // DiggingStick: for each hour of digging with the hands
 ];
 
 /// How someone came by a skill.
@@ -600,6 +606,12 @@ const fn is_woodwork(kind: TaskKind) -> bool {
     )
 }
 
+/// Whether `task` is digging in the ground, where a stick is of use.
+fn digs(state: &ValleyState, task: &TaskRecord) -> bool {
+    let kind = task.place_id.and_then(|p| state.layout.places.kind.get(p));
+    task.kind == TaskKind::Pick && kind == Some(&PlaceKind::Burdock)
+}
+
 /// What the task `id` has just done, and how it went, may suggest to them.
 pub(crate) fn after_task(
     state: &mut ValleyState,
@@ -626,6 +638,9 @@ pub(crate) fn after_task(
     match task.kind {
         TaskKind::Fish if !person.spears_fish() => {
             wonder(state, id, Skill::FishSpear, hours, minute, events);
+        }
+        TaskKind::Pick if digs(state, task) && person.digging_stick.is_none() => {
+            wonder(state, id, Skill::DiggingStick, hours, minute, events);
         }
         TaskKind::Cook if task.production_per_hour <= by_hand_per_hour(&state.config) => {
             wonder(state, id, Skill::Spit, hours, minute, events);
@@ -695,6 +710,9 @@ fn shown_by(state: &ValleyState, person: &Forager, task: &TaskRecord) -> Option<
     let skill = match task.kind {
         TaskKind::Fish if person.spears_fish() => Skill::FishSpear,
         TaskKind::Cook if task.production_per_hour > by_hand_per_hour(&state.config) => Skill::Spit,
+        TaskKind::Pick if digs(state, task) && person.digging_stick.is_some() => {
+            Skill::DiggingStick
+        }
         TaskKind::Knap => Skill::Flakes,
         TaskKind::Strip => Skill::Bark,
         TaskKind::Twist => Skill::Cord,

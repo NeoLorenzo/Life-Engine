@@ -26,7 +26,7 @@ use crate::season::visual_hash01;
 use crate::shelter::{PLACE_M, Shape};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
-/// A fish, half a hare or a cut of venison. What is left of one after a meal is drawn as a smaller one.
+/// A fish, half a hare, a cut of venison or a bunch of roots. What is left of one after a meal is drawn as a smaller one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Piece {
     /// What it weighed fresh.
@@ -45,9 +45,15 @@ impl Piece {
             FoodKind::Venison | FoodKind::CookedVenison | FoodKind::DriedVenison => {
                 config.venison_kcal_per_kg
             }
+            FoodKind::Roots | FoodKind::CookedRoots | FoodKind::DriedRoots => {
+                config.wild.root_kcal_per_kg
+            }
         };
-        let kg = kcal as f32 / per_kg.0.max(1) as f32;
-        let flesh = Flesh::of(food);
+        Self::cut(Flesh::of(food), kcal as f32 / per_kg.0.max(1) as f32)
+    }
+
+    /// The pieces that so much of it comes in.
+    pub fn cut(flesh: Flesh, kg: f32) -> Vec<Self> {
         let n = match flesh {
             Flesh::Fish => 1.0,
             _ => kg.round().max(1.0),
@@ -142,6 +148,7 @@ pub struct Goods {
     pub fire_lit: bool,
     pub axes: i32,
     pub fish_spears: i32,
+    pub digging_sticks: i32,
     pub stones: i32,
     pub logs: i32,
     /// Flakes, bark strip, fibre and cord in metres, and a bark tray, while their owner is there.
@@ -247,6 +254,7 @@ impl Goods {
             axes: i32::from(p.spare_axe.is_some())
                 + i32::from(at_home && p.axe.is_some() && doing(TaskKind::Walk).is_none()),
             fish_spears: i32::from(here && p.spear.is_some()),
+            digging_sticks: i32::from(here && p.digging_stick.is_some()),
             stones: if at_home { p.stone } else { 0 },
             logs: if at_home && doing(TaskKind::Walk).is_none() {
                 p.log
@@ -291,7 +299,14 @@ impl Goods {
         self.tier > StoreTier::Heap
             || self.food_kg.iter().any(|&kg| kg > 0.0)
             || self.stacked_kg > 0
-            || self.axes + self.fish_spears + self.stones + self.logs + self.flakes + self.trays > 0
+            || self.axes
+                + self.fish_spears
+                + self.digging_sticks
+                + self.stones
+                + self.logs
+                + self.flakes
+                + self.trays
+                > 0
             || self.tied_m > 0.0
             || self.store_begun.is_some()
             || self.spears + self.poles + self.bows + self.staves + self.arrows + self.shafts > 0
@@ -316,6 +331,7 @@ pub fn household_goods(
     let mut all = Goods {
         axes: 0,
         fish_spears: 0,
+        digging_sticks: 0,
         spears: 0,
         poles: 0,
         bows: 0,
@@ -337,6 +353,7 @@ pub fn household_goods(
         let goods = now(of);
         all.axes += goods.axes;
         all.fish_spears += goods.fish_spears;
+        all.digging_sticks += goods.digging_sticks;
         all.spears += goods.spears;
         all.poles += goods.poles;
         all.bows += goods.bows;
@@ -895,6 +912,8 @@ impl Camps {
                 let r = match (p.kind, p.state) {
                     (PlantKind::Tree, _) => 0.30 * p.size,
                     (PlantKind::Hazel | PlantKind::Berry, _) => 0.75 * p.size,
+                    (PlantKind::Burdock, PlantState::Stock(1..)) => 0.9 * p.size,
+                    (PlantKind::Reedmace, _) => 1.9 * p.size,
                     (PlantKind::Stone, PlantState::Stock(1..)) => 0.2,
                     // Lying sticks are only better avoided.
                     (PlantKind::WoodPile, PlantState::Stock(1..)) => -0.8 * p.size,

@@ -137,7 +137,7 @@ pub(crate) fn world_wake_with_workspace(
         events.extend(regrowth_events);
 
         state.totals.regrown_kcal += grown.kcal;
-        state.totals.lost_kcal += grown.lost[0] + grown.lost[1];
+        state.totals.lost_kcal += grown.lost.iter().sum::<i64>();
         state.totals.regrown_wood += grown.wood;
         state.totals.regrown_logs += grown.logs;
         state.totals.regrown_leaves += grown.leaves;

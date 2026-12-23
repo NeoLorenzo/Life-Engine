@@ -28,6 +28,8 @@ use crate::hunt::{
 use crate::season::{
     BERRY_RED, HAIR_DARK, HUT_LOG, NUT_BROWN, ROCK_GREY, SKIN_TONE, TRUNK_BROWN, visual_hash01,
 };
+use crate::wild::digging_stick;
+use valley_core::view::PlaceKind;
 use valley_core::weapons::Craft;
 
 /// Wood hardened in the fire.
@@ -91,6 +93,11 @@ pub enum Part {
     ThrowingSpear,
     OneCut,
     RoastCut,
+    /// A kilogram of roots tied by their tops, and the same off the fire.
+    OneRoots,
+    RoastRoots,
+    /// Upright and held at the origin.
+    DiggingStick,
     /// A kilogram of venison on the bone, along z.
     Joint,
     /// A deer's hide rolled up, along x, with the fur in.
@@ -105,7 +112,7 @@ pub enum Part {
     BowString,
     Stave,
 }
-pub const PARTS: [Part; 41] = [
+pub const PARTS: [Part; 44] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -147,7 +154,31 @@ pub const PARTS: [Part; 41] = [
     Part::Limb,
     Part::BowString,
     Part::Stave,
+    Part::OneRoots,
+    Part::RoastRoots,
+    Part::DiggingStick,
 ];
+
+impl Part {
+    /// A piece of it, raw.
+    const fn one(flesh: Flesh) -> Self {
+        match flesh {
+            Flesh::Fish => Self::OneFish,
+            Flesh::Hare => Self::OneHalf,
+            Flesh::Venison => Self::OneCut,
+            Flesh::Root => Self::OneRoots,
+        }
+    }
+
+    const fn roast(flesh: Flesh) -> Self {
+        match flesh {
+            Flesh::Fish => Self::RoastFish,
+            Flesh::Hare => Self::RoastHalf,
+            Flesh::Venison => Self::RoastCut,
+            Flesh::Root => Self::RoastRoots,
+        }
+    }
+}
 
 /// Joint angles in radians. Positive swings a limb forward or folds a joint shut. Pairs are
 /// `[left, right]`.
@@ -352,6 +383,9 @@ pub enum Act {
     ScrapeAnArrow,
     /// Warms the shaft over the fire, to straighten it and to harden its point.
     HeatAnArrow,
+    /// Digs for roots with a stick, or with the hands alone.
+    Dig,
+    Grub,
 }
 
 impl Act {
@@ -378,6 +412,13 @@ impl Act {
                     (Craft::Spear, false) => Self::HardenASpear,
                     (_, true) => Self::ScrapeAnArrow,
                     (_, false) => Self::HeatAnArrow,
+                }
+            }
+            _ if task.kind == TaskKind::Pick => {
+                match task.place_id.map(|id| state.layout.places.kind[id]) {
+                    Some(PlaceKind::Burdock) if p.digging_stick.is_some() => Self::Dig,
+                    Some(kind) if kind.is_root() => Self::Grub,
+                    _ => Self::None,
                 }
             }
             _ => Self::None,
@@ -762,6 +803,39 @@ fn picking(c: f32, id: usize, up: Option<f32>) -> Pose {
         (to(0.18, 0.06) * side, to(0.34, BERRY_M), to(0.34, up))
     };
     p.reach(0, hand(0.0, 1.0)).reach(1, hand(0.5, -1.0))
+}
+
+/// How the digging stick leans towards whoever pushes it.
+const DIG_LEAN: f32 = -0.22;
+
+/// How high the digging stick is lifted at a moment of the work, and how far it is levered over: three
+/// pushes into the ground, then a heave.
+fn dig_stroke(c: f32) -> (f32, f32) {
+    let four = c.rem_euclid(4.0);
+    let t = four.fract();
+    if four >= 3.0 {
+        return (0.0, -0.45 * pulse(t, 0.05, 0.95));
+    }
+    // Up slowly, down fast.
+    let up = if t < 0.60 {
+        ease(t / 0.60)
+    } else {
+        1.0 - ((t - 0.60) / 0.14).clamp(0.0, 1.0).powi(2)
+    };
+    (0.20 * up, 0.0)
+}
+
+/// Kneeling and driving the digging stick in beside a root with both hands.
+fn digging(c: f32) -> Pose {
+    let (up, tilt) = dig_stroke(c);
+    let p = Pose {
+        lean: 0.62 - 0.9 * up,
+        head_pitch: 0.18,
+        ..KNEELING
+    };
+    let back = 0.50 * tilt;
+    p.reach(0, (0.03, 0.42 + back, 0.54 + up))
+        .reach(1, (-0.03, 0.44 + back, 0.42 + up))
 }
 
 /// Reaching up to a hazel shoot, which the left hand bends down, then down again with the nuts. The
@@ -1284,6 +1358,7 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -
     match task {
         Some(TaskKind::Sleep) => sleeping(c),
         Some(TaskKind::Rest) => resting(c, id),
+        Some(TaskKind::Pick) if with.act == Act::Dig => digging(c),
         Some(TaskKind::Pick) => picking(c, id, with.fruit_up),
         Some(TaskKind::Nuts | TaskKind::Store) => nutting(c, with.fruit_up),
         Some(TaskKind::Fish) if with.spear => spear_fishing(c, with.thrust),
@@ -1337,6 +1412,11 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
     let mut out = Vec::new();
     let working = !m.moving;
     match task {
+        Some(TaskKind::Pick) if working && with.act == Act::Dig => {
+            let (_, tilt) = dig_stroke(m.cycle);
+            let stick = Mat4::from_rotation_x(DIG_LEAN + tilt);
+            out.push(Held::Between(Part::DiggingStick, stick));
+        }
         Some(TaskKind::Cut) => out.push(Held::RightHand(Part::Axe)),
         Some(TaskKind::Fish) if with.spear => out.push(Held::RightHand(Part::Spear)),
         Some(TaskKind::Strip) if working && with.peeled_m > 0.0 => {}
@@ -1358,12 +1438,7 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
         // On its way up to the pole.
         Some(TaskKind::Hang) if working && !m.pause && (0.20..0.70).contains(&m.cycle.fract()) => {
             if let Some(piece) = with.hangs {
-                let part = match piece.flesh {
-                    Flesh::Fish => Part::OneFish,
-                    Flesh::Hare => Part::OneHalf,
-                    Flesh::Venison => Part::OneCut,
-                };
-                out.push(Held::Below(1, part, piece.size()));
+                out.push(Held::Below(1, Part::one(piece.flesh), piece.size()));
             }
         }
         Some(TaskKind::Trap) if working && with.skinning => {
@@ -1558,11 +1633,7 @@ fn on_a_stick(food: &[Piece]) -> impl Iterator<Item = (Part, Mat4)> {
     let mut out = 0.95;
     food.iter().map(move |piece| {
         let size = piece.size();
-        let part = match piece.flesh {
-            Flesh::Fish => Part::RoastFish,
-            Flesh::Hare => Part::RoastHalf,
-            Flesh::Venison => Part::RoastCut,
-        };
+        let part = Part::roast(piece.flesh);
         let wide = 0.075 * size * close;
         let up = if alone { along } else { Vec3::X.cross(-along) };
         let side = if alone { Vec3::X } else { along };
@@ -1756,11 +1827,7 @@ fn loads(
                 * Mat4::from_rotation_y(-a)
                 * Mat4::from_scale(Vec3::splat(size));
             down += 0.022 * size;
-            let part = match piece.flesh {
-                Flesh::Hare => Part::OneHalf,
-                _ => Part::OneFish,
-            };
-            put(part, string * m);
+            put(Part::one(piece.flesh), string * m);
         }
     }
     if with.venison_kg > 0.05 && task != Some(TaskKind::Cook) {
@@ -2736,22 +2803,25 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 }
             }
         }
-        Part::RoastFish | Part::RoastHalf | Part::RoastCut => {
+        Part::RoastFish | Part::RoastHalf | Part::RoastCut | Part::RoastRoots => {
             let flesh = match part {
+                Part::RoastRoots => Flesh::Root,
                 Part::RoastHalf => Flesh::Hare,
                 Part::RoastCut => Flesh::Venison,
                 _ => Flesh::Fish,
             };
             push_catch(&mut m, flesh, Vec3::ZERO, -Vec3::Y, Vec3::X, flesh.roast());
         }
-        Part::OneFish | Part::OneHalf | Part::OneCut => {
+        Part::OneFish | Part::OneHalf | Part::OneCut | Part::OneRoots => {
             let flesh = match part {
+                Part::OneRoots => Flesh::Root,
                 Part::OneHalf => Flesh::Hare,
                 Part::OneCut => Flesh::Venison,
                 _ => Flesh::Fish,
             };
             push_catch(&mut m, flesh, Vec3::ZERO, -Vec3::Y, Vec3::X, flesh.fresh());
         }
+        Part::DiggingStick => m = digging_stick(),
         Part::ThrowingSpear => m = spear_mesh(),
         Part::Arrow => m = arrow_mesh(),
         Part::Bow => m = bow_mesh(),

@@ -19,6 +19,7 @@ use crate::routes::{
 use crate::tasks::{RoutePath, TaskKind, TaskRecord, position_at, position_at_map};
 use crate::units::{Minute, Ml, PerMille, PointCm};
 use crate::view::PlaceKind;
+use crate::wild_foods::crop_rule;
 
 /// Another living person seen within `sight_radius_cm` during an observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,16 +106,16 @@ pub struct PersonMemory {
     /// Patches they have seen, whose plants they therefore know of.
     pub known_patches: Vec<bool>,
     /// Places they know of each [`PlaceKind`].
-    pub known_places: [i64; 4],
-    /// Places of each [`PlaceKind`] they have stood in: food this season, wood and stones ever.
-    pub checked: [BTreeMap<u32, Checked>; 4],
+    pub known_places: [i64; PlaceKind::COUNT],
+    /// Places of each [`PlaceKind`] they have stood in: crops this season, the rest ever.
+    pub checked: [BTreeMap<u32, Checked>; PlaceKind::COUNT],
     pub seen_minute: Vec<i64>,
     pub met_minute: Vec<i64>,
     pub met_position: Vec<Option<PointCm>>,
     pub known_flags: Vec<usize>,
-    /// How this season's berries and nuts compare with a normal year, as they have found them.
-    pub berry_crop: CropSeen,
-    pub nut_crop: CropSeen,
+    /// How this season's crop of each [`PlaceKind`] compares with a normal year, as they have found
+    /// it.
+    pub crops: [CropSeen; PlaceKind::COUNT],
 }
 
 impl PersonMemory {
@@ -125,14 +126,13 @@ impl PersonMemory {
             known_banks: BankMemorySet::new(),
             survey: None,
             known_patches: vec![false; patch_count],
-            known_places: [0; 4],
+            known_places: [0; PlaceKind::COUNT],
             checked: Default::default(),
             seen_minute: vec![-1; people_count],
             met_minute: vec![-1; people_count],
             met_position: vec![None; people_count],
             known_flags: Vec::new(),
-            berry_crop: CropSeen::default(),
-            nut_crop: CropSeen::default(),
+            crops: Default::default(),
         }
     }
 
@@ -144,14 +144,13 @@ impl PersonMemory {
             known_banks: BankMemorySet::for_nav(nav),
             survey: None,
             known_patches: vec![false; patch_count],
-            known_places: [0; 4],
+            known_places: [0; PlaceKind::COUNT],
             checked: Default::default(),
             seen_minute: vec![-1; people_count],
             met_minute: vec![-1; people_count],
             met_position: vec![None; people_count],
             known_flags: Vec::new(),
-            berry_crop: CropSeen::default(),
-            nut_crop: CropSeen::default(),
+            crops: Default::default(),
         }
     }
 
@@ -441,11 +440,9 @@ pub fn observe_at_scratch(
     for place_id in ctx.places.places_in(here) {
         let kind = ctx.places.kind[place_id];
         let stock = match kind {
-            PlaceKind::BerryThicket | PlaceKind::HazelThicket => {
-                ctx.stocks.hanging(place_id, minute)
-            }
             PlaceKind::WoodStand => ctx.stocks.wood_stock[place_id],
             PlaceKind::StoneOutcrop => ctx.stocks.stone_stock[place_id],
+            _ => ctx.stocks.hanging(place_id, minute),
         };
         let logs = ctx.stocks.log_stock[place_id];
         let leaves_gone = match kind {
@@ -456,14 +453,10 @@ pub fn observe_at_scratch(
             _ => 0,
         };
         let fibre_gone = ctx.stocks.fibre_gone(ctx.config, ctx.places, place_id);
-        let season = match kind {
-            PlaceKind::BerryThicket => Some((&mut memory.berry_crop, ctx.config.berry_season)),
-            PlaceKind::HazelThicket => Some((&mut memory.nut_crop, ctx.config.nut_season)),
-            PlaceKind::WoodStand | PlaceKind::StoneOutcrop => None,
-        };
         let checked = &mut memory.checked[kind as usize];
-        if let Some((crop, window)) = season {
-            let start = last_window_start_minute(ctx.config, window, minute);
+        if let Some(rule) = crop_rule(ctx.config, kind) {
+            let crop = &mut memory.crops[kind as usize];
+            let start = last_window_start_minute(ctx.config, rule.season, minute);
             if crop.season != start {
                 *crop = CropSeen {
                     season: start,
@@ -1011,6 +1004,7 @@ pub fn survey_violation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::food::FoodByKind;
     use crate::nature::{BodyDraw, Personality, Sex, derive_nature};
     use crate::places::{PlaceStocks, PlaceTable, build_places};
     use crate::routes::{build_nav, known_route};
@@ -1085,14 +1079,7 @@ mod tests {
             water_time_remainder: 0,
             carried_wood: Kg(0),
             trip_wood: Kg(0),
-            berries_kcal: Kcal(0),
-            nuts_kcal: Kcal(0),
-            fish_kcal: Kcal(0),
-            dried_fish_kcal: Kcal(0),
-            hare_kcal: Kcal(0),
-            venison_kcal: Kcal(0),
-            dried_hare_kcal: Kcal(0),
-            dried_venison_kcal: Kcal(0),
+            food: FoodByKind::default(),
             log: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,
@@ -1268,7 +1255,7 @@ mod tests {
         assert_eq!((found.minute, found.stock), (1, 50));
         assert!(memory.knows_place(&world.places, 1));
         assert_eq!(memory.checked_at(&world.places, 1), None);
-        assert_eq!(memory.known_places, [1, 1, 0, 0]);
+        assert_eq!(memory.known_places, [1, 1, 0, 0, 0, 0]);
     }
 
     #[test]
@@ -1301,7 +1288,7 @@ mod tests {
         };
         observe_at(&ctx, &mut memory, p0, now, None);
         observe_at(&ctx, &mut memory, p0, Minute(now.0 + 60), None);
-        let crop = memory.berry_crop;
+        let crop = memory.crops[PlaceKind::BerryThicket as usize];
         assert_eq!((crop.season, crop.places, crop.seen), (start, 1, 0));
         assert!(crop.expected > 0);
     }

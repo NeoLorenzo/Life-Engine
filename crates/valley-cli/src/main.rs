@@ -231,7 +231,8 @@ fn hunting_figures(state: &ValleyState) -> HuntingFigures {
             + e.eaten_nuts_kcal
             + e.eaten_fish_kcal
             + e.eaten_hare_kcal
-            + e.eaten_venison_kcal;
+            + e.eaten_venison_kcal
+            + e.eaten_roots_kcal;
     }
     figures
 }
@@ -265,7 +266,7 @@ fn trapping_figures(state: &ValleyState) -> TrappingFigures {
             figures.winter_hare_kcal += hare;
             figures.winter_kcal +=
                 e.eaten_berries_kcal + e.eaten_nuts_kcal + e.eaten_fish_kcal + hare;
-            figures.winter_kcal += e.eaten_venison_kcal;
+            figures.winter_kcal += e.eaten_venison_kcal + e.eaten_roots_kcal;
         }
     }
     figures

@@ -14,6 +14,7 @@ use crate::geometry::{distance_sq, distance_sq_xy};
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
+use crate::wild_foods::{crop_rule, root_capacity, root_growth};
 
 /// Year-to-year crop outcome class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,14 +32,27 @@ pub struct Harvest {
     pub hazel: CropClass,
 }
 
+impl Harvest {
+    /// How plants of `kind` bear this year.
+    pub(crate) const fn class_of(&self, kind: PlaceKind) -> CropClass {
+        match kind {
+            PlaceKind::BerryThicket => self.berries,
+            _ => self.hazel,
+        }
+    }
+}
+
 /// Side of the square patches people know the land by.
 pub const PATCH_CM: i32 = 5_000;
 /// How near someone stands to a plant to work at it, trunk and all.
 const BESIDE_CM: u64 = 160;
 
-const KINDS: [PlaceKind; 4] = [
+/// The kinds of place in the order the table holds them: all that bear food come first.
+pub const KINDS: [PlaceKind; PlaceKind::COUNT] = [
     PlaceKind::BerryThicket,
     PlaceKind::HazelThicket,
+    PlaceKind::Burdock,
+    PlaceKind::Reedmace,
     PlaceKind::WoodStand,
     PlaceKind::StoneOutcrop,
 ];
@@ -52,8 +66,8 @@ pub enum TreeKind {
     Broadleaf,
 }
 
-/// Every plant and loose stone, grouped by place. Places and plants are both in order of kind, so
-/// berry clumps and hazels are the first plants.
+/// Every plant and loose stone, grouped by place. Places and plants are both in the order of
+/// [`KINDS`], so those that bear food are the first plants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaceTable {
     pub count: usize,
@@ -81,6 +95,8 @@ pub struct PlaceTable {
     tree_kinds: Vec<TreeKind>,
     /// Broad-leaved trees in each place.
     broadleaves: Vec<i32>,
+    /// The most plants any one place of each kind has.
+    pub(crate) most_plants: [i32; PlaceKind::COUNT],
 }
 
 impl PlaceTable {
@@ -314,7 +330,7 @@ pub struct PlaceStocks {
     pub wood_stock: Vec<i32>,
     pub log_stock: Vec<i32>,
     pub stone_stock: Vec<i32>,
-    /// Food on each berry clump and hazel.
+    /// Food on or under each plant that bears any.
     pub food: Vec<i32>,
     /// Trees that are not standing whole over all the fallen wood the ground keeps.
     pub trees: BTreeMap<u32, TreeState>,
@@ -326,7 +342,8 @@ pub struct PlaceStocks {
 }
 
 impl PlaceStocks {
-    /// Bare berries and hazels, whole trees over their fallen wood, and every stone.
+    /// Bare berries and hazels, full-grown roots, whole trees over their fallen wood, and every
+    /// stone.
     pub fn untouched(config: &ValleyConfig, places: &PlaceTable) -> Self {
         let per_place = |kind: PlaceKind, each: i32| -> Vec<i32> {
             (0..places.count)
@@ -339,10 +356,8 @@ impl PlaceStocks {
                 })
                 .collect()
         };
-        let food_places = places
-            .kind
-            .partition_point(|&k| matches!(k, PlaceKind::BerryThicket | PlaceKind::HazelThicket));
-        Self {
+        let food_places = places.kind.partition_point(|&k| k.bears_food());
+        let mut stocks = Self {
             food_stock: vec![0; places.count],
             wood_stock: per_place(PlaceKind::WoodStand, config.tree_wood_kg.0),
             log_stock: per_place(PlaceKind::WoodStand, config.logs_per_tree),
@@ -352,17 +367,18 @@ impl PlaceStocks {
             taken_stones: BTreeSet::new(),
             nettles_cut: BTreeMap::new(),
             pickers: BTreeMap::new(),
+        };
+        for id in (0..food_places).filter(|&id| places.kind[id].is_root()) {
+            stocks.set_food(places, id, places.capacity(config, id));
         }
+        stocks
     }
 
     /// An untouched valley with every bush bearing all it can.
     pub fn full(config: &ValleyConfig, places: &PlaceTable) -> Self {
         let mut stocks = Self::untouched(config, places);
         for id in 0..places.count {
-            if matches!(
-                places.kind[id],
-                PlaceKind::BerryThicket | PlaceKind::HazelThicket
-            ) {
+            if places.kind[id].bears_food() {
                 stocks.set_food(places, id, places.capacity(config, id));
             }
         }
@@ -488,7 +504,10 @@ impl PlaceStocks {
             .filter(|&id| {
                 let plants = places.plants(id);
                 match places.kind[id] {
-                    PlaceKind::BerryThicket | PlaceKind::HazelThicket => {
+                    PlaceKind::BerryThicket
+                    | PlaceKind::HazelThicket
+                    | PlaceKind::Burdock
+                    | PlaceKind::Reedmace => {
                         self.food[plants].iter().sum::<i32>() != self.food_stock[id]
                     }
                     PlaceKind::WoodStand => {
@@ -543,9 +562,10 @@ pub struct RegrowSummary {
     pub kcal: i64,
     pub wood: i64,
     pub logs: i64,
-    pub lost: [i64; 2],
-    pub crop: [i64; 2],
-    pub overflow: [i64; 2],
+    /// Food by [`PlaceKind`].
+    pub lost: [i64; PlaceKind::COUNT],
+    pub crop: [i64; PlaceKind::COUNT],
+    pub overflow: [i64; PlaceKind::COUNT],
     /// Picked leaves that grew back.
     pub leaves: i64,
     /// Bark that grew back, as strip in cm.
@@ -558,14 +578,25 @@ pub fn patches_across(valley_size_cm: Cm) -> usize {
     ((valley_size_cm.0 + PATCH_CM - 1) / PATCH_CM).max(1) as usize
 }
 
-/// Groups plants (berry clumps, hazels, trees, stones) into one place for each patch, kind and bank.
+/// [`group_places`] for land that bears only berry clumps, hazels, trees and stones.
+pub fn build_places(
+    valley_size_cm: Cm,
+    [berries, hazels, trees, stones]: [&[PointCm]; 4],
+    split: Vec<bool>,
+    bank_of: &dyn Fn(usize, PointCm) -> Option<i32>,
+) -> PlaceTable {
+    let plants = [berries, hazels, trees, stones, &[], &[]];
+    group_places(valley_size_cm, plants, split, bank_of)
+}
+
+/// Groups plants and stones, given by [`PlaceKind`], into one place for each patch, kind and bank.
 /// `bank_of` gives the bank a plant in a patch stands on, or `None` where nobody can walk to it;
 /// `split` marks the patches that water divides. People walk to the plant of a place that is
 /// nearest the middle of its patch. Every tree is broad-leaved until `set_tree_kinds` tells them
 /// apart.
-pub fn build_places(
+pub(crate) fn group_places(
     valley_size_cm: Cm,
-    plants: [&[PointCm]; 4],
+    plants: [&[PointCm]; PlaceKind::COUNT],
     split: Vec<bool>,
     bank_of: &dyn Fn(usize, PointCm) -> Option<i32>,
 ) -> PlaceTable {
@@ -584,13 +615,18 @@ pub fn build_places(
         tree_start: Vec::new(),
         plant_x: Vec::new(),
         plant_y: Vec::new(),
-        first_tree: plants[0].len() + plants[1].len(),
-        tree_kinds: vec![TreeKind::Broadleaf; plants[2].len()],
+        first_tree: KINDS
+            .into_iter()
+            .filter(|kind| kind.bears_food())
+            .map(|kind| plants[kind as usize].len())
+            .sum(),
+        tree_kinds: vec![TreeKind::Broadleaf; plants[PlaceKind::WoodStand as usize].len()],
         broadleaves: Vec::new(),
+        most_plants: [0; PlaceKind::COUNT],
     };
     let mut in_patch: Vec<Vec<u32>> = vec![Vec::new(); patches * patches];
-    for (kind, points) in KINDS.into_iter().zip(plants) {
-        let mut sorted: Vec<((usize, Option<i32>), PointCm)> = points
+    for kind in KINDS {
+        let mut sorted: Vec<((usize, Option<i32>), PointCm)> = plants[kind as usize]
             .iter()
             .map(|&p| {
                 let patch = table.patch_at(p.x.0, p.y.0);
@@ -619,6 +655,8 @@ pub fn build_places(
                 table.plant_y.push(p.y.0);
             }
             table.plant_start.push(table.plant_x.len() as u32);
+            let most = &mut table.most_plants[kind as usize];
+            *most = (*most).max(group.len() as i32);
             table.count += 1;
         }
     }
@@ -652,47 +690,43 @@ pub fn build_places(
 /// Returns the configured crop multiplier per mille for a thicket kind and year class.
 #[inline]
 pub const fn crop_factor(config: &ValleyConfig, kind: PlaceKind, class: CropClass) -> PerMille {
-    let factors = match kind {
-        PlaceKind::BerryThicket => config.berry_year_factors,
-        _ => config.hazel_year_factors,
+    let Some(crop) = crop_rule(config, kind) else {
+        return PerMille::ZERO;
     };
     match class {
-        CropClass::Poor => factors.poor,
-        CropClass::Normal => factors.normal,
-        CropClass::Good => factors.good,
+        CropClass::Poor => crop.factors.poor,
+        CropClass::Normal => crop.factors.normal,
+        CropClass::Good => crop.factors.good,
     }
 }
 
 /// One bush's crop in a year of factor `factor` per mille (day-anchored to 365 days/year).
 #[inline]
 pub fn crop_of(config: &ValleyConfig, kind: PlaceKind, factor: PerMille) -> Kcal {
-    let per_year = match kind {
-        PlaceKind::BerryThicket => i128::from(config.berry_kcal_per_year.0),
-        PlaceKind::HazelThicket => i128::from(config.hazel_kcal_per_year.0),
-        _ => return Kcal::ZERO,
+    let Some(crop) = crop_rule(config, kind) else {
+        return Kcal::ZERO;
     };
+    let per_year = i128::from(crop.per_year.0);
     let num = per_year * i128::from(config.days_per_year) * i128::from(factor.0);
     Kcal(num.div_euclid(365 * 1_000) as i32)
 }
 
-/// Maximum kcal one bush holds: its good-year crop, at least 1 kcal.
+/// Maximum kcal one bush holds: its good-year crop, at least 1 kcal. For roots, a full-grown clump.
 #[inline]
 pub fn thicket_capacity(config: &ValleyConfig, kind: PlaceKind) -> Kcal {
-    let good = match kind {
-        PlaceKind::BerryThicket => config.berry_year_factors.good,
-        PlaceKind::HazelThicket => config.hazel_year_factors.good,
-        _ => return Kcal::ZERO,
-    };
-    Kcal(crop_of(config, kind, good).0.max(1))
+    match crop_rule(config, kind) {
+        Some(crop) => Kcal(crop_of(config, kind, crop.factors.good).0.max(1)),
+        None => root_capacity(config, kind),
+    }
 }
 
 /// The most one plant holds: kcal of food, kg of fallen wood under a tree, or the stone itself.
 #[inline]
 pub fn capacity_of(config: &ValleyConfig, kind: PlaceKind) -> i32 {
     match kind {
-        PlaceKind::BerryThicket | PlaceKind::HazelThicket => thicket_capacity(config, kind).0,
         PlaceKind::WoodStand => config.tree_wood_kg.0,
         PlaceKind::StoneOutcrop => 1,
+        _ => thicket_capacity(config, kind).0,
     }
 }
 
@@ -735,19 +769,12 @@ pub fn regrow_places(
     let dpy = i64::from(config.days_per_year);
     let harvest = harvest_of(config, year_of(config, minute));
 
-    let season_info = |kind: PlaceKind| -> (i32, i32, i32) {
-        let window_cfg = if kind == PlaceKind::BerryThicket {
-            config.berry_season
-        } else {
-            config.nut_season
-        };
-        let class = if kind == PlaceKind::BerryThicket {
-            harvest.berries
-        } else {
-            harvest.hazel
-        };
-        let w = window_day_index(config, window_cfg, minute);
-        let crop = i128::from(crop_of(config, kind, crop_factor(config, kind, class)).0);
+    // What each plant of a kind that bears a crop gains today, can hold, and loses.
+    let season_info = |kind: PlaceKind| -> Option<(i32, i32, i32)> {
+        let rule = crop_rule(config, kind)?;
+        let factor = crop_factor(config, kind, harvest.class_of(kind));
+        let w = window_day_index(config, rule.season, minute);
+        let crop = i128::from(crop_of(config, kind, factor).0);
         let gain = match w.index {
             None => 0i32,
             Some(idx) => {
@@ -756,18 +783,12 @@ pub fn regrow_places(
                 ((crop * (ii + 1)).div_euclid(d) - (crop * ii).div_euclid(d)) as i32
             }
         };
-        let cap = thicket_capacity(config, kind).0;
-        let loss = if kind == PlaceKind::BerryThicket {
-            config.berry_loss_per_mille_per_day.0
-        } else {
-            config.nut_loss_per_mille_per_day.0
-        };
-        (gain, cap, loss)
+        Some((gain, thicket_capacity(config, kind).0, rule.loss_per_day.0))
     };
-    let seasons = [
-        season_info(PlaceKind::BerryThicket),
-        season_info(PlaceKind::HazelThicket),
-    ];
+    let mut seasons = [None; PlaceKind::COUNT];
+    for kind in KINDS {
+        seasons[kind as usize] = season_info(kind);
+    }
 
     let mut summary = RegrowSummary::default();
     let add_capped = |slot: &mut i32, amount: i32, capacity: i32| -> i32 {
@@ -781,21 +802,41 @@ pub fn regrow_places(
         * MINUTES_PER_DAY;
 
     for id in 0..places.count {
-        let idx = match places.kind[id] {
-            PlaceKind::BerryThicket => 0,
-            PlaceKind::HazelThicket => 1,
-            _ => break,
+        let kind = places.kind[id];
+        if !kind.bears_food() {
+            break;
+        }
+        let idx = kind as usize;
+        // A plant holds too little for a whole share each day, so the rounding falls on different
+        // days for different plants.
+        let phase_of = |plant: usize| (plant as i64 * 619 + minute.day() * 383).rem_euclid(1_000);
+        let mut growth = PlaceGrowth::default();
+        let Some((gain, cap, loss_pm)) = seasons[idx] else {
+            if stocks.food_stock[id] < places.capacity(config, id) {
+                let cap = capacity_of(config, kind);
+                for plant in places.plants(id) {
+                    let slot = &mut stocks.food[plant];
+                    let grown = root_growth(config, *slot, cap, day, phase_of(plant));
+                    *slot += grown;
+                    growth.kcal += grown;
+                }
+            }
+            if growth.kcal > 0 {
+                stocks.food_stock[id] += growth.kcal;
+                summary.crop[idx] += i64::from(growth.kcal);
+                summary.kcal += i64::from(growth.kcal);
+                if let Some(cb) = on_place.as_mut() {
+                    cb(id, growth);
+                }
+            }
+            continue;
         };
-        let (gain, cap, loss_pm) = seasons[idx];
         if gain == 0 && stocks.food_stock[id] == 0 {
             continue;
         }
-        let mut growth = PlaceGrowth::default();
         for plant in places.plants(id) {
             let slot = &mut stocks.food[plant];
-            // A bush holds too little for a whole share each day, so the rounding falls on
-            // different days for different bushes.
-            let phase = (plant as i64 * 619 + minute.day() * 383).rem_euclid(1_000);
+            let phase = phase_of(plant);
             let lost = ((i64::from(*slot) * i64::from(loss_pm) + phase).div_euclid(1_000)) as i32;
             *slot -= lost;
             let grown = add_capped(slot, gain, cap);
@@ -878,6 +919,7 @@ mod tests {
         for id in 0..layout.places.count {
             let each = match layout.places.kind[id] {
                 PlaceKind::BerryThicket => crop.0 / days,
+                kind if kind.is_root() => capacity_of(&cfg, kind),
                 _ => 0,
             };
             let plants = layout.places.plant_count(id);

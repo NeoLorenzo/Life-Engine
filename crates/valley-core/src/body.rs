@@ -370,6 +370,7 @@ pub fn first_threshold_minute_map(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::food::FoodByKind;
     use crate::nature::{BodyDraw, Personality, Sex, derive_nature};
     use crate::tasks::{ActionReason, RateChange, StartTaskParams, TaskActor, Warmth, start_task};
     use crate::units::{Cm, PointCm};
@@ -388,14 +389,7 @@ mod tests {
             water_time_remainder: 0,
             carried_wood: Kg(0),
             trip_wood: Kg(0),
-            berries_kcal: Kcal(0),
-            nuts_kcal: Kcal(0),
-            fish_kcal: Kcal(0),
-            dried_fish_kcal: Kcal(0),
-            hare_kcal: Kcal(0),
-            venison_kcal: Kcal(0),
-            dried_hare_kcal: Kcal(0),
-            dried_venison_kcal: Kcal(0),
+            food: FoodByKind::default(),
             log: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,

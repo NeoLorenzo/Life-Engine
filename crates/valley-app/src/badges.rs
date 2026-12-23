@@ -33,6 +33,7 @@ pub const fn skill_icon(skill: Skill) -> Icon {
     match skill {
         Skill::Fire => Icon::Fire,
         Skill::FishSpear => Icon::FishSpear,
+        Skill::DiggingStick => Icon::DiggingStick,
         Skill::Spear => Icon::Spear,
         Skill::Hunting => Icon::Deer,
         Skill::Bow => Icon::Bow,
@@ -61,6 +62,7 @@ pub const fn skill_icon(skill: Skill) -> Icon {
 const fn cloth(skill: Skill) -> Color32 {
     match skill {
         Skill::FishSpear
+        | Skill::DiggingStick
         | Skill::Traps
         | Skill::Spear
         | Skill::Hunting

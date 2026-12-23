@@ -35,6 +35,7 @@ const WOUND_STREAM_SALT: u32 = 0x574f_554e;
 const STALK_STREAM_SALT: u32 = 0x5354_414c;
 const TRAIL_STREAM_SALT: u32 = 0x5452_4c53;
 const BREAKS_STREAM_SALT: u32 = 0x4252_4b53;
+const WILD_PLANTS_STREAM_SALT: u32 = 0x5749_4c44;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
 #[inline]
@@ -219,6 +220,8 @@ pub enum StreamKind {
         minute: Minute,
         forager_id: u32,
     },
+    /// Where the plants of `wild_foods.rs` stand.
+    WildPlants,
 }
 
 #[inline]
@@ -317,6 +320,7 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         StreamKind::Trail { minute, forager_id } => {
             mix_seed(root ^ TRAIL_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
         }
+        StreamKind::WildPlants => mix_seed(root ^ WILD_PLANTS_STREAM_SALT),
     };
     normalize_seed(mixed)
 }

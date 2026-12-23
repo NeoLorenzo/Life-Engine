@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use crate::body::{energy_at_map, new_hydration};
 use crate::calendar::{day_of, minute_of_day};
 use crate::config::ValleyConfig;
+use crate::digging::DiggingStick;
 use crate::engine::{Forager, Pregnancy, ValleyEvent, ValleyState};
 use crate::geometry::distance_sq;
 use crate::growth::{age_milli, age_years, death_hazard, growing};
@@ -183,8 +184,12 @@ pub fn new_person(
         experience: p.skills.experience,
         fade_remainder: p.skills.fade_remainder,
         gain_remainder: p.skills.gain_remainder,
-        // Whoever arrives knowing how to fish with a spear has one.
+        // Whoever arrives knowing how to fish with a spear has one, and so with a digging stick.
         spear: p.skills.lore.knows(Skill::FishSpear).then_some(Spear {
+            made: p.minute,
+            used: 0,
+        }),
+        digging_stick: (p.skills.lore.knows(Skill::DiggingStick)).then_some(DiggingStick {
             made: p.minute,
             used: 0,
         }),

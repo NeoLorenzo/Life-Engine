@@ -282,6 +282,7 @@ pub struct FollowedDetail {
     /// What they know how to do, and how they came by it.
     pub lore: Lore,
     /// How worn their fishing spear is, if they have one.
+    pub digging_stick_worn_pct: Option<i64>,
     pub spear_worn_pct: Option<i64>,
     pub has_axe: bool,
     pub axe_logs_left: i32,
@@ -341,6 +342,7 @@ pub struct MacroDay {
     pub eaten_fish: f64,
     pub eaten_hare: f64,
     pub eaten_venison: f64,
+    pub eaten_roots: f64,
     pub food_on_land: f64,
     pub food_in_stores: f64,
     pub food_in_bodies: f64,
@@ -799,6 +801,7 @@ fn finished_day(state: &ValleyState, d: &DaySummary, before: &MacroDay) -> Macro
         eaten_fish: d.eaten.eaten_fish_kcal as f64,
         eaten_hare: d.eaten.eaten_hare_kcal as f64,
         eaten_venison: d.eaten.eaten_venison_kcal as f64,
+        eaten_roots: d.eaten.eaten_roots_kcal as f64,
         food_on_land: (d.bush_stock_kcal + d.hazel_stock_kcal + d.fish_kcal).max(0) as f64,
         food_in_stores: stored,
         food_in_bodies: energy.iter().sum(),
@@ -1305,6 +1308,8 @@ fn extract_followed_detail(
         axe_ideas_mask: p.ideas(),
         axe_proficiency: prof,
         lore: p.lore.clone(),
+        digging_stick_worn_pct: (p.digging_stick)
+            .map(|s| s.used * 100 / state.config.wild.stick_lasts_minutes.0.max(1)),
         spear_worn_pct: p
             .spear
             .map(|s| s.used * 100 / state.config.spear_lasts_minutes.0.max(1)),
@@ -1380,6 +1385,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::WaitingForRegrowth) => "Waiting for regrowth",
         Some(ActionReason::Foraging) => "Foraging",
         Some(ActionReason::GatheringNuts) => "Gathering nuts",
+        Some(ActionReason::DiggingRoots) => "Digging up roots",
         Some(ActionReason::Fishing) => "Fishing",
         Some(ActionReason::Gathering) => "Gathering firewood",
         Some(ActionReason::SeekingFood) => "Seeking food",
@@ -1420,7 +1426,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::WaitingToSetOff) => "Packed, waiting to set off",
         Some(ActionReason::MovingCamp) => "Moving to a new camp",
         Some(ActionReason::Cooking) => "Cooking",
-        Some(ActionReason::TakingFishHomeToCook) => "Taking the catch home to cook",
+        Some(ActionReason::TakingFishHomeToCook) => "Taking raw food home to cook",
         Some(ActionReason::FetchingWoodToCook) => "Fetching wood to cook with",
         Some(ActionReason::Building(Structure::Spit)) => "Building a cooking spit",
         Some(ActionReason::Building(Structure::Rack)) => "Building a drying rack",
@@ -1434,6 +1440,15 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingHomeToBuild(Structure::Tray)) => "Going home to fold a tray",
         Some(ActionReason::GoingHomeToBuild(Structure::Strap)) => "Going home to knot a strap",
         Some(ActionReason::GoingHomeToBuild(Structure::Spear)) => "Going home to make a spear",
+        Some(ActionReason::Building(Structure::DiggingStick)) => {
+            "Scraping a digging stick to a point"
+        }
+        Some(ActionReason::GoingHomeToBuild(Structure::DiggingStick)) => {
+            "Going home to make a digging stick"
+        }
+        Some(ActionReason::FetchingWoodToBuild(Structure::DiggingStick)) => {
+            "Fetching wood for a digging stick"
+        }
         Some(ActionReason::FetchingWoodToBuild(Structure::Spear)) => "Fetching wood for a spear",
         Some(ActionReason::FetchingWoodToBuild(Structure::Hut)) => "Fetching poles for a shelter",
         Some(ActionReason::FetchingWoodToBuild(Structure::Tray | Structure::Strap)) => {

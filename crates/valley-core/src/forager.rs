@@ -56,6 +56,7 @@ use crate::view::PlaceKind;
 use crate::wading::wades;
 use crate::water::CellHeap;
 use crate::ways::{WalkFound, find_walk_scratch};
+use crate::wild_foods::{crop_rule, dig_rate, dig_rate_with};
 
 /// Precomputes every place's terrain height once for a layout.
 pub fn build_place_heights(nav: &NavMap, places: &PlaceTable) -> Vec<i32> {
@@ -369,17 +370,9 @@ pub const fn at_hearth(person: &Forager) -> bool {
 
 /// Load currently carried by `forager` (wood capped to trip wood, food, log, carried children).
 pub fn load_of_forager(forager: &Forager) -> Load {
-    let food = carried_by_food(&forager.carried);
     Load {
         wood: Kg(forager.trip_wood.0.min(forager.wood.0)),
-        berries_kcal: Kcal(food.berries as i32),
-        nuts_kcal: Kcal(food.nuts as i32),
-        fish_kcal: Kcal((food.fish + food.cooked_fish) as i32),
-        dried_fish_kcal: Kcal(food.dried_fish as i32),
-        hare_kcal: Kcal((food.hare + food.cooked_hare) as i32),
-        venison_kcal: Kcal((food.venison + food.cooked_venison) as i32),
-        dried_hare_kcal: Kcal(food.dried_hare as i32),
-        dried_venison_kcal: Kcal(food.dried_venison as i32),
+        food: carried_by_food(&forager.carried),
         log: forager.log,
         bark: forager.bark,
         leaves: forager.leaves,
@@ -479,6 +472,7 @@ pub fn route_for(
 }
 
 /// Precomputed seasonal crop expectation state for one food kind at one minute (zero per-place calendar math).
+/// Roots stand in the ground all year, so they are in season from as long ago as anybody remembers.
 struct StockExpecter {
     in_window: bool,
     dpy: i64,
@@ -492,32 +486,24 @@ struct StockExpecter {
     start_minute: i64,
     today: i64,
     loss_per_mille: i64,
+    /// Shares per mille of what is there, and of a full place, that grow in a year where the food
+    /// is no crop but the plant itself.
+    regrows: Option<(i64, i64)>,
 }
 
 impl StockExpecter {
     fn new(config: &ValleyConfig, kind: PlaceKind, minute: Minute) -> Self {
-        let window = if kind == PlaceKind::BerryThicket {
-            config.berry_season
-        } else {
-            config.nut_season
+        let Some(rule) = crop_rule(config, kind) else {
+            return Self::standing(config, kind, minute);
         };
+        let window = rule.season;
         let dpy = i64::from(config.days_per_year);
         let arrival = crate::calendar::arrival_day(config);
         let (start, end) = crate::calendar::window_days(config.days_per_year, window);
         let days = end - start;
         let wd_day = (minute.day() + arrival).rem_euclid(dpy);
         let index = (wd_day >= start && wd_day < end).then_some(wd_day - start);
-        let normal_factor = if kind == PlaceKind::BerryThicket {
-            config.berry_year_factors.normal
-        } else {
-            config.hazel_year_factors.normal
-        };
-        let loss = if kind == PlaceKind::BerryThicket {
-            config.berry_loss_per_mille_per_day
-        } else {
-            config.nut_loss_per_mille_per_day
-        };
-        let normal = i64::from(crop_of(config, kind, normal_factor).0);
+        let normal = i64::from(crop_of(config, kind, rule.factors.normal).0);
         let capacity = i64::from(thicket_capacity(config, kind).0);
         let start_minute = crate::calendar::last_window_start_minute(config, window, minute).0;
         let grown_today = match index {
@@ -538,7 +524,31 @@ impl StockExpecter {
             grown_today,
             start_minute,
             today: minute.day(),
-            loss_per_mille: i64::from(loss.0),
+            loss_per_mille: i64::from(rule.loss_per_day.0),
+            regrows: None,
+        }
+    }
+
+    /// Food that stands there all year, full grown wherever nobody has taken any.
+    fn standing(config: &ValleyConfig, kind: PlaceKind, minute: Minute) -> Self {
+        let capacity = i64::from(thicket_capacity(config, kind).0);
+        Self {
+            in_window: true,
+            dpy: i64::from(config.days_per_year),
+            arrival: 0,
+            start: 0,
+            end: 0,
+            days: 1,
+            normal: capacity,
+            capacity,
+            grown_today: capacity,
+            start_minute: i64::MIN,
+            today: minute.day(),
+            loss_per_mille: 0,
+            regrows: Some((
+                i64::from(config.wild.root_growth_per_mille.0),
+                i64::from(config.wild.root_seeding_per_mille.0),
+            )),
         }
     }
 
@@ -549,12 +559,7 @@ impl StockExpecter {
         kind: PlaceKind,
         minute: Minute,
     ) -> Self {
-        let crop = if kind == PlaceKind::BerryThicket {
-            person.memory.berry_crop
-        } else {
-            person.memory.nut_crop
-        };
-        Self::new(config, kind, minute).learned(crop)
+        Self::new(config, kind, minute).learned(person.memory.crops[kind as usize])
     }
 
     /// Scales a normal harvest by the one found so far, where a normal year counts as one more
@@ -589,6 +594,12 @@ impl StockExpecter {
         let Some(seen) = seen.filter(|c| c.minute >= self.start_minute) else {
             return self.unchecked_stock(plants, share_per_mille);
         };
+        if let Some((growth, seeding)) = self.regrows {
+            let (held, full) = (i64::from(seen.stock), self.capacity * i64::from(plants));
+            let a_year = held * growth + full * seeding;
+            let days = self.today - seen.minute.div_euclid(MINUTES_PER_DAY);
+            return (held + a_year * days / (1_000 * self.dpy)).min(full) as i32;
+        }
         if !self.in_window {
             let mut left = i64::from(seen.stock);
             for _ in seen.minute.div_euclid(MINUTES_PER_DAY)..self.today {
@@ -1117,7 +1128,7 @@ pub struct FoodSource {
 /// Side in patches of the squares in which [`food_sources`] sums up bushes: 500 m.
 const SOURCE_PATCHES: usize = 10;
 
-/// All the food `person` knows of: shores to fish from, and bushes in season.
+/// All the food `person` knows of: shores to fish from, bushes in season and roots.
 pub fn food_sources(
     config: &ValleyConfig,
     nav: &NavMap,
@@ -1186,9 +1197,12 @@ pub fn food_sources(
         }
     });
 
+    let dug = |kind| with_cooking(dig_rate(config, person, kind), cook_rate);
     for (kind, full) in [
         (PlaceKind::HazelThicket, person.skills.nut_rate),
         (PlaceKind::BerryThicket, person.skills.forage_rate),
+        (PlaceKind::Burdock, dug(PlaceKind::Burdock)),
+        (PlaceKind::Reedmace, dug(PlaceKind::Reedmace)),
     ] {
         let expect = StockExpecter::for_person(config, person, kind, minute);
         if !expect.in_window {
@@ -1425,6 +1439,11 @@ fn food_goal_inner(
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
     let mut choice = food_goal_body(view, for_store, to_pay, speed, kcache, shared, first_tri)?;
+    if choice.reason == ActionReason::DiggingRoots {
+        return Some(dig_or_get_ready(
+            view, choice, speed, kcache, shared, first_tri,
+        ));
+    }
     // Fishing starts with the walk to the water.
     if choice.reason != ActionReason::Fishing {
         return Some(choice);
@@ -1452,23 +1471,77 @@ fn food_goal_inner(
     Some(fish_the_near_side(view, choice, speed, kcache, shared))
 }
 
+/// The digging `choice` weighed by what it brings once roasted, or what has to come before it: wood
+/// for the fire, or a digging stick.
+fn dig_or_get_ready(
+    view: &ForagerView<'_>,
+    mut choice: TaskChoice,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> TaskChoice {
+    let (config, person) = (view.config, view.person);
+    if !view.fire.ready
+        && let Some(wood) = wood_to_cook(view, speed, kcache, shared, first_tri)
+    {
+        return wood;
+    }
+    let Some(place) = choice.place_id else {
+        return choice;
+    };
+    let kind = view.places.kind[place];
+    let full = i64::from(view.places.capacity(config, place)).max(1);
+    let here = |rate: i32| i64::from(rate) * i64::from(choice.expected_stock) / full;
+    let with_stick = here(dig_rate_with(config, person, kind, true));
+    choice.production_per_hour = here(dig_rate(config, person, kind)).max(1) as i32;
+    if person.digging_stick.is_none()
+        && tool_comes_first(view, &choice, Structure::DiggingStick, with_stick, speed)
+        && let Some(stick) = build_at_home(
+            view,
+            Structure::DiggingStick,
+            speed,
+            kcache,
+            shared,
+            first_tri,
+        )
+    {
+        return stick;
+    }
+    choice
+}
+
 /// Whether someone about to fish by hand for what they and their family lack today would have it
 /// sooner by first making a spear at home.
 fn spear_comes_first(view: &ForagerView<'_>, fishing: &TaskChoice, speed: i32) -> bool {
+    let config = view.config;
+    let speared = i64::from(fishing.production_per_hour) * i64::from(config.fish_kcal_per_hour.0)
+        / i64::from(config.hand_fish_kcal_per_hour.0);
+    view.person.spear.is_none() && tool_comes_first(view, fishing, Structure::Spear, speared, speed)
+}
+
+/// Whether someone about to get food at `work` would have what they and their family lack today
+/// sooner by first making the tool `what` at home, with which they get `with_it` kcal an hour.
+fn tool_comes_first(
+    view: &ForagerView<'_>,
+    work: &TaskChoice,
+    what: Structure,
+    with_it: i64,
+    speed: i32,
+) -> bool {
     let (config, person) = (view.config, view.person);
     let begun = person.building.filter(|b| b.at == person.hearth);
     if person.nature.work_per_mille.0 < 1_000
-        || begun.is_some_and(|b| b.what != Structure::Spear)
-        || !person.knows(Skill::FishSpear)
-        || person.spear.is_some()
+        || begun.is_some_and(|b| b.what != what)
+        || !person.knows(Skill::of(what))
     {
         return false;
     }
-    let water = fishing.target.unwrap_or(person.position);
+    let target = work.target.unwrap_or(person.position);
     let walk = |a: PointCm, b: PointCm| estimate_minutes(config, a, b, speed, 0).0;
-    let there = walk(person.position, water);
-    let by_way_of_home = walk(person.position, person.hearth) + walk(person.hearth, water);
-    let make = config.spear_make_minutes.0 - begun.map_or(0, |b| b.worked_minutes);
+    let there = walk(person.position, target);
+    let by_way_of_home = walk(person.position, person.hearth) + walk(person.hearth, target);
+    let make = what.minutes(config) - begun.map_or(0, |b| b.worked_minutes);
     let light = dusk_minute(config, view.minute)
         - person.dusk_margin(config).0
         - minute_of_day(view.minute)
@@ -1478,14 +1551,11 @@ fn spear_comes_first(view: &ForagerView<'_>, fishing: &TaskChoice, speed: i32) -
         - carried_kcal(&person.carried))
     .max(0)
         + family_food_need(person, view.family_day_kcal);
-    let by_hand = i64::from(fishing.production_per_hour);
-    let speared = by_hand * i64::from(config.fish_kcal_per_hour.0)
-        / i64::from(config.hand_fish_kcal_per_hour.0);
     comes_sooner(
         lacks,
         light,
-        by_hand,
-        speared,
+        i64::from(work.production_per_hour),
+        with_it,
         by_way_of_home - there + make,
     )
 }
@@ -1903,6 +1973,17 @@ fn wants_spear(view: &ForagerView<'_>) -> bool {
         && rate > i64::from(food_per_hour(config, &person.skills, view.minute))
 }
 
+/// Whether someone who knows of burdock has a use for a digging stick: it would bring in more than
+/// any food they know of at this time of year.
+fn wants_stick(view: &ForagerView<'_>) -> bool {
+    let (config, person) = (view.config, view.person);
+    person.knows(Skill::DiggingStick)
+        && person.digging_stick.is_none()
+        && person.memory.known_places[PlaceKind::Burdock as usize] > 0
+        && dig_rate_with(config, person, PlaceKind::Burdock, true)
+            > food_per_hour(config, &person.skills, view.minute)
+}
+
 /// Whether as much of `lacks` as `slow` kcal an hour brings in `light` minutes is there sooner at
 /// `fast` kcal an hour that take `first` minutes to get ready.
 fn comes_sooner(lacks: i64, light: i64, slow: i64, fast: i64, first: i64) -> bool {
@@ -1913,7 +1994,7 @@ fn comes_sooner(lacks: i64, light: i64, slow: i64, fast: i64, first: i64) -> boo
     first + caught * 60 / fast < caught * 60 / slow
 }
 
-/// Making a fishing spear, or a tray to carry food in or a strap to carry sticks with, once that
+/// Making a fishing spear, a digging stick, or a tray to carry food in or a strap to carry sticks with, once that
 /// saves more time than it takes.
 fn carrying_gear(
     view: &ForagerView<'_>,
@@ -1930,7 +2011,12 @@ fn carrying_gear(
         .building
         .filter(|b| b.at == person.hearth)
         .map(|b| b.what);
-    let gear = [Structure::Spear, Structure::Tray, Structure::Strap];
+    let gear = [
+        Structure::Spear,
+        Structure::DiggingStick,
+        Structure::Tray,
+        Structure::Strap,
+    ];
     if begun.is_some_and(|what| !gear.contains(&what)) {
         return None;
     }
@@ -1950,6 +2036,7 @@ fn carrying_gear(
         );
     let strap = person.gear.strap.is_none() && strap_pays(config, places, person, view.minute);
     wanted(Structure::Spear, wants_spear(view))
+        .or_else(|| wanted(Structure::DiggingStick, wants_stick(view)))
         .or_else(|| wanted(Structure::Tray, tray))
         .or_else(|| wanted(Structure::Strap, strap))
 }
@@ -1978,15 +2065,16 @@ fn build_at_home(
             GearStep::Cannot => return None,
         }
     }
-    // The fire comes first tonight, but a spear takes so little wood that an hour's fire will do.
-    let tonight = if what == Structure::Spear {
+    // The fire comes first tonight, but a spear or a digging stick takes so little wood that an
+    // hour's fire will do.
+    let tonight = if what.is_charred() {
         campfire_burn(config).0
     } else {
         wood_for_tonight(config, person).0
     };
     let wood = what.wood(config).0;
-    // The point of a spear is hardened in the fire.
-    let fire = what != Structure::Spear || view.fire.ready;
+    // A point is hardened in the fire.
+    let fire = !what.is_charred() || view.fire.ready;
     if fire && (begun || wood == 0 || view.fire.wood.0 >= wood + tonight) {
         return Some(if at_hearth(person) {
             TaskChoice {
@@ -2169,11 +2257,19 @@ fn food_goal_body(
         by_hand_per_hour(view.config)
     };
     let cooked = |catch: i32| with_cooking(catch, cook_rate);
-    // It has to be carried home to the fire.
-    let full_fish = if fits_a_fish(view.config, person) {
+    // It has to be carried home to the fire, and so have roots.
+    let can_carry = fits_a_fish(view.config, person);
+    let full_fish = if can_carry {
         cooked(person.skills.fish_rate)
     } else {
         0
+    };
+    let dug = |kind: PlaceKind| {
+        if can_carry && !for_store && !to_pay {
+            cooked(dig_rate(view.config, person, kind))
+        } else {
+            0
+        }
     };
     // Doubt ranks untried water last, it does not rule it out.
     let untried = cooked(untried_fish_rate(view.config, person)).max(full_fish.min(pick_cost + 1));
@@ -2291,13 +2387,17 @@ fn food_goal_body(
     for (kind, full) in [
         (PlaceKind::HazelThicket, full_nuts),
         (PlaceKind::BerryThicket, full_berries),
+        (PlaceKind::Burdock, dug(PlaceKind::Burdock)),
+        (PlaceKind::Reedmace, dug(PlaceKind::Reedmace)),
     ] {
         if full <= pick_cost || (for_store && (kind == PlaceKind::BerryThicket || !nuts_to_store)) {
             continue;
         }
         let expect = StockExpecter::for_person(view.config, person, kind, view.minute);
         let checked = &memory.checked[kind as usize];
-        for (&id, seen) in checked {
+        // Of roots people remember every place they have ever seen, too many to go through.
+        let all_year = kind.is_root();
+        for (&id, seen) in checked.iter().filter(|_| !all_year) {
             if seen.minute >= expect.start_minute {
                 let id = id as usize;
                 let stock = expect.expected(places.plant_count(id), Some(seen), share);
@@ -2307,11 +2407,16 @@ fn food_goal_body(
         // Bushes not checked this season are all expected to be equally full, so the search can stop
         // once walking further costs more than any of them could bring.
         let cap = i64::from(capacity_of(view.config, kind)).max(1);
-        let each = i64::from(expect.unchecked_stock(1_000, share));
+        let each = if all_year {
+            cap * 1_000
+        } else {
+            i64::from(expect.unchecked_stock(1_000, share))
+        };
         let most = ceil_div(i128::from(full) * i128::from(each), i128::from(cap) * 1_000) as i32;
         if most <= pick_cost || memory.known_places[kind as usize] == 0 {
             continue;
         }
+        let most_there = (cap * i64::from(places.most_plants[kind as usize])) as i32;
         places.patches_outwards(
             person.position.x.0,
             person.position.y.0,
@@ -2319,17 +2424,15 @@ fn food_goal_body(
                 let travel = ceil_div(i128::from(least_cm), speed_i128);
                 if least_cm > farthest
                     || travel + 1 > daylight
-                    || Score::of_rate(most, travel).lt(floor.max(found.score))
+                    || Score::of_work(most, most_there, travel).lt(floor.max(found.score))
                 {
                     return false;
                 }
                 if memory.known_patches[patch] {
                     for id in places.places_of(patch, kind) {
-                        let unchecked = checked
-                            .get(&(id as u32))
-                            .is_none_or(|c| c.minute < expect.start_minute);
-                        if unchecked {
-                            let stock = expect.unchecked_stock(places.plant_count(id), share);
+                        let seen = checked.get(&(id as u32));
+                        if all_year || seen.is_none_or(|c| c.minute < expect.start_minute) {
+                            let stock = expect.expected(places.plant_count(id), seen, share);
                             search.weigh(id, stock, full, &mut found, kcache, shared, first_tri);
                         }
                     }
@@ -2341,6 +2444,7 @@ fn food_goal_body(
     if found.id != usize::MAX {
         let (task_kind, reason) = match (found.kind, for_store) {
             (PlaceKind::BerryThicket, _) => (TaskKind::Pick, ActionReason::Foraging),
+            (kind, _) if kind.is_root() => (TaskKind::Pick, ActionReason::DiggingRoots),
             (_, true) => (TaskKind::Store, ActionReason::GatheringNutsForTheStore),
             (_, false) => (TaskKind::Nuts, ActionReason::GatheringNuts),
         };

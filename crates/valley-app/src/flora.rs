@@ -56,7 +56,13 @@ fn push_lying(m: &mut ModelMeshData, wood: &Lying, taper: f32, color: [f32; 3], 
 }
 
 fn fruit(i: usize, of: usize) -> f32 {
-    FRUIT + 0.45 * i as f32 / of as f32 + 0.0025
+    FRUIT + share_of(i, of)
+}
+
+/// What to add to the kind of part `i` of so many that go one after another as the stock falls: half
+/// the share that has to be left for it to show.
+pub fn share_of(i: usize, of: usize) -> f32 {
+    0.45 * i as f32 / of as f32 + 0.0025
 }
 
 /// How many of the `of` drawn show on a plant with this percentage of its fruit left: always the
@@ -162,7 +168,7 @@ fn push_crown(m: &mut ModelMeshData, c: Crown) {
     }
 }
 
-fn push_vertex(m: &mut ModelMeshData, p: Vec3, n: Vec3, c: [f32; 3], kind: f32) {
+pub fn push_vertex(m: &mut ModelMeshData, p: Vec3, n: Vec3, c: [f32; 3], kind: f32) {
     m.floats
         .extend_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z, c[0], c[1], c[2], kind]);
 }
@@ -478,16 +484,16 @@ pub fn broadleaf_distant() -> ModelMeshData {
 }
 
 /// Narrow upright leaves fanning from a point. Normals point up so that a tuft is lit like the turf.
-struct Tuft {
-    blades: usize,
-    height: f32,
-    spread: f32,
-    width: f32,
-    color: [f32; 3],
-    kind: f32,
+pub struct Tuft {
+    pub blades: usize,
+    pub height: f32,
+    pub spread: f32,
+    pub width: f32,
+    pub color: [f32; 3],
+    pub kind: f32,
 }
 
-fn push_tuft(m: &mut ModelMeshData, t: Tuft) {
+pub fn push_tuft(m: &mut ModelMeshData, t: Tuft) {
     for i in 0..t.blades {
         let h = |k: u32| visual_hash01(i as u32 * 131 + k);
         let a = (i as f32 + h(1)) / t.blades as f32 * TAU;

@@ -1074,6 +1074,8 @@ impl ValleyApp {
             kv_row(ui, "Tool", &axe_txt);
             let spear = d.spear_worn_pct.map(|worn| format!("{worn}% worn"));
             kv_row(ui, "Fishing spear", spear.as_deref().unwrap_or("None"));
+            let stick = d.digging_stick_worn_pct.map(|worn| format!("{worn}% worn"));
+            kv_row(ui, "Digging stick", stick.as_deref().unwrap_or("None"));
             let gear = &d.gear;
             let much = |cm: i32| match cm {
                 0 => "none".to_string(),

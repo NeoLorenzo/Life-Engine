@@ -31,6 +31,7 @@ mod snapshot;
 mod traps;
 mod tree;
 mod ui;
+mod wild;
 mod work;
 
 use std::path::PathBuf;

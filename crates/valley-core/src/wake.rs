@@ -89,6 +89,7 @@ use crate::weapons::{
     Craft, edge_lasts, make_weapon, making_left, pass_on_weapons, pick_up, show_weapons, skin_hare,
     throw,
 };
+use crate::wild_foods::food_of;
 use crate::work::{tend_fire, warmth_at};
 
 #[inline]
@@ -498,6 +499,8 @@ fn schedule_task(
             )
             .0
         };
+        let to_cook =
+            choice.kind == TaskKind::Fish || digs_roots(state, choice.kind, choice.place_id);
         let room = match choice.kind {
             // Enough to cook a catch, not a whole load.
             TaskKind::Gather if choice.reason == ActionReason::FetchingWoodToCook => i128::from(
@@ -524,15 +527,15 @@ fn schedule_task(
                     - carried_kcal(&person.carried)
                     + choice.desired_carried_kcal.unwrap_or(0))
                 .max(0);
-                i128::from(if choice.kind == TaskKind::Fish {
+                i128::from(if to_cook {
                     room + spent_before_eating(&state.config, &person.nature, room, home)
                 } else {
                     room
                 })
             }
         };
-        // Nobody picks or catches more than they eat there and then and can carry away. Fish has to
-        // be cooked first.
+        // Nobody picks or catches more than they eat there and then and can carry away. Fish and
+        // roots have to be cooked first.
         let carry = |food| i128::from(food_room_kcal(&state.config, person, food));
         let eats = i128::from(if state.family_need(id, minute).1 {
             0
@@ -540,6 +543,7 @@ fn schedule_task(
             (person.nature.reserve_max_kcal.0 - person.energy_kcal.0).max(0)
         });
         let room = match choice.kind {
+            TaskKind::Pick if to_cook => room.min(carry(FoodKind::Roots)).max(1),
             TaskKind::Pick => room.min(eats + carry(FoodKind::Berries)),
             TaskKind::Nuts => room.min(eats + carry(FoodKind::Nuts)),
             TaskKind::Fish => room.min(carry(FoodKind::Fish)).max(1),
@@ -672,7 +676,7 @@ fn schedule_task(
         end = minute.0 + work.map_or(1, |(_, minutes)| minutes);
         frame = work.map(|(hut, _)| hut);
     } else if let ActionReason::Building(what) = choice.reason {
-        if what == Structure::Spear {
+        if what.is_charred() {
             let burns = light_fire(state, id, minute, &mut before_events);
             assert!(burns, "a point is hardened in a fire");
         }
@@ -934,6 +938,11 @@ fn hunt_news(minute: Minute, forager_id: usize, news: HuntNews) -> ValleyEvent {
     })
 }
 
+/// Whether someone at such a task digs up roots, whoever it is that they are for.
+fn digs_roots(state: &ValleyState, kind: TaskKind, place: Option<usize>) -> bool {
+    kind == TaskKind::Pick && place.is_some_and(|id| state.layout.places.kind[id].is_root())
+}
+
 fn credit_task(
     state: &mut ValleyState,
     id: usize,
@@ -990,10 +999,8 @@ fn credit_task(
             let taken = settle_picked(state, id, minute);
             worked_at = taken.last;
             produced.kcal = i64::from(taken.amount);
-            let food = match task.kind {
-                TaskKind::Pick => FoodKind::Berries,
-                _ => FoodKind::Nuts,
-            };
+            let place = task.place_id.expect("picking happens at a place");
+            let food = food_of(state.layout.places.kind[place]).expect("food grows there");
             if taken.amount > 0 {
                 got.push(FoodLot::new(food, Kcal(taken.amount), minute));
             }
@@ -1004,6 +1011,13 @@ fn credit_task(
         state.totals.gathered_kcal += produced.kcal;
         state.today.gathered_kcal += produced.kcal;
         match task.kind {
+            TaskKind::Pick if digs_roots(state, task.kind, task.place_id) => {
+                state.today.gathered_roots_kcal += produced.kcal;
+                let place = task.place_id.expect("digging happens at a place");
+                if state.layout.places.kind[place] == PlaceKind::Burdock {
+                    crate::digging::wear(state, id, elapsed);
+                }
+            }
             TaskKind::Pick => state.today.gathered_berries_kcal += produced.kcal,
             TaskKind::Nuts | TaskKind::Store => state.today.gathered_nuts_kcal += produced.kcal,
             TaskKind::Fish => {
@@ -1576,6 +1590,7 @@ fn leave_home_to_family(
     );
     pass_on_gear(state, id, heir);
     pass_on_spear(state, id, heir);
+    crate::digging::pass_on(state, id, heir);
     pass_on_weapons(state, id, heir);
     drop_leaves(state, id);
     drop_parts(state, id);

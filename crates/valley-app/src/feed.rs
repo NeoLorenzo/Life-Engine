@@ -333,6 +333,7 @@ const fn structure_icon(what: Structure) -> Icon {
         Structure::Tray => Icon::Tray,
         Structure::Strap => Icon::Strap,
         Structure::Spear => Icon::FishSpear,
+        Structure::DiggingStick => Icon::DiggingStick,
     }
 }
 
@@ -352,6 +353,7 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::GatheringFoodForTheFamily
         | R::TakingFoodHomeToTheFamily => Icon::Berries,
         R::GatheringNuts | R::GatheringNutsForTheStore | R::TakingNutsHomeToStore => Icon::Nut,
+        R::DiggingRoots => Icon::Root,
         R::Fishing | R::FishingToDry => Icon::Fish,
         R::Cooking | R::TakingFishHomeToCook | R::FetchingWoodToCook => Icon::Cook,
         R::HangingFish => Icon::Rack,
@@ -508,6 +510,7 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
                     Structure::Tray => " folded a bark tray to carry food in",
                     Structure::Strap => " knotted a strap to carry sticks with",
                     Structure::Spear => " made a fishing spear",
+                    Structure::DiggingStick => " made a digging stick",
                 }),
             ],
         ),

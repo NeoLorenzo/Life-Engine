@@ -215,7 +215,7 @@ impl DeerLand {
                         let grown = layout
                             .places
                             .places_in(patch)
-                            .filter(|&id| layout.places.kind[id] != PlaceKind::StoneOutcrop);
+                            .filter(|&id| layout.places.kind[id].is_cover());
                         n += grown.map(|id| layout.places.plant_count(id)).sum::<i32>();
                     });
                 n
@@ -409,7 +409,7 @@ impl DeerLand {
                         PlaceKind::WoodStand => 50,
                         PlaceKind::HazelThicket => 150,
                         PlaceKind::BerryThicket => 60,
-                        PlaceKind::StoneOutcrop => continue,
+                        _ => continue,
                     };
                     for plant in places.plants(id) {
                         let plant = places.plant_point(plant);
@@ -447,6 +447,7 @@ impl DeerLand {
                     PlaceKind::HazelThicket => HAZEL_CM,
                     PlaceKind::BerryThicket => BERRY_CM,
                     PlaceKind::StoneOutcrop => STONE_CM,
+                    PlaceKind::Burdock | PlaceKind::Reedmace => continue,
                 };
                 for plant in places.plants(id) {
                     let q = places.plant_point(plant);

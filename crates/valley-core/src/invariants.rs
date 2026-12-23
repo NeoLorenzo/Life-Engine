@@ -25,7 +25,6 @@ use crate::stores::store_kcal;
 use crate::tasks::TaskKind;
 use crate::ties::tie_violations;
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
-use crate::view::PlaceKind;
 use crate::wading::{in_water, wades};
 use crate::ways::way_violations;
 
@@ -389,6 +388,13 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             format!("valley spears do not add up: {spears:?}"),
         ));
     }
+    let sticks = state.totals.digging_sticks;
+    if sticks.made != crate::digging::held(&state.foragers) + sticks.gone {
+        violations.push(InvariantViolation::new(
+            InvariantKind::StructuralBounds,
+            format!("valley digging sticks do not add up: {sticks:?}"),
+        ));
+    }
     for err in lore_violations(state) {
         violations.push(InvariantViolation::new(
             InvariantKind::StructuralBounds,
@@ -628,7 +634,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             ));
         }
         let kind = state.layout.places.kind[id];
-        if matches!(kind, PlaceKind::BerryThicket | PlaceKind::HazelThicket) {
+        if kind.bears_food() {
             let cap = state.layout.places.capacity(config, id);
             if state.stocks.food_stock[id] < 0 || state.stocks.food_stock[id] > cap {
                 violations.push(InvariantViolation::new(
