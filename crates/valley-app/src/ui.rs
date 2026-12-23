@@ -171,8 +171,7 @@ pub struct ValleyApp {
     pointed: Option<Found>,
     chosen: Option<Found>,
     screenshot: Option<ScreenshotState>,
-    /// None while taking pictures.
-    sound: Option<SoundOutput>,
+    sound: SoundOutput,
 }
 
 impl ValleyApp {
@@ -264,7 +263,11 @@ impl ValleyApp {
             pointed: None,
             chosen: None,
             screenshot: ss_state,
-            sound: (!is_screenshot).then(SoundOutput::start),
+            sound: if is_screenshot {
+                SoundOutput::silent()
+            } else {
+                SoundOutput::start()
+            },
         }
     }
 
@@ -748,9 +751,7 @@ impl ValleyApp {
                         ui.toggle_value(&mut self.show_person_panel, "Person");
                         ui.toggle_value(&mut self.show_analytics_panel, "Analytics");
                         ui.toggle_value(&mut self.show_feed, "Events");
-                        if let Some(sound) = &mut self.sound {
-                            draw_volume(ui, sound);
-                        }
+                        draw_volume(ui, &mut self.sound);
                     });
                 });
 
@@ -1733,8 +1734,8 @@ impl eframe::App for ValleyApp {
 
         self.draw_new_run_modal(&ctx);
 
-        if let (Some(sound), Some(world), Some(snap)) = (&mut self.sound, &self.world, &self.snap) {
-            sound.hear(&sound::Scene {
+        if let (Some(world), Some(snap)) = (&self.world, &self.snap) {
+            self.sound.hear(&sound::Scene {
                 world,
                 snap,
                 people: &self.frame_scratch,

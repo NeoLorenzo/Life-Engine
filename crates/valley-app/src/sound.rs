@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use glam::{Vec2, Vec3};
 use kira::backend::{Backend, DefaultBackend};
+use kira::effect::compressor::CompressorBuilder;
 use kira::sound::PlaybackState;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::{AudioManager, AudioManagerSettings, Decibels, Panning, Tween};
@@ -139,7 +140,7 @@ fn recording(sound: Sound) -> Recording {
             250.0,
         ),
         Sound::Stone => (takes!["stone-1", "stone-2", "stone-3"], 0.60, 4.0, 120.0),
-        Sound::Sticks => (takes!["sticks-1", "sticks-2", "sticks-3"], 0.40, 4.0, 70.0),
+        Sound::Sticks => (takes!["sticks-1", "sticks-2", "sticks-3"], 0.25, 4.0, 70.0),
         Sound::Scrape => (takes!["scrape-1", "scrape-2", "scrape-3"], 0.30, 3.0, 40.0),
         Sound::Splash => (takes!["splash-1", "splash-2", "splash-3"], 0.60, 4.0, 80.0),
 
@@ -187,10 +188,14 @@ struct Ear {
     right: Vec3,
 }
 
+/// How far along the way from what is looked at to the camera the ear is. The camera is 44 m from a
+/// person looked at closely, where no step or fire could be heard.
+const EAR_BACK: f32 = 0.25;
+
 impl Ear {
     fn of(camera: &Camera) -> Self {
         Self {
-            at: camera.eye(),
+            at: camera.target.lerp(camera.eye(), EAR_BACK),
             right: Vec3::new(camera.yaw.cos(), 0.0, -camera.yaw.sin()),
         }
     }
@@ -540,7 +545,15 @@ struct Player<B: Backend> {
 }
 
 impl<B: Backend> Player<B> {
-    fn new(settings: AudioManagerSettings<B>, takes: Takes) -> Result<Self, B::Error> {
+    fn new(mut settings: AudioManagerSettings<B>, takes: Takes) -> Result<Self, B::Error> {
+        // Many strokes at once are held back instead of cut off. One by one, nothing is this loud.
+        settings.main_track_builder = settings.main_track_builder.with_effect(
+            CompressorBuilder::new()
+                .threshold(-6.0)
+                .ratio(20.0)
+                .attack_duration(Duration::from_millis(1))
+                .release_duration(Duration::from_millis(150)),
+        );
         Ok(Self {
             manager: AudioManager::new(settings)?,
             takes,
@@ -736,7 +749,7 @@ impl Hearing {
 
         // Trees within earshot of the ground below. From high up a little of it is left.
         let floor = scene.camera.target.y;
-        let high = 1.0 - 0.8 * smoothstep(40.0, 400.0, ear.at.y - floor);
+        let high = 1.0 - 0.8 * smoothstep(10.0, 100.0, ear.at.y - floor);
         let ground = Vec3::new(ear.at.x, floor, ear.at.z);
         let (mut trees, mut wind) = (0.0, 0.0);
         for tree in scene.world.plants.trees_near(ground, 45.0) {
@@ -985,6 +998,14 @@ impl SoundOutput {
         });
         Self {
             waiting: Some(waiting),
+            ..Self::silent()
+        }
+    }
+
+    /// Never plays anything, for pictures of the window.
+    pub fn silent() -> Self {
+        Self {
+            waiting: None,
             player: None,
             hearing: Hearing::default(),
             volume: 0.5,
@@ -1371,104 +1392,269 @@ mod tests {
         assert_eq!(p.voices.len(), 1);
     }
 
-    /// The sounds of a real valley, over a camp by day. Prints how loud it is, how many sounds play
-    /// at once and what working them out costs.
-    #[test]
-    fn a_camp_at_work_is_heard_and_costs_little() {
-        let settings = RunSettings {
-            world_km: 2,
-            ..RunSettings::default()
-        };
-        let cfg = settings.to_valley_config().expect("valid");
-        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
-        let mut state = create_valley_with_shore(cfg, true).expect("valley");
-        let bed = take_bed(&mut state);
-        let mut workspace = ValleyWorkspace::for_valley(&state);
-        let start = 2 * 1_440 + 600;
-        advance_valley_with_cache(&mut state, Minute(start), &mut workspace);
-        let world = extract_static_world(1, &state, bed);
-        let mut seen = PlantsSeen::new(&state);
-        let history = &mut HistoryCache::default();
-        let mut people = FrameScratch::default();
-        let mut camera = Camera::for_valley(2_000.0, world.mean_height_m);
-        let mut p = player(unpack());
-        let mut hearing = Hearing::default();
-        p.set_volume(0.25);
+    /// Somebody watching a real valley.
+    struct Watching {
+        state: valley_core::engine::ValleyState,
+        workspace: ValleyWorkspace,
+        world: StaticWorld,
+        seen: PlantsSeen,
+        history: HistoryCache,
+        snap: LiveSnapshot,
+        people: FrameScratch,
+        camera: Camera,
+        player: Player<Tape>,
+        hearing: Hearing,
+    }
 
-        let (mut kinds, mut most, mut spent) = (BTreeSet::new(), 0, Duration::ZERO);
-        let (mut heard, mut slowest) = (Vec::new(), Duration::ZERO);
-        let (dt, frames) = (1.0 / 60.0, 60);
-        let mut mixing = Duration::ZERO;
-        for minute in 0..40 {
-            let to = Minute(start + 1 + minute as i64);
-            advance_valley_with_cache(&mut state, to, &mut workspace);
-            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
-            for i in 0..frames {
-                let now = snap.minute as f64 + f64::from(i) / f64::from(frames);
-                let tick = Tick {
-                    dt,
-                    pace: 60.0,
-                    place: false,
-                };
-                people.move_people(&world, &snap, now, true, tick);
-                // Beside somebody, another one every five minutes.
-                let n = snap.persons.len();
-                if let Some(at) = people.drawn_pos(snap.persons[(minute / 5 * 7) % n].id) {
-                    camera.focus_closeup(at);
-                }
-                let clock = Instant::now();
-                hearing.listen(
-                    &mut p,
-                    &Scene {
-                        world: &world,
-                        snap: &snap,
-                        people: &people,
-                        camera: &camera,
-                        minute: now,
-                        pace: 60.0,
-                        dt,
-                        paused: false,
-                    },
-                );
-                let took = clock.elapsed();
-                (spent, slowest) = (spent + took, slowest.max(took));
-                most = most.max(p.voices.len());
-                kinds.extend(p.voices.iter().map(|v| v.sound));
-                kinds.extend(p.loops.iter().filter(|l| l.1.playing).map(|l| *l.0));
-                let clock = Instant::now();
-                heard.extend(record(&mut p, dt));
-                mixing += clock.elapsed();
+    #[derive(Default)]
+    struct Watched {
+        heard: Vec<[f32; 2]>,
+        kinds: BTreeMap<Sound, usize>,
+        most: usize,
+        /// What `listen` took for each picture, and mixing for all of them.
+        took: Vec<Duration>,
+        /// What a fixed piece of work took beside each, to tell a busy computer from slow sound.
+        fixed: Vec<Duration>,
+        mixing: Duration,
+    }
+
+    const FRAME_S: f32 = 1.0 / 60.0;
+
+    impl Watching {
+        fn start(at: i64) -> Self {
+            let settings = RunSettings {
+                world_km: 2,
+                ..RunSettings::default()
+            };
+            let cfg = settings.to_valley_config().expect("valid");
+            let mut state = create_valley_with_shore(cfg, true).expect("valley");
+            let bed = take_bed(&mut state);
+            let mut workspace = ValleyWorkspace::for_valley(&state);
+            let mut seen = PlantsSeen::new(&state);
+            let mut history = HistoryCache::default();
+            advance_valley_with_cache(&mut state, Minute(at), &mut workspace);
+            let world = extract_static_world(1, &state, bed);
+            let half_cm = world.half_cm;
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, &mut history, &mut seen);
+            Self {
+                camera: Camera::for_valley(2_000.0, world.mean_height_m),
+                state,
+                workspace,
+                world,
+                seen,
+                history,
+                snap,
+                people: FrameScratch::default(),
+                player: player(unpack()),
+                hearing: Hearing::default(),
             }
         }
-        let each = spent / (40 * frames);
+
+        fn go_to(&mut self, minute: i64) {
+            advance_valley_with_cache(&mut self.state, Minute(minute), &mut self.workspace);
+            self.snap = extract_live_snapshot(
+                &self.state,
+                self.world.half_cm,
+                None,
+                0.0,
+                &mut self.history,
+                &mut self.seen,
+            );
+        }
+
+        /// Looks closely at one person after another for `seconds`, those at noisy work first.
+        fn watch(&mut self, seconds: f32, pace: f32, paused: bool) -> Watched {
+            let mut out = Watched::default();
+            let start = self.snap.minute as f64;
+            let mut before: BTreeMap<Sound, usize> = BTreeMap::new();
+            for i in 0..(seconds / FRAME_S) as usize {
+                let gone = if paused { 0.0 } else { i as f32 * FRAME_S };
+                let now = start + f64::from(gone * pace / 60.0);
+                if now.floor() as i64 > self.snap.minute {
+                    self.go_to(now.floor() as i64);
+                }
+                let tick = Tick {
+                    dt: FRAME_S,
+                    pace,
+                    place: false,
+                };
+                self.people
+                    .move_people(&self.world, &self.snap, now, true, tick);
+                if i % 240 == 1 {
+                    let mut all: Vec<_> = (self.people.figures())
+                        .map(|(id, f)| {
+                            let works = f
+                                .task
+                                .and_then(|t| strike_of(t, &f.with, f.motion.pause))
+                                .is_some();
+                            (!works, !f.motion.moving, id, f.pos)
+                        })
+                        .collect();
+                    all.sort_by_key(|p| (p.0, p.1, p.2));
+                    self.camera
+                        .focus_closeup(all[(i / 240) % all.len().min(3)].3);
+                }
+                let scene = Scene {
+                    world: &self.world,
+                    snap: &self.snap,
+                    people: &self.people,
+                    camera: &self.camera,
+                    minute: now,
+                    pace,
+                    dt: FRAME_S,
+                    paused,
+                };
+                let clock = Instant::now();
+                self.hearing.listen(&mut self.player, &scene);
+                out.took.push(clock.elapsed());
+                let clock = Instant::now();
+                std::hint::black_box((0..200_000_u64).fold(0, |a, b| std::hint::black_box(a ^ b)));
+                out.fixed.push(clock.elapsed());
+
+                let mut voices: BTreeMap<Sound, usize> = BTreeMap::new();
+                for v in &self.player.voices {
+                    *voices.entry(v.sound).or_default() += 1;
+                }
+                for l in self.player.loops.iter().filter(|l| l.1.playing) {
+                    voices.insert(*l.0, 1);
+                }
+                for (&sound, &n) in &voices {
+                    let was = before.get(&sound).copied().unwrap_or(0);
+                    *out.kinds.entry(sound).or_default() += n.saturating_sub(was);
+                }
+                before = voices;
+                out.most = out.most.max(self.player.voices.len());
+                let clock = Instant::now();
+                out.heard.extend(record(&mut self.player, FRAME_S));
+                out.mixing += clock.elapsed();
+            }
+            out
+        }
+    }
+
+    fn spread(mut took: Vec<Duration>) -> String {
+        took.sort();
+        let part = |p: usize| took[(took.len() - 1) * p / 1_000];
+        format!(
+            "middle {:?}, 99% under {:?}, 99.9% under {:?}, slowest {:?}",
+            part(500),
+            part(990),
+            part(999),
+            part(1_000)
+        )
+    }
+
+    /// How long the window waits for the sound, and how long until it can be heard. Opens the real
+    /// sound device and plays nothing. Run with `-- --ignored --nocapture`.
+    #[test]
+    #[ignore = "opens the sound device of the computer"]
+    fn the_window_does_not_wait_for_the_sound() {
+        let clock = Instant::now();
+        let mut sound = SoundOutput::start();
+        let waits = clock.elapsed();
+        while sound.waiting.is_some() && clock.elapsed() < Duration::from_secs(20) {
+            sound.arrive();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let ready = clock.elapsed();
+        let there = sound.player.is_some();
+        println!("the window waits {waits:?}, ready after {ready:?}, device there: {there}");
+        assert!(waits < Duration::from_millis(20));
+    }
+
+    #[test]
+    fn a_camp_at_work_is_heard_and_costs_little() {
+        let mut valley = Watching::start(2 * 1_440 + 600);
+        valley.player.set_volume(1.0);
+        let w = valley.watch(20.0, 60.0, false);
+        let each = w.took.iter().sum::<Duration>() / w.took.len() as u32;
         println!(
-            "{each:?} a picture, slowest {slowest:?}; mixing 40 s takes {mixing:?}; at most {most} single sounds; peak {:.2}, \
-             rms {:.3}\n{kinds:?}",
-            peak(&heard),
-            rms(&heard, 0)
+            "{each:?} a picture, {:?} mixing 20 s, {:?}",
+            w.mixing, w.kinds
         );
-        assert!(most <= MOST_VOICES);
-        assert!(kinds.contains(&Sound::Wind));
-        assert!(kinds.iter().any(|k| !SURROUNDINGS.contains(k)));
-        assert!(rms(&heard, 0) > 0.0 && peak(&heard) < 0.95);
+        println!("a picture: {}", spread(w.took.clone()));
+        println!("fixed work: {}", spread(w.fixed.clone()));
+        assert!(w.most <= MOST_VOICES);
+        assert!(w.kinds.contains_key(&Sound::Wind));
+        assert!(w.kinds.keys().any(|k| !SURROUNDINGS.contains(k)));
+        assert!(rms(&w.heard, 0) > 0.0 && peak(&w.heard) < 0.95);
         assert!(each < Duration::from_millis(1), "{each:?}");
 
         // Paused, it all fades away.
-        let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
-        for _ in 0..60 {
-            let scene = Scene {
-                world: &world,
-                snap: &snap,
-                people: &people,
-                camera: &camera,
-                minute: snap.minute as f64,
-                pace: 60.0,
-                dt,
-                paused: true,
-            };
-            hearing.listen(&mut p, &scene);
-            record(&mut p, dt);
+        valley.watch(1.0, 60.0, true);
+        assert_eq!(peak(&valley.watch(0.5, 60.0, true).heard), 0.0);
+    }
+
+    /// Writes what is heard round the year to `target/sound/`, and prints how loud it is, what it is
+    /// made of and what it costs. Run with `-- --ignored --nocapture`.
+    #[test]
+    #[ignore = "writes files to listen to"]
+    fn listen_to_the_valley() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sound");
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let mut valley = Watching::start(600);
+        let sky = valley.world.sky;
+        let mut scenes = [
+            ("spring-dawn", 0.12, 4.2),
+            ("spring-noon", 0.12, 12.0),
+            ("summer-night", 0.30, 23.5),
+            ("autumn-morning", 0.55, 10.0),
+            ("autumn-evening", 0.55, 19.0),
+            ("winter-noon", 0.80, 12.0),
+            ("late-winter-morning", 0.95, 9.0),
+        ]
+        .map(|(name, year, hour)| {
+            let dpy = f64::from(sky.days_per_year);
+            let day = (year * dpy - sky.arrival_day as f64).rem_euclid(dpy).ceil();
+            (name, (day * 1_440.0 + hour * 60.0) as i64)
+        });
+        scenes.sort_by_key(|s| s.1);
+        // As loud as it can be set.
+        valley.player.set_volume(1.0);
+        let (mut took, mut fixed) = (Vec::new(), Vec::new());
+        for (name, minute) in scenes {
+            valley.go_to(minute.max(600));
+            // Let what sounded before fade.
+            valley.watch(0.5, 1.0, true);
+            for pace in [1.0, 60.0] {
+                let w = valley.watch(16.0, pace, false);
+                let db = |v: f32| 20.0 * v.max(1e-6).log10();
+                println!(
+                    "{name} x{pace}: rms {:.1} dB, peak {:.1} dB, at most {} single sounds, mixing \
+                     {:?}\n   {:?}",
+                    db(rms(&w.heard, 0)),
+                    db(peak(&w.heard)),
+                    w.most,
+                    w.mixing,
+                    w.kinds
+                );
+                let bytes: Vec<u8> = (w.heard.iter().flatten())
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+                std::fs::write(dir.join(format!("{name}-{pace}.f32")), bytes).expect("written");
+                took.extend(w.took);
+                fixed.extend(w.fixed);
+            }
         }
-        assert_eq!(peak(&record(&mut p, 0.5)), 0.0);
+        println!("a picture: {}", spread(took));
+        println!("fixed work: {}", spread(fixed));
+    }
+
+    /// The loudest there can be: the most voices at once, close by, over every loop.
+    #[test]
+    fn the_loudest_moment_is_not_cut_off() {
+        let mut p = player(unpack());
+        p.set_volume(1.0);
+        for sound in SURROUNDINGS {
+            p.surround(sound, 1.0, 0.0);
+        }
+        record(&mut p, 1.0);
+        let mut heard = Vec::new();
+        for i in 0..60 {
+            p.play(at_origin(), Sound::Chop, Vec3::X * (i % 5) as f32, 1.0);
+            heard.extend(record(&mut p, 0.03));
+        }
+        println!("peak {:.2}", peak(&heard));
+        assert!(peak(&heard) < 1.0, "{}", peak(&heard));
     }
 }
