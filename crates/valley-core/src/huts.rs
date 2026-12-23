@@ -500,6 +500,9 @@ pub(crate) fn leave_places(state: &mut ValleyState, minute: Minute, events: &mut
         let mut huts = state.huts.iter();
         huts.any(|hut| hut.abandoned_minute.is_some() && hut.hearth == hearth && hut.stands())
     };
+    if state.huts.iter().all(|hut| hut.abandoned_minute.is_none()) {
+        return;
+    }
     let without = state
         .foragers
         .iter()
