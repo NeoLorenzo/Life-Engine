@@ -8,6 +8,7 @@ pub(crate) mod hunt;
 
 use std::collections::BTreeMap;
 
+use crate::asking::{HelpNear, Host, in_time};
 use crate::axes::{best_technique, farthest_on_the_way, make_seconds, nearest_known};
 use crate::bank_search::{
     body_box, body_distance_bound, is_puddle, knows_bank_within, nearest_banks_scratch,
@@ -188,6 +189,7 @@ pub struct ForagerView<'a> {
     others_build: [bool; 2],
     roof: Roof,
     hunt: Option<HuntSeen>,
+    help_near: Vec<HelpNear>,
 }
 
 impl<'a> ForagerView<'a> {
@@ -234,11 +236,19 @@ impl<'a> ForagerView<'a> {
             others_build: [false; 2],
             roof: Roof::default(),
             hunt: None,
+            help_near: Vec::new(),
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
             },
         }
+    }
+
+    /// Where they could go for help, for someone whom hunger drives to others.
+    #[inline]
+    pub fn with_help_near(mut self, help: Vec<HelpNear>) -> Self {
+        self.help_near = help;
+        self
     }
 
     /// What they know of the fire at home to cook at.
@@ -718,6 +728,8 @@ pub struct TaskChoice {
     pub set_store_trip: bool,
     /// The camp a visitor sets out for.
     pub visit_group: Option<usize>,
+    /// Whom they set out to ask for help, and where.
+    pub plea: Option<(Host, PointCm)>,
     /// The job this gets a flake or something to tie with for.
     pub job: Option<Job>,
 }
@@ -738,6 +750,7 @@ impl TaskChoice {
             set_trip: None,
             set_store_trip: false,
             visit_group: None,
+            plea: None,
             job: None,
         }
     }
@@ -757,6 +770,7 @@ impl TaskChoice {
             set_trip: None,
             set_store_trip: false,
             visit_group: None,
+            plea: None,
             job: None,
         }
     }
@@ -776,6 +790,7 @@ impl TaskChoice {
             set_trip: None,
             set_store_trip: false,
             visit_group: None,
+            plea: None,
             job: None,
         }
     }
@@ -896,6 +911,7 @@ fn work_at(
         set_trip: None,
         set_store_trip: false,
         visit_group: None,
+        plea: None,
         job: None,
     }
 }
@@ -1327,6 +1343,7 @@ fn consider_food_candidate(
                     set_trip: None,
                     set_store_trip: false,
                     visit_group: None,
+                    plea: None,
                     job: None,
                 }
             } else {
@@ -3522,6 +3539,9 @@ pub fn decide_task_with_workspace(
     if severe {
         return water_goal(view, true, speed, kcache, shared);
     }
+    if let Some(plea) = plea_goes_on(view) {
+        return plea;
+    }
     if must_go_home(view, speed, &mut shared.height_cache) {
         return hunt::by_the_camp(view, speed, shared)
             .unwrap_or(TaskChoice::walk_to(person.hearth, ActionReason::GoingHome));
@@ -3593,6 +3613,9 @@ pub fn decide_task_with_workspace(
     }
     if !person.hungry && carrying_full_load(view.config, person) && !at_hearth(person) {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingALoadHome);
+    }
+    if let Some(plea) = plea_choice(view, speed, &mut shared.height_cache) {
+        return plea;
     }
     if let Some(work) = work_at_trap(view) {
         return work;
@@ -4006,6 +4029,7 @@ fn practice_choice(
                 set_trip: None,
                 set_store_trip: false,
                 visit_group: None,
+                plea: None,
                 job: None,
             }
         } else {
@@ -4066,6 +4090,58 @@ fn nearest_stone(view: &ForagerView<'_>, speed: i32) -> Option<usize> {
         },
     )
     .map(|(id, _)| id)
+}
+
+/// The best known point on the way to `at`: the place itself when they know the ground there, or
+/// else as far as they know it, from where they see further.
+fn known_way_towards(view: &ForagerView<'_>, at: PointCm) -> Option<PointCm> {
+    let from = view.person.position;
+    let part = |a: i32, b: i32, k: i64| Cm(a + (i64::from(b - a) * k / 10) as i32);
+    (1..=10)
+        .rev()
+        .map(|k| PointCm::new(part(from.x.0, at.x.0, k), part(from.y.0, at.y.0, k)))
+        .find(|&p| {
+            crate::routes::route_triangle(view.nav, &view.person.memory.knowledge, p, None)
+                .is_some()
+        })
+}
+
+/// Someone on the way to ask for help goes on, and waits there for the people to come home.
+fn plea_goes_on(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    let plea = view.person.plea?;
+    if view.person.thirsty {
+        return None;
+    }
+    if view.person.position == plea.at {
+        return Some(TaskChoice::rest(ActionReason::AskingForHelp));
+    }
+    let next = known_way_towards(view, plea.at)?;
+    Some(TaskChoice::walk_to(next, ActionReason::GoingToAskForHelp))
+}
+
+/// Someone driven by hunger sets out for whoever costs them least to ask: the walk there, against
+/// how they stand with the people they know there.
+fn plea_choice(
+    view: &ForagerView<'_>,
+    speed: i32,
+    height_cache: &mut BTreeMap<(i32, i32), i32>,
+) -> Option<TaskChoice> {
+    let left = dusk_minute(view.config, view.minute) - minute_of_day(view.minute);
+    let (_, help, next) = view
+        .help_near
+        .iter()
+        .filter_map(|help| {
+            let go = estimate_from(view, view.person.position, help.at, speed, height_cache);
+            let next = in_time(go, left)
+                .then(|| known_way_towards(view, help.at))
+                .flatten()?;
+            Some(((go - help.liking, help.host), help, next))
+        })
+        .min_by_key(|&(cost, ..)| cost)?;
+    Some(TaskChoice {
+        plea: Some((help.host, help.at)),
+        ..TaskChoice::walk_to(next, ActionReason::GoingToAskForHelp)
+    })
 }
 
 /// How long a visitor means to stay at another camp.

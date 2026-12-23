@@ -259,6 +259,7 @@ pub enum ValleyEvent {
     GroupJoined(JoinEvent),
     GroupDissolved(DissolveEvent),
     Moved(crate::homes::MovedEvent),
+    Plea(crate::asking::PleaEvent),
     Fire(FireEvent),
     FireTend(FireTendEvent),
     FeedFire(FeedEvent),
@@ -322,6 +323,7 @@ impl ValleyEvent {
             Self::RateChange(e) => Some(e.forager_id),
             Self::GroupJoined(e) => Some(e.forager_id),
             Self::Moved(e) => Some(e.proposer),
+            Self::Plea(e) => Some(e.forager_id),
             Self::FireTend(e) => Some(e.forager_id),
             Self::FeedFire(e) => Some(e.forager_id),
             Self::Cooked(e) => Some(e.forager_id),
@@ -651,6 +653,13 @@ pub struct Forager {
     pub on_the_move: bool,
     /// Living alone by choice: they do not join the first camp they meet.
     pub settled: bool,
+    /// Going to ask others for help, or waiting there.
+    pub plea: Option<crate::asking::Plea>,
+    /// Living with others until they have recovered.
+    pub guest: Option<crate::asking::Guest>,
+    /// The day each host last turned them away.
+    pub turned_away: BTreeMap<crate::asking::Host, i64>,
+    pub reserves: crate::asking::Reserves,
     pub carried: Vec<FoodLot>,
     pub store: Vec<FoodLot>,
     pub store_trip: bool,
@@ -1400,6 +1409,7 @@ impl ValleyState {
         .with_skin_work(skin_work(self, id, firelight))
         .with_roof(roof_of(self, id, minute))
         .with_hunt(crate::hunting::hunt_seen(self, id, minute))
+        .with_help_near(crate::asking::help_near(self, id, minute))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
