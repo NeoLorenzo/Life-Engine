@@ -198,7 +198,8 @@ const STANDING: Pose = Pose {
 
 const KNEELING: Pose = Pose {
     hip: [0.10, 1.49],
-    knee: [1.75, 1.49],
+    // The shin and the top of the foot lie on the ground.
+    knee: [1.68, 1.49],
     ..STANDING
 };
 
@@ -1170,7 +1171,7 @@ fn chopping(c: f32) -> Pose {
         knee: [0.40, 0.18 + 0.12 * back],
         shoulder: [1.05 + 0.35 * back, 1.00 + 0.55 * back],
         arm_out: [-0.45, -0.25 + 0.45 * back],
-        arm_in: [0.0, 0.52 * (1.0 - back)],
+        arm_in: [0.0, 0.52 - 0.37 * back],
         elbow: [0.45 + 0.25 * back, 0.56 + 0.69 * back],
         ..STANDING
     };
@@ -1181,8 +1182,9 @@ fn chopping(c: f32) -> Pose {
         ..chops
     };
     let p = chops.mix(&rests, rest);
-    // The other hand behind the first on the handle.
-    let handle = p.arm(1)[2].transform_point3(Vec3::new(0.0, -0.006, -0.07));
+    // The other hand behind the first on the handle, a little nearer to it in the swing.
+    let slides = 0.14 * back * (1.0 - back);
+    let handle = p.arm(1)[2].transform_point3(Vec3::new(0.0, -0.006, slides - 0.07));
     p.hold(0, handle)
 }
 
@@ -3730,8 +3732,9 @@ mod tests {
             );
             let handle = |z: f32| pose.arm(1)[2].transform_point3(Vec3::new(0.0, 0.0, z));
             let left = pose.arm(0)[2].w_axis.truncate();
-            let gap = left.distance(handle(-0.07));
-            assert!(gap < 0.045, "{gap:.3} m off the handle at {i}");
+            let gap = (4..8).map(|cm| left.distance(handle(cm as f32 * -0.01)));
+            let gap = gap.fold(f32::INFINITY, f32::min);
+            assert!(gap < 0.03, "{gap:.3} m off the handle at {i}");
         }
     }
 
