@@ -31,6 +31,7 @@ mod shots;
 mod store_tiers;
 mod task_takes;
 mod tidy;
+mod timings;
 mod traps;
 mod trunks;
 mod wading;
