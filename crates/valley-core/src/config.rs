@@ -2231,7 +2231,12 @@ impl ValleyConfig {
             ("trap_idea_per_mille", self.trap_idea_per_mille.0, 0, 1_000),
             ("pole_minutes", self.pole_minutes.0 as i32, 5, 240),
             ("spear_minutes", self.spear_minutes.0 as i32, 10, 1_440),
-            ("spear_idea_per_mille", self.spear_idea_per_mille.0, 0, 1_000),
+            (
+                "spear_idea_per_mille",
+                self.spear_idea_per_mille.0,
+                0,
+                1_000,
+            ),
             ("hunt_idea_per_mille", self.hunt_idea_per_mille.0, 0, 1_000),
             (
                 "trap_catch_per_mille",

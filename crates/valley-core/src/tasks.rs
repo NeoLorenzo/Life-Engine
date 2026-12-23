@@ -444,9 +444,11 @@ pub fn task_rates(
         | TaskKind::Shape
         | TaskKind::Throw
         | TaskKind::Butcher => personal.make_kcal_per_hour,
-        TaskKind::Rest | TaskKind::Wait | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
-            personal.rest_kcal_per_hour
-        }
+        TaskKind::Rest
+        | TaskKind::Wait
+        | TaskKind::Drink
+        | TaskKind::EatStore
+        | TaskKind::Carried => personal.rest_kcal_per_hour,
     };
     let activity = i64::from(personal.water_extra_ml_per_kcal.0)
         * i64::from((energy_per_hour.0 - personal.rest_kcal_per_hour.0).max(0));

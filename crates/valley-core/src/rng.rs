@@ -254,9 +254,9 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         StreamKind::Shot { cs, forager_id } => {
             mix_seed(root ^ SHOT_STREAM_SALT ^ mix_seed(minute_person_tag(Minute(cs), forager_id)))
         }
-        StreamKind::Breaks { cs, forager_id } => {
-            mix_seed(root ^ BREAKS_STREAM_SALT ^ mix_seed(minute_person_tag(Minute(cs), forager_id)))
-        }
+        StreamKind::Breaks { cs, forager_id } => mix_seed(
+            root ^ BREAKS_STREAM_SALT ^ mix_seed(minute_person_tag(Minute(cs), forager_id)),
+        ),
         StreamKind::Wound { cs, deer } => {
             mix_seed(root ^ WOUND_STREAM_SALT ^ mix_seed(minute_person_tag(Minute(cs), deer)))
         }

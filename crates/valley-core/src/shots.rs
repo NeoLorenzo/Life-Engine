@@ -169,6 +169,9 @@ fn height(up: i64, rise: i64, ms: i64) -> i64 {
 /// The part of a deer at a place `ahead` of its middle, `side` of it and `up` from the ground, in
 /// thousandths of its height at the shoulder.
 fn part_of(doing: Doing, ahead: i64, side: i64, up: i64) -> Option<Part> {
+    if doing == Doing::Dead {
+        return None;
+    }
     let lies = matches!(doing, Doing::Lying | Doing::Chewing);
     let up = if lies { up + 480 } else { up };
     let side = side.abs();
@@ -266,6 +269,18 @@ fn bodies_near(state: &ValleyState, from: PointCm, cs: i64) -> Vec<Body> {
     bodies
 }
 
+/// Whether what somebody wants to throw at is still there and alive.
+pub(crate) fn is_there(state: &ValleyState, mark: Mark, cs: i64) -> bool {
+    match mark {
+        Mark::Place(_) => true,
+        Mark::Hare(id) => state.hares.get(id).is_some(),
+        Mark::Deer(id) => {
+            let alive = |d: &Deer| d.wound.and_then(|w| w.dies).is_none_or(|dies| cs < dies);
+            state.deer.get(id).is_some_and(alive)
+        }
+    }
+}
+
 /// Where a mark is at a moment, and the height of the part of it people aim at.
 fn place_of(state: &ValleyState, mark: Mark, cs: i64) -> Option<(PointCm, i64)> {
     match mark {
@@ -299,7 +314,11 @@ fn startle(state: &mut ValleyState, mark: Mark, cs: i64, from: PointCm) {
 
 /// The plants that a shot from `from` towards `to` may stop in: the middle, the half width and the
 /// height of each.
-pub(crate) fn plants_ahead(state: &ValleyState, from: PointCm, to: PointCm) -> Vec<(PointCm, i64, i64)> {
+pub(crate) fn plants_ahead(
+    state: &ValleyState,
+    from: PointCm,
+    to: PointCm,
+) -> Vec<(PointCm, i64, i64)> {
     let places = &state.layout.places;
     let middle = between(from, to, 1, 2);
     let reach = distance(from, to).0 / 2 + PATCH_CM;

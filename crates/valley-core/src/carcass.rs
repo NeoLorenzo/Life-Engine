@@ -184,8 +184,12 @@ impl Carcasses {
     }
 
     pub fn digest(&self, write: &mut impl FnMut(i64)) {
-        [self.fell, self.cut, self.rotted].map(&mut *write);
-        self.taken.map(&mut *write);
+        for v in [self.fell, self.cut, self.rotted]
+            .into_iter()
+            .chain(self.taken)
+        {
+            write(v);
+        }
         for c in &self.list {
             write(i64::from(c.deer));
             write(i64::from(c.at.x.0));
@@ -300,11 +304,16 @@ pub(crate) fn faults(state: &ValleyState) -> Vec<String> {
     let left: i64 = c.list.iter().map(|c| i64::from(c.left.0)).sum();
     if c.fell != c.cut + c.rotted + left {
         let (fell, cut, rotted) = (c.fell, c.cut, c.rotted);
-        faults.push(format!("{fell} kcal fell, {cut} cut, {rotted} rotted, {left} left"));
+        faults.push(format!(
+            "{fell} kcal fell, {cut} cut, {rotted} rotted, {left} left"
+        ));
     }
     let (mut lying, mut owned) = ([0; 4], [0; 4]);
     for r in &c.list {
-        lying.iter_mut().zip(r.remains.all()).for_each(|(a, b)| *a += b);
+        lying
+            .iter_mut()
+            .zip(r.remains.all())
+            .for_each(|(a, b)| *a += b);
     }
     for p in &state.foragers {
         let all = p.hunting.bag.plus(p.hunting.kept).all();
@@ -312,7 +321,9 @@ pub(crate) fn faults(state: &ValleyState) -> Vec<String> {
     }
     for i in 0..4 {
         if c.had[i] != c.taken[i] + c.wasted[i] + lying[i] || c.taken[i] != owned[i] {
-            faults.push(format!("remains {i}: {c:?} lying {lying:?} owned {owned:?}"));
+            faults.push(format!(
+                "remains {i}: {c:?} lying {lying:?} owned {owned:?}"
+            ));
         }
     }
     faults

@@ -3,6 +3,7 @@
 use super::*;
 use crate::food::FoodLot;
 use crate::hunting::WAITS_MINUTES;
+use crate::routes::walkable_triangle;
 
 /// Spears that hunters like to have by them.
 const WANTED_SPEARS: i32 = 2;
@@ -21,6 +22,8 @@ const PRACTISED: i64 = 600;
 /// How far from the camp they throw at a mark, and from how far.
 const RANGE_CM: i32 = 2_500;
 const MARK_CM: i32 = 800;
+/// How far past the mark a spear may fly and slide.
+const PAST_CM: i32 = 1_000;
 
 /// Meat of deer that somebody has.
 fn venison(person: &Forager) -> i64 {
@@ -41,7 +44,10 @@ fn towards(
     speed: i32,
     shared: &mut SharedNavScratch,
 ) -> Option<TaskChoice> {
-    can_visit(view, at, speed, &mut shared.height_cache).then(|| TaskChoice::walk_to(at, reason))
+    let known = Some(view.person.memory.knowledge.as_ref());
+    (can_visit(view, at, speed, &mut shared.height_cache)
+        && walkable_triangle(&view.nav.mesh, known, at).is_some())
+    .then(|| TaskChoice::walk_to(at, reason))
 }
 
 /// What cannot wait for somebody with a spear or with a dead deer to fetch.
@@ -65,12 +71,12 @@ pub(super) fn going_on(
         kind: TaskKind::Butcher,
         ..TaskChoice::rest(reason)
     };
-    let mut with_edge = |job, then: TaskChoice, shared: &mut SharedNavScratch| {
-        match gear_step(view, job, speed, kcache, shared, first_tri) {
-            GearStep::Ready => Some(then),
-            GearStep::Do(step) => Some(*step),
-            GearStep::Cannot => None,
-        }
+    let mut with_edge = |job, then: TaskChoice, shared: &mut SharedNavScratch| match gear_step(
+        view, job, speed, kcache, shared, first_tri,
+    ) {
+        GearStep::Ready => Some(then),
+        GearStep::Do(step) => Some(*step),
+        GearStep::Cannot => None,
     };
     // A load of meat goes home before anything else.
     let room = crate::carcass::meat_room(view.config, person);
@@ -99,9 +105,7 @@ pub(super) fn going_on(
             if let Some(step) = with_edge(Job::SkinHares, work(reason), shared) {
                 return Some(step);
             }
-        } else if let Some(step) =
-            towards(view, at, ActionReason::PickingUpAHare, speed, shared)
-        {
+        } else if let Some(step) = towards(view, at, ActionReason::PickingUpAHare, speed, shared) {
             return Some(step);
         }
     }
@@ -195,7 +199,10 @@ fn wait_or_go(
         .hunting
         .sights
         .iter()
-        .filter(|s| s.sat.is_none_or(|sat| view.minute.0 - sat.0 >= AGAIN_MINUTES))
+        .filter(|s| {
+            s.sat
+                .is_none_or(|sat| view.minute.0 - sat.0 >= AGAIN_MINUTES)
+        })
         .filter(|s| !person.hunting.gave_up.contains(&s.at))
         .filter(|s| view.minute.0 - s.minute.0 < MINUTES_PER_DAY)
         .collect();
@@ -318,14 +325,44 @@ fn spear_work(
     })
 }
 
-/// The two ends of the place near camp where somebody throws at a mark on the ground.
-pub(crate) fn practice_range(person: &Forager) -> [PointCm; 2] {
+/// The two ends of the place near camp where somebody throws at a mark on the ground. It lies
+/// where they can walk behind the mark too, for that is where their spears end up.
+pub(crate) fn practice_range(nav: &NavMap, person: &Forager) -> Option<[PointCm; 2]> {
     let ways = [(1, 0), (0, 1), (-1, 0), (0, -1)];
-    let (x, y) = ways[person.id % 4];
-    [RANGE_CM, RANGE_CM + MARK_CM].map(|far| {
-        let home = person.hearth;
-        PointCm::new(Cm(home.x.0 + x * far), Cm(home.y.0 + y * far))
+    let known = Some(person.memory.knowledge.as_ref());
+    (0..4).find_map(|turn| {
+        let (x, y) = ways[(person.id + turn) % 4];
+        let at = |far: i32| {
+            let home = person.hearth;
+            PointCm::new(Cm(home.x.0 + x * far), Cm(home.y.0 + y * far))
+        };
+        let ends = [RANGE_CM, RANGE_CM + MARK_CM];
+        let ground = [
+            ends[0] - PAST_CM,
+            ends[0],
+            ends[1],
+            ends[1] + PAST_CM / 2,
+            ends[1] + PAST_CM,
+        ];
+        let clear = |far: i32| walkable_triangle(&nav.mesh, known, at(far)).is_some();
+        ground.into_iter().all(clear).then(|| ends.map(at))
     })
+}
+
+/// What there is still light for beside the camp: throwing at the mark and fetching the spears.
+pub(super) fn by_the_camp(
+    view: &ForagerView<'_>,
+    speed: i32,
+    shared: &mut SharedNavScratch,
+) -> Option<TaskChoice> {
+    let near = |p: PointCm| distance(p, view.person.hearth).0 <= RANGE_CM + 3 * MARK_CM;
+    if !near(view.person.position) {
+        return None;
+    }
+    let lying = view.hunt.as_ref()?.lying.filter(|&at| near(at));
+    lying
+        .and_then(|at| towards(view, at, ActionReason::FetchingASpear, speed, shared))
+        .or_else(|| practice(view))
 }
 
 /// Throwing their spears at a mark by the camp and back again, while they are not sure of them.
@@ -340,8 +377,12 @@ pub(super) fn practice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     {
         return None;
     }
-    let [near, _] = practice_range(person);
-    if distance(person.position, near).0 <= 3 * MARK_CM {
+    let ends = practice_range(view.nav, person)?;
+    let near = ends[0];
+    if ends
+        .iter()
+        .any(|&end| distance(person.position, end).0 <= MARK_CM / 2)
+    {
         return Some(TaskChoice {
             kind: TaskKind::Throw,
             ..TaskChoice::rest(ActionReason::PractisingThrows)

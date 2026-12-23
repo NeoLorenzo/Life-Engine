@@ -423,11 +423,8 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
 
     let hares = &state.hares;
     let traps = &state.traps;
-    let hare_diff = hares.born
-        - hares.list.len() as i64
-        - hares.died
-        - traps.trapped
-        - state.arms.hares_hit;
+    let hare_diff =
+        hares.born - hares.list.len() as i64 - hares.died - traps.trapped - state.arms.hares_hit;
     let held = traps.list.iter().filter(|t| t.holds.is_some()).count() as i64;
     let catch_diff = traps.trapped - held - traps.skinned - traps.rotted;
     let skins: i64 = state.foragers.iter().map(|p| p.skins.count()).sum();

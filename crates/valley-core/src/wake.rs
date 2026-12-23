@@ -6,6 +6,7 @@ use crate::axes::{
 };
 use crate::body::{energy_at_map, first_threshold_minute_map, water_at_map, water_thresholds};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
+use crate::carcass::{cut_up, cutting_left};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::config::ValleyConfig;
 use crate::cooking::{
@@ -32,11 +33,13 @@ use crate::forager::{
     route_for_scratch, walk_speed,
 };
 use crate::geometry::distance_sq;
-use crate::carcass::{cut_up, cutting_left};
 use crate::hares::{flush_cm, pass_quietly};
-use crate::hunting::{HuntEvent, HuntNews, count_hunting, creep, notice_carcasses, read_trail, set_out, tell_of_deer, walk_among_deer, watch};
 use crate::hides::{SkinEvent, SkinWork, skin_work_left, work_on_skin};
 use crate::homes::{set_off, weigh_home};
+use crate::hunting::{
+    HuntEvent, HuntNews, count_hunting, creep, looks_for_hares, notice_carcasses, read_trail,
+    set_out, tell_of_deer, walk_among_deer, watch,
+};
 use crate::huts::{lay_log, leave_hut_if_moved};
 use crate::kin::{
     are_kin_foragers, can_walk, carrier_of, children_at_home, closeness, fire_warms,
@@ -69,7 +72,10 @@ use crate::traps::{
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::ways::{WalkFound, remember_walk};
-use crate::weapons::{throw, skin_hare, pick_up, make_weapon, making_left, pass_on_weapons, show_weapons, think_of_spears};
+use crate::weapons::{
+    make_weapon, making_left, pass_on_weapons, pick_up, show_weapons, skin_hare, think_of_spears,
+    throw,
+};
 use crate::work::{tend_fire, warmth_at};
 
 #[inline]
@@ -309,7 +315,10 @@ fn schedule_task(
                     until: Minute(minute.0 + w.route.minutes.0 + VISIT_MINUTES),
                 });
             }
-            if matches!(choice.reason, ActionReason::StalkingAHare | ActionReason::StalkingDeer) {
+            if matches!(
+                choice.reason,
+                ActionReason::StalkingAHare | ActionReason::StalkingDeer
+            ) {
                 creep(&mut w.route);
             }
             let rid = state.next_route_id;
@@ -325,10 +334,20 @@ fn schedule_task(
                     way[way.len() - 1].1 + s.time_units,
                 ));
             }
-            let hushed = matches!(choice.reason, ActionReason::StalkingAHare | ActionReason::StalkingDeer);
-            pass_quietly(state, minute, &way, flush_cm(state.config.seed, id, minute, hushed));
+            let hushed = matches!(
+                choice.reason,
+                ActionReason::StalkingAHare | ActionReason::StalkingDeer
+            );
+            let looks = looks_for_hares(state, id, minute, choice.reason);
+            let flush = flush_cm(state.config.seed, id, minute, hushed || looks);
+            let hare = pass_quietly(state, minute, &way, flush, looks);
             let (sees, thought) = walk_among_deer(state, id, minute, &way, choice.reason);
-            looks_up = sees.filter(|s| (minute.0 + 1..end).contains(&s.0));
+            state.foragers[id].hunting.saw = hare;
+            looks_up = sees
+                .into_iter()
+                .chain(hare.map(|h| h.0))
+                .min()
+                .filter(|s| (minute.0 + 1..end).contains(&s.0));
             if thought {
                 before_events.push(hunt_news(minute, id, HuntNews::ThoughtOfHunting));
             }
@@ -342,11 +361,16 @@ fn schedule_task(
             route_id = Some(rid);
             found = Some(w);
         } else {
+            if choice.reason.is_hunting() {
+                end = minute.0 + 5;
+            }
             choice = TaskChoice::rest(ActionReason::NoKnownRoute);
         }
     }
 
-    set_out(state, id, minute, choice.reason, choice.target);
+    if set_out(state, id, minute, choice.reason, choice.target) {
+        looks_up = Some(Minute(minute.0 + 1));
+    }
 
     let mod_min = minute_of_day(minute);
     let dusk_min = dusk_minute(&state.config, minute);
@@ -531,7 +555,12 @@ fn schedule_task(
     }
     if choice.kind == TaskKind::Throw {
         end = minute.0 + 1;
-        throw(state, id, minute, choice.reason == ActionReason::PractisingThrows);
+        throw(
+            state,
+            id,
+            minute,
+            choice.reason == ActionReason::PractisingThrows,
+        );
     }
     if choice.kind == TaskKind::Shape {
         if choice.reason == ActionReason::MakingASpear {
@@ -2357,7 +2386,7 @@ fn carried_by(state: &ValleyState, id: usize, minute: Minute) -> Vec<usize> {
     children
 }
 
-pub(crate) fn address(state: &mut ValleyState, id: usize, minute: Minute) {
+pub fn address(state: &mut ValleyState, id: usize, minute: Minute) {
     if !state.foragers[id].alive {
         return;
     }

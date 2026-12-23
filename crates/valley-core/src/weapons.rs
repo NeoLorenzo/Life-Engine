@@ -8,9 +8,9 @@ use crate::engine::ValleyState;
 use crate::food::{FoodKind, FoodLot, add_lots};
 use crate::forager::hunt::practice_range;
 use crate::geometry::distance;
-use crate::hunting::{Trail, Way, aim};
+use crate::hunting::{Trail, Way, aim, by_them};
 use crate::rng::{RngStream, StreamKind};
-use crate::shots::{Mark, Missile, Part, Release, Shot, Struck, settle};
+use crate::shots::{Mark, Missile, Part, Release, Shot, Struck, is_there, settle};
 use crate::tasks::{ActionReason, TaskKind};
 use crate::units::{Kcal, MINUTES_PER_DAY, Minute, PointCm};
 use crate::wounds::wound;
@@ -144,8 +144,8 @@ pub fn let_go(state: &mut ValleyState, id: usize, cs: i64, missile: Missile, mar
     assert!(*held > 0, "nobody throws what they do not have");
     *held -= 1;
     // Hunger and lack of sleep make a hand less sure.
-    let tired = 1_000 + person.hunger_per_mille(config) / 2
-        + if person.short_of_sleep { 200 } else { 0 };
+    let tired =
+        1_000 + person.hunger_per_mille(config) / 2 + if person.short_of_sleep { 200 } else { 0 };
     let off = missile.off(person.weapons.thrown) * tired / 1_000;
     person.weapons.thrown += 1;
     let from = person.position;
@@ -166,12 +166,9 @@ pub fn let_go(state: &mut ValleyState, id: usize, cs: i64, missile: Missile, mar
         off,
     });
     if first {
-        state.queue.schedule(WakeEntry::new(
-            minute,
-            WakePhase::Shots,
-            0,
-            WakeKind::Shots,
-        ));
+        state
+            .queue
+            .schedule(WakeEntry::new(minute, WakePhase::Shots, 0, WakeKind::Shots));
     }
 }
 
@@ -184,10 +181,24 @@ pub(crate) fn settle_shots(state: &mut ValleyState, minute: Minute) {
     state.arms.pending = later;
     now.sort_by_key(|r| (r.cs, r.who));
     for release in &now {
+        if !is_there(state, release.mark, release.cs) {
+            keep(state, release);
+            continue;
+        }
         let shot = settle(state, release);
         state.arms.log.push(shot);
         land(state, &shot);
     }
+}
+
+/// The animal is dead or gone before the arm comes forward, and the spear stays in the hand.
+fn keep(state: &mut ValleyState, release: &Release) {
+    let weapons = &mut state.foragers[release.who].weapons;
+    *weapons.held(release.missile) += 1;
+    weapons.thrown -= 1;
+    let tally = state.arms.of_mut(release.missile);
+    tally.thrown -= 1;
+    tally.at_animals -= 1;
 }
 
 /// What a throw leaves behind: a hit animal, and the spear itself.
@@ -263,8 +274,7 @@ fn land(state: &mut ValleyState, shot: &Shot) {
 pub(crate) fn age_arms(state: &mut ValleyState, minute: Minute) {
     let config = &state.config;
     let arms = &mut state.arms;
-    arms.log
-        .retain(|s| s.cs > minute.0 * MINUTE_CS - LOG_CS);
+    arms.log.retain(|s| s.cs > minute.0 * MINUTE_CS - LOG_CS);
     let gone = |l: &Lying| minute.0 - l.since.0 > LIES_MINUTES;
     for l in arms.lying.iter().filter(|l| gone(l)) {
         arms.tally[l.missile as usize].lost += 1;
@@ -320,14 +330,9 @@ pub(crate) fn show_weapons(state: &mut ValleyState, id: usize) {
     if state.foragers[id].weapons.spears == 0 {
         return;
     }
-    let hearth = state.foragers[id].hearth;
-    for other in &mut state.foragers {
-        if other.alive
-            && other.hearth == hearth
-            && other.nature.work_per_mille.0 >= 1_000
-            && crate::forager::at_hearth(other)
-        {
-            other.weapons.knows_spears = true;
+    for i in 0..state.foragers.len() {
+        if by_them(&state.foragers[id], &state.foragers[i]) {
+            state.foragers[i].weapons.knows_spears = true;
         }
     }
 }
@@ -394,7 +399,9 @@ pub(crate) fn throw(state: &mut ValleyState, id: usize, minute: Minute, practise
     }
     let person = &mut state.foragers[id];
     let here = person.position;
-    let [near, far] = practice_range(person);
+    let Some([near, far]) = practice_range(&state.nav, person) else {
+        return;
+    };
     let mark = if distance(here, near).0 > distance(here, far).0 {
         near
     } else {

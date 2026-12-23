@@ -6,20 +6,20 @@
 use std::sync::Arc;
 
 use crate::carcass::Remains;
+use crate::cord::hands_full;
 use crate::deer::{Doing, walk_past_quietly};
 use crate::deer_land::DeerLand;
-use crate::engine::ValleyState;
 use crate::engine::Forager;
-use crate::forager::at_hearth;
+use crate::engine::ValleyState;
+use crate::forager::food_per_hour;
 use crate::geometry::{distance, distance_sq};
-use crate::hares::{self, away_from_line, between, hash};
-use crate::routes::walkable_triangle;
+use crate::hares::{self, SITS_CM, away_from_line, between, hash};
 use crate::rng::{RngStream, StreamKind};
 use crate::routes::Route;
+use crate::routes::walkable_triangle;
 use crate::shots::{Mark, Part, plants_ahead};
 use crate::tasks::{ActionReason, TaskKind};
 use crate::units::{Cm, MINUTES_PER_DAY, Minute, PerMille, PointCm};
-use crate::wake::address;
 
 /// From how near people throw a spear if they can, and the farthest they still try as the animal
 /// leaves. Hunters of our time throw from 8 m on average.
@@ -28,7 +28,6 @@ const MOST_CM: i64 = 1_300;
 /// How far people make out a deer in the open, and a hare that moves or sits.
 const SEE_DEER_CM: i64 = 15_000;
 const SEE_HARE_CM: i64 = 4_000;
-const SEE_SITTING_HARE_CM: i64 = 800;
 /// How far they look for a spear they threw.
 const FETCH_CM: i64 = 15_000;
 /// Hiding places they keep in mind, how long tracks tell them anything, and how far from the way
@@ -45,8 +44,14 @@ const CREEPS: i64 = 3;
 const TRAIL_LEG_CM: i64 = 9_000;
 const TRAIL_MINUTES: i64 = MINUTES_PER_DAY;
 const MOST_MISSES: i32 = 3;
+/// How near people have to be to talk and to look at each other's things.
+const TALK_CM: i32 = 3_000;
+/// How near home somebody still is who has just heard where the others of the camp went.
+const TOLD_CM: i32 = 30_000;
 /// How far behind the ground of the deer somebody goes who drives them.
 const BEHIND_CM: i64 = 5_000;
+/// How far to the side of the deer they go round.
+const ROUND_CM: i64 = 15_000;
 /// They see a carcass from here.
 const FINDS_CM: i32 = 1_500;
 /// What people expect of hunting before they have tried it: as much as from fishing, held as if
@@ -130,6 +135,8 @@ pub struct Hunting {
     /// Whether they have thought of hunting deer, or seen it done.
     pub knows: bool,
     pub trail: Option<Trail>,
+    /// The hare they saw on their last walk.
+    pub saw: Option<(Minute, u32)>,
     pub sights: Vec<Sight>,
     pub ledgers: [Ledger; 3],
     /// Since when they have been out hunting.
@@ -289,7 +296,9 @@ pub(crate) fn aim(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mar
             (pose.doing != Doing::Dead).then_some(pose.point)
         }
         Mark::Hare(hare) => {
-            let pose = state.hares.pose_cs(&state.config, state.hares.get(hare)?, cs);
+            let pose = state
+                .hares
+                .pose_cs(&state.config, state.hares.get(hare)?, cs);
             let runs = pose.doing == hares::Doing::Running;
             (!runs && pose.doing != hares::Doing::Caught).then_some(pose.point)
         }
@@ -303,7 +312,9 @@ pub(crate) fn aim(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mar
             let leaves = before[i] <= MOST_CM && now > before[i];
             before[i] = now;
             if (now <= GOOD_CM || (leaves && now <= MOST_CM))
-                && plants_ahead(state, here, p).iter().all(|plant| plant.2 < 150)
+                && plants_ahead(state, here, p)
+                    .iter()
+                    .all(|plant| plant.2 < 150)
             {
                 return Some((mark, cs));
             }
@@ -324,13 +335,15 @@ fn game(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mark, PointCm
         }
     };
     let deer = &state.deer;
+    let saw = state.foragers[id].hunting.saw;
     for herd in &deer.herds {
         let centre = deer.centre(herd, second);
         let away = far(centre);
         if away > SEE_DEER_CM
             || !herd.is_calm(&deer.land, second)
-            || away > SEE_DEER_CM * deer.land.noticed_from(herd.species, centre, here, 0)
-                / herd.species.flight_cm()
+            || away
+                > SEE_DEER_CM * deer.land.noticed_from(herd.species, centre, here, 0)
+                    / herd.species.flight_cm()
         {
             continue;
         }
@@ -345,10 +358,12 @@ fn game(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mark, PointCm
     for (hare, pose) in state.hares.poses(&state.config, second) {
         let reach = match pose.doing {
             hares::Doing::Feeding | hares::Doing::Hopping => SEE_HARE_CM,
-            hares::Doing::Resting => SEE_SITTING_HARE_CM,
+            hares::Doing::Resting => SITS_CM,
             hares::Doing::Running | hares::Doing::Caught => continue,
         };
-        if far(pose.point) <= reach {
+        let knows = saw
+            .is_some_and(|s| s.1 == hare.id && minute.0 - s.0.0 <= 3 && far(pose.point) <= 10_000);
+        if knows || far(pose.point) <= reach {
             see(far(pose.point), Mark::Hare(hare.id), pose.point);
         }
     }
@@ -365,7 +380,8 @@ fn trail_ahead(state: &ValleyState, id: usize, minute: Minute) -> Option<(i64, P
     let mut leg: Option<(i64, PointCm)> = None;
     // Whether that is far enough.
     let mut goes_by = |step: (i64, PointCm)| {
-        let known = leg.is_none() || walkable_triangle(&state.nav.mesh, knowledge, step.1).is_some();
+        let known =
+            leg.is_none() || walkable_triangle(&state.nav.mesh, knowledge, step.1).is_some();
         if known {
             leg = Some(step);
         }
@@ -395,7 +411,7 @@ fn trail_ahead(state: &ValleyState, id: usize, minute: Minute) -> Option<(i64, P
 }
 
 /// What somebody who hunts, or who knows of a dead deer, has to decide by.
-pub(crate) fn hunt_seen(state: &ValleyState, id: usize, minute: Minute) -> Option<HuntSeen> {
+pub fn hunt_seen(state: &ValleyState, id: usize, minute: Minute) -> Option<HuntSeen> {
     let p = &state.foragers[id];
     if p.nature.work_per_mille.0 < 1_000 {
         return None;
@@ -516,7 +532,11 @@ fn notice_tracks(state: &mut ValleyState, id: usize, minute: Minute, way: &[(Poi
                 let oldest = (0..sights.len()).min_by_key(|&i| sights[i].minute);
                 sights.remove(oldest.expect("they have some"));
             }
-            let side = if hash(id as u32, second, 41).is_multiple_of(2) { 1 } else { -1 };
+            let side = if hash(id as u32, second, 41).is_multiple_of(2) {
+                1
+            } else {
+                -1
+            };
             read.push(pair);
             sights.push(Sight {
                 times: 1,
@@ -565,8 +585,8 @@ fn think_of_hunting(state: &mut ValleyState, id: usize, minute: Minute) -> bool 
     };
     let mut rng = RngStream::for_substream(state.config.seed, kind);
     let person = &mut state.foragers[id];
-    let often = i64::from(state.config.hunt_idea_per_mille.0)
-        * i64::from(person.nature.openness_invent.0);
+    let often =
+        i64::from(state.config.hunt_idea_per_mille.0) * i64::from(person.nature.openness_invent.0);
     person.hunting.knows = rng.chance_in(often.max(0) as u64, 1_000_000);
     person.hunting.knows
 }
@@ -612,7 +632,13 @@ pub(crate) fn watch(state: &mut ValleyState, id: usize, minute: Minute, until: M
             }
             let least = near * 1_000 / hush;
             let calm = herd.is_calm(&state.deer.land, second);
-            if calm && least <= state.deer.land.noticed_from(herd.species, centre, here, least) {
+            if calm
+                && least
+                    <= state
+                        .deer
+                        .land
+                        .noticed_from(herd.species, centre, here, least)
+            {
                 leave.push((second, herd.id));
                 break;
             }
@@ -623,6 +649,28 @@ pub(crate) fn watch(state: &mut ValleyState, id: usize, minute: Minute, until: M
         state.deer.take_fright(&state.config, herd, second, here);
     }
     Minute(ends.div_euclid(60).max(minute.0 + 1))
+}
+
+/// Whether somebody who walks for `reason` stops for a hare: they have a hand free and expect more
+/// of it than of an hour's fishing.
+pub(crate) fn looks_for_hares(
+    state: &ValleyState,
+    id: usize,
+    minute: Minute,
+    reason: ActionReason,
+) -> bool {
+    let person = &state.foragers[id];
+    let hope = person.nature.expected_stock_per_mille;
+    let hour = food_per_hour(&state.config, &person.skills, minute);
+    is_armed(state, id)
+        && person.hunting.knows
+        && (!reason.is_hunting()
+            || matches!(
+                reason,
+                ActionReason::LookingForDeer | ActionReason::GoingToWaitForDeer
+            ))
+        && !hands_full(&state.config, person)
+        && person.hunting.ledgers[Way::Hares as usize].expected(hope) >= i64::from(hour)
 }
 
 /// Somebody sees the dead deer that lie where they are. Whether there is one they did not know of.
@@ -689,9 +737,8 @@ pub(crate) fn set_out(
     minute: Minute,
     reason: ActionReason,
     target: Option<PointCm>,
-) {
-    if reason == ActionReason::FollowingATrail
-    {
+) -> bool {
+    if reason == ActionReason::FollowingATrail {
         let next = trail_ahead(state, id, minute).filter(|n| Some(n.1) == target);
         if let Some(t) = &mut state.foragers[id].hunting.trail {
             t.next = next;
@@ -701,59 +748,80 @@ pub(crate) fn set_out(
     if reason.is_hunting() {
         let sets_out = hunting.out.is_none();
         hunting.out.get_or_insert(minute);
-        if sets_out && reason == ActionReason::GoingToWaitForDeer {
-            ask_along(state, id, minute, target);
-        }
-    } else {
+        let joins = matches!(
+            reason,
+            ActionReason::LookingForDeer | ActionReason::GoingToWaitForDeer
+        );
+        return sets_out && joins && join_a_hunter(state, id);
+    } else if !matches!(reason, ActionReason::SeekingWater | ActionReason::Drinking) {
         hunting.out = None;
         hunting.with = None;
         hunting.waited = 0;
         hunting.legs.clear();
     }
+    false
 }
 
-/// Somebody who goes to wait for deer takes another hunter along who sits idle at their hearth, if
-/// both expect at least as much of that as of hunting alone. The other goes round behind the
-/// ground of the deer and walks through it, towards the one who waits.
-fn ask_along(state: &mut ValleyState, id: usize, minute: Minute, target: Option<PointCm>) {
+/// Whoever leaves the camp says where they go. Somebody who sets out to hunt after another one of
+/// their camp has gone to lie in wait drives the deer towards that one, if both expect at least as
+/// much of that as of hunting alone: they go round behind the ground of the deer and through it.
+fn join_a_hunter(state: &mut ValleyState, id: usize) -> bool {
     let rather = |p: &Forager| {
         let hope = p.nature.expected_stock_per_mille;
         let expects = |way: Way| p.hunting.ledgers[way as usize].expected(hope);
         expects(Way::Together) >= expects(Way::Alone)
     };
     let me = &state.foragers[id];
-    if !at_hearth(me) || !rather(me) {
-        return;
+    if distance(me.position, me.hearth).0 > TOLD_CM || !rather(me) {
+        return false;
     }
-    let hide = target.and_then(|t| me.hunting.sights.iter().find(|s| s.at == t));
-    let Some(&hide) = hide else { return };
-    let hearth = me.hearth;
-    let idle = |p: &&Forager| {
-        p.id != id
-            && p.alive
-            && p.hearth == hearth
-            && at_hearth(p)
-            && !p.hungry
-            && !p.thirsty
-            && p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Rest)
-            && is_armed(state, p.id)
-            && rather(p)
-    };
-    let Some(other) = state.foragers.iter().find(idle).map(|p| p.id) else {
-        return;
-    };
-    // Deer have more often gone from the ground that is farther from home.
     let land = &state.deer.land;
-    let far = |n: &u16| (land.is_ground(*n), distance_sq(land.node(*n), hearth));
-    let ground = land.node([hide.way.0, hide.way.1].into_iter().max_by_key(far).unwrap_or(0));
-    let whole = i64::from(distance(hide.at, ground).0).max(1);
-    let beyond = land.clear(between(hide.at, ground, whole + BEHIND_CM, whole));
-    let hunting = &mut state.foragers[other].hunting;
-    hunting.with = Some(id);
-    hunting.out = Some(minute);
-    hunting.legs = vec![beyond, hide.at];
-    state.foragers[id].hunting.with = Some(other);
-    address(state, other, minute);
+    let knowledge = Some(me.memory.knowledge.as_ref());
+    let known = |p: &PointCm| walkable_triangle(&state.nav.mesh, knowledge, *p).is_some();
+    // Where another one hides, and where the deer they wait for may be.
+    let hides = |p: &Forager| {
+        let task = p.task.as_ref()?;
+        let at = match task.reason {
+            ActionReason::WaitingForDeer => p.position,
+            ActionReason::GoingToWaitForDeer => {
+                let last = state.routes.get(&task.route_id?)?.segments.last()?;
+                PointCm::new(Cm(last.x1), Cm(last.y1))
+            }
+            _ => return None,
+        };
+        let sight = p.hunting.sights.iter().find(|s| s.at == at)?;
+        // Deer have more often gone from the ground that is farther from home.
+        let far = |n: &u16| (land.is_ground(*n), distance_sq(land.node(*n), p.hearth));
+        let ways = [sight.way.0, sight.way.1];
+        Some((at, land.node(ways.into_iter().max_by_key(far)?)))
+    };
+    let found = state.foragers.iter().find_map(|p| {
+        let free = p.id != id && p.alive && same_camp(p, me) && p.hunting.with.is_none();
+        let (hide, ground) = hides(p).filter(|_| free && rather(p))?;
+        let whole = i64::from(distance(hide, ground).0).max(1);
+        let behind = [BEHIND_CM, BEHIND_CM / 2, 0].into_iter();
+        let mut behind = behind.map(|far| land.clear(between(hide, ground, whole + far, whole)));
+        let beyond = behind.find(known)?;
+        // Well round the deer on one side or the other, if they know the ground there.
+        let (x, y) = (ground.x.0 - hide.x.0, ground.y.0 - hide.y.0);
+        let off = |v: i32, side: i64| (i64::from(v) * ROUND_CM * side / whole) as i32;
+        let round = [1, -1].map(|side| {
+            land.clear(PointCm::new(
+                Cm(ground.x.0 - off(y, side)),
+                Cm(ground.y.0 + off(x, side)),
+            ))
+        });
+        let round = round.into_iter().find(known);
+        let legs: Vec<PointCm> = round.into_iter().chain([beyond, hide]).collect();
+        Some((p.id, legs))
+    });
+    let Some((other, legs)) = found else {
+        return false;
+    };
+    let hunting = &mut state.foragers[id].hunting;
+    (hunting.with, hunting.legs) = (Some(other), legs);
+    state.foragers[other].hunting.with = Some(id);
+    true
 }
 
 /// Counts what somebody has done of a hunt.
@@ -784,9 +852,12 @@ pub(crate) fn count_hunting(
 }
 
 /// At midnight what is long past counts for less, and people try again to get to places.
-pub(crate) fn hunters_at_midnight(state: &mut ValleyState) {
+pub(crate) fn hunters_at_midnight(state: &mut ValleyState, minute: Minute) {
     for hunting in state.foragers.iter_mut().map(|p| &mut p.hunting) {
         hunting.gave_up.clear();
+        hunting.trail = hunting
+            .trail
+            .filter(|t| minute.0 * 60 - t.hit <= TRAIL_MINUTES * 60);
         for l in &mut hunting.ledgers {
             l.minutes = l.minutes * REMEMBERS.0 / REMEMBERS.1;
             l.kcal = l.kcal * REMEMBERS.0 / REMEMBERS.1;
@@ -796,7 +867,6 @@ pub(crate) fn hunters_at_midnight(state: &mut ValleyState) {
 
 /// Grown people at their hearth see that meat of a deer comes home, and hear where the rest lies.
 pub(crate) fn tell_of_deer(state: &mut ValleyState, id: usize) {
-    let hearth = state.foragers[id].hearth;
     let knows = |c: &crate::carcass::Carcass| c.known_to.contains(&id);
     if !state.carcasses.list.iter().any(knows) {
         return;
@@ -804,8 +874,7 @@ pub(crate) fn tell_of_deer(state: &mut ValleyState, id: usize) {
     let near: Vec<usize> = state
         .foragers
         .iter()
-        .filter(|p| p.alive && p.hearth == hearth && at_hearth(p) && p.id != id)
-        .filter(|p| p.nature.work_per_mille.0 >= 1_000)
+        .filter(|p| p.id != id && by_them(&state.foragers[id], p))
         .map(|p| p.id)
         .collect();
     for &other in &near {
@@ -818,6 +887,20 @@ pub(crate) fn tell_of_deer(state: &mut ValleyState, id: usize) {
             }
         }
     }
+}
+
+/// Whether two people have their fires in one camp.
+fn same_camp(a: &Forager, b: &Forager) -> bool {
+    a.hearth == b.hearth || (a.group_id.is_some() && a.group_id == b.group_id)
+}
+
+/// Whether `b` is an adult of the camp of `a` who is near enough to see what they have and hear
+/// what they say.
+pub(crate) fn by_them(a: &Forager, b: &Forager) -> bool {
+    b.alive
+        && b.nature.work_per_mille.0 >= 1_000
+        && same_camp(a, b)
+        && distance(a.position, b.position).0 <= TALK_CM
 }
 
 /// Those who sit hidden near a group that runs look up again.

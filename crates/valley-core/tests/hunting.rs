@@ -4,10 +4,10 @@ use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::deer::{Doing, Species};
 use valley_core::engine::{ValleyState, advance_valley, create_valley};
-use valley_core::hunting::Trail;
-use valley_core::routes::walkable_triangle;
 use valley_core::geometry::distance;
+use valley_core::hunting::{Ledger, Trail};
 use valley_core::invariants::check_valley_invariants;
+use valley_core::routes::walkable_triangle;
 use valley_core::shots::{Mark, Missile, Part, Struck};
 use valley_core::units::{Cm, Kg, MINUTES_PER_DAY, Minute, PointCm};
 use valley_core::weapons::let_go;
@@ -154,7 +154,10 @@ fn a_deer_that_a_thrown_spear_kills_lies_where_it_fell() {
         }
         assert_eq!(broken(&s), [""; 0]);
     }
-    assert!((5..50).contains(&kills), "{kills} of 59 throws from 6 m killed");
+    assert!(
+        (5..50).contains(&kills),
+        "{kills} of 59 throws from 6 m killed"
+    );
 }
 
 /// Grown people who can walk far and work.
@@ -301,7 +304,12 @@ fn hunters_get_near_deer_by_waiting_and_creeping_and_throw_from_close_by() {
         let start = s.minute.0;
         for ten in 1..=6 * 24 * 6 {
             advance_valley(&mut s, Minute(start + ten * 10));
-            for shot in s.arms.log.iter().filter(|shot| shot.cs >= (start + ten * 10 - 10) * 6_000) {
+            for shot in s
+                .arms
+                .log
+                .iter()
+                .filter(|shot| shot.cs >= (start + ten * 10 - 10) * 6_000)
+            {
                 at_deer.push(distance(shot.from, shot.to).0);
             }
             for p in &s.foragers {
@@ -312,7 +320,10 @@ fn hunters_get_near_deer_by_waiting_and_creeping_and_throw_from_close_by() {
         }
         assert_eq!(broken(&s), [""; 0]);
         let tally = s.arms.of(Missile::Spear);
-        println!("{seed}: {tally:?} killed {:?} hares {}", s.deer.killed, s.arms.hares_hit);
+        println!(
+            "{seed}: {tally:?} killed {:?} hares {}",
+            s.deer.killed, s.arms.hares_hit
+        );
         thrown += tally.at_animals;
     }
     println!("{reasons:?}");
@@ -323,101 +334,177 @@ fn hunters_get_near_deer_by_waiting_and_creeping_and_throw_from_close_by() {
     assert!(at_deer.iter().all(|&far| far < 2_500), "{at_deer:?}");
 }
 
-#[test]
-#[ignore = "a look at one hunter"]
-fn look_at_one() {
-    let mut s = hunters(20260813, 60);
-    let who = grown(&s)[0];
-    kill(&mut s, who, Part::Chest);
+/// How many minutes of ten each reason for work took, and the reasons themselves.
+fn reasons_over(s: &mut ValleyState, days: i64) -> std::collections::BTreeMap<String, i64> {
+    let mut reasons = std::collections::BTreeMap::new();
     let start = s.minute.0;
-    let mut last = String::new();
-    for m in 1..=8 * 60 {
-        advance_valley(&mut s, Minute(start + m));
-        let p = &s.foragers[who];
-        let now = format!("{:?} hungry {} trail {:?} carcass {:?} here {:?}", p.task.as_ref().map(|t| t.reason), p.hungry, p.hunting.trail.map(|t| (t.upto - t.hit, t.next, t.lost, t.misses)), s.carcasses.list.iter().map(|c| (c.deer, p.hunting.trail.map(|t| t.deer), distance(c.at, p.position).0, c.known_to.clone())).collect::<Vec<_>>(), (p.weapons.spears, p.gear.flakes, p.stone));
-        if now != last { eprintln!("L {m} {now}"); last = now; }
-    }
-}
-
-#[test]
-#[ignore = "how near deer come to those who wait"]
-fn look_at_waiting() {
-    let mut s = hunters(3, 60);
-    let start = s.minute.0;
-    let mut hist = std::collections::BTreeMap::new();
-    let mut waits = 0;
-    for m in 1..=4 * 1440 {
-        advance_valley(&mut s, Minute(start + m));
+    for five in 1..=days * 24 * 12 {
+        advance_valley(s, Minute(start + five * 5));
         for p in &s.foragers {
-            if p.task.as_ref().is_some_and(|t| t.reason == valley_core::tasks::ActionReason::WaitingForDeer) {
-                waits += 1;
-                let near = s.deer.list.iter().map(|d| (distance(s.deer.pose(d, s.minute.0 * 60).point, p.position).0, s.deer.pose(d, s.minute.0*60).doing)).min_by_key(|x| x.0).unwrap();
-                *hist.entry(near.0 / 1000).or_insert(0) += 1;
+            if let Some(t) = p.task.as_ref().filter(|t| t.reason.is_hunting()) {
+                *reasons.entry(format!("{:?}", t.reason)).or_insert(0) += 5;
             }
         }
     }
-    eprintln!("L waits {waits} {hist:?}");
-    let moves: usize = s.deer.herds.iter().map(|h| h.members.len()).sum();
-    eprintln!("L herds {} deer {moves}", s.deer.herds.len());
+    assert_eq!(broken(s), [""; 0]);
+    reasons
 }
 
 #[test]
-#[ignore = "how often deer use a way"]
-fn look_at_ways() {
-    let mut s = hunters(3, 60);
-    for p in &mut s.foragers { p.hunting.knows = false; }
-    let start = s.minute.0;
-    let mut passes: std::collections::BTreeMap<(u16, u16), Vec<i64>> = Default::default();
-    let mut by_hour = [0; 24];
-    for day in 1..=8 {
-        advance_valley(&mut s, Minute(start + day * 1440));
-        let now = s.minute.0 * 60;
-        for h in &s.deer.herds {
-            for (a, b, t) in h.went(now - 86_400, now) {
-                passes.entry((a.min(b), a.max(b))).or_default().push(t);
-                by_hour[(t / 3600 % 24) as usize] += 1;
-            }
+fn people_practise_where_they_can_get_their_spears_back() {
+    let (mut thrown, mut away) = (0, 0);
+    for seed in 1..=8 {
+        let mut s = hunters(seed, 60);
+        for p in &mut s.foragers {
+            p.weapons.thrown = 0;
+            p.hunting.ledgers = [Ledger {
+                minutes: 60_000,
+                kcal: 0,
+            }; 3];
         }
+        reasons_over(&mut s, 2);
+        thrown += s.arms.of(Missile::Spear).thrown;
+        let reached =
+            |l: &&valley_core::weapons::Lying| walkable_triangle(&s.nav.mesh, None, l.at).is_none();
+        away += s.arms.lying.iter().filter(reached).count();
     }
-    let total: usize = passes.values().map(|v| v.len()).sum();
-    eprintln!("L herds {} passes/herd/day {:.1} ways used {} by hour {by_hour:?}", s.deer.herds.len(), total as f64 / 8.0 / s.deer.herds.len() as f64, passes.len());
-    // After a pass, within 24 h: chance of one more pass in a given 3-hour wait from dawn or dusk.
-    let mut counts: Vec<usize> = passes.values().map(|v| v.len()).collect();
-    counts.sort_unstable_by(|a, b| b.cmp(a));
-    eprintln!("L passes per way over 8 days: {:?}", &counts[..counts.len().min(40)]);
-    let hearth = s.foragers[0].hearth;
-    let mut near: Vec<_> = passes.iter().map(|(w, v)| (distance(s.deer.land.node(w.0), hearth).0 / 100, v.len())).collect();
-    near.sort_unstable();
-    eprintln!("L (metres, passes) near home {:?}", &near[..near.len().min(40)]);
+    assert!(thrown > 100, "{thrown}");
+    assert_eq!(away, 0, "spears out of reach after {thrown} throws");
 }
 
 #[test]
-#[ignore = "whether deer use the ways people wait by"]
-fn look_at_hides() {
-    let mut s = hunters(3, 60);
-    let start = s.minute.0;
-    let mut hides: std::collections::BTreeMap<(usize, (u16, u16)), (i64, i64, i64, i64)> = Default::default();
-    for m in 1..=4 * 1440 {
-        advance_valley(&mut s, Minute(start + m));
-        for p in &s.foragers {
-            if p.task.as_ref().is_some_and(|t| t.reason == valley_core::tasks::ActionReason::WaitingForDeer)
-                && let Some(x) = p.hunting.sights.iter().find(|x| x.at == p.position) {
-                let e = hides.entry((p.id, x.way)).or_insert((m, m, x.times, x.minute.0 - start));
-                e.1 = m;
-            }
-        }
-        if m % 1440 == 0 {
-            for ((id, way), (a, b, times, seen)) in &hides {
-                let mut passes = vec![];
-                for h in &s.deer.herds {
-                    for (x, y, t) in h.went((start + m - 1440) * 60, (start + m) * 60) {
-                        if (x.min(y), x.max(y)) == *way { passes.push(t / 60 - start); }
-                    }
-                }
-                passes.sort_unstable();
-                eprintln!("L {id} {way:?} waited {a}-{b} times {times} last {seen} passes {passes:?}");
-            }
-            hides.clear();
-        }
+fn hunters_practise_throwing_at_home_when_they_have_nothing_better_to_do() {
+    let mut s = hunters(5, 60);
+    for p in &mut s.foragers {
+        p.weapons.thrown = 0;
+        p.hunting.ledgers = [Ledger {
+            minutes: 60_000,
+            kcal: 0,
+        }; 3];
     }
+    let grown = grown(&s);
+    reasons_over(&mut s, 3);
+    let thrown: Vec<i64> = grown
+        .iter()
+        .map(|&id| s.foragers[id].weapons.thrown)
+        .collect();
+    assert!(thrown.iter().any(|&n| n >= 20), "{thrown:?}");
+    assert!(thrown.iter().all(|&n| n <= 80), "{thrown:?}");
+    let tally = s.arms.of(Missile::Spear);
+    assert!(tally.thrown > 0 && tally.at_animals == 0, "{tally:?}");
+    assert!(tally.broken * 20 < tally.thrown, "{tally:?}");
+}
+
+/// Puts somebody near each hare of a morning in turn, and lets them do as they like for an hour.
+#[test]
+fn hares_near_by_are_hunted_with_spears_and_skinned() {
+    let (mut thrown, mut hit, mut skinned) = (0, 0, 0);
+    for seed in 1..=12 {
+        let mut s = hunters(seed, 60);
+        let who = grown(&s)[0];
+        for p in &mut s.foragers {
+            p.hunting.ledgers = [Ledger {
+                minutes: 60_000,
+                kcal: 0,
+            }; 3];
+        }
+        s.foragers[who].hunting.ledgers[2] = Ledger {
+            minutes: 0,
+            kcal: 400_000,
+        };
+        for hour in 1..=5 {
+            let hearth = s.foragers[who].hearth;
+            let second = s.minute.0 * 60;
+            let hares: Vec<_> = s.hares.poses(&s.config, second).map(|h| h.1).collect();
+            let known = |p: PointCm| {
+                let known = Some(s.foragers[who].memory.knowledge.as_ref());
+                walkable_triangle(&s.nav.mesh, known, p).is_some()
+            };
+            let near = hares
+                .iter()
+                .map(|h| PointCm::new(Cm(h.point.x.0 + 700), h.point.y));
+            let near = near
+                .filter(|&p| known(p))
+                .min_by_key(|&p| distance(p, hearth).0);
+            s.foragers[who].position = near.unwrap();
+            let (soon, next) = (Minute(s.minute.0 + 1), Minute(s.minute.0 + 60));
+            valley_core::wake::address(&mut s, who, soon);
+            advance_valley(&mut s, next);
+            assert_eq!(broken(&s), [""; 0], "seed {seed} hour {hour}");
+        }
+        thrown += s.arms.of(Missile::Spear).at_animals;
+        hit += s.arms.hares_hit;
+        skinned += s.arms.hares_skinned;
+    }
+    println!("hares: thrown {thrown} hit {hit} skinned {skinned}");
+    assert!(thrown >= 15 && hit > 0 && skinned > 0);
+    assert!(hit * 2 < thrown, "{hit} of {thrown}");
+}
+
+#[test]
+fn hunters_who_expect_more_of_it_go_in_pairs_and_one_drives_the_deer_to_the_other() {
+    let (mut drove, mut threw) = (0, 0);
+    for seed in 1..=6 {
+        let mut s = hunters(seed, 60);
+        for p in &mut s.foragers {
+            p.hunting.ledgers[1].kcal = 600_000;
+        }
+        let reasons = reasons_over(&mut s, 4);
+        drove += reasons.get("DrivingDeer").unwrap_or(&0);
+        threw += s.arms.of(Missile::Spear).at_animals;
+    }
+    println!("driving {drove} min, {threw} thrown");
+    assert!(drove > 0);
+}
+
+#[test]
+fn a_spear_stays_in_the_hand_when_the_deer_is_already_dead() {
+    let mut s = meadow(2);
+    let second = s.minute.0 * 60 + 600;
+    let deer = &s.deer.list[0];
+    let (id, at) = (deer.id, s.deer.pose(deer, second).point);
+    wound(&mut s, id, second * 100, Part::Chest, 1, Missile::Spear, at);
+    let i = s.deer.list.iter().position(|d| d.id == id).unwrap();
+    let dies = s.deer.list[i].wound.unwrap().dies.unwrap();
+    let there = s.deer.pose_cs(&s.deer.list[i], dies).point;
+    arm(&mut s, 0, 1);
+    s.foragers[0].position = PointCm::new(there.x, there.y + Cm(500));
+    let_go(&mut s, 0, dies + 1, Missile::Spear, Mark::Deer(id));
+    advance_valley(&mut s, Minute(dies / 6_000 + 2));
+    assert!(s.arms.log.is_empty(), "{:?}", s.arms.log);
+    assert_eq!(
+        (
+            s.arms.of(Missile::Spear).thrown,
+            s.foragers[0].weapons.thrown
+        ),
+        (0, 0)
+    );
+    assert_eq!(s.deer.killed.iter().sum::<i64>(), 1);
+    assert_eq!(broken(&s), [""; 0]);
+}
+
+/// Working wood brings the thought of a spear, and only people with spears think of hunting deer.
+#[test]
+fn the_ideas_come_from_work_and_from_meeting_deer() {
+    let know = |spears: i64, hunts: i64| {
+        let mut s = camp(8, 20260813, 60, 7);
+        s.config.spear_idea_per_mille.0 = spears as _;
+        s.config.hunt_idea_per_mille.0 = hunts as _;
+        let next = Minute(s.minute.0 + 6 * MINUTES_PER_DAY);
+        advance_valley(&mut s, next);
+        assert!(
+            s.foragers
+                .iter()
+                .all(|p| p.weapons.knows_spears || !p.hunting.knows)
+        );
+        let spears = s.foragers.iter().filter(|p| p.weapons.knows_spears).count();
+        (
+            spears,
+            s.foragers.iter().filter(|p| p.hunting.knows).count(),
+        )
+    };
+    assert_eq!(know(0, 1_000), (0, 0), "no spears, so no hunting");
+    let (spears, hunts) = know(1_000, 1_000);
+    assert!(spears > 0 && hunts > 0, "{spears} {hunts}");
+    assert_eq!(know(1_000, 0).1, 0);
 }

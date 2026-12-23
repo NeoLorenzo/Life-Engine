@@ -590,6 +590,7 @@ mod tests {
                 eaten_store_kcal: 200,
                 eaten_fish_kcal: 400,
                 eaten_hare_kcal: 0,
+                eaten_venison_kcal: 0,
             }
         );
     }

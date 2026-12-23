@@ -29,6 +29,8 @@ const YOUNG_LOOK_ROUND_DAYS: u32 = 7;
 const CHOICES: usize = 4;
 /// A lying or feeding hare runs when somebody comes this close.
 const FLUSH_CM: i64 = 1_500;
+/// From how far people see a hare that lies still.
+pub(crate) const SITS_CM: i64 = 800;
 /// Unhurried hopping, and flight. A mountain hare can reach about 17 m/s for a moment.
 const HOP_CM_PER_SECOND: i64 = 150;
 const FLIGHT_CM_PER_SECOND: i64 = 1_000;
@@ -923,7 +925,7 @@ fn crowd(users: &[i32], round: &[u16; ROUND]) -> i32 {
 /// Hares close to somebody's way run off as they pass. `way` holds the corners of the walk and the
 /// milliseconds after `minute` at which the walker gets to each.
 pub fn pass_through(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i64)]) {
-    pass_quietly(state, minute, way, FLUSH_CM);
+    pass_quietly(state, minute, way, FLUSH_CM, false);
 }
 
 /// From how far hares run from somebody, who may be creeping.
@@ -939,13 +941,15 @@ pub(crate) fn flush_cm(seed: u32, id: usize, minute: Minute, creeps: bool) -> i6
     FLUSH_CM * share / 1_000
 }
 
+/// Returns the hare that one who looks for them sees first, and the minute.
 /// `pass_through` for somebody whom hares only notice from `flush_cm`.
 pub(crate) fn pass_quietly(
     state: &mut ValleyState,
     minute: Minute,
     way: &[(PointCm, i64)],
     flush_cm: i64,
-) {
+    looks: bool,
+) -> Option<(Minute, u32)> {
     let land = Arc::clone(&state.hares.land);
     let mut met: Vec<(u16, usize)> = Vec::new();
     for (i, pair) in way.windows(2).enumerate() {
@@ -963,11 +967,20 @@ pub(crate) fn pass_quietly(
                 .collect()
         });
     }
-    for (spot, i) in met {
-        let ((a, start), (b, end)) = (way[i], way[i + 1]);
-        let (_, along, whole) = away_from_line(land.spot(spot), a, b);
-        let at = minute.0 * 60 + (start + (end - start) * along / whole.max(1)) / 1_000;
-        let when = Minute(at.div_euclid(60));
+    let mut met: Vec<(Minute, u16, usize)> = met
+        .into_iter()
+        .map(|(spot, i)| {
+            let ((a, start), (b, end)) = (way[i], way[i + 1]);
+            let (_, along, whole) = away_from_line(land.spot(spot), a, b);
+            let at = minute.0 * 60 + (start + (end - start) * along / whole.max(1)) / 1_000;
+            (Minute(at.div_euclid(60)), spot, i)
+        })
+        .collect();
+    if looks {
+        met.sort_by_key(|m| m.0);
+    }
+    for (when, spot, i) in met {
+        let (a, b) = (way[i].0, way[i + 1].0);
         let second = when.0 * 60;
         let time = time_at(&state.config, second);
         let step = time.step();
@@ -986,6 +999,15 @@ pub(crate) fn pass_quietly(
             let (pose, Some(at_step)) = hare.pose_at(&land, time, second * 100) else {
                 continue;
             };
+            // Who looks for hares sees one that is up before it takes notice of them, and stops.
+            let seen_from = match pose.doing {
+                Doing::Feeding | Doing::Hopping => MEET_CM,
+                Doing::Resting if flush_cm < SITS_CM => SITS_CM,
+                _ => 0,
+            };
+            if looks && when > minute && away_from_line(pose.point, a, b).0 < seen_from {
+                return Some((when, hare.id));
+            }
             if hare.spot(hare.phase, at_step) == spot
                 && away_from_line(pose.point, a, b).0 <= flush_cm
             {
@@ -995,6 +1017,7 @@ pub(crate) fn pass_quietly(
             }
         }
     }
+    None
 }
 
 /// How far `p` lies from the line `a`–`b` in cm, and how far along the line its nearest point is.

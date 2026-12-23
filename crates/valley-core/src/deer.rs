@@ -13,9 +13,9 @@ pub use crate::deer_land::{GROUND_RADIUS_CM, SHORE_RADIUS_CM};
 use crate::engine::ValleyState;
 use crate::geometry::{distance, is_far};
 use crate::hares::{away_from_line, between, hash, seconds_for};
+use crate::hunting::{Met, waiters_near};
 use crate::layout::ValleyLayout;
 use crate::routes::NavMap;
-use crate::hunting::{Met, waiters_near};
 use crate::tasks::{TaskKind, TaskRecord};
 use crate::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 use crate::wake::address;
@@ -1472,7 +1472,12 @@ pub(crate) fn walk_past_quietly(
     }
     let fled = met.iter().filter(|m| m.fled);
     let fled: Vec<(i64, PointCm)> = fled
-        .filter_map(|m| Some((m.second, state.deer.centre(state.deer.herd(m.herd)?, m.second))))
+        .filter_map(|m| {
+            Some((
+                m.second,
+                state.deer.centre(state.deer.herd(m.herd)?, m.second),
+            ))
+        })
         .collect();
     for (second, at) in fled {
         let next = Minute(second.div_euclid(60).max(minute.0 + 1));

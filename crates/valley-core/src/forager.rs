@@ -31,7 +31,6 @@ use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kca
 use crate::geometry::{distance, distance_sq};
 use crate::hides::SkinWork;
 use crate::hunting::{HuntSeen, Way};
-use crate::shots::Mark;
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
 use crate::nature::{PersonNature, trait_factor};
 use crate::perception::{Checked, CropSeen};
@@ -40,6 +39,7 @@ use crate::routes::{
     KnowledgeCache, NavMap, SharedNavScratch, cached_height, estimate_minutes,
     known_components_ref, nearest_frontier_scratch, route_triangle_scratch,
 };
+use crate::shots::Mark;
 use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
 use crate::stores::{day_kcal, store_kcal};
@@ -2555,7 +2555,7 @@ fn nearest_stand(
 }
 
 /// Food someone could find in an hour at this time of year, if they went for it instead.
-fn food_per_hour(config: &ValleyConfig, skills: &DerivedSkills, minute: Minute) -> i32 {
+pub(crate) fn food_per_hour(config: &ValleyConfig, skills: &DerivedSkills, minute: Minute) -> i32 {
     let day = day_of_year(config, minute);
     let in_season = |season| {
         let (start, end) = window_days(config.days_per_year, season);
@@ -3014,7 +3014,8 @@ pub fn decide_task_with_workspace(
         return water_goal(view, true, speed, kcache, shared);
     }
     if must_go_home(view, speed, &mut shared.height_cache) {
-        return TaskChoice::walk_to(person.hearth, ActionReason::GoingHome);
+        return hunt::by_the_camp(view, speed, shared)
+            .unwrap_or(TaskChoice::walk_to(person.hearth, ActionReason::GoingHome));
     }
     if let Some(cook) = cook_choice(view) {
         return cook;
@@ -3049,6 +3050,7 @@ pub fn decide_task_with_workspace(
     {
         return tidy_choice(view)
             .filter(|tidy| tidy.kind == TaskKind::Tidy)
+            .or_else(|| hunt::by_the_camp(view, speed, shared))
             .unwrap_or(TaskChoice::rest(ActionReason::TooLateToSetOut));
     }
     if person.thirsty {
