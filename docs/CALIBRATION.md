@@ -602,3 +602,104 @@ People alive after 900 days, one run each, for seeds 20260813 and 1 to 9: before
 81. A one-person debris shelter. https://wildernessawareness.org/articles/how-to-build-a-survival-shelter/
 82. Mbuti people. https://en.wikipedia.org/wiki/Mbuti_people
 83. Debris hut. https://www.wildernesscollege.com/debris-hut.html
+
+## Step 19.9: three tiers of shelter, comfort and beds (2026-12-22)
+
+The lean-to of step 19.8 is the first of three shelters people learn. Each better one is built on the one before. For two sleepers:
+
+| | Lean-to | Bark hut | Post house |
+|---|---|---|---|
+| Floor | 3.6 m² | 3.6 m² | 4.8 m² |
+| Poles | 21 kg | 36 kg | 120 kg |
+| Ties | 7.2 m | 14.4 m | 28.8 m |
+| Bark | none | 372 m of strip, about 20 m² | the same bark |
+| Logs | none | none | 9 |
+| Work in all, besides fetching | 72 min | 288 min | 1,440 min |
+| Stands | 180 days | 360 days | 900 days |
+| Tool | Flake | Flake, while bark peels | Axe |
+
+| Setting | Default | Basis | Quality |
+|---|---|---|---|
+| `bark_hut_wood_per_10_m2`, `bark_hut_ties_per_m2` | 100 kg, 4 m | Laths over the bark, as on wigwams, which hold it down with a second frame [84, 85] | Estimate |
+| `bark_hut_bark_cm_per_m2`, `bark_hut_ends_cm` | 70 m and 120 m of strip | Worked out from the slope, the front and both ends, with a third lost to overlap. The drawing uses the same area within 12% | Derived |
+| `bark_hut_minutes_per_m2` | 80 minutes | A wickiup takes about three days, fetching included [85]. For two sleepers this comes to one to two days with the bark to peel and carry | Derived |
+| `bark_hut_days` | 360 days | Bark itself lasts 10 to 20 years [86], but the poles are those of the lean-to and stand on damp ground | Estimate |
+| `closed_sleep_kcal_per_hour` | 65 | Between a hut open on one side (75) and no loss at all (60) | Estimate |
+| `post_house_logs`, `post_house_place_logs` | 7, and 1 a sleeper | Corner and ridge posts, ridge and wall beams | Derived |
+| `post_house_place_dm2` | 1.8 m² a sleeper | Near the 20 square feet a person that Cook and Heizer (1965) are cited for [87]; their own formula was not checked | Second-hand |
+| `post_house_minutes_per_m2` | 300 minutes | A reconstructed Mesolithic house at Howick went up in a fortnight [88]; one dug into the ground at Toruń took about 64 person-days with a ground stone axe [89]. Those are larger and heavier. This one is not dug in and has no turf | **Estimate, on the low side** |
+| `post_house_days` | 900 days | Howick stood about eight years [88]; Toruń was still sound after four with slight repair [89]. Nobody here repairs | Estimate |
+| `idea_lean_to_per_mille` | 200 a night in the open | An easy idea, as the owner asked | Judgment |
+| `idea_bark_hut_per_mille` | 50 each time they peel bark, and up to 50 a night under a lean-to, by how uncomfortable they are | Need or related work | Judgment |
+| `idea_post_house_per_mille` | 100 each time they work with an axe or on one | Related work | Judgment |
+| `idea_seen_per_mille` | 100 each time they walk past one | One look is not enough for a closed shelter | Judgment |
+
+### Comfort
+
+A feeling from 0 to 1,000 that follows the last three nights. **No study gives a scale for this. The order of things is sourced where it can be; the weights are judgments.**
+
+| Part | Most | From |
+|---|---|---|
+| Shelter | 350 | A third for each tier, less where the cover has rotted |
+| Warmth | 300 | The food really burnt that night, between the worst (bare ground in the wind) and the best (nothing lost) |
+| Leaves | 150 | Share of a whole bed |
+| Soft skins | 100 | Share of ten |
+| Room | 100 | Floor for each sleeper, up to 2.5 m² |
+
+- **Worth:** someone without any comfort would work 60 minutes a day to have all of it. The more they have, the less more of it is worth. For scale: !Kung men and women are reported to have spent 64 and 45 minutes a day on tools and gear, and 2.2 and 3.2 hours on housework (Lee, second-hand [90]).
+- **Bed:** people slept on grass over ash 200,000 years ago [91], and chimpanzees build nests and choose what they are made of [92]. Leaves with a hide over them come first, then leaves, a hide, and the bare ground. That a hide alone comes below leaves is a judgment: ten hare skins are thin.
+- **Personality:** people high in neuroticism report more discomfort from the same thing [93], so it is worth up to 1.5 times as much to them. No other trait is used.
+- **Nothing happens to the body.** Cold does disturb sleep [94, 95, 96], but no study found gives a size for people used to sleeping like this. The food burnt in the cold is counted as before.
+- **Clothes** will add to warmth in one named place (`worn` in `comfort.rs`), which is 0 now.
+- **Leaves under skins** are fetched for comfort only. Skins alone keep the ground's cold out as well as leaves do.
+
+### The first 90 days
+
+Seeds 20260813, 1 and 3, forty people each, final build. Before is step 19.8, where the founders already knew how to build a lean-to.
+
+| Grown people without a roof on day | 5 | 15 | 35 | 90 |
+|---|---|---|---|---|
+| Before | 0, 1, 0 | 1, 2, 1 | 0, 0, 1 | 0, 0, 0 |
+| Now | 20, 21, 23 | 6, 11, 9 | 2, 6, 5 | 0, 5, 1 |
+
+| On day 90 | 20260813 | 1 | 3 |
+|---|---|---|---|
+| Lean-tos, bark huts, post houses standing | 32, 8, 20 | 24, 9, 19 | 35, 7, 22 |
+| People sleeping in each | 3, 7, 30 | 5, 2, 28 | 6, 2, 30 |
+| On bare ground, leaves, hides, hides over leaves | 1, 23, 2, 14 | 1, 12, 1, 26 | 0, 9, 1, 29 |
+| Mean comfort, day 2 → day 90 | 492 → 842 | 488 → 817 | 490 → 878 |
+| Food stored, before → now (million kcal) | 1.86 → 1.93 | 2.22 → 2.25 | 2.57 → 2.22 |
+
+People start without a roof because nobody knows how to build one yet. By day 90 about three in four sleep in a post house.
+
+**Speed:** 90 days in five valleys side by side took 14.9 to 23.4 s before and 16.8 to 23.7 s with all three tiers, comfort and beds, about 5 to 15% longer on a computer that was doing other work too. The later correction to moving house was not timed by itself.
+
+### Ten years
+
+Twenty-two valleys (seeds 20260813, 1 to 20 and 23), 900 days, compared valley by valley. ± is one standard error. "Lean-tos only" is the final build with `idea_bark_hut_per_mille` and `idea_post_house_per_mille` at 0, so people still have to learn the lean-to, feel comfort and make beds.
+
+| | Before (19.8) | Lean-tos only | All three tiers |
+|---|---|---|---|
+| People alive after ten years | 26.9 | 27.0 | 23.5 |
+| Mean number alive over the ten years | 44.0 | 43.9 | 42.3 |
+| Against before: alive after ten years | | +0.0 ± 2.1 | −3.4 ± 2.2 |
+| Against before: mean alive | | −0.1 ± 0.8 | **−1.7 ± 0.5** |
+
+- **Bark huts and post houses cost lives:** 1.6 ± 0.6 fewer people alive on average than with lean-tos only. Learning, comfort and beds with lean-tos alone make no difference that can be seen.
+- **When:** the gap opens in the second dry season, from about day 315, and does not close.
+- **What differs:** with the better houses people walk about 7 minutes a day more in the first five years (6.5 ± 1.3 in the first 90 days), rest less, store a little less, and leave more fish in the lakes. That fits people living farther from their food for the sake of a good house. It was not tested by itself.
+- **Moving away from empty water:** weighing a move used to count every night to come as a night in the open when no bark peeled, so people with a good house stayed at fished-out water. That is corrected and has a test (`good_houses_do_not_hold_a_camp_to_empty_water_when_no_bark_peels`), but over ten years it made no difference that can be seen (−0.3 ± 2.5 alive at the end, ten valleys).
+
+84. Building a wigwam. https://www.nativetech.org/wigwam/construction.html
+85. Wigwam, with the time a wickiup takes. https://en.wikipedia.org/wiki/Wigwam
+86. Life of bark covers. https://exhibitions.nysm.nysed.gov/iroquoisvillage/constructiontwo.html, http://www.woodlandindianedu.com/wigwamlonghouselodge.html
+87. Cook, S. F., and Heizer, R. F. (1965). *The quantitative approach to the relation between population and settlement size*. https://digitalassets.lib.berkeley.edu/anthpubs/ucb/text/ucas064-001.pdf
+88. The Howick house reconstructions. https://gefrin.com/howick-reconstructions/
+89. A reconstructed house from Ssieczno, EXARC Journal 2015/1. For light Mesolithic huts: EXARC Journal 2015/4, https://exarc.net/ark:/88735/10220
+90. Lee's hours of work among the !Kung, as quoted at https://theanarchistlibrary.org/library/bob-black-primitive-affluence-a-postscript-to-sahlins and https://en.wikipedia.org/wiki/Original_affluent_society
+91. Wadley, L., et al. (2020). Fire and grass-bedding construction 200 thousand years ago at Border Cave. https://doi.org/10.1126/science.abc7239
+92. Chimpanzee nests. https://doi.org/10.1038/s41598-023-44192-6
+93. Neuroticism and discomfort. https://www.frontiersin.org/articles/10.3389/fnint.2019.00077
+94. Okamoto-Mizuno, K., and Mizuno, K. (2012). Effects of thermal environment on sleep. https://doi.org/10.1186/1880-6805-31-14
+95. Haskell, E. H., et al. (1981). https://doi.org/10.1016/0013-4694(81)90226-1
+96. Palca, J. W., et al. (1986). https://doi.org/10.1152/jappl.1986.61.3.940
