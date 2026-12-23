@@ -12,6 +12,7 @@ use valley_core::engine::{Forager, PlantShare, ValleyState, task_takes};
 use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal, take_raw};
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
 use valley_core::places::capacity_of;
+use valley_core::shots::Missile;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
 use valley_core::units::PointCm;
 use valley_core::view::PlaceKind;
@@ -161,10 +162,21 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         twisted_m: 0.0,
         act: Act::of(state, p),
         throwing: None,
+        with_bow: false,
         spears: if goods.spears > 0 {
             0
         } else {
             p.weapons.spears.max(0) as usize
+        },
+        bows: if goods.bows > 0 {
+            0
+        } else {
+            p.weapons.bows.max(0) as usize
+        },
+        arrows: if goods.arrows > 0 {
+            0
+        } else {
+            p.weapons.arrows.max(0) as usize
         },
         bag: p.hunting.bag,
     }
@@ -337,8 +349,11 @@ impl Works {
             }
             Some(TaskKind::Throw) => {
                 let cs = minute * 6_000.0;
-                doing.with.spears = snap.hunt.in_hand(p.id, p.carrying.spears, cs);
-                if let Some((since, shot)) = snap.hunt.throwing(p.id, cs) {
+                let hunt = &snap.hunt;
+                doing.with.spears = hunt.in_hand(p.id, Missile::Spear, p.carrying.spears, cs);
+                doing.with.arrows = hunt.in_hand(p.id, Missile::Arrow, p.carrying.arrows, cs);
+                if let Some((since, shot)) = hunt.throwing(p.id, cs) {
+                    doing.with.with_bow = shot.missile == Missile::Arrow;
                     let place = |p: PointCm| {
                         Vec2::new(p.x.0 as f32, p.y.0 as f32) * 0.01
                             - Vec2::splat(world.half_cm * 0.01)

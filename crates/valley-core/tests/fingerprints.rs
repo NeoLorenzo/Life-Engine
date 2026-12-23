@@ -220,11 +220,10 @@ fn verify_recorded(rec: RecordedScenario, check_every_day: bool) {
             rec.seed
         );
         // Eight people on 7 km. With a year of 365 days nobody comes within sight of another in this
-        // time; with one of 8 days those who met part when they choose their camps on day 3, and
-        // meet again on day 34, when some of them go about looking for deer.
+        // time; with one of 8 days those who met part when they choose their camps on day 3.
         let alone = rec.kind == ScenarioKind::Canonical
             && rec.seed == 20_260_813
-            && rec.days_per_year == 365;
+            && rec.days_per_year != 90;
         assert_eq!(
             groups > 0,
             !alone,
@@ -388,8 +387,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         20_260_813,
         90,
-        0xccff16412ca269cb,
-        0x27ec147af2f5f175,
+        0x071094fd9e7a0340,
+        0x59d479eae24bb40e,
         true,
         true,
         false,
@@ -478,8 +477,8 @@ fingerprint_test!(
         ScenarioKind::Spread,
         20_260_813,
         90,
-        0xb894770940538015,
-        0x44d1e0b722ec07e3,
+        0x708a1be2053019f7,
+        0x72e0ef6f0ce1f80f,
         true,
         true,
         false,
@@ -568,8 +567,8 @@ fingerprint_test!(
         ScenarioKind::Twelve,
         20_260_813,
         90,
-        0x744a7d88547712cf,
-        0x6398a6b2f8ba2dee,
+        0xa64ceb781a66c904,
+        0xa3ef1d32d6ce84dd,
         true,
         true,
         false,
@@ -658,8 +657,8 @@ fingerprint_test!(
         ScenarioKind::Forty,
         20_260_813,
         90,
-        0x4c603f553e6b10e8,
-        0xcee97d62b54da805,
+        0xfbcbba1fe52b55d1,
+        0x8e686eb0c256aa74,
         true,
         true,
         true,
@@ -673,8 +672,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         20_260_813,
         8,
-        0x17df6622bef2202d,
-        0xaefc26a1afac83fa,
+        0x2b66fbb332d05ca7,
+        0x50229a92f06c0fe6,
         true,
         true,
         false, // Eight people spread over 7 km rarely meet to trade
@@ -688,8 +687,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         2,
         8,
-        0x13ac3ff3b37b5d4d,
-        0x02c2c8bccdfccf3a,
+        0x0eb0b4c50071eb11,
+        0xd40028d17438896f,
         true,
         true,
         false, // Eight people spread over 7 km rarely meet to trade

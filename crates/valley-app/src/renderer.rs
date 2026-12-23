@@ -3102,7 +3102,49 @@ mod tests {
                 .find(|l| l.who == p.id && l.cs >= now)
                 .copied()
         };
-        let wishes: [(&str, Wish); 26] = [
+        fn shoots(s: &ValleyState, p: &Forager, hit: bool) -> bool {
+            let now = s.minute.0 * 6_000;
+            let hits = |h: Struck| matches!(h, Struck::Animal { .. });
+            let shot = |l: &valley_core::shots::Shot| {
+                l.who == p.id && l.cs >= now && (hits(l.hit) || !hit)
+            };
+            is(p, R::ShootingAnArrow) && s.arms.log.iter().any(shot)
+        }
+        let wishes: [(&str, Wish); 40] = [
+            ("stave", |_, p| is(p, R::CuttingAStave)),
+            ("bow-scrape", |_, p| is(p, R::MakingABow)),
+            ("shafts", |_, p| is(p, R::CuttingShafts)),
+            ("arrow-scrape", |s, p| {
+                is(p, R::MakingAnArrow) && Act::of(s, p) == Act::ScrapeAnArrow
+            }),
+            ("arrow-heat", |s, p| {
+                is(p, R::MakingAnArrow) && Act::of(s, p) == Act::HeatAnArrow
+            }),
+            ("bow-mark", |_, p| {
+                is(p, R::PractisingShooting)
+                    && p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Throw)
+            }),
+            ("bow-look", |_, p| {
+                is(p, R::LookingForDeer) && p.weapons.bows > 0
+            }),
+            ("bow-stalk", |_, p| {
+                is(p, R::StalkingDeer) && p.weapons.bows > 0
+            }),
+            ("bow-wait", |_, p| {
+                is(p, R::WaitingForDeer) && p.weapons.bows > 0
+            }),
+            ("bow-shoot", |s, p| shoots(s, p, false)),
+            ("bow-hit", |s, p| shoots(s, p, true)),
+            ("bow-fetch", |_, p| is(p, R::FetchingAnArrow)),
+            ("bow-carry", |_, p| {
+                is(p, R::CarryingMeatHome) && p.weapons.bows > 0
+            }),
+            ("bow-kept", |_, p| {
+                p.weapons.bows > 0
+                    && p.weapons.arrows > 2
+                    && p.position == p.hearth
+                    && p.task.as_ref().is_some_and(|t| t.kind != TaskKind::Walk)
+            }),
             ("pole", |_, p| is(p, R::CuttingAPole)),
             ("hare-throw", |s, p| {
                 is(p, R::ThrowingASpear)
@@ -3221,6 +3263,21 @@ mod tests {
             }
             p.stone += 2;
             state.totals.initial_stones += 2;
+            // Every other one has done better with a bow, and half of those have one.
+            if p.id % 2 == 1 {
+                (p.weapons.knows_bows, p.weapons.knows_arrows) = (true, true);
+                for ledger in &mut p.hunting.with_bow {
+                    ledger.kcal = 800_000;
+                }
+            }
+            if p.id % 4 == 1 {
+                (p.weapons.knows_shooting, p.weapons.shot) = (true, 400);
+                (p.weapons.bows, p.weapons.arrows) = (1, 8);
+                state.arms.bows.made += 1;
+                state.arms.staves_cut += 1;
+                state.arms.shafts_cut += 8;
+                state.arms.of_mut(valley_core::shots::Missile::Arrow).made += 8;
+            }
         }
         let bed = take_bed(&mut state);
         let mut workspace = ValleyWorkspace::for_valley(&state);
@@ -3316,13 +3373,14 @@ mod tests {
                         from = (0.2, 4.5, 0.55, 0.9);
                         seconds = vec![1.0];
                     }
-                    "kept" => {
+                    "kept" | "bow-kept" => {
                         let plot = studio.scratch.camps.place(Item::Store(id)).copied();
                         at = plot.map_or(at, |p| p.mid);
                         from = (0.1, 5.0, 0.7, 0.9);
                         seconds = vec![1.0];
                     }
-                    "throw" | "hit" | "hare-hit" | "hare-throw" | "practice" => {
+                    "throw" | "hit" | "hare-hit" | "hare-throw" | "practice" | "bow-mark"
+                    | "bow-shoot" | "bow-hit" => {
                         let l = shot(&state, p).expect("they throw");
                         let (a, b) = (metres(l.from), metres(l.to));
                         println!("  {l:?}");
@@ -3358,6 +3416,7 @@ mod tests {
             wanted.iter().map(|w| w.0).collect::<Vec<_>>()
         );
         println!("{:?}", state.arms.of(valley_core::shots::Missile::Spear));
+        println!("{:?}", state.arms.of(valley_core::shots::Missile::Arrow));
     }
 
     /// Pictures of hares, saved as `target/pictures/hare-*.png`: every way they hold themselves in a

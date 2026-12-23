@@ -30,6 +30,7 @@ const WOUND_STREAM_SALT: u32 = 0x574f_554e;
 const STALK_STREAM_SALT: u32 = 0x5354_414c;
 const TRAIL_STREAM_SALT: u32 = 0x5452_4c53;
 const HUNT_IDEA_STREAM_SALT: u32 = 0x4855_4944;
+const BOW_IDEA_STREAM_SALT: u32 = 0x424f_5749;
 const BREAKS_STREAM_SALT: u32 = 0x4252_4b53;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
@@ -194,6 +195,11 @@ pub enum StreamKind {
         minute: Minute,
         forager_id: u32,
     },
+    /// Whether somebody at work on wood or cord thinks of a bow, or of arrows.
+    BowIdea {
+        minute: Minute,
+        forager_id: u32,
+    },
 }
 
 #[inline]
@@ -268,6 +274,9 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         }
         StreamKind::HuntIdea { minute, forager_id } => {
             mix_seed(root ^ HUNT_IDEA_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::BowIdea { minute, forager_id } => {
+            mix_seed(root ^ BOW_IDEA_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
         }
     };
     normalize_seed(mixed)

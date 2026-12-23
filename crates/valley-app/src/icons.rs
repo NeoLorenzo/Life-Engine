@@ -52,6 +52,7 @@ pub enum Icon {
     Hare,
     Skin,
     Spear,
+    Bow,
     Deer,
 }
 
@@ -378,6 +379,17 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
         Icon::Spear => {
             pen.line(&[(1.6, 14.4), (12.0, 4.0)]);
             pen.outline(&[(11.0, 3.0), (14.6, 1.4), (13.0, 5.0)]);
+        }
+        Icon::Bow => {
+            pen.line(&[
+                (4.0, 1.6),
+                (8.6, 3.0),
+                (11.4, 8.0),
+                (8.6, 13.0),
+                (4.0, 14.4),
+            ]);
+            pen.line(&[(4.0, 1.6), (4.0, 14.4)]);
+            pen.line(&[(1.6, 8.0), (14.6, 8.0)]);
         }
         Icon::Deer => {
             pen.outline(&[

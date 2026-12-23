@@ -186,6 +186,31 @@ fn trained_throwers_hit_a_bale_about_as_often_as_in_the_trial() {
 }
 
 #[test]
+fn arrows_without_feathers_are_good_to_ten_metres_and_poor_beyond() {
+    // Trials with unfletched hazel arrows: good to 10 m, poor at 15 m, no use past 20 m. Taken,
+    // for a lifelong archer, as 60, 20 and 5% on a circle 24 cm across, which is as large as a
+    // square of 21 cm.
+    let hits = |practice, far| at_a_board(Missile::Arrow, practice, far, 21, 21);
+    for far in [500, 1_000, 1_500, 2_000, 2_500] {
+        let bale = |missile, practice| at_a_board(missile, practice, far, 105, 55);
+        println!(
+            "{} m: arrow at a chest, by a lifelong archer {}% (untried {}%); at the bale of the trial, spear {}% \
+             ({}% untried), arrow {}%",
+            far / 100,
+            hits(10_000, far),
+            hits(0, far),
+            bale(Missile::Spear, 150),
+            bale(Missile::Spear, 0),
+            bale(Missile::Arrow, 1_000),
+        );
+    }
+    let skilled = [1_000, 1_500, 2_000].map(|far| hits(10_000, far));
+    assert!((45..=75).contains(&skilled[0]), "{skilled:?}");
+    assert!((10..=32).contains(&skilled[1]), "{skilled:?}");
+    assert!(skilled[2] <= 12, "{skilled:?}");
+}
+
+#[test]
 fn practice_and_a_bow_make_for_a_better_aim() {
     let spear = |practice| at_a_board(Missile::Spear, practice, 1_000, 60, 50);
     let arrow = |practice| at_a_board(Missile::Arrow, practice, 1_000, 60, 50);

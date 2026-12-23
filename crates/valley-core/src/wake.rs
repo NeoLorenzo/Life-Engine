@@ -73,8 +73,8 @@ use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::ways::{WalkFound, remember_walk};
 use crate::weapons::{
-    make_weapon, making_left, pass_on_weapons, pick_up, show_weapons, skin_hare, think_of_spears,
-    throw,
+    Craft, make_weapon, making_left, pass_on_weapons, pick_up, show_weapons, skin_hare,
+    think_of_bows, think_of_spears, throw,
 };
 use crate::work::{tend_fire, warmth_at};
 
@@ -555,21 +555,17 @@ fn schedule_task(
     }
     if choice.kind == TaskKind::Throw {
         end = minute.0 + 1;
-        throw(
-            state,
-            id,
-            minute,
-            choice.reason == ActionReason::PractisingThrows,
-        );
+        let news = throw(state, id, minute, choice.reason);
+        before_events.extend(news.map(|n| hunt_news(minute, id, n)));
     }
-    if choice.kind == TaskKind::Shape {
-        if choice.reason == ActionReason::MakingASpear {
+    if let Some(craft) = Craft::of(choice.reason) {
+        if craft.takes_fire() {
             let burns = light_fire(state, id, minute, &mut before_events);
             assert!(burns, "they have a fire or the wood for one");
         }
         let edge = state.foragers[id].gear.edge_minutes(&state.config);
         let light = light_left(&state.config, &state.foragers[id], minute);
-        let left = making_left(state, id, choice.reason);
+        let left = making_left(state, id, craft);
         end = minute.0 + left.min(edge).min(light).max(1);
     }
     if let ActionReason::Building(what) = choice.reason {
@@ -1009,8 +1005,11 @@ fn credit_task(
     {
         produced.kcal = skin_hare(state, id, minute);
     }
-    if task.kind == TaskKind::Shape && make_weapon(state, id, task.reason, elapsed) {
-        events.push(hunt_news(minute, id, HuntNews::MadeASpear));
+    if let Some(news) = Craft::of(task.reason).and_then(|c| make_weapon(state, id, c, elapsed)) {
+        events.push(hunt_news(minute, id, news));
+    }
+    if let Some(news) = think_of_bows(state, id, task.kind, elapsed, minute) {
+        events.push(hunt_news(minute, id, news));
     }
     count_hunting(state, id, task.reason, elapsed, minute);
     if think_of_spears(state, id, task.kind, elapsed, minute) {

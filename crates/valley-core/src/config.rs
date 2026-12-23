@@ -377,6 +377,21 @@ pub struct ValleyConfig {
     /// with a spear who comes on deer on that of hunting them.
     pub spear_idea_per_mille: PerMille,
     pub hunt_idea_per_mille: PerMille,
+    // Bows & arrows
+    /// Work to cut a stave and to shape it into a bow, to cut one shoot for a shaft, and to scrape,
+    /// straighten and point it.
+    pub stave_minutes: Minute,
+    pub bow_minutes: Minute,
+    pub shaft_minutes: Minute,
+    pub arrow_minutes: Minute,
+    /// Two-ply cord in a string of three strands with its loops.
+    pub bow_cord_cm: Cm,
+    /// Shots a bow stands on average before it breaks.
+    pub bow_lasts_shots: i32,
+    /// How often a hunter at work on wood or cord for an hour hits on the idea of a bow, and
+    /// somebody with that idea, at the same work, on that of arrows for it.
+    pub bow_idea_per_mille: PerMille,
+    pub arrow_idea_per_mille: PerMille,
     /// How often a hare that comes along the run of a set trap goes under it and trips it.
     pub trap_catch_per_mille: PerMille,
     /// Share of trapped hares killed at once. The others are only pinned.
@@ -804,6 +819,14 @@ impl Default for ValleyConfig {
             spear_minutes: Minute(90),
             spear_idea_per_mille: PerMille(10),
             hunt_idea_per_mille: PerMille(200),
+            stave_minutes: Minute(45),
+            bow_minutes: Minute(1_500),
+            shaft_minutes: Minute(4),
+            arrow_minutes: Minute(150),
+            bow_cord_cm: Cm(540),
+            bow_lasts_shots: 1_500,
+            bow_idea_per_mille: PerMille(10),
+            arrow_idea_per_mille: PerMille(100),
             trap_catch_per_mille: PerMille(30),
             trap_kill_per_mille: PerMille(750),
             skin_hare_minutes: Minute(15),
@@ -2238,6 +2261,19 @@ impl ValleyConfig {
                 1_000,
             ),
             ("hunt_idea_per_mille", self.hunt_idea_per_mille.0, 0, 1_000),
+            ("stave_minutes", self.stave_minutes.0 as i32, 5, 480),
+            ("bow_minutes", self.bow_minutes.0 as i32, 60, 6_000),
+            ("shaft_minutes", self.shaft_minutes.0 as i32, 1, 60),
+            ("arrow_minutes", self.arrow_minutes.0 as i32, 10, 1_440),
+            ("bow_cord_cm", self.bow_cord_cm.0, 150, 3_000),
+            ("bow_lasts_shots", self.bow_lasts_shots, 1, 100_000),
+            ("bow_idea_per_mille", self.bow_idea_per_mille.0, 0, 1_000),
+            (
+                "arrow_idea_per_mille",
+                self.arrow_idea_per_mille.0,
+                0,
+                1_000,
+            ),
             (
                 "trap_catch_per_mille",
                 self.trap_catch_per_mille.0,

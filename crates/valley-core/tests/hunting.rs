@@ -1,10 +1,13 @@
 //! People make spears, look for deer and hares, creep up on them or wait for them, and throw.
 
+use std::collections::BTreeSet;
 use valley_core::carcass::meat_room;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::deer::{Doing, Species};
-use valley_core::engine::{ValleyState, advance_valley, create_valley};
+use valley_core::engine::{
+    ValleyState, ValleyWorkspace, advance_valley, advance_valley_with_cache, create_valley,
+};
 use valley_core::geometry::distance;
 use valley_core::hunting::{Ledger, Trail};
 use valley_core::invariants::check_valley_invariants;
@@ -562,4 +565,304 @@ fn the_ideas_come_from_work_and_from_meeting_deer() {
     let (spears, hunts) = know(1_000, 1_000);
     assert!(spears > 0 && hunts > 0, "{spears} {hunts}");
     assert_eq!(know(1_000, 0).1, 0);
+}
+
+/// Gives somebody a bow and arrows, as if they had made them.
+fn arm_with_bow(s: &mut ValleyState, id: usize, arrows: i32) {
+    let w = &mut s.foragers[id].weapons;
+    (w.knows_bows, w.knows_arrows, w.knows_shooting) = (true, true, true);
+    w.bows += 1;
+    w.arrows += arrows;
+    s.arms.bows.made += 1;
+    s.arms.staves_cut += 1;
+    s.arms.shafts_cut += i64::from(arrows);
+    s.arms.of_mut(Missile::Arrow).made += i64::from(arrows);
+}
+
+/// Hunters who have nothing but bows, and who have shot a good deal.
+fn archers(seed: u32, day: i64) -> ValleyState {
+    let mut s = camp(8, seed, day, 7);
+    for id in grown(&s) {
+        arm_with_bow(&mut s, id, 8);
+        stones(&mut s, id);
+        let p = &mut s.foragers[id];
+        p.weapons.knows_spears = true;
+        p.weapons.shot = 400;
+        p.hunting.knows = true;
+        p.hunting.with_bow[0].kcal = 200_000;
+    }
+    s
+}
+
+#[test]
+fn founders_know_nothing_of_bows() {
+    for p in &meadow(8).foragers {
+        let w = &p.weapons;
+        assert!(!w.knows_bows && !w.knows_arrows && !w.knows_shooting);
+        assert_eq!((w.bows, w.staves, w.arrows, w.shafts), (0, 0, 0, 0));
+    }
+}
+
+/// A stave and cord for a string become a bow, shoots become arrows, and only then does somebody
+/// try to shoot.
+#[test]
+fn someone_who_knows_how_makes_a_bow_and_arrows_and_learns_to_shoot() {
+    let mut s = camp(6, 20260813, 60, 8);
+    let maker = grown(&s)[0];
+    stones(&mut s, maker);
+    stones(&mut s, maker);
+    let p = &mut s.foragers[maker];
+    (p.weapons.knows_spears, p.hunting.knows) = (true, true);
+    (p.weapons.knows_bows, p.weapons.knows_arrows) = (true, true);
+    p.hunting.with_bow[0].kcal = 200_000;
+    let start = s.minute.0;
+    let (mut worked, mut first) = (0, None);
+    for hour in 1..=20 * 24 {
+        advance_valley(&mut s, Minute(start + hour * 60));
+        assert_eq!(broken(&s), [""; 0], "hour {hour}");
+        let p = &s.foragers[maker];
+        worked += i64::from(
+            p.task
+                .as_ref()
+                .is_some_and(|t| t.reason == ActionReason::MakingABow),
+        );
+        if first.is_none() && p.weapons.bows > 0 {
+            first = Some(hour);
+            assert!(!p.weapons.knows_shooting, "nobody shoots without arrows");
+        }
+        if p.weapons.knows_shooting && s.arms.of(Missile::Arrow).thrown >= 8 {
+            break;
+        }
+    }
+    let (w, arrows) = (&s.foragers[maker].weapons, s.arms.of(Missile::Arrow));
+    println!("bow after {first:?} h, {worked} h of work, {arrows:?}");
+    assert!((15..=35).contains(&worked), "{worked} hours for a bow");
+    assert!(w.knows_shooting && w.shot >= 8 && arrows.made >= 2);
+    assert!(s.totals.cord.cord_tied >= i64::from(s.config.bow_cord_cm.0));
+}
+
+/// The long scraping is work for the evening: it costs nobody an hour of light.
+#[test]
+fn a_stave_at_home_is_worked_on_by_firelight() {
+    let mut s = camp(6, 20260813, 60, 8);
+    let maker = grown(&s)[0];
+    stones(&mut s, maker);
+    let p = &mut s.foragers[maker];
+    (
+        p.weapons.knows_bows,
+        p.weapons.knows_arrows,
+        p.hunting.knows,
+    ) = (true, true, true);
+    (p.weapons.staves, s.arms.staves_cut) = (1, 1);
+    // Cord to spare, of nettles that have grown again since.
+    let stems = i64::from(4 * s.config.bow_cord_cm.0 / s.config.nettle_cord_cm.0);
+    let length = stems * i64::from(s.config.nettle_cord_cm.0);
+    p.gear.cord.0 += length as i32;
+    let t = &mut s.totals.cord;
+    (t.nettles_cut, t.nettles_regrown) = (t.nettles_cut + stems, t.nettles_regrown + stems);
+    (t.fibre_twisted, t.cord_made) = (t.fibre_twisted + length, t.cord_made + length);
+    let (start, mut evenings) = (s.minute.0, 0);
+    for quarter in 1..=4 * 24 * 4 {
+        advance_valley(&mut s, Minute(start + quarter * 15));
+        assert_eq!(broken(&s), [""; 0]);
+        let dark = !valley_core::forager::is_daylight(&s.config, s.minute);
+        let task = s.foragers[maker].task.as_ref();
+        let works = task.is_some_and(|t| t.reason == ActionReason::MakingABow);
+        evenings += i32::from(works && dark);
+    }
+    assert!(evenings >= 8, "{evenings} quarters of an hour by firelight");
+}
+
+#[test]
+fn whoever_sees_bows_and_arrows_at_home_knows_of_them() {
+    let mut s = camp(6, 20260813, 60, 8);
+    let hearth = s.foragers[0].hearth;
+    arm_with_bow(&mut s, 0, 3);
+    let other = grown(&s).into_iter().find(|&id| id != 0).unwrap();
+    s.foragers[other].hearth = hearth;
+    s.foragers[other].position = hearth;
+    let next = Minute(s.minute.0 + 24 * 60);
+    advance_valley(&mut s, next);
+    let w = &s.foragers[other].weapons;
+    assert!(w.knows_bows && w.knows_arrows && w.knows_shooting);
+}
+
+/// Archers shoot from further off than anybody throws, fetch their arrows, and lose some.
+#[test]
+fn archers_shoot_at_deer_and_hares_and_fetch_their_arrows() {
+    let (mut far, mut hits, mut picked) = (Vec::new(), 0, 0);
+    for seed in 1..=6 {
+        let mut s = archers(seed, 60);
+        for day in 0..6 {
+            let end = Minute(s.minute.0 + MINUTES_PER_DAY - 1);
+            let before = s.arms.lying.len();
+            advance_valley(&mut s, end);
+            assert_eq!(broken(&s), [""; 0], "seed {seed} day {day}");
+            picked += before.saturating_sub(s.arms.lying.len());
+            for shot in &s.arms.log {
+                let practised = s.foragers[shot.who].hearth;
+                if distance(shot.from, practised).0 > 5_000 {
+                    far.push(distance(shot.from, shot.to).0);
+                }
+            }
+            s.arms.log.clear();
+        }
+        let tally = s.arms.of(Missile::Arrow);
+        hits += tally.hits;
+        assert_eq!(s.arms.of(Missile::Spear).thrown, 0);
+        assert!(tally.thrown == 0 || tally.at_animals <= tally.thrown);
+    }
+    println!(
+        "{} shots away from home, {hits} hits, {picked} fetched, {far:?}",
+        far.len()
+    );
+    assert!(far.len() >= 10 && hits > 0);
+    assert!(
+        far.iter().any(|&f| f > 1_300),
+        "further than a spear is thrown"
+    );
+}
+
+/// Only people who hunt think of a bow, and only those who know bows think of arrows for them.
+#[test]
+fn the_idea_of_a_bow_comes_to_hunters_and_that_of_arrows_to_those_with_the_idea_of_a_bow() {
+    let know = |hunts: bool, bows: i32, arrows: i32| {
+        let mut s = camp(8, 20260813, 60, 7);
+        s.config.spear_idea_per_mille.0 = 0;
+        s.config.bow_idea_per_mille.0 = bows;
+        s.config.arrow_idea_per_mille.0 = arrows;
+        for p in &mut s.foragers {
+            (p.weapons.knows_spears, p.hunting.knows) = (hunts, hunts);
+        }
+        let next = Minute(s.minute.0 + 6 * MINUTES_PER_DAY);
+        advance_valley(&mut s, next);
+        let of = |f: fn(&valley_core::weapons::Weapons) -> bool| {
+            s.foragers.iter().filter(|p| f(&p.weapons)).count()
+        };
+        (of(|w| w.knows_bows), of(|w| w.knows_arrows))
+    };
+    assert_eq!(know(false, 1_000, 1_000), (0, 0));
+    assert_eq!(know(true, 0, 1_000), (0, 0));
+    let (bows, arrows) = know(true, 1_000, 1_000);
+    assert!(bows >= arrows && arrows > 0, "{bows} {arrows}");
+}
+
+/// A bow is under strain at every shot and breaks some day, and then nobody shoots with it.
+#[test]
+fn bows_break_in_the_end() {
+    let mut s = archers(3, 60);
+    s.config.bow_lasts_shots = 5;
+    for p in &mut s.foragers {
+        p.weapons.shot = 0;
+        p.hunting.with_bow = [Ledger {
+            minutes: 60_000,
+            kcal: 0,
+        }; 3];
+    }
+    let next = Minute(s.minute.0 + 3 * MINUTES_PER_DAY);
+    advance_valley(&mut s, next);
+    assert!(s.arms.bows.broken > 0, "{:?}", s.arms.bows);
+    assert_eq!(broken(&s), [""; 0]);
+}
+
+/// Ten years of people who start out knowing nothing of any of this: how many deer they kill, what
+/// that gives them, how often they hit from how far, and whether the herds last.
+/// `cargo test --release -p valley-core --test hunting ten_years -- --ignored --nocapture`
+fn ten_years(seed: u32) {
+    let mut s = create_valley(ValleyConfig {
+        seed,
+        ..ValleyConfig::default()
+    })
+    .expect("create valley");
+    let mut workspace = ValleyWorkspace::new();
+    let mesh = &s.nav.mesh;
+    let km2 = mesh.region_area2[&mesh.main_region] as f64 / 2e10;
+    let year = i64::from(s.config.days_per_year);
+    // Shots and hits, at deer and hares, by missile and every 5 m; the last is for all from further.
+    let mut by_distance = [[[(0, 0); 6]; 2]; 2];
+    let (mut hunter_days, mut before) = (0, [0; 2]);
+    let (mut venison, mut eaten) = (0, 0);
+    for day in 1..=10 * year {
+        let mut hunters = BTreeSet::new();
+        for hour in 1..=24 {
+            let end = Minute(((day - 1) * 24 + hour) * 60);
+            advance_valley_with_cache(&mut s, end, &mut workspace);
+            let hunts = |p: &&valley_core::engine::Forager| {
+                p.alive && p.task.as_ref().is_some_and(|t| t.reason.is_hunting())
+            };
+            hunters.extend(s.foragers.iter().filter(hunts).map(|p| p.id));
+        }
+        hunter_days += hunters.len();
+        let from = (day - 1) * MINUTES_PER_DAY * 6_000;
+        for shot in s.arms.log.iter().filter(|l| l.cs >= from) {
+            let mark = match shot.mark {
+                Mark::Deer(_) => 0,
+                Mark::Hare(_) => 1,
+                Mark::Place(_) => continue,
+            };
+            let bin =
+                &mut by_distance[mark][shot.missile as usize][(shot.far / 500).min(5) as usize];
+            bin.0 += 1;
+            bin.1 += i32::from(matches!(shot.hit, Struck::Animal { .. }));
+        }
+        if day % 10 == 0 {
+            assert_eq!(broken(&s), [""; 0], "day {day}");
+        }
+        if day % year > 0 {
+            continue;
+        }
+        let of = |species| s.deer.list.iter().filter(|d| d.species == species).count();
+        let (red, roe) = (of(Species::Red), of(Species::Roe));
+        let killed = s.deer.killed;
+        let days = &s.days[s.days.len() - year as usize..];
+        let sum = |of: fn(&valley_core::food::EatenTotals) -> i64| -> i64 {
+            days.iter().map(|d| of(&d.eaten)).sum()
+        };
+        let meat = sum(|e| e.eaten_venison_kcal);
+        let all = meat
+            + sum(|e| e.eaten_berries_kcal + e.eaten_nuts_kcal)
+            + sum(|e| e.eaten_fish_kcal + e.eaten_hare_kcal);
+        println!(
+            "seed {seed} year {}: {} people, killed {} red {} roe, {:.1}% of food, \
+             red {:.2} roe {:.2} per km2, {} hares hit",
+            day / year,
+            s.foragers.iter().filter(|p| p.alive).count(),
+            killed[0] - before[0],
+            killed[1] - before[1],
+            meat as f64 * 100.0 / all as f64,
+            red as f64 / km2,
+            roe as f64 / km2,
+            s.arms.hares_hit,
+        );
+        (before, venison, eaten) = (killed, venison + meat, eaten + all);
+        assert!(
+            red as f64 / km2 > 0.8 && roe as f64 / km2 > 0.8,
+            "the herds last"
+        );
+    }
+    println!(
+        "seed {seed}: {} deer in {hunter_days} hunter-days, {:.2}% of food; {:?}; {:?}; bows {:?}; \
+         deer and hares, spears and arrows, by 5 m {by_distance:?}",
+        before[0] + before[1],
+        venison as f64 * 100.0 / eaten as f64,
+        s.arms.of(Missile::Spear),
+        s.arms.of(Missile::Arrow),
+        s.arms.bows,
+    );
+    assert!(
+        before[0] + before[1] > 0,
+        "somebody kills a deer in ten years"
+    );
+}
+
+#[test]
+#[ignore = "half an hour"]
+fn ten_years_of_hunting() {
+    ten_years(20_260_813);
+}
+
+#[test]
+#[ignore = "half an hour"]
+fn ten_years_of_hunting_on_another_valley() {
+    ten_years(3);
 }

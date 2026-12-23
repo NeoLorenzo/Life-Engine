@@ -103,6 +103,9 @@ pub struct Shot {
     pub hit: Struck,
     /// Whether that broke the spear or arrow.
     pub broke: bool,
+    /// What they aimed at, and how far off it was as they let go.
+    pub mark: Mark,
+    pub far: i64,
 }
 
 impl Missile {
@@ -111,6 +114,16 @@ impl Missile {
         match self {
             Self::Spear => 1_600,
             Self::Arrow => 3_500,
+        }
+    }
+
+    /// From how near people let it go if they can, and the farthest they still try as the animal
+    /// leaves. Hunters of our time throw spears from 8 m on average. An arrow without feathers flies
+    /// true for 10 m, poorly to 15, and not beyond 20.
+    pub(crate) const fn reach(self) -> (i64, i64) {
+        match self {
+            Self::Spear => (800, 1_300),
+            Self::Arrow => (1_200, 1_800),
         }
     }
 
@@ -375,6 +388,7 @@ pub fn settle(state: &mut ValleyState, release: &Release) -> Shot {
     if startled {
         startle(state, mark, cs + takes_in, from);
     }
+    let mark_far = far;
 
     // They aim ahead of what moves, as far as it will get by then.
     let flies = (far * 100 / speed).max(1);
@@ -454,5 +468,7 @@ pub fn settle(state: &mut ValleyState, release: &Release) -> Shot {
         rise,
         hit,
         broke: false,
+        mark,
+        far: mark_far,
     }
 }

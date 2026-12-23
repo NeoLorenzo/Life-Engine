@@ -28,6 +28,8 @@ pub struct Wound {
     pub cs: i64,
     pub part: Part,
     pub by: usize,
+    /// What it was last hit with.
+    pub missile: Missile,
     /// When it dies of it.
     pub dies: Option<i64>,
 }
@@ -119,6 +121,7 @@ pub fn wound(
         cs: before.map_or(cs, |w| w.cs),
         part,
         by: who,
+        missile,
         dies,
     });
     if deer.list[i].slot != BESIDE_MOTHER {
@@ -207,6 +210,7 @@ pub(crate) fn fall(state: &mut ValleyState, id: u32, minute: Minute) {
     let died = Minute(dies.div_euclid(MINUTE));
     let mut carcass = Carcass::of(config, &body, died, pose.point, pose.facing, trail);
     carcass.by.push(wound.by);
+    carcass.missile = wound.missile;
     carcass.by.extend(state.foragers[wound.by].hunting.hit_with);
     deer.remove(config, minute, &[id]);
     deer.killed[body.species as usize] += 1;

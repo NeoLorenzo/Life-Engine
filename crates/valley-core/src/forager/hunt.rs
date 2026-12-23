@@ -1,14 +1,18 @@
-//! What people decide about spears and hunting.
+//! What people decide about spears, bows and hunting.
 
 use super::*;
 use crate::food::FoodLot;
 use crate::hunting::WAITS_MINUTES;
 use crate::routes::walkable_triangle;
+use crate::shots::Missile;
+use crate::weapons::Craft;
 
 /// Spears that hunters like to have by them.
 const WANTED_SPEARS: i32 = 2;
-/// How near somebody creeps, and how far at once.
-const CREEPS_TO_CM: i64 = 600;
+/// Arrows that archers like to have by them. They carry 6 to 12.
+const WANTED_ARROWS: i32 = 8;
+/// How much nearer than they need to throw or shoot somebody creeps, and how far at once.
+const CREEPS_CLOSER_CM: i64 = 200;
 const CREEPS_CM: i64 = 6_000;
 /// Nobody sets out to hunt with less daylight left, once they are back home.
 const LEAST_LIGHT: i64 = 60;
@@ -50,7 +54,7 @@ fn towards(
     .then(|| TaskChoice::walk_to(at, reason))
 }
 
-/// What cannot wait for somebody with a spear or with a dead deer to fetch.
+/// What cannot wait for somebody with a weapon or with a dead deer to fetch.
 pub(super) fn going_on(
     view: &ForagerView<'_>,
     speed: i32,
@@ -62,9 +66,13 @@ pub(super) fn going_on(
     let hunt = view.hunt.as_ref()?;
     let here = person.position;
     if hunt.can_throw {
+        let reason = match person.weapons.hunts_with() {
+            Missile::Spear => ActionReason::ThrowingASpear,
+            Missile::Arrow => ActionReason::ShootingAnArrow,
+        };
         return Some(TaskChoice {
             kind: TaskKind::Throw,
-            ..TaskChoice::rest(ActionReason::ThrowingASpear)
+            ..TaskChoice::rest(reason)
         });
     }
     let work = |reason| TaskChoice {
@@ -94,8 +102,8 @@ pub(super) fn going_on(
         let reason = ActionReason::CarryingMeatHome;
         return Some(TaskChoice::walk_to(person.hearth, reason));
     }
-    if let Some(at) = hunt.lying
-        && let Some(step) = towards(view, at, ActionReason::FetchingASpear, speed, shared)
+    if let Some((at, missile)) = hunt.lying
+        && let Some(step) = towards(view, at, fetching(missile), speed, shared)
     {
         return Some(step);
     }
@@ -150,6 +158,13 @@ pub(super) fn going_on(
         .flatten()
 }
 
+const fn fetching(missile: Missile) -> ActionReason {
+    match missile {
+        Missile::Spear => ActionReason::FetchingASpear,
+        Missile::Arrow => ActionReason::FetchingAnArrow,
+    }
+}
+
 /// Creeping up on the animal in sight: for those out hunting, or to whom it seems worth `hour`.
 fn stalk(
     view: &ForagerView<'_>,
@@ -169,7 +184,8 @@ fn stalk(
     if hour == i64::MIN && !out && trail != Some(mark) {
         return None;
     }
-    if person.hunting.ledgers[way as usize].expected(hope) < hour {
+    let missile = person.weapons.hunts_with();
+    if person.hunting.expects(missile, way, hope) < hour {
         return None;
     }
     // Whoever hides stays where they are, unless the animal lies down there.
@@ -177,7 +193,7 @@ fn stalk(
         return None;
     }
     let far = i64::from(distance(person.position, at).0);
-    let go = (far - CREEPS_TO_CM).min(CREEPS_CM);
+    let go = (far - missile.reach().0 + CREEPS_CLOSER_CM).min(CREEPS_CM);
     if go < 100 {
         return None;
     }
@@ -248,11 +264,13 @@ pub(super) fn setting_out(
         return Some(step);
     }
     let hope = person.nature.expected_stock_per_mille;
-    let expects = |way: Way| hunting.ledgers[way as usize].expected(hope);
+    let missile = person.weapons.hunts_with();
+    let expects = |way: Way| hunting.expects(missile, way, hope);
     if expects(Way::Alone).max(expects(Way::Together)) < hour {
         return None;
     }
-    if person.weapons.spears < WANTED_SPEARS
+    if missile == Missile::Spear
+        && person.weapons.spears < WANTED_SPEARS
         && (person.weapons.spears == 0 || person.weapons.poles > 0 || at_hearth(person))
         && let Some(step) = spear_work(view, speed, kcache, shared, first_tri)
     {
@@ -262,7 +280,7 @@ pub(super) fn setting_out(
         - person.dusk_margin(view.config).0
         - minute_of_day(view.minute)
         - estimate_minutes(view.config, person.position, person.hearth, speed, 0).0;
-    if person.weapons.spears == 0 || light < LEAST_LIGHT {
+    if !person.weapons.is_armed() || light < LEAST_LIGHT {
         return None;
     }
     wait_or_go(view, speed, shared).or_else(|| look_round(view, speed, shared))
@@ -303,25 +321,131 @@ fn spear_work(
     if !person.weapons.knows_spears {
         return None;
     }
-    match gear_step(view, Job::Spear, speed, kcache, shared, first_tri) {
+    let next = if person.weapons.poles == 0 {
+        ActionReason::CuttingAPole
+    } else {
+        ActionReason::MakingASpear
+    };
+    shape(view, next, speed, kcache, shared, first_tri)
+}
+
+/// The next step towards shaping something out of hazel: the tools and the cord for it, then the
+/// way to a hazel or home, then the work.
+fn shape(
+    view: &ForagerView<'_>,
+    reason: ActionReason,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let person = view.person;
+    let craft = Craft::of(reason)?;
+    let job = if craft == Craft::Bow {
+        Job::Bow
+    } else {
+        Job::Spear
+    };
+    match gear_step(view, job, speed, kcache, shared, first_tri) {
         GearStep::Ready => {}
         GearStep::Do(step) => return Some(*step),
         GearStep::Cannot => return None,
     }
-    if person.weapons.poles == 0 {
+    if matches!(craft, Craft::Pole | Craft::Stave | Craft::Shafts) {
         let any = |_| 1;
         let hazel = PlaceKind::HazelThicket;
         let (id, _) = nearest_stand(view, hazel, speed, any, kcache, shared, first_tri)?;
-        let reason = ActionReason::CuttingAPole;
         return Some(work_at(view, id, TaskKind::Shape, reason, 0, 0));
     }
     if !at_hearth(person) {
-        let reason = ActionReason::GoingHomeToMakeASpear;
+        let reason = if craft == Craft::Spear {
+            ActionReason::GoingHomeToMakeASpear
+        } else {
+            ActionReason::GoingHomeToMakeABow
+        };
         return Some(TaskChoice::walk_to(person.hearth, reason));
     }
-    view.fire.ready.then(|| TaskChoice {
+    (view.fire.ready || !craft.takes_fire()).then(|| TaskChoice {
         kind: TaskKind::Shape,
-        ..TaskChoice::rest(ActionReason::MakingASpear)
+        ..TaskChoice::rest(reason)
+    })
+}
+
+/// Making a bow and arrows, for somebody who hunts, knows of both, and expects at least as much of
+/// a bow as of their spear and of an hour of their time.
+pub(super) fn getting_a_bow(
+    view: &ForagerView<'_>,
+    hour: i32,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let person = view.person;
+    let (weapons, hunting) = (&person.weapons, &person.hunting);
+    if !hunting.knows
+        || !weapons.knows_bows
+        || !weapons.knows_arrows
+        || (weapons.bows > 0 && weapons.arrows >= WANTED_ARROWS)
+        // Whoever is out hunting makes do with what they have.
+        || hunting.out.is_some()
+        || person.nature.work_per_mille.0 < 1_000
+        || hands_full(view.config, person)
+    {
+        return None;
+    }
+    let hope = person.nature.expected_stock_per_mille;
+    let expects = |missile: Missile| {
+        let of = |way: Way| hunting.expects(missile, way, hope);
+        of(Way::Alone).max(of(Way::Together)).max(of(Way::Hares))
+    };
+    let bow = expects(Missile::Arrow);
+    if bow < i64::from(hour) || bow < expects(Missile::Spear) {
+        return None;
+    }
+    let next = if weapons.bows == 0 {
+        if weapons.staves == 0 {
+            ActionReason::CuttingAStave
+        } else {
+            ActionReason::MakingABow
+        }
+    } else if weapons.shafts == 0 {
+        ActionReason::CuttingShafts
+    } else {
+        ActionReason::MakingAnArrow
+    };
+    shape(view, next, speed, kcache, shared, first_tri)
+}
+
+/// Work by the light of the fire on the wood they have at home, with the cord for it at hand and a
+/// flake that they have or can strike.
+pub(super) fn shaping_at_home(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    let person = view.person;
+    let weapons = &person.weapons;
+    if !person.hunting.knows || !at_hearth(person) || person.nature.work_per_mille.0 < 1_000 {
+        return None;
+    }
+    let has = |job: Job| {
+        let lacks = person.gear.lacks(job.needs(view.config));
+        lacks.cord.0 == 0 && lacks.sheet.0 == 0 && (!lacks.edge || person.gear.core > 0)
+    };
+    let reason = if weapons.staves > 0 && weapons.bows == 0 && has(Job::Bow) {
+        ActionReason::MakingABow
+    } else if !view.fire.ready {
+        return None;
+    } else if weapons.shafts > 0 && weapons.arrows < WANTED_ARROWS && has(Job::Spear) {
+        ActionReason::MakingAnArrow
+    } else if weapons.poles > 0 && weapons.spears < WANTED_SPEARS && has(Job::Spear) {
+        ActionReason::MakingASpear
+    } else {
+        return None;
+    };
+    if person.gear.lacks(Job::Spear.needs(view.config)).edge {
+        return Some(strike_a_flake());
+    }
+    Some(TaskChoice {
+        kind: TaskKind::Shape,
+        ..TaskChoice::rest(reason)
     })
 }
 
@@ -349,7 +473,8 @@ pub(crate) fn practice_range(nav: &NavMap, person: &Forager) -> Option<[PointCm;
     })
 }
 
-/// What there is still light for beside the camp: throwing at the mark and fetching the spears.
+/// What there is still light for beside the camp: throwing or shooting at the mark, and
+/// fetching the spears and arrows.
 pub(super) fn by_the_camp(
     view: &ForagerView<'_>,
     speed: i32,
@@ -359,20 +484,28 @@ pub(super) fn by_the_camp(
     if !near(view.person.position) {
         return None;
     }
-    let lying = view.hunt.as_ref()?.lying.filter(|&at| near(at));
+    let lying = view.hunt.as_ref()?.lying.filter(|l| near(l.0));
     lying
-        .and_then(|at| towards(view, at, ActionReason::FetchingASpear, speed, shared))
+        .and_then(|(at, missile)| towards(view, at, fetching(missile), speed, shared))
         .or_else(|| practice(view))
 }
 
-/// Throwing their spears at a mark by the camp and back again, while they are not sure of them.
+/// Throwing their spears, or shooting their arrows, at a mark by the camp and back again, while they
+/// are not sure of them.
 pub(super) fn practice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     let person = view.person;
     let weapons = &person.weapons;
+    // Whoever has just made their first bow tries it.
+    let shoots = weapons.knows_arrows && weapons.bows > 0 && weapons.arrows > 0;
+    let (reason, practice) = if shoots {
+        (ActionReason::PractisingShooting, weapons.shot)
+    } else {
+        (ActionReason::PractisingThrows, weapons.thrown)
+    };
     if !person.hunting.knows
-        || weapons.spears == 0
+        || !(shoots || weapons.spears > 0)
         || weapons.practised >= PRACTICE_THROWS
-        || weapons.thrown >= PRACTISED
+        || practice >= PRACTISED
         || person.nature.work_per_mille.0 < 1_000
     {
         return None;
@@ -385,9 +518,8 @@ pub(super) fn practice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     {
         return Some(TaskChoice {
             kind: TaskKind::Throw,
-            ..TaskChoice::rest(ActionReason::PractisingThrows)
+            ..TaskChoice::rest(reason)
         });
     }
-    (!person.hunting.gave_up.contains(&near))
-        .then(|| TaskChoice::walk_to(near, ActionReason::PractisingThrows))
+    (!person.hunting.gave_up.contains(&near)).then(|| TaskChoice::walk_to(near, reason))
 }

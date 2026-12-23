@@ -1050,6 +1050,23 @@ impl ValleyApp {
             if w.thrown > 0 {
                 kv_row(ui, "Spears thrown so far", &w.thrown.to_string());
             }
+            let bow = match (w.knows_bows, w.bows, w.staves) {
+                (false, 0, _) => "Does not know them".to_string(),
+                (_, 0, 0) => "None".to_string(),
+                (_, 0, _) => "Has a stave for one".to_string(),
+                (_, n, _) => n.to_string(),
+            };
+            kv_row(ui, "Bows", &bow);
+            if w.knows_arrows || w.arrows > 0 {
+                let arrows = match w.shafts {
+                    0 => w.arrows.to_string(),
+                    n => format!("{}, and {n} shafts", w.arrows),
+                };
+                kv_row(ui, "Arrows", &arrows);
+            }
+            if w.shot > 0 {
+                kv_row(ui, "Arrows shot so far", &w.shot.to_string());
+            }
             let deer = if d.hunts_deer {
                 "Knows how"
             } else {

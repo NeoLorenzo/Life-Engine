@@ -186,6 +186,10 @@ struct HuntingFigures {
     /// The living who know how to hunt deer.
     hunters: usize,
     spears: Tally,
+    arrows: Tally,
+    bows: Tally,
+    /// The living who have ever shot with a bow.
+    archers: usize,
     hares_hit: i64,
     /// Food that was on the deer that fell, and what of it was cut off.
     fell_kcal: i64,
@@ -204,6 +208,13 @@ fn hunting_figures(state: &ValleyState) -> HuntingFigures {
             .filter(|p| p.alive && p.hunting.knows)
             .count(),
         spears: *state.arms.of(Missile::Spear),
+        arrows: *state.arms.of(Missile::Arrow),
+        bows: state.arms.bows,
+        archers: state
+            .foragers
+            .iter()
+            .filter(|p| p.alive && p.weapons.knows_shooting)
+            .count(),
         hares_hit: state.arms.hares_hit,
         fell_kcal: state.carcasses.fell,
         cut_kcal: state.carcasses.cut,
@@ -480,6 +491,8 @@ fn format_run_json(summary: &RunSummary) -> String {
             "\"red_deer\":{},\"roe_deer\":{},\"red_killed\":{},\"roe_killed\":{},",
             "\"hunters\":{},\"spears_made\":{},\"spears_broken\":{},\"spears_lost\":{},",
             "\"throws\":{},\"throws_at_animals\":{},\"throws_hit\":{},\"hares_hit\":{},",
+            "\"archers\":{},\"bows_made\":{},\"bows_broken\":{},\"arrows_made\":{},\"arrows_broken\":{},",
+            "\"arrows_lost\":{},\"shots\":{},\"shots_at_animals\":{},\"shots_hit\":{},",
             "\"fell_kcal\":{},\"cut_kcal\":{},\"eaten_kcal\":{},\"venison_kcal\":{},",
             "\"digest\":{{\"days\":\"0x{:016x}\",\"totals\":\"0x{:016x}\",\"combined\":\"0x{:016x}\"}}",
             "}}"
@@ -534,6 +547,15 @@ fn format_run_json(summary: &RunSummary) -> String {
         summary.hunting.spears.at_animals,
         summary.hunting.spears.hits,
         summary.hunting.hares_hit,
+        summary.hunting.archers,
+        summary.hunting.bows.made,
+        summary.hunting.bows.broken,
+        summary.hunting.arrows.made,
+        summary.hunting.arrows.broken,
+        summary.hunting.arrows.lost,
+        summary.hunting.arrows.thrown,
+        summary.hunting.arrows.at_animals,
+        summary.hunting.arrows.hits,
         summary.hunting.fell_kcal,
         summary.hunting.cut_kcal,
         summary.hunting.eaten_kcal,
@@ -612,6 +634,19 @@ fn print_run_human(summary: &RunSummary) {
         h.hares_hit,
         h.venison_kcal,
         h.eaten_kcal,
+    );
+    println!(
+        "  bows:     {} have shot | bows: made={} broken={} | arrows: made={} broken={} lost={} \
+         | shots={}, {} of {} at animals hit",
+        h.archers,
+        h.bows.made,
+        h.bows.broken,
+        h.arrows.made,
+        h.arrows.broken,
+        h.arrows.lost,
+        h.arrows.thrown,
+        h.arrows.hits,
+        h.arrows.at_animals,
     );
     println!(
         "  engine:   wake_ups={} | digest=0x{:016x} (days=0x{:016x}, totals=0x{:016x})",

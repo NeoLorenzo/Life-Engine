@@ -2906,7 +2906,7 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
         }
     }
     if view.firelight
-        && let Some(work) = work_on_skins(view)
+        && let Some(work) = work_on_skins(view).or_else(|| hunt::shaping_at_home(view))
     {
         return work;
     }
@@ -3185,14 +3185,11 @@ pub fn decide_task_with_workspace(
         && !person.short_of_wood
         && family == 0
         && !raw
-        && let Some(hunt) = hunt::setting_out(
-            view,
-            food_per_hour(view.config, &person.skills, view.minute),
-            speed,
-            kcache,
-            shared,
-            &mut first_tri,
-        )
+        && let Some(hunt) = {
+            let hour = food_per_hour(view.config, &person.skills, view.minute);
+            hunt::getting_a_bow(view, hour, speed, kcache, shared, &mut first_tri)
+                .or_else(|| hunt::setting_out(view, hour, speed, kcache, shared, &mut first_tri))
+        }
     {
         return hunt;
     }
@@ -3377,7 +3374,10 @@ pub fn decide_task_with_workspace(
         }
         if !raw
             && let Some(mut hunt) =
-                hunt::setting_out(view, spare_hour, speed, kcache, shared, &mut first_tri)
+                hunt::getting_a_bow(view, spare_hour, speed, kcache, shared, &mut first_tri)
+                    .or_else(|| {
+                        hunt::setting_out(view, spare_hour, speed, kcache, shared, &mut first_tri)
+                    })
                     .or_else(|| hunt::practice(view))
         {
             hunt.promote_spare_axe = promote_spare_axe;

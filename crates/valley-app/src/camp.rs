@@ -16,6 +16,7 @@ use valley_core::kin::{can_walk, parents_at_hearth};
 use valley_core::mesh::{GROUND_AREA, triangle_at};
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::tidy::loose_wood;
+use valley_core::weapons::Craft;
 
 use crate::goods::{Flesh, RAW_AT, hut_tie_at};
 use crate::plants::{PlantKind, PlantState, log_points};
@@ -81,6 +82,10 @@ pub struct Goods {
     /// Spears and poles for them, while their owner is there, and what they keep of deer.
     pub spears: usize,
     pub poles: usize,
+    pub bows: usize,
+    pub staves: usize,
+    pub arrows: usize,
+    pub shafts: usize,
     pub kept: Remains,
     pub cooking: Option<Cooking>,
     /// The parent whose bed someone too small to walk shares.
@@ -129,7 +134,16 @@ impl Goods {
             .as_ref()
             .is_some_and(|t| t.reason == ActionReason::SofteningASkin);
         let here = at_home && doing(TaskKind::Walk).is_none();
-        let shaping = doing(TaskKind::Shape).is_some();
+        let shaping = doing(TaskKind::Shape).and_then(|t| Craft::of(t.reason));
+        // What they are at work on is in their hands.
+        let arms = |n: i32, craft: Option<Craft>| {
+            let busy = craft.is_some() && craft == shaping;
+            if here {
+                (n - i32::from(busy)).max(0) as usize
+            } else {
+                0
+            }
+        };
         let bed_kg = if p.bed.at == p.hearth {
             p.bed.leaves.0
         } else {
@@ -171,17 +185,12 @@ impl Goods {
             flakes: if here { p.gear.flakes } else { 0 },
             tied_m: if here { tied_m(p) } else { 0.0 },
             tray: here && p.gear.tray.is_some(),
-            spears: if here {
-                p.weapons.spears.max(0) as usize
-            } else {
-                0
-            },
-            // The one they are at work on is in their hands.
-            poles: if here {
-                (p.weapons.poles - i32::from(shaping)).max(0) as usize
-            } else {
-                0
-            },
+            spears: arms(p.weapons.spears, None),
+            poles: arms(p.weapons.poles, Some(Craft::Spear)),
+            bows: arms(p.weapons.bows, None),
+            staves: arms(p.weapons.staves, Some(Craft::Bow)),
+            arrows: arms(p.weapons.arrows, None),
+            shafts: arms(p.weapons.shafts, Some(Craft::Arrow)),
             kept: p.hunting.kept,
             cooking: doing(TaskKind::Cook).map(|t| Cooking {
                 on_spit: t.production_per_hour > by_hand_per_hour(config),
@@ -206,7 +215,7 @@ impl Goods {
             || self.axes + self.stones + self.logs + self.flakes > 0
             || self.tied_m > 0.0
             || self.tray
-            || self.spears + self.poles > 0
+            || self.spears + self.poles + self.bows + self.staves + self.arrows + self.shafts > 0
             || self.kept != Remains::default()
             || matches!(self.building, Some((Structure::Floor, _)))
     }
@@ -560,7 +569,7 @@ impl Camps {
         for p in &snap.persons {
             // A skin is smoked where others cook in the hand.
             // So is the point of a spear.
-            let smoking = (p.carrying.rubbing || p.carrying.points_a_spear()).then_some(false);
+            let smoking = (p.carrying.rubbing || p.carrying.shapes_wood()).then_some(false);
             let Some(on_spit) = p.goods.cooking.map(|c| c.on_spit).or(smoking) else {
                 continue;
             };

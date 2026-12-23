@@ -10,6 +10,7 @@ use crate::food::{FoodKind, FoodLot, add_lots, spoiled_by};
 use crate::forager::load_of_forager;
 use crate::geometry::distance;
 use crate::hunting::Way;
+use crate::shots::Missile;
 use crate::tasks::load_kg;
 use crate::units::{Kcal, Minute, PointCm};
 
@@ -77,6 +78,8 @@ pub struct Carcass {
     pub worked: i64,
     /// Who hit it, and who hunted with them.
     pub by: Vec<usize>,
+    /// What they hit it with.
+    pub missile: Missile,
     /// Who knows that it lies here.
     pub known_to: Vec<usize>,
     /// Where it left blood and tracks between the hit and its end, each with its second.
@@ -143,6 +146,7 @@ impl Carcass {
             },
             worked: 0,
             by: Vec::new(),
+            missile: Missile::Spear,
             known_to: Vec::new(),
             trail,
         }
@@ -260,14 +264,14 @@ pub(crate) fn cut_up(state: &mut ValleyState, id: usize, minutes: i64) -> i64 {
         c.remains.bone_grams -= bag.bone_grams;
     }
     let meat = c.meat(Kcal(kcal as i32));
-    let by = c.by.clone();
+    let (by, missile) = (c.by.clone(), c.missile);
     let way = if by.len() > 1 {
         Way::Together
     } else {
         Way::Alone
     };
     for &hunter in &by {
-        state.foragers[hunter].hunting.ledger(way).kcal += kcal / by.len() as i64;
+        state.foragers[hunter].hunting.ledger(missile, way).kcal += kcal / by.len() as i64;
     }
     state.carcasses.cut += kcal;
     for (taken, v) in state.carcasses.taken.iter_mut().zip(bag.all()) {

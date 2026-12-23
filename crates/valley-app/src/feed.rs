@@ -371,6 +371,14 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::ThrowingASpear
         | R::PractisingThrows
         | R::FetchingASpear => Icon::Spear,
+        R::CuttingAStave
+        | R::MakingABow
+        | R::CuttingShafts
+        | R::MakingAnArrow
+        | R::GoingHomeToMakeABow
+        | R::ShootingAnArrow
+        | R::PractisingShooting
+        | R::FetchingAnArrow => Icon::Bow,
         R::StalkingAHare | R::PickingUpAHare => Icon::Hare,
         R::LookingForDeer
         | R::StalkingDeer
@@ -511,6 +519,16 @@ fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
                 HuntNews::ThoughtOfASpear => (Icon::Idea, " thought of a spear".to_string()),
                 HuntNews::ThoughtOfHunting => (Icon::Idea, " thought of hunting deer".to_string()),
                 HuntNews::MadeASpear => (Icon::Spear, " made a spear".to_string()),
+                HuntNews::ThoughtOfABow => (Icon::Idea, " thought of a bow".to_string()),
+                HuntNews::ThoughtOfArrows => {
+                    (Icon::Idea, " thought of arrows for a bow".to_string())
+                }
+                HuntNews::MadeABow => (Icon::Bow, " made a bow".to_string()),
+                HuntNews::MadeAnArrow => (Icon::Bow, " made an arrow".to_string()),
+                HuntNews::LearnedToShoot => {
+                    (Icon::Idea, " shot at a mark for the first time".to_string())
+                }
+                HuntNews::BrokeABow => (Icon::Bow, " broke their bow drawing it".to_string()),
                 HuntNews::FoundADeer => {
                     (Icon::Deer, " found the deer they had hit, dead".to_string())
                 }

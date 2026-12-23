@@ -150,6 +150,11 @@ pub enum ActionReason {
     CuttingAPole,
     MakingASpear,
     GoingHomeToMakeASpear,
+    CuttingAStave,
+    MakingABow,
+    CuttingShafts,
+    MakingAnArrow,
+    GoingHomeToMakeABow,
     LookingForDeer,
     StalkingDeer,
     StalkingAHare,
@@ -159,6 +164,9 @@ pub enum ActionReason {
     ThrowingASpear,
     PractisingThrows,
     FetchingASpear,
+    ShootingAnArrow,
+    PractisingShooting,
+    FetchingAnArrow,
     FollowingATrail,
     SearchingForATrail,
     PickingUpAHare,
@@ -181,6 +189,8 @@ impl ActionReason {
                 | Self::DrivingDeer
                 | Self::ThrowingASpear
                 | Self::FetchingASpear
+                | Self::ShootingAnArrow
+                | Self::FetchingAnArrow
                 | Self::FollowingATrail
                 | Self::SearchingForATrail
         )

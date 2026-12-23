@@ -17,14 +17,10 @@ use crate::hares::{self, SITS_CM, away_from_line, between, hash};
 use crate::rng::{RngStream, StreamKind};
 use crate::routes::Route;
 use crate::routes::walkable_triangle;
-use crate::shots::{Mark, Part, plants_ahead};
+use crate::shots::{Mark, Missile, Part, plants_ahead};
 use crate::tasks::{ActionReason, TaskKind};
 use crate::units::{Cm, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 
-/// From how near people throw a spear if they can, and the farthest they still try as the animal
-/// leaves. Hunters of our time throw from 8 m on average.
-const GOOD_CM: i64 = 800;
-const MOST_CM: i64 = 1_300;
 /// How far people make out a deer in the open, and a hare that moves or sits.
 const SEE_DEER_CM: i64 = 15_000;
 const SEE_HARE_CM: i64 = 4_000;
@@ -35,6 +31,7 @@ const FETCH_CM: i64 = 15_000;
 const MAX_SIGHTS: usize = 8;
 const SIGHT_MINUTES: i64 = MINUTES_PER_DAY;
 const BESIDE_CM: i64 = 600;
+const BESIDE_WITH_A_BOW_CM: i64 = 900;
 /// How long they wait at one place, and how long before they try it again.
 pub(crate) const WAITS_MINUTES: i64 = 180;
 /// How much slower somebody creeps than they walk.
@@ -139,6 +136,8 @@ pub struct Hunting {
     pub saw: Option<(Minute, u32)>,
     pub sights: Vec<Sight>,
     pub ledgers: [Ledger; 3],
+    /// The same for hunting with a bow.
+    pub with_bow: [Ledger; 3],
     /// Since when they have been out hunting.
     pub out: Option<Minute>,
     /// Minutes they have waited where they are.
@@ -156,8 +155,20 @@ pub struct Hunting {
 }
 
 impl Hunting {
-    pub fn ledger(&mut self, way: Way) -> &mut Ledger {
-        &mut self.ledgers[way as usize]
+    pub fn ledger(&mut self, missile: Missile, way: Way) -> &mut Ledger {
+        match missile {
+            Missile::Spear => &mut self.ledgers[way as usize],
+            Missile::Arrow => &mut self.with_bow[way as usize],
+        }
+    }
+
+    /// The food in an hour that somebody with so much hope expects of a way of hunting.
+    pub(crate) fn expects(&self, missile: Missile, way: Way, hope: PerMille) -> i64 {
+        let ledgers = match missile {
+            Missile::Spear => &self.ledgers,
+            Missile::Arrow => &self.with_bow,
+        };
+        ledgers[way as usize].expected(hope)
     }
 
     /// The way of hunting that a piece of work belongs to.
@@ -189,6 +200,14 @@ pub enum HuntNews {
     ThoughtOfASpear,
     ThoughtOfHunting,
     MadeASpear,
+    /// They have thought of a bow, or of arrows for one.
+    ThoughtOfABow,
+    ThoughtOfArrows,
+    MadeABow,
+    MadeAnArrow,
+    /// They have shot at a mark for the first time.
+    LearnedToShoot,
+    BrokeABow,
     /// They have come upon the deer they hit, dead.
     FoundADeer,
     LostTheTrail,
@@ -205,8 +224,8 @@ pub struct HuntSeen {
     pub can_throw: bool,
     /// The nearest animal in sight that has not taken fright, and where it is.
     pub game: Option<(Mark, PointCm)>,
-    /// A spear of theirs that lies close by.
-    pub lying: Option<PointCm>,
+    /// A spear or an arrow of theirs that lies close by.
+    pub lying: Option<(PointCm, Missile)>,
     /// Where the trail they follow goes on.
     pub trail: Option<PointCm>,
     pub carcass: Option<CarcassSeen>,
@@ -267,7 +286,7 @@ impl Quiet {
 /// Whether somebody could go hunting now.
 fn is_armed(state: &ValleyState, id: usize) -> bool {
     let p = &state.foragers[id];
-    p.hunting.knows && p.weapons.spears > 0 && p.nature.work_per_mille.0 >= 1_000
+    p.hunting.knows && p.weapons.is_armed() && p.nature.work_per_mille.0 >= 1_000
 }
 
 /// The first animal that somebody would throw at within a minute, and the hundredth of a second:
@@ -277,6 +296,7 @@ pub(crate) fn aim(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mar
         return None;
     }
     let here = state.foragers[id].position;
+    let (good, most) = state.foragers[id].weapons.hunts_with().reach();
     let (start, end) = (minute.0 * 6_000 + 150, minute.0 * 6_000 + 5_000);
     let far = |p: PointCm| i64::from(distance(p, here).0);
     let mut marks: Vec<Mark> = Vec::new();
@@ -286,7 +306,7 @@ pub(crate) fn aim(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mar
         }
     }
     for (hare, pose) in state.hares.poses(&state.config, minute.0 * 60) {
-        if far(pose.point) < 2 * MOST_CM {
+        if far(pose.point) < 2 * most {
             marks.push(Mark::Hare(hare.id));
         }
     }
@@ -309,9 +329,9 @@ pub(crate) fn aim(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mar
         for (i, &mark) in marks.iter().enumerate() {
             let Some(p) = place(mark, cs) else { continue };
             let now = far(p);
-            let leaves = before[i] <= MOST_CM && now > before[i];
+            let leaves = before[i] <= most && now > before[i];
             before[i] = now;
-            if (now <= GOOD_CM || (leaves && now <= MOST_CM))
+            if (now <= good || (leaves && now <= most))
                 && plants_ahead(state, here, p)
                     .iter()
                     .all(|plant| plant.2 < 150)
@@ -436,7 +456,11 @@ pub fn hunt_seen(state: &ValleyState, id: usize, minute: Minute) -> Option<HuntS
             .min_by_key(|&q| (distance_sq(q, here), q.x, q.y))
     };
     let arms = &state.arms;
-    let lying = nearest(&mut arms.lying.iter().filter(|l| l.owner == id).map(|l| l.at));
+    let theirs = |l: &&crate::weapons::Lying| l.owner == id && !l.hidden;
+    let lying = nearest(&mut arms.lying.iter().filter(theirs).map(|l| l.at)).and_then(|at| {
+        let l = arms.lying.iter().filter(theirs).find(|l| l.at == at)?;
+        Some((at, l.missile))
+    });
     let hare = nearest(&mut arms.hares.iter().filter(|h| h.owner == id).map(|h| h.at));
     let mut seen = HuntSeen {
         carcass,
@@ -483,18 +507,24 @@ fn crossing(a: PointCm, b: PointCm, c: PointCm, d: PointCm) -> Option<PointCm> {
     Some(PointCm::new(Cm(at(a.x.0, rx)), Cm(at(a.y.0, ry))))
 }
 
-/// A place beside a way of the deer from `c` to `d`, near `p` on it.
-fn beside(land: &DeerLand, p: PointCm, c: PointCm, d: PointCm, side: i64) -> PointCm {
+/// A place beside a way of the deer from `c` to `d`, near `p` on it: `off` cm to one side or, if that
+/// is negative, to the other.
+fn beside(land: &DeerLand, p: PointCm, c: PointCm, d: PointCm, off: i64) -> PointCm {
     let whole = i64::from(distance(c, d).0).max(1);
     let (x, y) = (i64::from(d.x.0 - c.x.0), i64::from(d.y.0 - c.y.0));
-    let off = |v: i64| (v * BESIDE_CM * side / whole) as i32;
-    land.clear(PointCm::new(Cm(p.x.0 - off(y)), Cm(p.y.0 + off(x))))
+    let part = |v: i64| (v * off / whole) as i32;
+    land.clear(PointCm::new(Cm(p.x.0 - part(y)), Cm(p.y.0 + part(x))))
 }
 
 /// Somebody who hunts notices where their way crosses the tracks of deer of the last day.
 fn notice_tracks(state: &mut ValleyState, id: usize, minute: Minute, way: &[(PointCm, i64)]) {
     let land = Arc::clone(&state.deer.land);
-    let sights = &mut state.foragers[id].hunting.sights;
+    let person = &mut state.foragers[id];
+    let far = match person.weapons.hunts_with() {
+        Missile::Spear => BESIDE_CM,
+        Missile::Arrow => BESIDE_WITH_A_BOW_CM,
+    };
+    let sights = &mut person.hunting.sights;
     sights.retain(|s| minute.0 - s.minute.0 < SIGHT_MINUTES);
     let (Some(&(first, _)), Some(&(last, _))) = (way.first(), way.last()) else {
         return;
@@ -532,15 +562,15 @@ fn notice_tracks(state: &mut ValleyState, id: usize, minute: Minute, way: &[(Poi
                 let oldest = (0..sights.len()).min_by_key(|&i| sights[i].minute);
                 sights.remove(oldest.expect("they have some"));
             }
-            let side = if hash(id as u32, second, 41).is_multiple_of(2) {
-                1
+            let off = if hash(id as u32, second, 41).is_multiple_of(2) {
+                far
             } else {
-                -1
+                -far
             };
             read.push(pair);
             sights.push(Sight {
                 times: 1,
-                at: beside(&land, p, c, d, side),
+                at: beside(&land, p, c, d, off),
                 way: pair,
                 minute: went,
                 sat: None,
@@ -609,6 +639,7 @@ pub(crate) fn creep(route: &mut Route) {
 pub(crate) fn watch(state: &mut ValleyState, id: usize, minute: Minute, until: Minute) -> Minute {
     let here = state.foragers[id].position;
     let armed = is_armed(state, id);
+    let (good, _) = state.foragers[id].weapons.hunts_with().reach();
     let mut ends = until.0 * 60;
     let mut leave: Vec<(i64, u32)> = Vec::new();
     for herd in &state.deer.herds {
@@ -626,7 +657,7 @@ pub(crate) fn watch(state: &mut ValleyState, id: usize, minute: Minute, until: M
                 (pose.doing != Doing::Dead).then(|| i64::from(distance(pose.point, here).0))
             });
             let near = near.min().unwrap_or(i64::MAX);
-            if armed && near <= GOOD_CM {
+            if armed && near <= good {
                 ends = second;
                 break;
             }
@@ -670,7 +701,10 @@ pub(crate) fn looks_for_hares(
                 ActionReason::LookingForDeer | ActionReason::GoingToWaitForDeer
             ))
         && !hands_full(&state.config, person)
-        && person.hunting.ledgers[Way::Hares as usize].expected(hope) >= i64::from(hour)
+        && person
+            .hunting
+            .expects(person.weapons.hunts_with(), Way::Hares, hope)
+            >= i64::from(hour)
 }
 
 /// Somebody sees the dead deer that lie where they are. Whether there is one they did not know of.
@@ -768,7 +802,7 @@ pub(crate) fn set_out(
 fn join_a_hunter(state: &mut ValleyState, id: usize) -> bool {
     let rather = |p: &Forager| {
         let hope = p.nature.expected_stock_per_mille;
-        let expects = |way: Way| p.hunting.ledgers[way as usize].expected(hope);
+        let expects = |way: Way| p.hunting.expects(p.weapons.hunts_with(), way, hope);
         expects(Way::Together) >= expects(Way::Alone)
     };
     let me = &state.foragers[id];
@@ -835,9 +869,11 @@ pub(crate) fn count_hunting(
     if !reason.is_hunting() {
         return;
     }
-    let hunting = &mut state.foragers[id].hunting;
+    let person = &mut state.foragers[id];
+    let missile = person.weapons.hunts_with();
+    let hunting = &mut person.hunting;
     let way = hunting.way_of(reason);
-    hunting.ledger(way).minutes += minutes;
+    hunting.ledger(missile, way).minutes += minutes;
     if reason == ActionReason::WaitingForDeer {
         hunting.waited += minutes;
         if hunting.waited >= WAITS_MINUTES {
@@ -858,7 +894,7 @@ pub(crate) fn hunters_at_midnight(state: &mut ValleyState, minute: Minute) {
         hunting.trail = hunting
             .trail
             .filter(|t| minute.0 * 60 - t.hit <= TRAIL_MINUTES * 60);
-        for l in &mut hunting.ledgers {
+        for l in hunting.ledgers.iter_mut().chain(&mut hunting.with_bow) {
             l.minutes = l.minutes * REMEMBERS.0 / REMEMBERS.1;
             l.kcal = l.kcal * REMEMBERS.0 / REMEMBERS.1;
         }

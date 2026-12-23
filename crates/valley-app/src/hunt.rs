@@ -8,7 +8,7 @@ use valley_core::carcass::{Carcass, meat_room};
 use valley_core::deer::Antlers;
 use valley_core::engine::ValleyState;
 use valley_core::hares::Hares;
-use valley_core::shots::{Mark, Shot, Struck};
+use valley_core::shots::{Mark, Missile, Shot, Struck};
 use valley_core::tasks::TaskKind;
 use valley_core::units::PointCm;
 use valley_core::weapons::Lying;
@@ -22,10 +22,13 @@ use crate::hares::{HareView, Stance, draw_hares, lying_dead, place_hare, size_of
 
 /// Spears, blood and carcasses farther off than this are too small to see.
 const SPEAR_M: f32 = 160.0;
+/// Twisted nettle fibre.
+const CORD: [f32; 3] = [0.52, 0.46, 0.33];
 const BLOOD_M: f32 = 45.0;
 const CARCASS_M: f32 = 1_500.0;
 /// From the middle of a spear to its point.
 pub const HALF_SPEAR_M: f32 = 1.1;
+pub const HALF_ARROW_M: f32 = 0.45;
 /// How far in front of whoever throws the middle of the spear is when it leaves the hand.
 const AHEAD_M: f32 = 0.4;
 /// Metres between drops of blood, and for how many seconds a wound drips.
@@ -55,9 +58,15 @@ pub enum HuntPart {
     Antlers,
     /// A long bone of about half a kilogram, along x.
     Bone,
+    /// Like the spear.
+    Arrow,
+    /// Strung, upright, with its grip at the origin and its back to +z.
+    Bow,
+    /// A peeled stem for a bow, along y.
+    Stave,
 }
 
-pub const HUNT_PARTS: usize = 7;
+pub const HUNT_PARTS: usize = 10;
 
 /// In the order of [`HuntPart`].
 pub fn hunt_meshes() -> [ModelMeshData; HUNT_PARTS] {
@@ -69,6 +78,9 @@ pub fn hunt_meshes() -> [ModelMeshData; HUNT_PARTS] {
         rolled_hide_mesh(),
         antlers_mesh(),
         bone_mesh(),
+        arrow_mesh(),
+        bow_mesh(),
+        stave_mesh(),
     ]
 }
 
@@ -90,6 +102,89 @@ pub fn spear_mesh() -> ModelMeshData {
     );
     m.push_pole(z(0.99), z(HALF_SPEAR_M), 0.0095, 0.001, 7, CHARRED, 0.0);
     m
+}
+
+/// A hazel shoot of 90 cm and some 45 g, scraped, and pointed over the fire like a spear.
+pub fn arrow_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let z = |z: f32| Vec3::Z * z;
+    m.push_pole(z(-HALF_ARROW_M), z(0.36), 0.0040, 0.0050, 5, PEELED, 0.0);
+    m.push_pole(z(0.36), z(HALF_ARROW_M), 0.0048, 0.0008, 5, CHARRED, 0.0);
+    m
+}
+
+/// From the grip of a bow to the end of a limb, in a straight line, and from there to the middle of
+/// the string.
+const LIMB_M: f32 = 0.745;
+const HALF_STRING_M: f32 = 0.730;
+/// How far the string of a bow is from the grip, at rest and fully drawn.
+pub const BRACED_M: f32 = 0.15;
+pub const DRAWN_M: f32 = 0.62;
+
+/// The upper limb of a bow, from the grip along +y and bulging to its back.
+pub fn limb_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let at = |s: f32| Vec3::new(0.0, LIMB_M * s, 0.16 * s * (1.0 - s));
+    let thick = |s: f32| 0.0165 - 0.0085 * s;
+    for i in 0..6 {
+        let (a, b) = (i as f32 / 6.0, (i + 1) as f32 / 6.0);
+        m.push_pole(at(a), at(b), thick(a), thick(b), 7, PEELED, 0.0);
+    }
+    m
+}
+
+/// A metre of bow string, along +y.
+pub fn string_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    m.push_pole(Vec3::ZERO, Vec3::Y, 0.0024, 0.0024, 4, CORD, 0.0);
+    m
+}
+
+/// The two limbs of a bow and the two halves of its string, with the string `drawn` metres behind
+/// the grip. The limbs bend as far as the string, which does not stretch, pulls them.
+pub fn bow_pieces(drawn: f32) -> ([Mat4; 2], [Mat4; 2]) {
+    let sin =
+        (LIMB_M * LIMB_M + drawn * drawn - HALF_STRING_M * HALF_STRING_M) / (2.0 * LIMB_M * drawn);
+    let bend = sin.clamp(0.0, 1.0).asin();
+    let (up, down) = (
+        Mat4::from_rotation_x(-bend),
+        Mat4::from_rotation_x(bend) * Mat4::from_rotation_z(PI),
+    );
+    let half = |limb: Mat4| {
+        let tip = limb.transform_point3(Vec3::Y * LIMB_M);
+        let to = Vec3::new(0.0, 0.0, -drawn) - tip;
+        Mat4::from_scale_rotation_translation(
+            Vec3::new(1.0, to.length(), 1.0),
+            Quat::from_rotation_arc(Vec3::Y, to.normalize()),
+            tip,
+        )
+    };
+    ([up, down], [half(up), half(down)])
+}
+
+/// A bow of green hazel, strung with nettle cord and not drawn.
+pub fn bow_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let (limbs, halves) = bow_pieces(BRACED_M);
+    for limb in limbs {
+        m.push_mesh(&limb_mesh(), limb, WHITE);
+    }
+    for half in halves {
+        m.push_mesh(&string_mesh(), half, WHITE);
+    }
+    m
+}
+
+pub fn stave_mesh() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let y = |y: f32| Vec3::Y * y;
+    m.push_pole(y(-0.76), y(0.76), 0.021, 0.018, 7, PEELED, 0.0);
+    m
+}
+
+/// How a bow lies flat on the ground.
+pub fn lying_bow() -> Mat4 {
+    Mat4::from_rotation_x(PI * 0.5) * Mat4::from_rotation_y(PI * 0.5)
 }
 
 pub fn strip_mesh() -> ModelMeshData {
@@ -320,14 +415,14 @@ impl HuntSnap {
         Some((c.at, way.normalize_or(Vec2::Y), tall))
     }
 
-    /// Spears somebody has in hand at a hundredth of a second, of the `spears` that are left to
-    /// them after all they throw this minute.
-    pub fn in_hand(&self, who: usize, spears: usize, cs: f64) -> usize {
-        let to_come = |s: &&Shot| s.who == who && s.cs as f64 > cs;
-        spears + self.shots.iter().filter(to_come).count()
+    /// Spears or arrows somebody has in hand at a hundredth of a second, of the `left` that remain
+    /// to them after all they let go of this minute.
+    pub fn in_hand(&self, who: usize, missile: Missile, left: usize, cs: f64) -> usize {
+        let to_come = |s: &&Shot| s.who == who && s.missile == missile && s.cs as f64 > cs;
+        left + self.shots.iter().filter(to_come).count()
     }
 
-    /// Seconds since somebody let go of a spear, or until they do, below 0: of the throw that is
+    /// Seconds since somebody let go of a spear or an arrow, or until they do, below 0: of the throw that is
     /// closest.
     pub fn throwing(&self, who: usize, cs: f64) -> Option<(f32, &Shot)> {
         let since = |s: &Shot| ((cs - s.cs as f64) * 0.01) as f32;
@@ -336,7 +431,7 @@ impl HuntSnap {
         Some((since(near), near))
     }
 
-    /// The throw that a spear lies there from.
+    /// The throw or shot that something lies there from.
     fn threw(&self, spear: &Lying) -> Option<&Shot> {
         let mut own = self.shots.iter().filter(|s| s.who == spear.owner);
         own.find(|s| s.from == spear.from && s.to == spear.at)
@@ -405,7 +500,22 @@ fn place(p: PointCm, half_cm: f32) -> Vec2 {
     Vec2::new(p.x.0 as f32 - half_cm, p.y.0 as f32 - half_cm) * 0.01
 }
 
-/// The middle of a thrown spear and the way it points at a hundredth of a second, while it is in the
+/// Half its length, and how far in front of the body its middle is as it is let go.
+const fn size(missile: Missile) -> (f32, f32) {
+    match missile {
+        Missile::Spear => (HALF_SPEAR_M, AHEAD_M),
+        Missile::Arrow => (HALF_ARROW_M, 0.45),
+    }
+}
+
+const fn part_of(missile: Missile) -> Thing {
+    Thing::Hunt(match missile {
+        Missile::Spear => HuntPart::Spear,
+        Missile::Arrow => HuntPart::Arrow,
+    })
+}
+
+/// The middle of a thrown spear or an arrow and the way it points at a hundredth of a second, while it is in the
 /// air: how far along its way over the ground in metres, how high, and how steeply it goes up.
 ///
 /// The engine follows one point from the body of whoever throws to where the point of the spear goes
@@ -414,6 +524,7 @@ fn flight(shot: &Shot, cs: f64) -> Option<(f32, f32, f32)> {
     if cs < shot.cs as f64 || cs >= shot.lands as f64 {
         return None;
     }
+    let (half, ahead) = size(shot.missile);
     let long = ((shot.lands - shot.cs).max(1) as f64 * 0.01) as f32;
     let t = ((cs - shot.cs as f64) * 0.01) as f32;
     let share = t / long;
@@ -422,8 +533,8 @@ fn flight(shot: &Shot, cs: f64) -> Option<(f32, f32, f32)> {
     let steep = rise.atan2(far / long);
     let up = (shot.up as f32 + (shot.rise as f32 - 490.5 * t) * t) * 0.01;
     Some((
-        far * share + AHEAD_M * (1.0 - share) - HALF_SPEAR_M * steep.cos() * share,
-        up - HALF_SPEAR_M * steep.sin() * share,
+        far * share + ahead * (1.0 - share) - half * steep.cos() * share,
+        up - half * steep.sin() * share,
         steep,
     ))
 }
@@ -460,22 +571,23 @@ pub fn draw_hunt(
         let (low, high) = (ground.height(from.x, from.y), ground.height(to.x, to.y));
         let at = from + way * far;
         let at = Vec3::new(at.x, low + (high - low) * share + up, at.y);
-        put(thing(HuntPart::Spear), pointing(at, way, steep), WHITE);
+        put(part_of(shot.missile), pointing(at, way, steep), WHITE);
     }
 
     for spear in &hunt.lying {
+        let (half, part) = (size(spear.missile).0, part_of(spear.missile));
         let at = place(spear.at, view.half_cm);
         let shot = hunt.threw(spear);
         if !seen(at, SPEAR_M) || shot.is_some_and(|s| cs < s.lands as f64) {
             continue;
         }
         let way = (at - place(spear.from, view.half_cm)).normalize_or(Vec2::Y);
-        let middle = at - way * HALF_SPEAR_M;
+        let middle = at - way * half;
         if spear.up > 0 {
             // Its point is in a tree.
             let y = ground.height(at.x, at.y) + spear.up as f32 * 0.01;
             let at = Vec3::new(middle.x, y, middle.y);
-            put(thing(HuntPart::Spear), pointing(at, way, 0.0), WHITE);
+            put(part, pointing(at, way, 0.0), WHITE);
             continue;
         }
         // It drops flat over the point as it comes down.
@@ -484,13 +596,13 @@ pub fn draw_hunt(
             let came = flight(s, (s.lands - 1) as f64).map_or(0.0, |f| f.2);
             came * (1.0 - after / 0.35).clamp(0.0, 1.0)
         });
-        let (tail, tip) = (middle - way * HALF_SPEAR_M, at);
+        let (tail, tip) = (middle - way * half, at);
         let (a, b) = (ground.height(tail.x, tail.y), ground.height(tip.x, tip.y));
-        let slope = ((b - a) / (2.0 * HALF_SPEAR_M)).atan();
+        let slope = ((b - a) / (2.0 * half)).atan();
         let steep = slope + steep;
-        let y = b + 0.03 - HALF_SPEAR_M * steep.sin();
+        let y = b + 0.03 - half * steep.sin();
         let at = Vec3::new(middle.x, y, middle.y);
-        put(thing(HuntPart::Spear), pointing(at, way, steep), WHITE);
+        put(part, pointing(at, way, steep), WHITE);
     }
 
     for (lands, hares) in &hunt.hit {
@@ -544,7 +656,8 @@ pub fn draw_hunt(
     }
 }
 
-/// What a household keeps of its hunts, beside its store: spears and poles, hides, antlers, bones.
+/// What a household keeps of its hunts, beside its store: spears, bows and
+/// arrows and the wood for them, hides, antlers, bones.
 pub fn draw_kept(
     floor: Mat4,
     goods: &Goods,
@@ -566,6 +679,36 @@ pub fn draw_kept(
         let from = Vec3::new(1.05 + 0.06 * i as f32, 0.02, -1.0);
         let whole = pole(from, from + Vec3::Z * 2.4, 0.016);
         put(Thing::Pole, floor * whole, shade(BARK, 0.95));
+    }
+    let flat = |x: f32, y: f32| floor * at(x, y, 0.1) * lying_bow();
+    for i in 0..goods.bows {
+        put(
+            Thing::Hunt(HuntPart::Bow),
+            flat(1.42, 0.02 + 0.04 * i as f32),
+            WHITE,
+        );
+    }
+    for i in 0..goods.staves {
+        put(
+            Thing::Hunt(HuntPart::Stave),
+            flat(1.52 + 0.05 * i as f32, 0.02),
+            WHITE,
+        );
+    }
+    // A handful of arrows, and the shoots for others beside it.
+    for (n, x, color) in [
+        (goods.arrows, 1.30, WHITE),
+        (goods.shafts, 1.22, shade(BARK, 1.6)),
+    ] {
+        for i in 0..n {
+            let (across, up) = (0.012 * (i % 4) as f32, 0.008 + 0.010 * (i / 4) as f32);
+            let along = -0.55 + 0.04 * hash(id + i, 97);
+            put(
+                Thing::Hunt(HuntPart::Arrow),
+                floor * at(x + across, up, along),
+                color,
+            );
+        }
     }
     let hide = Thing::Hunt(HuntPart::RolledHide);
     for i in 0..goods.kept.hides.max(0) as usize {
@@ -597,6 +740,8 @@ mod tests {
     /// Thrown 10 m to the east in 0.63 s.
     fn thrown(who: usize, cs: i64) -> Shot {
         Shot {
+            mark: valley_core::shots::Mark::Deer(0),
+            far: 1_000,
             who,
             missile: Missile::Spear,
             cs,
@@ -619,8 +764,12 @@ mod tests {
         };
         // They have one left after both throws.
         for (cs, held) in [(-1, 3), (0, 2), (1_199, 2), (1_200, 1), (5_000, 1)] {
-            assert_eq!(hunt.in_hand(3, 1, (AT + cs) as f64), held, "at {cs}");
-            assert_eq!(hunt.in_hand(4, 1, (AT + cs) as f64), 1);
+            assert_eq!(
+                hunt.in_hand(3, Missile::Spear, 1, (AT + cs) as f64),
+                held,
+                "at {cs}"
+            );
+            assert_eq!(hunt.in_hand(4, Missile::Spear, 1, (AT + cs) as f64), 1);
         }
         let flies = |cs: i64| flight(&hunt.shots[0], (AT + cs) as f64).is_some();
         assert_eq!([-1, 0, 62, 63].map(flies), [false, true, true, false]);
