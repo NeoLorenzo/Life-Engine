@@ -1,12 +1,13 @@
 //! Stage F wake/world/engine loop and Stage E integration tests ported from
 //! `archive/ts-browser-life19:src/valley/{engine,food,stores,huts,fire,ties,social}.test.ts`.
 
+use crate::shared_land::create_valley;
 use valley_core::calendar::{last_window_start_minute, minute_of_day};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
     DeathCause, Forager, TripGoal, ValleyEvent, ValleyState, advance_valley, clone_valley,
-    create_valley, release_routes, step_valley,
+    release_routes, step_valley,
 };
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::forager::{Good, Work, choose_work, decide_task};

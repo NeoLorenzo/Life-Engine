@@ -30,7 +30,7 @@ use crate::kin::{
 };
 use crate::layout::{
     LayoutError, Talents, ValleyLayout, draw_birth_minutes, draw_natures, draw_talents,
-    generate_layout,
+    generate_land, settle_land,
 };
 use crate::leaves::{Bed, bedding_of, leaf_load, leaves_of_a_tree};
 use crate::lifecycle::{BornEvent, ConceivedEvent, NewPersonParams, new_person, person_skills};
@@ -47,6 +47,7 @@ use crate::skills::{
 use crate::social::{DissolveEvent, FoundEvent, Group, JoinEvent, SocialMember, starting_groups};
 use crate::stores::{StoredEvent, day_kcal, family_day_kcal, family_store_target, store_kcal};
 use crate::tasks::{ActionReason, RoutePath, TaskActor, TaskKind, TaskRecord, Warmth};
+use crate::terrain::Terrain;
 use crate::tidy::mess_seen;
 use crate::ties::{
     GiftEvent, PairedEvent, RefusalEvent, TieDayTotals, TieMap, TiePerson, TogetherEvent,
@@ -1841,32 +1842,99 @@ pub fn create_valley_with_shore(
     config: ValleyConfig,
     retain_shore: bool,
 ) -> Result<ValleyState, LayoutError> {
+    let land = Land::new(&config)?;
+    settle_valley(config, land, retain_shore)
+}
+
+/// A generated land with nobody on it, for starting several valleys without building it again.
+#[derive(Clone)]
+pub struct Land {
+    config: ValleyConfig,
+    /// Without its terrain, which is kept beside it so that a copy of the land stays small.
+    layout: ValleyLayout,
+    terrain: Arc<Terrain>,
+    nav: Arc<NavMap>,
+    place_heights: Arc<Vec<i32>>,
+    place_triangles: Arc<Vec<i32>>,
+}
+
+impl Land {
+    pub fn new(config: &ValleyConfig) -> Result<Self, LayoutError> {
+        config
+            .validate()
+            .map_err(|errs| LayoutError(errs.join("; ")))?;
+        let mut layout = generate_land(config)?;
+        let nav = nav_from_layout_take(config, &mut layout);
+        let place_heights = build_place_heights(&nav, &layout.places);
+        let place_triangles: Vec<i32> = (0..layout.places.count)
+            .map(|id| {
+                crate::routes::walkable_triangle(
+                    &nav.mesh,
+                    None,
+                    crate::units::PointCm::new(
+                        crate::units::Cm(layout.places.x[id]),
+                        crate::units::Cm(layout.places.y[id]),
+                    ),
+                )
+                .map_or(-1, |t| t as i32)
+            })
+            .collect();
+        Ok(Self {
+            config: Self::config_of(config),
+            terrain: Arc::new(std::mem::replace(&mut layout.terrain, Terrain::empty())),
+            layout,
+            nav: Arc::new(nav),
+            place_heights: Arc::new(place_heights),
+            place_triangles: Arc::new(place_triangles),
+        })
+    }
+
+    /// `config` with everything that says only who settles, and how they live, put to one value.
+    /// Two configs that agree on the rest have the same land.
+    pub fn config_of(config: &ValleyConfig) -> ValleyConfig {
+        let usual = ValleyConfig::default();
+        ValleyConfig {
+            founders: usual.founders,
+            scattered: usual.scattered,
+            days_per_year: usual.days_per_year,
+            talent_rule: usual.talent_rule,
+            invent_per_million_per_hour: usual.invent_per_million_per_hour,
+            ..config.clone()
+        }
+    }
+}
+
+/// Creates a validated valley at minute 0 on land already built for the same land settings.
+pub fn create_valley_on(config: ValleyConfig, land: &Land) -> Result<ValleyState, LayoutError> {
+    if Land::config_of(&config) != land.config {
+        return Err(LayoutError(
+            "That land was built for other settings".to_string(),
+        ));
+    }
     config
         .validate()
         .map_err(|errs| LayoutError(errs.join("; ")))?;
-    let mut layout = generate_layout(&config)?;
-    let nav = nav_from_layout_take(&config, &mut layout);
-    if !retain_shore {
-        layout.terrain.water.shore = None;
-    }
-    let place_heights = build_place_heights(&nav, &layout.places);
-    let place_triangles: Vec<i32> = (0..layout.places.count)
-        .map(|id| {
-            crate::routes::walkable_triangle(
-                &nav.mesh,
-                None,
-                crate::units::PointCm::new(
-                    crate::units::Cm(layout.places.x[id]),
-                    crate::units::Cm(layout.places.y[id]),
-                ),
-            )
-            .map_or(-1, |t| t as i32)
-        })
-        .collect();
+    settle_valley(config, land.clone(), false)
+}
 
-    let mut fish = Vec::with_capacity(layout.terrain.water.bodies.len());
+fn settle_valley(
+    config: ValleyConfig,
+    land: Land,
+    retain_shore: bool,
+) -> Result<ValleyState, LayoutError> {
+    let Land {
+        mut layout,
+        terrain,
+        nav,
+        place_heights,
+        place_triangles,
+        ..
+    } = land;
+    (layout.camp, layout.hearths) = settle_land(&config, &layout, &terrain, &nav.mesh)?;
+
+    let mut fish = Vec::with_capacity(terrain.water.bodies.len());
     let mut fish_kcal = 0i64;
-    for body in &layout.terrain.water.bodies {
+    for body in &terrain.water.bodies {
         let cap = fish_capacity(
             body.area_m2,
             i64::from(config.fish_min_area_m2),
@@ -1884,8 +1952,8 @@ pub fn create_valley_with_shore(
             caught: 0,
         });
     }
-    if !retain_shore {
-        layout.terrain = crate::terrain::Terrain::empty();
+    if retain_shore {
+        layout.terrain = Arc::unwrap_or_clone(terrain);
     }
 
     let births = draw_birth_minutes(&config);
@@ -1999,9 +2067,9 @@ pub fn create_valley_with_shore(
         founder_metrics: fm,
         config,
         layout: Arc::new(layout),
-        nav: Arc::new(nav),
-        place_heights: Arc::new(place_heights),
-        place_triangles: Arc::new(place_triangles),
+        nav,
+        place_heights,
+        place_triangles,
         minute: Minute::ZERO,
         queue,
         routes: BTreeMap::new(),

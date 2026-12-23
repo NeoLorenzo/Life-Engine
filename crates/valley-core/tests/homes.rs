@@ -1,9 +1,10 @@
 //! Choosing where to live: leaving, joining, moving and splitting camps.
 
+use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::cord::tied_cm;
-use valley_core::engine::{FishMemory, ValleyState, create_valley, step_valley};
+use valley_core::engine::{FishMemory, ValleyState, step_valley};
 use valley_core::geometry::distance;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::nature::Sex;
