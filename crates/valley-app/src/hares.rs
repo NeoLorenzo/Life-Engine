@@ -318,7 +318,7 @@ pub fn draw_hares(
     hares: &Hares,
     view: &HareView<'_>,
     ground: &mut Ground<'_>,
-    mut put: impl FnMut(Thing, Mat4, [f32; 3]),
+    mut put: impl FnMut(u32, Thing, Mat4, [f32; 3]),
 ) {
     let exact = view.display_minute * 60.0;
     let second = exact.floor() as i64;
@@ -327,6 +327,7 @@ pub fn draw_hares(
     let metres = |cm: i32| (cm as f32 - view.half_cm) * 0.01;
     let next = hares.poses(view.config, second + 1);
     for ((hare, now), (_, next)) in hares.poses(view.config, second).zip(next) {
+        let mut put = |thing, m, c| put(hare.id, thing, m, c);
         // Drawn with the trap it is in.
         if now.doing == Doing::Caught {
             continue;

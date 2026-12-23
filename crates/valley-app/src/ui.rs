@@ -23,7 +23,7 @@ use crate::charts::{
 use crate::feed::{Feed, News, Part};
 use crate::ground::Ground;
 use crate::icons::{ICON_SIZE, Icon, draw_icon};
-use crate::inspect::{Found, Scene};
+use crate::inspect::{Found, MARKED_M, Scene};
 use crate::people::Tick;
 use crate::renderer::{
     FrameScratch, Scenery, SizedValleyCallback, ValleyGpuState, build_frame_data,
@@ -47,6 +47,8 @@ pub const INK_MUTED: Color32 = Color32::from_rgb(148, 160, 178);
 /// The words around the names in the events list.
 /// Behind what is written over the valley.
 const PLATE: Color32 = Color32::from_rgba_premultiplied(15, 18, 24, 236);
+/// Round what is pointed at, chosen or found.
+const FOUND: Color32 = Color32::from_rgb(255, 214, 92);
 const FEED_SAY: Color32 = Color32::from_rgb(186, 196, 210);
 const ACCENT_TEAL: Color32 = Color32::from_rgb(66, 188, 200);
 const ACCENT_TERRA: Color32 = Color32::from_rgb(232, 134, 88);
@@ -168,6 +170,8 @@ pub struct ValleyApp {
     frame_scratch: FrameScratch,
     /// The thing under the pointer, and the one that was clicked.
     pointed: Option<Found>,
+    /// What the mouse button went down on.
+    pressed: Option<Found>,
     chosen: Option<Found>,
     screenshot: Option<ScreenshotState>,
 }
@@ -186,6 +190,7 @@ impl ValleyApp {
         }
 
         apply_theme(&cc.egui_ctx);
+        forgive_clicks(&cc.egui_ctx);
 
         let is_screenshot = screenshot.is_some();
         let initial_speed_idx = screenshot
@@ -259,6 +264,7 @@ impl ValleyApp {
             panel_height,
             frame_scratch: FrameScratch::default(),
             pointed: None,
+            pressed: None,
             chosen: None,
             screenshot: ss_state,
         }
@@ -1269,6 +1275,15 @@ impl ValleyApp {
         let pointer_pos = ui.input(|i| i.pointer.interact_pos());
         let over_minimap = pointer_pos.is_some_and(|p| mini_rect.contains(p));
 
+        let size = GVec2::new(rect.width(), rect.height());
+        let local = |p: Pos2| GVec2::new(p.x - rect.left(), p.y - rect.top());
+        // At high speeds they are gone by the time the button comes up, so what counts is what was
+        // shown under the pointer when it went down.
+        if response.contains_pointer() && !over_minimap && ui.input(|i| i.pointer.primary_pressed())
+        {
+            self.pressed = pointer_pos.and_then(|p| self.pointed_at(local(p), size));
+        }
+
         let fast_mode = SPEED_PRESETS[self.speed_idx].1 >= MINUTES_PER_DAY as f64;
         if let (Some(world), Some(snap)) = (&self.world, &self.snap) {
             let minute = self.display_minute;
@@ -1318,38 +1333,12 @@ impl ValleyApp {
                     self.camera.zoom(factor);
                 }
             }
-            if response.clicked_by(egui::PointerButton::Primary)
-                && let Some(click) = response.interact_pointer_pos()
-                && let Some(snap) = &self.snap
-            {
-                let local_click = GVec2::new(click.x - rect.left(), click.y - rect.top());
-                let vp_size = GVec2::new(rect.width(), rect.height());
-                let candidates = snap.persons.iter().map(|p| {
-                    let wp = self.frame_scratch.drawn_pos(p.id).unwrap_or_else(|| {
-                        interpolated_person_pos(p, &snap.persons, self.display_minute, !fast_mode)
-                    });
-                    (p.id, wp + Vec3::new(0.0, 1.0, 0.0))
-                });
-                let pick = self
-                    .camera
-                    .pick_nearest_screen(local_click, vp_size, 22.0, candidates);
-                if let Some(pid) = pick {
-                    self.set_followed(Some(pid));
-                    self.chosen = None;
-                } else {
-                    let scene = self.scene();
-                    let found = scene.and_then(|s| s.under(&self.camera, local_click, vp_size));
-                    self.chosen = found;
-                }
+            if response.clicked_by(egui::PointerButton::Primary) {
+                let click = response.interact_pointer_pos();
+                let found = (self.pressed.take()).or_else(|| self.pointed_at(local(click?), size));
+                self.choose(found);
             }
         }
-
-        let pointer = response.hover_pos().filter(|_| !over_minimap);
-        self.pointed = pointer.and_then(|p| {
-            let px = GVec2::new(p.x - rect.left(), p.y - rect.top());
-            let size = GVec2::new(rect.width(), rect.height());
-            self.scene()?.under(&self.camera, px, size)
-        });
 
         // Emit custom wgpu 3D callback covering the exact viewport rect.
         if let (Some(world), Some(snap)) = (&mut self.world, &self.snap) {
@@ -1385,7 +1374,7 @@ impl ValleyApp {
             ui.painter().add(cb);
 
             // From high up the trees hide people, so mark where everyone is.
-            if self.camera.distance > 350.0 {
+            if self.camera.distance > MARKED_M {
                 let size = GVec2::new(rect.width(), rect.height());
                 let painter = ui.painter().with_clip_rect(rect);
                 for p in &snap.persons {
@@ -1403,6 +1392,11 @@ impl ValleyApp {
                 }
             }
 
+            let pointer = response.hover_pos().filter(|_| !over_minimap);
+            self.pointed = pointer.and_then(|p| self.pointed_at(local(p), size));
+            if self.pointed.is_some() && !response.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
             self.draw_found(ui, rect);
             self.draw_marks(ui, rect);
             let (Some(_), Some(snap)) = (&self.world, &self.snap) else {
@@ -1458,7 +1452,51 @@ impl ValleyApp {
             snap: self.snap.as_ref()?,
             camps: &self.frame_scratch.camps,
             works: &self.frame_scratch.works,
+            second: (self.display_minute * 60.0) as i64,
         })
+    }
+
+    /// Who or what is at a place of the view, as it was last drawn.
+    fn pointed_at(&self, px: GVec2, size: GVec2) -> Option<Found> {
+        self.scene()?
+            .pointed(&self.frame_scratch.drawn, &self.camera, px, size)
+    }
+
+    /// People get their own panel and are followed, anything else a small one.
+    fn choose(&mut self, found: Option<Found>) {
+        if let Some(Found::Person(id)) = found {
+            self.set_followed(Some(id));
+            self.chosen = None;
+        } else {
+            self.chosen = found;
+        }
+    }
+
+    /// Draws the outline of somebody as they are drawn, or a ring round them when they are tiny.
+    fn draw_rim(&self, painter: &egui::Painter, rect: Rect, who: Found, strong: bool) {
+        let size = GVec2::new(rect.width(), rect.height());
+        let drawn = &self.frame_scratch.drawn;
+        let place = |p: GVec2| rect.min + Vec2::new(p.x, p.y);
+        let rim = drawn.rim(who, &self.camera, size);
+        let mut around = Rect::NOTHING;
+        for p in rim.iter().flatten() {
+            around.extend_with(place(*p));
+        }
+        let width = if strong { 2.2 } else { 1.6 };
+        if around.is_positive() && around.height().max(around.width()) >= 14.0 {
+            for [a, b] in &rim {
+                let line = [place(*a), place(*b)];
+                painter.line_segment(
+                    line,
+                    Stroke::new(width + 2.0, Color32::from_black_alpha(90)),
+                );
+            }
+            for [a, b] in &rim {
+                painter.line_segment([place(*a), place(*b)], Stroke::new(width, FOUND));
+            }
+        } else if around.is_positive() {
+            painter.circle_stroke(around.center(), 10.0, Stroke::new(width, FOUND));
+        }
     }
 
     /// Outlines the thing under the pointer and the chosen one, and tells what is in them.
@@ -1470,7 +1508,11 @@ impl ValleyApp {
         let size = GVec2::new(rect.width(), rect.height());
         let mut ground = Ground::new(&scene.world.nav.mesh, scene.world.half_cm);
         for (thing, strong) in [(self.chosen, true), (self.pointed, false)] {
-            let Some((plot, _)) = thing.and_then(|t| scene.outline(t)) else {
+            let Some(thing) = thing else {
+                continue;
+            };
+            let Some((plot, _)) = scene.outline(thing) else {
+                self.draw_rim(&painter, rect, thing, strong);
                 continue;
             };
             let rim: Option<Vec<Pos2>> = (plot.rounded(0.10).into_iter())
@@ -1481,12 +1523,11 @@ impl ValleyApp {
                 })
                 .collect();
             if let Some(rim) = rim {
-                let colour = Color32::from_rgb(255, 214, 92);
                 let width = if strong { 2.5 } else { 1.8 };
                 painter.add(egui::Shape::convex_polygon(
                     rim,
-                    colour.gamma_multiply(0.16),
-                    Stroke::new(width, colour),
+                    FOUND.gamma_multiply(0.16),
+                    Stroke::new(width, FOUND),
                 ));
             }
         }
@@ -2051,9 +2092,58 @@ fn apply_theme(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
 }
 
+/// A hand moves the mouse a little while it clicks, and egui would take that for a drag.
+fn forgive_clicks(ctx: &egui::Context) {
+    ctx.options_mut(|o| {
+        o.input_options.max_click_dist = 12.0;
+        o.input_options.max_click_duration = 1.5;
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_with_a_slightly_moving_hand_is_a_click_and_not_a_drag() {
+        let click = |ctx: &egui::Context, moved: f32| {
+            let at = Pos2::new(200.0, 200.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let to = at + Vec2::new(moved, 0.0);
+            let mut told = (false, false);
+            for events in [
+                vec![],
+                vec![egui::Event::PointerMoved(at)],
+                vec![button(at, true)],
+                vec![egui::Event::PointerMoved(to)],
+                vec![button(to, false)],
+            ] {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0))),
+                    events,
+                    ..Default::default()
+                };
+                let mut drawn = ctx.run_ui(input, |ui| {
+                    let rect = ui.available_rect_before_wrap();
+                    let view = ui.allocate_rect(rect, Sense::click_and_drag());
+                    told = (told.0 || view.clicked(), told.1 || view.dragged());
+                });
+                drawn.textures_delta.clear();
+            }
+            told
+        };
+        // As egui comes, the click is lost.
+        assert_eq!(click(&egui::Context::default(), 9.0), (false, true));
+        let ctx = egui::Context::default();
+        forgive_clicks(&ctx);
+        assert_eq!(click(&ctx, 9.0), (true, false));
+        assert_eq!(click(&ctx, 40.0), (false, true));
+    }
 
     /// Runs one headless frame and returns the analytics panel's height.
     fn frame(ctx: &egui::Context, events: Vec<egui::Event>) -> f32 {

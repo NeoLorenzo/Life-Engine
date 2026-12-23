@@ -865,7 +865,7 @@ pub fn draw_deer(
     deers: &Deers,
     view: &DeerView<'_>,
     mut floor: impl FnMut(f32, f32) -> f32,
-    mut put: impl FnMut(DeerPart, Mat4, [f32; 3]),
+    mut put: impl FnMut(u32, DeerPart, Mat4, [f32; 3]),
 ) {
     let exact = view.display_minute * 60.0;
     let second = exact.floor() as i64;
@@ -875,6 +875,7 @@ pub fn draw_deer(
         |p: PointCm| Vec2::new(p.x.0 as f32 - view.half_cm, p.y.0 as f32 - view.half_cm) * 0.01;
     let eye = Vec2::new(view.eye.x, view.eye.z);
     for deer in &deers.list {
+        let mut put = |part, m, c| put(deer.id, part, m, c);
         let now = deers.pose(deer, second);
         let a = metres(now.point);
         let away = a.distance(eye);
