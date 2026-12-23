@@ -246,10 +246,11 @@ fn the_hungry_dig_roots_in_winter_and_roast_them() {
     let end = hours(start, 14, |s| {
         let p = &s.foragers[0];
         if let Some(task) = &p.task {
-            let at_roots = task
-                .place_id
-                .is_some_and(|id| ROOTS.contains(&s.layout.places.kind[id]));
-            digging += i32::from(task.kind == TaskKind::Pick && at_roots);
+            let at_roots = task.kind == TaskKind::Pick
+                && task
+                    .place_id
+                    .is_some_and(|id| ROOTS.contains(&s.layout.places.kind[id]));
+            digging += i32::from(at_roots);
             cooking += i32::from(task.kind == TaskKind::Cook);
             if task.kind == TaskKind::Pick {
                 assert_eq!(task.reason, ActionReason::DiggingRoots);

@@ -22,7 +22,7 @@ run out. People weigh all of it as they weigh berries: food for an hour of work,
 | Where | Glades and thin woods, in patches | Cells of land that touch a lake or stream |
 | Digging | 1,200 kcal an hour with a digging stick, 300 by hand | 250 by hand; a stick does not help in mud |
 | A clump holds | 1 kg of root, 720 kcal | 1.5 kg of starch, 5,000 kcal |
-| Comes back | half of what is left grows on in a year, and one part in twenty is sown in from around | the same |
+| Comes back | four tenths of what is left grow on in a year, and one part in twenty is sown in from around | the same |
 
 Digging thins a clump and can empty it. An empty clump is a dead one, and it takes years until seed
 fills it again. Roots are raw food: roasted like fish, eaten raw with a loss, dried on the rack. Fresh
@@ -150,7 +150,7 @@ Reported, never tuned to:
 - Mushrooms: Luke, https://jukuri.luke.fi (16 to 78 kg a hectare; good and poor years differ five
   times over).
 - Mallard: BTO BirdFacts, https://www.bto.org/understanding-birds/birdfacts/mallard ; pairs along
-  shores after Nummi and Pöysä 1995, https://ornisfennica.journal.fi/article/download/133782 ;
+  shores after Nummi and Pöysä 1995, https://ornisfennica.journal.fi/article/download/133889 ;
   distance at which they fly, https://pmc.ncbi.nlm.nih.gov/articles/PMC6634859
 - Basket traps: https://exarc.net/ark:/88735/10150
 - The Antrea net: https://en.wikipedia.org/wiki/Antrea_Net . Its cord and hours are worked out here

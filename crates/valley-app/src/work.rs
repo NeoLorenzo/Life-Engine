@@ -1078,8 +1078,15 @@ mod tests {
                         Some(PlantState::Stock(n) | PlantState::Picked(n)) => n,
                         _ => continue,
                     };
+                    // A root comes out whole or not at all.
+                    let root = 100.0 * ROOT_KG * p.work.as_ref().map_or(0.0, |w| w.kcal_per_kg);
+                    let full = p.work.as_ref().map_or(1, |w| w.full).max(1) as f32;
+                    let least = match world.plants.get(*i).map(|p| p.kind) {
+                        Some(PlantKind::Burdock | PlantKind::Reedmace) => (root / full) as u8 + 2,
+                        _ => 2,
+                    };
                     assert!(
-                        shown.abs_diff(settled) <= 2,
+                        shown.abs_diff(settled) <= least,
                         "plant {i}: {shown} for {settled}"
                     );
                     *checked.entry("plants".to_string()).or_default() += 1;
@@ -1107,12 +1114,19 @@ mod tests {
                 works.update(world, before, camps, end as f64, 1.0);
                 let early = before.persons.iter().filter_map(|p| {
                     let work = p.work.as_ref()?;
-                    Some((p.id, (p.task?, work.start, works.of(p.id)?.with.clone())))
+                    let doing = works.of(p.id)?;
+                    let of = doing
+                        .plant
+                        .and_then(|i| world.plants.get(i))
+                        .map(|p| p.kind);
+                    let digs = matches!(of, Some(PlantKind::Burdock | PlantKind::Reedmace));
+                    let least = if digs { ROOT_KG + 0.001 } else { 0.0076 };
+                    Some((p.id, (p.task?, work.start, doing.with.clone(), least)))
                 });
                 let early: BTreeMap<usize, _> = early.collect();
                 works.update(world, after, camps, end as f64, 1.0);
                 for p in &after.persons {
-                    let Some((task, start, shown)) = early.get(&p.id) else {
+                    let Some((task, start, shown, least)) = early.get(&p.id) else {
                         continue;
                     };
                     // Those still at it have in hand what this minute's state says, those who
@@ -1125,13 +1139,13 @@ mod tests {
                     let what = format!("{task:?} of {} at {end}", p.id);
                     match task {
                         TaskKind::Pick | TaskKind::Nuts | TaskKind::Store => {
-                            // A cluster of nuts may be only half off.
+                            // A cluster of nuts may be only half off, and a root half dug.
                             let kg = |c: &Carrying| c.food_kg() + roots_kg(c);
                             let off = kg(shown) - kg(now);
                             // The hungry eat from their hands as they stop.
                             let ate = stopped && off > 0.0;
-                            assert!(ate || off.abs() < 0.0076, "{what}: {off} kg");
-                            if off.abs() >= 0.0076 {
+                            assert!(ate || off.abs() < *least, "{what}: {off} kg");
+                            if off.abs() >= *least {
                                 continue;
                             }
                         }
@@ -1175,7 +1189,8 @@ mod tests {
                     };
                     at_it += 1;
                     let with = &works.of(p.id).expect("shown").with;
-                    held += (with.food_kg() - p.carrying.food_kg()) * work.kcal_per_kg;
+                    let kg = |c: &Carrying| c.food_kg() + roots_kg(c);
+                    held += (kg(with) - kg(&p.carrying)) * work.kcal_per_kg;
                     for take in &work.takes {
                         holds.insert(take.plant, (take.holds, work.full));
                     }
@@ -1237,10 +1252,9 @@ mod tests {
                 }
             });
         }
-        assert!(
-            checked.len() == 2 && checked.values().all(|&n| n > 50),
-            "{checked:?}"
-        );
+        for what in ["Berry", "Hazel", "Reedmace"] {
+            assert!(checked.get(what).is_some_and(|&n| n > 50), "{checked:?}");
+        }
     }
 
     #[test]

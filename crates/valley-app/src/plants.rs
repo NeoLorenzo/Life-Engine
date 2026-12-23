@@ -1112,7 +1112,7 @@ mod tests {
             .step_by(every)
         {
             let (name, mesh) = match floats[7] as usize {
-                HAZEL | BERRY => continue,
+                HAZEL | BERRY | BURDOCK | REEDMACE => continue,
                 WOOD_PILE => &meshes[1],
                 STONE => &meshes[2],
                 _ => &meshes[0],

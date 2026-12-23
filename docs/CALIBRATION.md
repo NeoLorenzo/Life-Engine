@@ -1123,3 +1123,44 @@ Sources added for step 19.15:
 139. Morin and Winterhalder, 2024: running down prey. https://escholarship.org/content/qt09p20578/qt09p20578.pdf
 140. Making a point: wood- versus stone-tipped projectiles, Antiquity.
 141. Hawkes, O'Connell and Blurton Jones, 2014: more lessons from the Hadza about men's work.
+
+## Step 19.16: roots, 2026-12-23
+
+Settings hold the real number. What roots stand in the ground and grow in a year is multiplied by the days of the valley's year over 365, since people eat them by the day.
+
+| Setting | Value | Real world | Quality |
+|---|---|---|---|
+| `stick_kcal_per_hour` | 1,200 kcal/h with a digging stick | Bitterroot dug with a stick 1,237 kcal/h [155] | Measured on another root |
+| `hand_dig_kcal_per_hour` | 300 kcal/h by hand | A quarter of that with the stick | Estimate |
+| `reedmace_kcal_per_hour` | 250 kcal/h | Cattail roots 128 to 267 kcal/h [155] | Measured, high end |
+| `root_kcal_per_kg` | 720 | Raw burdock root about 72 kcal in 100 g [156] | Tertiary |
+| Burdock | 3 clumps a hectare, 720 kcal each | Roots of 230 g and more [157]; a clump is a few plants | Number is an estimate |
+| Reedmace | A quarter of the shore, 5,000 kcal a clump | Starch 30 to 46% of the rhizome, about 7 t of flour a hectare [158]; a clump here is about 2 m² | Worked out |
+| `root_growth_per_mille`, `root_seeding_per_mille` | 400‰ of what is left and 50‰ of a full clump, a year | | Estimate |
+| Fresh roots keep | 14 days | | Estimate |
+| Digging stick | 1 kg of wood, 30 min, lasts 40 h of digging | | Estimate |
+
+Burdock stands for the roots of dry land and reedmace for those of the water's edge. That people of the time ate roots is known from their hearths and teeth [159].
+
+Over six valleys of 90 days (seeds 1–6), alive counts stay 41–43 and starvations 0–1 (3 across the six valleys, unchanged from before). Fish stocks left rise from 93–96% to 94–98%, and hares end at 447–588 (429–567 before). Share of all calories eaten across the six valleys:
+
+| Season | Berries | Nuts | Store | Fish | Hare | Venison | Roots | Total (Mcal) |
+|---|---|---|---|---|---|---|---|---|
+| Spring (before) | 0.0% | 10.4% | 5.2% | 79.1% | 3.0% | 2.2% | — | 16,497 |
+| Spring (roots) | 0.0% | 14.9% | 3.8% | 48.6% | 4.8% | 0.8% | 27.0% | 16,964 |
+| Summer (before) | 9.4% | 21.0% | 1.2% | 66.7% | 1.3% | 0.3% | — | 17,110 |
+| Summer (roots) | 8.8% | 22.2% | 1.1% | 50.0% | 2.7% | 1.0% | 14.2% | 17,230 |
+| Autumn (before) | 0.0% | 58.9% | 29.4% | 0.5% | 11.0% | 0.1% | — | 12,628 |
+| Autumn (roots) | 0.0% | 62.1% | 29.6% | 0.6% | 7.6% | 0.0% | 0.1% | 12,794 |
+| Winter (before) | 0.0% | 46.2% | 20.3% | 26.8% | 6.6% | 0.1% | — | 14,313 |
+| Winter (roots) | 0.0% | 41.0% | 21.2% | 21.0% | 6.2% | 0.6% | 10.1% | 14,402 |
+
+Roots carry 27.0% of spring calories (taking pressure off spring fishing, down from 79.1% to 48.6%), 14.2% in summer, 0.1% in autumn when hazelnuts dominate, and 10.1% in winter.
+
+Sources added for step 19.16:
+
+155. Simms, 1985: acquisition cost and nutritional data on Great Basin resources, tables 3 and 4. https://escholarship.org/content/qt9dm4z045/qt9dm4z045.pdf
+156. Burdock root, food table at yazio.com.
+157. Burdock, foragerchef.com; read as an excerpt.
+158. USDA plant guide for *Typha latifolia*, citing Harrington 1972.
+159. Bishop and others, 2022. https://doi.org/10.1007/s00334-022-00882-1 ; Kubiak-Martens, 2002. https://doi.org/10.1007/s003340200003 ; Buckley and others, 2023. https://pmc.ncbi.nlm.nih.gov/articles/PMC10582258
