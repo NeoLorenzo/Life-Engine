@@ -17,6 +17,7 @@ use crate::layout::ValleyLayout;
 use crate::routes::NavMap;
 use crate::tasks::TaskKind;
 use crate::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
+use crate::wounds::Wound;
 
 const WALK: i64 = 125;
 /// A feeding deer steps on a metre or two this often, at this pace.
@@ -135,6 +136,7 @@ pub enum Doing {
     Drinking,
     Trotting,
     Running,
+    Dead,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +178,8 @@ pub struct Deer {
     pub rutting: bool,
     /// Its place among the others of its group.
     pub(crate) slot: u8,
+    /// Where somebody hit it.
+    pub wound: Option<Wound>,
     /// Where it was when its group last changed its plan, and the second of that.
     pub(crate) moved: Option<(i64, PointCm)>,
 }
@@ -366,7 +370,9 @@ pub struct Deers {
     pub(crate) next_id: u32,
     pub(crate) next_herd: u32,
     pub born: [i64; 2],
+    /// Those that died by themselves, and those that people killed.
     pub died: [i64; 2],
+    pub killed: [i64; 2],
 }
 
 /// The way of one deer to a stay: a line with up to three corners.
@@ -512,7 +518,7 @@ impl Stay {
 
 impl Herd {
     /// The stay that a second falls in.
-    fn stay(&self, second: i64) -> usize {
+    pub(crate) fn stay(&self, second: i64) -> usize {
         self.plan
             .partition_point(|s| s.from <= second)
             .saturating_sub(1)
@@ -714,7 +720,7 @@ impl Herd {
     }
 
     /// When the last of the group gets to a stay. Walking, that does not depend on who asks.
-    fn gathered(&self, land: &DeerLand, i: usize) -> i64 {
+    pub(crate) fn gathered(&self, land: &DeerLand, i: usize) -> i64 {
         let stay = &self.plan[i];
         let Some((from, gait)) = stay.came else {
             let goal = self.middle(land, stay);
@@ -881,6 +887,7 @@ impl Deers {
             next_herd: 0,
             born: [0; 2],
             died: [0; 2],
+            killed: [0; 2],
         }
     }
 
@@ -913,6 +920,13 @@ impl Deers {
 
     /// The same at a hundredth of a second.
     pub fn pose_cs(&self, deer: &Deer, cs: i64) -> Pose {
+        if let Some(dies) = deer.wound.and_then(|w| w.dies).filter(|&d| cs >= d) {
+            return Pose {
+                doing: Doing::Dead,
+                look: None,
+                ..self.pose_cs(deer, dies - 1)
+            };
+        }
         let second = cs.div_euclid(100);
         let lying = |point| Pose {
             point,
@@ -1154,6 +1168,7 @@ impl Deers {
 
     /// Where the group goes next, what it does there and for how long.
     fn next_bout(&mut self, config: &ValleyConfig, h: usize, others: &[i32]) -> (u16, What, i64) {
+        let hurt = self.is_hurt(h, self.herds[h].planned_to);
         let land = &self.land;
         let herd = &mut self.herds[h];
         let now = herd.planned_to;
@@ -1169,6 +1184,9 @@ impl Deers {
         if !land.is_ground(here) {
             let ground = land.ways(herd.species, here).next().unwrap_or(here);
             return (ground, What::Feed, feeds);
+        }
+        if hurt {
+            return (here, What::Lie, 3_600);
         }
         if let Some(to) = herd.going.pop_front() {
             if land.ways(herd.species, here).any(|w| w == to) && !self.shut.way(here, to) {
@@ -1255,10 +1273,11 @@ impl Deers {
 
     /// Feeds everything that can differ between two runs to a digest.
     pub fn digest(&self, write: &mut impl FnMut(i64)) {
-        for v in self.born.iter().chain(&self.died) {
+        for v in self.born.iter().chain(&self.died).chain(&self.killed) {
             write(*v);
         }
         for d in &self.list {
+            write(d.wound.map_or(-1, |w| w.cs + w.dies.unwrap_or(0)));
             write(i64::from(d.id));
             write(i64::from(d.herd));
             write(i64::from(d.reserves));
@@ -1282,10 +1301,10 @@ impl Deers {
         for species in Species::ALL {
             let s = species as usize;
             let alive = self.list.iter().filter(|d| d.species == species).count() as i64;
-            if self.born[s] != alive + self.died[s] {
+            if self.born[s] != alive + self.died[s] + self.killed[s] {
                 faults.push(format!(
-                    "{species:?} deer: {} born, {alive} alive, {} died",
-                    self.born[s], self.died[s]
+                    "{species:?} deer: {} born, {alive} alive, {} died, {} killed",
+                    self.born[s], self.died[s], self.killed[s]
                 ));
             }
             let room = 0..=self.land.room[s];

@@ -158,7 +158,9 @@ pub struct Load {
     pub fish_kcal: Kcal,
     pub dried_fish_kcal: Kcal,
     pub hare_kcal: Kcal,
+    pub venison_kcal: Kcal,
     pub dried_hare_kcal: Kcal,
+    pub dried_venison_kcal: Kcal,
     pub log: i32,
     pub leaves: Kg,
     pub child_kg: Kg,
@@ -240,7 +242,9 @@ pub struct TaskActor<'a> {
     pub fish_kcal: Kcal,
     pub dried_fish_kcal: Kcal,
     pub hare_kcal: Kcal,
+    pub venison_kcal: Kcal,
     pub dried_hare_kcal: Kcal,
+    pub dried_venison_kcal: Kcal,
     pub log: i32,
     pub leaves: Kg,
     pub child_kg: Kg,
@@ -305,7 +309,9 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
         fish_kcal: actor.fish_kcal,
         dried_fish_kcal: actor.dried_fish_kcal,
         hare_kcal: actor.hare_kcal,
+        venison_kcal: actor.venison_kcal,
         dried_hare_kcal: actor.dried_hare_kcal,
+        dried_venison_kcal: actor.dried_venison_kcal,
         log: actor.log,
         leaves: actor.leaves,
         child_kg: actor.child_kg,
@@ -315,12 +321,14 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
 /// Total carried load in whole kilograms (`forager.ts:loadKg`).
 #[inline]
 pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
-    // Dried food and hare as the fresh fish that weighs the same.
+    // Dried food and meat as the fresh fish that weighs the same.
     let dried = |kcal: Kcal| i64::from(kcal.0) * i64::from(config.dried_weight_per_mille.0) / 1_000;
     let hare = i64::from(load.hare_kcal.0) + dried(load.dried_hare_kcal);
+    let venison = i64::from(load.venison_kcal.0) + dried(load.dried_venison_kcal);
     let fish = i64::from(load.fish_kcal.0)
         + dried(load.dried_fish_kcal)
-        + hare * i64::from(config.fish_kcal_per_kg.0) / i64::from(config.hare_kcal_per_kg.0);
+        + hare * i64::from(config.fish_kcal_per_kg.0) / i64::from(config.hare_kcal_per_kg.0)
+        + venison * i64::from(config.fish_kcal_per_kg.0) / i64::from(config.venison_kcal_per_kg.0);
     let fish = Kcal(fish as i32);
     Kg(load.wood.0
         + food_kg(config, load.berries_kcal, load.nuts_kcal, fish).0
@@ -559,7 +567,9 @@ mod tests {
             fish_kcal: Kcal(0),
             dried_fish_kcal: Kcal(0),
             hare_kcal: Kcal(0),
+            venison_kcal: Kcal(0),
             dried_hare_kcal: Kcal(0),
+            dried_venison_kcal: Kcal(0),
             log: 0,
             leaves: Kg::ZERO,
             child_kg: Kg(0),

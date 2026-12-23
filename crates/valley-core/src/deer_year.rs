@@ -238,6 +238,7 @@ impl Deers {
                     hides: None,
                     rutting: false,
                     slot: 0,
+                    wound: None,
                     moved: None,
                 });
             }
@@ -416,6 +417,9 @@ impl Deers {
             .collect();
         for i in 0..self.list.len() {
             let d = &self.list[i];
+            if d.wound.is_some_and(|w| w.dies.is_some()) {
+                continue;
+            }
             let kind = kind_of(d.species);
             let h = self
                 .herds
@@ -452,10 +456,15 @@ impl Deers {
                 dead.push(self.list[i].id);
             }
         }
-        self.bury(config, minute, &dead);
+        for &id in &dead {
+            let species = self.get(id).expect("it was there").species;
+            self.died[species as usize] += 1;
+        }
+        self.remove(config, minute, &dead);
     }
 
-    fn bury(&mut self, config: &ValleyConfig, minute: Minute, dead: &[u32]) {
+    /// Takes the dead out of the list and out of their groups.
+    pub(crate) fn remove(&mut self, config: &ValleyConfig, minute: Minute, dead: &[u32]) {
         // A calf that loses its mother goes on with the group in a place of its own.
         for h in 0..self.herds.len() {
             let members = &self.herds[h].members;
@@ -474,7 +483,6 @@ impl Deers {
         for &id in dead {
             let i = self.index(id);
             let deer = self.list.remove(i);
-            self.died[deer.species as usize] += 1;
             let h = self
                 .herds
                 .binary_search_by_key(&deer.herd, |h| h.id)
@@ -570,6 +578,7 @@ impl Deers {
                     hides: Some((at, Minute(minute.0 + days.max(1) * MINUTES_PER_DAY))),
                     rutting: false,
                     slot: BESIDE_MOTHER,
+                    wound: None,
                     moved: None,
                 });
                 self.herds[h].members.push(id);
@@ -616,6 +625,7 @@ impl Deers {
         for h in 0..self.herds.len() {
             let herd = &self.herds[h];
             if herd.members.len() < 2
+                || self.is_hurt(h, second)
                 || !herd.is_settled(&self.land, second)
                 || !self.land.is_ground(herd.node_at(second))
             {
@@ -780,11 +790,15 @@ impl Deers {
             .collect();
         let parts = Species::ALL.map(|s| self.land.parts(s, &self.shut));
         let part_of = |h: &Herd| parts[h.species as usize][usize::from(h.node_at(second))];
+        let hurt: Vec<bool> = (0..self.herds.len())
+            .map(|h| self.is_hurt(h, second))
+            .collect();
         let mut wants = vec![None; self.herds.len()];
         let mut awaited = vec![false; self.herds.len()];
         for (i, herd) in self.herds.iter().enumerate() {
             let kind = kind_of(herd.species);
-            if herd.nursery.is_some() || awaited[i] || !herd.going.is_empty() {
+            let busy = herd.nursery.is_some() || !herd.going.is_empty();
+            if busy || awaited[i] || hurt[i] {
                 continue;
             }
             let (mother, suitor, male) = traits[i];
@@ -805,7 +819,8 @@ impl Deers {
                 let other = &self.herds[j];
                 let (their_mother, their_suitor, their_male) = traits[j];
                 let near = part_of(other) == part_of(herd);
-                if j == i || other.species != herd.species || !near || wants[j].is_some() {
+                let taken = wants[j].is_some() || hurt[j];
+                if j == i || other.species != herd.species || !near || taken {
                     return false;
                 }
                 if courts {
@@ -951,6 +966,7 @@ pub(crate) fn deer_at_midnight(state: &mut ValleyState, minute: Minute) {
     let found = deer.meals(config, minute);
     deer.grow_food(config, minute);
     deer.live_and_die(config, minute, &found, &mut rng);
+    deer.heal(minute);
     deer.forget(minute.0 * 60);
     deer.follow_mother(config, minute);
     deer.give_birth(config, minute, &mut rng);

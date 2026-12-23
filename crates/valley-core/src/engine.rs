@@ -11,6 +11,7 @@ use crate::axes::{
 };
 use crate::body::{BodyRoute, energy_at_map, water_at_map};
 use crate::calendar::{day_of, minute_of_day, year_of};
+use crate::carcass::Carcasses;
 use crate::clock::{WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
 use crate::cooking::{Building, BuiltEvent, CookedEvent, Structure, home_fire};
@@ -378,6 +379,7 @@ pub struct ValleyTotals {
     pub fish_grown_kcal: i64,
     /// Meat of the hares that people skinned.
     pub hare_kcal: i64,
+    pub venison_kcal: i64,
     pub lost_kcal: i64,
     pub metabolized_kcal: i64,
     pub gathered_kcal: i64,
@@ -451,6 +453,7 @@ pub struct DaySummary {
     pub gathered_nuts_kcal: i64,
     pub gathered_fish_kcal: i64,
     pub gathered_hare_kcal: i64,
+    pub gathered_venison_kcal: i64,
     pub cooked_kcal: i64,
     pub dried_kcal: i64,
     pub wood_stock: i64,
@@ -768,7 +771,9 @@ impl Forager {
             fish_kcal: Kcal((food.fish + food.cooked_fish) as i32),
             dried_fish_kcal: Kcal(food.dried_fish as i32),
             hare_kcal: Kcal((food.hare + food.cooked_hare) as i32),
+            venison_kcal: Kcal((food.venison + food.cooked_venison) as i32),
             dried_hare_kcal: Kcal(food.dried_hare as i32),
+            dried_venison_kcal: Kcal(food.dried_venison as i32),
             log: self.log,
             leaves: self.leaves,
             child_kg: self.child_kg,
@@ -987,6 +992,8 @@ pub struct ValleyState {
     pub hares: Hares,
     pub deer: Deers,
     pub traps: Traps,
+    /// Deer that people killed, where they fell.
+    pub carcasses: Carcasses,
     pub stocks: PlaceStocks,
     pub foragers: Vec<Forager>,
     pub groups: Vec<Group>,
@@ -1641,6 +1648,7 @@ fn empty_day(
         gathered_nuts_kcal: 0,
         gathered_fish_kcal: 0,
         gathered_hare_kcal: 0,
+        gathered_venison_kcal: 0,
         cooked_kcal: 0,
         dried_kcal: 0,
         wood_stock: sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len()),
@@ -2020,6 +2028,7 @@ pub fn create_valley_with_shore(
         hares,
         deer,
         traps: Traps::default(),
+        carcasses: Carcasses::default(),
         stocks,
         foragers,
         groups,
@@ -2485,7 +2494,9 @@ pub fn advance_valley_with_cache(
         let entry = state.queue.pop().expect("peeked entry must pop");
         assert!(entry.minute >= start, "a wake-up cannot be in the past");
         state.minute = entry.minute;
-        if entry.phase == WakePhase::World {
+        if entry.kind == WakeKind::Dies {
+            crate::wounds::fall(state, entry.id, entry.minute);
+        } else if entry.phase == WakePhase::World {
             if minute_of_day(entry.minute) == 0 {
                 finish_day(state, entry.minute);
             }
@@ -2687,6 +2698,7 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.gathered_nuts_kcal);
     h.write_i64(d.gathered_fish_kcal);
     h.write_i64(d.gathered_hare_kcal);
+    h.write_i64(d.gathered_venison_kcal);
     h.write_i64(d.cooked_kcal);
     h.write_i64(d.dried_kcal);
     h.write_i64(d.wood_stock);
@@ -2745,6 +2757,7 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.eaten.eaten_store_kcal);
     h.write_i64(d.eaten.eaten_fish_kcal);
     h.write_i64(d.eaten.eaten_hare_kcal);
+    h.write_i64(d.eaten.eaten_venison_kcal);
     h.write_i64(d.fire_dark_hours);
     h.write_i64(d.logs_cut);
     h.write_i64(d.axes_made);
@@ -2777,6 +2790,7 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     h.write_i64(t.regrown_kcal);
     h.write_i64(t.fish_grown_kcal);
     h.write_i64(t.hare_kcal);
+    h.write_i64(t.venison_kcal);
     h.write_i64(t.lost_kcal);
     h.write_i64(t.metabolized_kcal);
     h.write_i64(t.gathered_kcal);

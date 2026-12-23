@@ -355,6 +355,8 @@ pub struct ValleyConfig {
     pub hare_kcal: Kcal,
     /// Food in a kg of its meat.
     pub hare_kcal_per_kg: Kcal,
+    /// Food in a kg of the meat of deer, with the fat on it.
+    pub venison_kcal_per_kg: Kcal,
     /// Hours raw hare keeps in the warm and in the cold half of the year.
     pub hare_keeps_warm_hours: i32,
     pub hare_keeps_cold_hours: i32,
@@ -782,6 +784,7 @@ impl Default for ValleyConfig {
             hare_life_days: 1_825,
             hare_kcal: Kcal(2_000),
             hare_kcal_per_kg: Kcal(1_300),
+            venison_kcal_per_kg: Kcal(1_050),
             hare_keeps_warm_hours: 24,
             hare_keeps_cold_hours: 96,
             trap_wood: Kg(15),
@@ -2206,6 +2209,12 @@ impl ValleyConfig {
             ("hare_grams", self.hare_grams, 1_000, 6_000),
             ("hare_kcal", self.hare_kcal.0, 500, 10_000),
             ("hare_kcal_per_kg", self.hare_kcal_per_kg.0, 500, 5_000),
+            (
+                "venison_kcal_per_kg",
+                self.venison_kcal_per_kg.0,
+                500,
+                5_000,
+            ),
             ("trap_wood", self.trap_wood.0, 5, 60),
             ("trap_idea_per_mille", self.trap_idea_per_mille.0, 0, 1_000),
             (

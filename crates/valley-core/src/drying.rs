@@ -187,7 +187,7 @@ pub(crate) fn put_by(
     let person = &mut state.foragers[id];
     let done = |h: &&Hanging| h.dried >= enough;
     let mut dry = 0;
-    for food in [FoodKind::Fish, FoodKind::Hare] {
+    for food in [FoodKind::Fish, FoodKind::Hare, FoodKind::Venison] {
         let hung = person.larder.hanging.iter().filter(done);
         let kcal: i32 = hung.filter(|h| h.food == food).map(|h| h.kcal.0).sum();
         if kcal > 0 {

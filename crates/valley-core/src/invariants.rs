@@ -323,7 +323,8 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     let energy_diff = (state.totals.initial_kcal
         + state.totals.regrown_kcal
         + state.totals.fish_grown_kcal
-        + state.totals.hare_kcal)
+        + state.totals.hare_kcal
+        + state.totals.venison_kcal)
         - (end_energy_total
             + state.totals.metabolized_kcal
             + state.totals.lost_kcal
