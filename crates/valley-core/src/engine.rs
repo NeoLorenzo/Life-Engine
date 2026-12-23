@@ -67,9 +67,6 @@ use crate::wake::{arrival, person_wake_with_workspace};
 use crate::ways::{WalkPlan, WayMemory};
 use crate::world::world_wake_with_workspace;
 
-/// The observer keeps the last 3 days of events; experiments read daily summaries instead.
-pub const EVENT_HISTORY_DAYS: usize = 3;
-
 /// Active pregnancy state recorded on a woman at conception.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pregnancy {
@@ -1030,8 +1027,7 @@ pub struct ValleyState {
     pub huts: Vec<Hut>,
     pub totals: ValleyTotals,
     pub harvest: Harvest,
-    pub event_days: Vec<Vec<ValleyEvent>>,
-    /// When false, skips retaining `last_interval` and `event_days` (daily summaries/totals remain exact).
+    /// When false, skips retaining `last_interval` (daily summaries/totals remain exact).
     pub record_events: bool,
     pub days: Vec<DaySummary>,
     pub today: DaySummary,
@@ -2009,10 +2005,6 @@ fn settle_valley(
             ..ValleyTotals::default()
         },
         harvest,
-        event_days: vec![vec![ValleyEvent::Harvest(HarvestEvent {
-            minute: Minute::ZERO,
-            harvest,
-        })]],
         record_events: true,
         days: Vec::new(),
         today,
@@ -2125,19 +2117,15 @@ pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
     out
 }
 
-/// Deep-clones mutable state while sharing immutable layout, nav, and finished event days.
+/// Deep-clones mutable state while sharing immutable layout and nav.
 #[inline]
 pub fn clone_valley(state: &ValleyState) -> ValleyState {
     state.clone()
 }
 
 fn record(state: &mut ValleyState, events: Vec<ValleyEvent>) {
-    if !state.record_events {
-        return;
-    }
-    state.last_interval.extend(events.iter().cloned());
-    if let Some(day_log) = state.event_days.last_mut() {
-        day_log.extend(events);
+    if state.record_events {
+        state.last_interval.extend(events);
     }
 }
 
@@ -2274,12 +2262,6 @@ fn finish_day(state: &mut ValleyState, minute: Minute) {
         &state.groups,
         &state.huts,
     );
-    if state.record_events {
-        state.event_days.push(Vec::new());
-        if state.event_days.len() > EVENT_HISTORY_DAYS {
-            state.event_days.remove(0);
-        }
-    }
 }
 
 /// Reusable simulation workspace holding shared A* search buffers, geometry caches, and
