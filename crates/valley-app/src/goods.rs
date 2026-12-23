@@ -16,6 +16,7 @@ use crate::fibre::{BUNCHES, nettles_mesh, scar_mesh};
 use crate::geometry::{ModelMeshData, terrain_basis};
 use crate::ground::Ground;
 use crate::hares::hare_meshes;
+use crate::hunt::{HUNT_PARTS, HuntPart, draw_kept, hunt_meshes, strip_mesh};
 use crate::people::{Part, part_mesh};
 use crate::season::{ROCK_GREY, visual_hash01};
 use crate::snapshot::{HutSnap, LiveSnapshot};
@@ -39,6 +40,50 @@ const NUT_HEAP_KG: [f32; 14] = [
     0.4, 0.6, 0.9, 1.4, 2.1, 3.2, 4.8, 7.2, 11.0, 16.0, 24.0, 36.0, 55.0, 85.0,
 ];
 const NUTS_KG_M3: f32 = 550.0;
+
+/// What a piece of food that was an animal is of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Flesh {
+    #[default]
+    Fish,
+    Hare,
+    Venison,
+}
+
+impl Flesh {
+    pub const fn of(food: FoodKind) -> Self {
+        match food {
+            FoodKind::Hare | FoodKind::CookedHare | FoodKind::DriedHare => Self::Hare,
+            FoodKind::Venison | FoodKind::CookedVenison | FoodKind::DriedVenison => Self::Venison,
+            _ => Self::Fish,
+        }
+    }
+
+    const fn thing(self) -> Thing {
+        match self {
+            Self::Fish => Thing::Fish,
+            Self::Hare => Thing::Meat,
+            Self::Venison => Thing::Hunt(HuntPart::Strip),
+        }
+    }
+
+    /// A piece of a kilogram, hanging from the origin.
+    pub fn mesh(self) -> ModelMeshData {
+        match self {
+            Self::Fish => fish_mesh(),
+            Self::Hare => meat_mesh(),
+            Self::Venison => strip_mesh(),
+        }
+    }
+
+    pub const fn fresh(self) -> [f32; 3] {
+        FRESH[self as usize]
+    }
+
+    pub const fn roast(self) -> [f32; 3] {
+        ROAST[self as usize]
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Thing {
@@ -77,9 +122,11 @@ pub enum Thing {
     Nettles(usize, bool),
     Nuts(usize),
     Deer(DeerPart),
+    Hunt(HuntPart),
 }
 
-pub const THINGS: usize = DEER + DEER_PARTS;
+pub const THINGS: usize = HUNT + HUNT_PARTS;
+const HUNT: usize = DEER + DEER_PARTS;
 const DEER: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len();
 const NETTLES: usize = 21;
 
@@ -110,6 +157,7 @@ impl Thing {
             Self::Nettles(more, dry) => NETTLES + more + if dry { BUNCHES } else { 0 },
             Self::Nuts(size) => NETTLES + 2 * BUNCHES + size,
             Self::Deer(part) => DEER + part as usize,
+            Self::Hunt(part) => HUNT + part as usize,
         }
     }
 }
@@ -137,6 +185,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
     }
     out.extend(NUT_HEAP_KG.map(nut_heap_mesh));
     out.extend(deer_meshes());
+    out.extend(hunt_meshes());
     out
 }
 
@@ -151,10 +200,10 @@ const NUT: [f32; 3] = [0.62, 0.41, 0.20];
 const FRESH_FISH: [f32; 3] = [0.62, 0.68, 0.68];
 const DRY_FISH: [f32; 3] = [0.70, 0.46, 0.22];
 const ROAST_FISH: [f32; 3] = [0.66, 0.44, 0.24];
-/// Fish is drawn in the first of these pairs of colours and hare in the second.
-const FRESH: [[f32; 3]; 2] = [FRESH_FISH, [0.60, 0.25, 0.20]];
-const DRY: [[f32; 3]; 2] = [DRY_FISH, [0.36, 0.15, 0.09]];
-const ROAST: [[f32; 3]; 2] = [ROAST_FISH, [0.48, 0.25, 0.13]];
+/// The colours of each [`Flesh`].
+const FRESH: [[f32; 3]; 3] = [FRESH_FISH, [0.60, 0.25, 0.20], [0.50, 0.13, 0.11]];
+const DRY: [[f32; 3]; 3] = [DRY_FISH, [0.36, 0.15, 0.09], [0.25, 0.09, 0.07]];
+const ROAST: [[f32; 3]; 3] = [ROAST_FISH, [0.48, 0.25, 0.13], [0.40, 0.20, 0.11]];
 /// The inside of a skin, raw and dry, and its fur once it has been smoked.
 const RAW_SKIN: [f32; 3] = [0.76, 0.52, 0.46];
 const DRY_SKIN: [f32; 3] = [0.78, 0.69, 0.54];
@@ -948,15 +997,14 @@ fn hung_x(i: usize, n: usize) -> f32 {
     1.24 * (i as f32 / (n - 1) as f32 - 0.5)
 }
 
-/// Fish and halves of hare shown for each lot on the racks, one for each kilogram: how dry each is,
-/// and whether it is hare.
-pub fn food_hanging(goods: &Goods) -> Vec<(f32, bool)> {
+/// Pieces shown for each lot on the racks, one for each kilogram: how dry each is, and of what.
+pub fn food_hanging(goods: &Goods) -> Vec<(f32, Flesh)> {
     let mut out = Vec::new();
     let mut kg = 0.0;
     for lot in &goods.hanging {
         kg += lot.kg;
         let n = ((kg / FISH_KG).round() as usize).max(usize::from(kg > 0.0));
-        out.resize(n.max(out.len()), (lot.dry, lot.hare));
+        out.resize(n.max(out.len()), (lot.dry, lot.flesh));
     }
     out
 }
@@ -1304,7 +1352,7 @@ fn draw_store(
     let laid = built * FLOOR_STICKS as f32;
     let top = |from: f32| if laid > from { FLOOR_TOP } else { 0.0 };
 
-    // Only nuts, dried fish and dried hare keep, so nothing else is ever put by.
+    // Only nuts and what has been dried keep, so nothing else is ever put by.
     let nuts = goods.food_kg[FoodKind::Nuts.index()];
     if nuts > 0.0 {
         let size = (0..NUT_HEAP_KG.len())
@@ -1330,11 +1378,18 @@ fn draw_store(
         let kg = goods.food_kg[food.index()];
         ((kg / DRIED_FISH_KG).round() as usize).max(usize::from(kg > 0.0))
     };
-    let fish = pieces(FoodKind::DriedFish);
-    let n = fish + pieces(FoodKind::DriedHare);
-    if n > 0 {
+    let dried = [
+        FoodKind::DriedFish,
+        FoodKind::DriedHare,
+        FoodKind::DriedVenison,
+    ];
+    let all: Vec<Flesh> = dried
+        .iter()
+        .flat_map(|&food| std::iter::repeat_n(Flesh::of(food), pieces(food)))
+        .collect();
+    if !all.is_empty() {
         let at = floor * Mat4::from_translation(Vec3::new(0.0, top(20.0), FISH_Z));
-        for (i, m) in fish_stack(n).into_iter().enumerate() {
+        for (i, m) in fish_stack(all.len()).into_iter().enumerate() {
             let h = |k: usize| hash(id * 53 + i, k);
             let m = if goods.floor {
                 m
@@ -1345,9 +1400,8 @@ fn draw_store(
                 let mid = Vec3::new(out.x, 0.016 + 0.022 * (i / 4) as f32, out.y);
                 lying_fish(mid - way * FISH_M * 0.5, way, 0.52)
             };
-            let hare = i >= fish;
-            let c = shade(DRY[usize::from(hare)], 0.80 + 0.38 * h(67));
-            put(flesh(hare), at * m, c);
+            let c = shade(DRY[all[i] as usize], 0.80 + 0.38 * h(67));
+            put(all[i].thing(), at * m, c);
         }
     }
 
@@ -1392,6 +1446,7 @@ fn draw_store(
             WHITE,
         );
     }
+    draw_kept(floor, goods, id, put);
     for i in 0..goods.stones.max(0) {
         let at = Vec3::new(0.50, 0.0, 0.85 - 0.18 * i as f32);
         put(Thing::Stone, floor * Mat4::from_translation(at), WHITE);
@@ -1444,7 +1499,7 @@ fn draw_racks(
             .iter()
             .flat_map(|&(z, y, n)| (0..n).map(move |i| Vec3::new(hung_x(i, n), y - 0.012, z)));
         // Racks fill up one after another; more than they were built for hangs between.
-        for (i, &(dry, hare)) in food.iter().enumerate() {
+        for (i, &(dry, flesh)) in food.iter().enumerate() {
             let whose = (i / FISH_ON_A_RACK) % racks.max(1);
             if whose != rack {
                 continue;
@@ -1463,8 +1518,8 @@ fn draw_racks(
                 * turn
                 * Mat4::from_rotation_y((h(70) - 0.5) * 0.7)
                 * Mat4::from_scale(thin * size);
-            let c = mix(FRESH[usize::from(hare)], DRY[usize::from(hare)], dry);
-            put(flesh(hare), m, shade(c, 0.88 + 0.22 * h(71)));
+            let c = mix(flesh.fresh(), DRY[flesh as usize], dry);
+            put(flesh.thing(), m, shade(c, 0.88 + 0.22 * h(71)));
         }
     }
 }
@@ -1503,12 +1558,12 @@ fn spit_sticks(fire: Vec2, k: usize, foot: f32) -> Vec<Pole> {
     out
 }
 
-/// The fish or halves of hare of someone at a spit, turned by `turn`: one for each kilogram, side by
+/// The fish, halves of hare or cuts of venison of someone at a spit, turned by `turn`: one for each kilogram, side by
 /// side on the stick.
 pub fn draw_roast(
     ground: &mut Ground<'_>,
     (fire, k): (Vec2, usize),
-    (kg, hare): (f32, bool),
+    (kg, flesh): (f32, Flesh),
     turn: f32,
     mut put: impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
@@ -1527,15 +1582,11 @@ pub fn draw_roast(
         let m = Mat4::from_rotation_translation(spin * lay, Vec3::new(p.x, foot + up, p.y))
             * Mat4::from_translation(Vec3::Y * FISH_M * 0.60);
         put(
-            flesh(hare),
+            flesh.thing(),
             m,
-            shade(ROAST[usize::from(hare)], 0.85 + 0.3 * hash(i, 74)),
+            shade(flesh.roast(), 0.85 + 0.3 * hash(i, 74)),
         );
     }
-}
-
-fn flesh(hare: bool) -> Thing {
-    if hare { Thing::Meat } else { Thing::Fish }
 }
 
 /// The logs of a hut and the leaves on it, both by how many there really are. `tying` is how much of
@@ -1629,12 +1680,12 @@ mod tests {
     #[test]
     fn a_fish_hangs_for_every_kilogram_and_is_as_dry_as_its_lot() {
         let goods = Goods {
-            hanging: [(4.0, 0.9, false), (2.6, 0.2, true)]
-                .map(|(kg, dry, hare)| Hung { kg, dry, hare })
+            hanging: [(4.0, 0.9, Flesh::Fish), (2.6, 0.2, Flesh::Hare)]
+                .map(|(kg, dry, flesh)| Hung { kg, dry, flesh })
                 .to_vec(),
             ..Goods::default()
         };
-        let (old, new) = ((0.9, false), (0.2, true));
+        let (old, new) = ((0.9, Flesh::Fish), (0.2, Flesh::Hare));
         assert_eq!(food_hanging(&goods), [old, old, old, old, new, new, new]);
         assert!(food_hanging(&Goods::default()).is_empty());
         assert_eq!(HUNG.iter().map(|h| h.2).sum::<usize>(), FISH_ON_A_RACK);

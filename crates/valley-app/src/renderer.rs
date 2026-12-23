@@ -31,6 +31,7 @@ use crate::geometry::{
 use crate::goods::{THINGS, Thing, bed_lift, draw_camps, draw_hut, draw_roast, thing_meshes};
 use crate::ground::Ground;
 use crate::hares::{HareView, coat, draw_hares};
+use crate::hunt::draw_hunt;
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
     Animator, Goal, PARTS, Tick, chop_reach_m, ease, lie_down, part_mesh, place_parts, roast_turn,
@@ -1793,16 +1794,28 @@ pub fn build_frame_data(
     draw_traps(snap, &hares, &mut ground, |thing, m, c| {
         push_thing(buckets, thing, m, c);
     });
+    let year = year_fraction(world.sky, display_minute);
+    let water = Shallows::of(world);
+    let depth = |at: Vec2| water.depth_m(at.x, at.y);
+    draw_hunt(
+        &snap.hunt,
+        &hares,
+        year,
+        &mut ground,
+        depth,
+        |thing, m, c| {
+            push_thing(buckets, thing, m, c);
+        },
+    );
 
     let deer = DeerView {
         config: &world.config,
         half_cm: world.half_cm,
         display_minute,
         watched: scene_sec,
-        year: year_fraction(world.sky, display_minute),
+        year,
         eye,
     };
-    let water = Shallows::of(world);
     // They wade with their hooves on the bed.
     let floor = |x: f32, z: f32| ground.height(x, z) - water.depth_m(x, z).unwrap_or(0.0);
     draw_deer(&snap.deer, &deer, floor, |part, m, c| {
@@ -1881,7 +1894,7 @@ pub fn build_frame_data(
         {
             let turn = roast_turn(figure.motion.cycle);
             let buckets = &mut scratch.buckets;
-            let what = (cooking.kg, cooking.hare);
+            let what = (cooking.kg, cooking.flesh);
             draw_roast(&mut ground, spit, what, turn, |thing, m, c| {
                 push_thing(&mut buckets[MeshSlot::Things as usize..], thing, m, c);
             });
@@ -2190,7 +2203,7 @@ mod tests {
     use std::time::Instant;
     use valley_core::calendar::day_of;
     use valley_core::engine::{
-        ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
+        Forager, ValleyState, ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
     };
     use valley_core::food::FoodKind;
     use valley_core::hares::Doing;
@@ -2541,6 +2554,7 @@ mod tests {
     #[test]
     #[ignore = "pictures to look at; needs a graphics card"]
     fn camp_pictures() {
+        use crate::goods::Flesh;
         use valley_core::cooking::Structure;
         let wishes: [(&str, i64, Wish); 47] = [
             ("hare-home", 3, |_, s| {
@@ -2548,7 +2562,11 @@ mod tests {
             }),
             ("hare-spit", 3, |c, s| {
                 let mut people = s.persons.iter();
-                let p = people.find(|p| p.goods.cooking.is_some_and(|k| k.on_spit && k.hare))?;
+                let p = people.find(|p| {
+                    p.goods
+                        .cooking
+                        .is_some_and(|k| k.on_spit && k.flesh == Flesh::Hare)
+                })?;
                 let (at, way) = c.cook_seat(p.id)?;
                 view(at + way * 0.8, 0.5, right_of(way), 3.6, 0.30)
             }),
@@ -2595,7 +2613,7 @@ mod tests {
                 let mut people = s.persons.iter();
                 let p = people.find(|p| {
                     by_day(s) && {
-                        let hung = p.goods.hanging.iter().filter(|h| h.hare);
+                        let hung = p.goods.hanging.iter().filter(|h| h.flesh == Flesh::Hare);
                         hung.map(|h| h.kg).sum::<f32>() > 1.4
                     }
                 })?;
@@ -3003,6 +3021,343 @@ mod tests {
         }
         let missed: Vec<&str> = wishes.iter().map(|w| w.0).collect();
         println!("never seen: {missed:?}");
+    }
+
+    /// One frame of something at `at`, saved as `target/pictures/hunt-{name}.png`, or a strip of
+    /// frames at these seconds after the minute of the snapshot.
+    #[allow(clippy::too_many_arguments)]
+    fn hunt_shot(
+        studio: &mut Studio,
+        world: &mut StaticWorld,
+        snap: &LiveSnapshot,
+        at: Vec2,
+        (up, far, pitch, yaw): (f32, f32, f32, f32),
+        seconds: &[f32],
+        name: &str,
+    ) {
+        let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+        let y = Ground::new(&world.nav.mesh, world.half_cm).height(at.x, at.y);
+        camera.target = Vec3::new(at.x, y + up, at.y);
+        (camera.distance, camera.pitch) = (far, pitch);
+        // From the first side without a trunk in the way.
+        let clear = |yaw: f32| {
+            let ray = Vec2::from_angle(-yaw).perp();
+            world.plants.near(at, far).all(|p| {
+                let d = plan(p.pos) - at;
+                let near = d.dot(ray).clamp(0.0, far) * ray;
+                !matches!(p.kind, PlantKind::Tree | PlantKind::Hazel) || (d - near).length() > 1.6
+            })
+        };
+        let turns =
+            (0..21).map(|k| 0.15 * (k as f32 * 0.5).ceil() * if k % 2 == 0 { 1.0 } else { -1.0 });
+        let turns = turns.collect::<Vec<_>>();
+        let turn = turns.into_iter().find(|t| clear(yaw + t));
+        camera.yaw = yaw + turn.unwrap_or(0.0);
+        let mut now = 0.0;
+        let mut sheet: Vec<u8> = Vec::new();
+        for &second in seconds {
+            while second - now > 1e-4 {
+                let dt = (second - now).min(1.0 / 30.0);
+                studio.frame(world, snap, &camera, dt);
+                now += dt;
+            }
+            sheet.extend(studio.picture());
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        let high = HEIGHT * seconds.len() as u32;
+        let path = dir.join(format!("hunt-{name}.png"));
+        image::save_buffer(path, &sheet, WIDTH, high, image::ColorType::Rgba8).expect("saved");
+    }
+
+    /// People who know spears and deer hunting go about it for some days, saved as
+    /// `target/pictures/hunt-*.png`: every kind of work of a hunt as it first comes about.
+    /// `SHOTS=wait,throw` takes only those.
+    /// `cargo test --release -p valley-app hunt_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn hunt_pictures() {
+        use crate::people::Act;
+        use valley_core::shots::Struck;
+        use valley_core::tasks::ActionReason as R;
+        type Wish = fn(&ValleyState, &Forager) -> bool;
+        fn is(p: &Forager, reason: R) -> bool {
+            p.task.as_ref().is_some_and(|t| t.reason == reason)
+        }
+        fn left(s: &ValleyState, p: &Forager) -> Option<i64> {
+            let c = s.carcasses.list.iter().find(|c| {
+                is(p, R::CuttingUpADeer)
+                    && valley_core::geometry::distance(c.at, p.position).0 < 200
+            })?;
+            let since = s.minute.0 - p.task.as_ref()?.start_minute.0;
+            let room = valley_core::carcass::meat_room(&s.config, p);
+            Some(i64::from(c.after(since, room).1.0) * 100 / i64::from(c.whole.0.max(1)))
+        }
+        let shot = |s: &ValleyState, p: &Forager| {
+            let now = s.minute.0 * 6_000;
+            s.arms
+                .log
+                .iter()
+                .rev()
+                .find(|l| l.who == p.id && l.cs >= now)
+                .copied()
+        };
+        let wishes: [(&str, Wish); 26] = [
+            ("pole", |_, p| is(p, R::CuttingAPole)),
+            ("hare-throw", |s, p| {
+                is(p, R::ThrowingASpear)
+                    && s.arms.log.iter().any(|l| {
+                        let by = |at| valley_core::geometry::distance(at, l.to).0 < 250;
+                        l.who == p.id
+                            && l.cs >= s.minute.0 * 6_000
+                            && s.hares
+                                .poses(&s.config, l.cs / 100)
+                                .any(|(_, pose)| by(pose.point))
+                    })
+            }),
+            ("scrape", |s, p| {
+                is(p, R::MakingASpear) && Act::of(s, p) == Act::ScrapeASpear
+            }),
+            ("harden", |s, p| {
+                is(p, R::MakingASpear) && Act::of(s, p) == Act::HardenASpear
+            }),
+            ("look", |_, p| is(p, R::LookingForDeer)),
+            ("stalk", |_, p| is(p, R::StalkingDeer)),
+            ("wait", |_, p| is(p, R::WaitingForDeer)),
+            ("stalk-hare", |_, p| is(p, R::StalkingAHare)),
+            ("drive", |_, p| is(p, R::DrivingDeer)),
+            ("practice", |_, p| {
+                is(p, R::PractisingThrows)
+                    && p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Throw)
+            }),
+            ("throw", |s, p| {
+                s.arms.log.iter().any(|l| {
+                    l.who == p.id && l.cs >= s.minute.0 * 6_000 && is(p, R::ThrowingASpear)
+                })
+            }),
+            ("hit", |s, p| {
+                s.arms.log.iter().any(|l| {
+                    l.who == p.id
+                        && l.cs >= s.minute.0 * 6_000
+                        && matches!(
+                            l.hit,
+                            Struck::Animal {
+                                mark: valley_core::shots::Mark::Deer(_),
+                                ..
+                            }
+                        )
+                })
+            }),
+            ("hare-hit", |s, p| {
+                s.arms.log.iter().any(|l| {
+                    l.who == p.id
+                        && l.cs >= s.minute.0 * 6_000
+                        && matches!(
+                            l.hit,
+                            Struck::Animal {
+                                mark: valley_core::shots::Mark::Hare(_),
+                                ..
+                            }
+                        )
+                })
+            }),
+            ("fetch", |_, p| is(p, R::FetchingASpear)),
+            ("trail", |_, p| is(p, R::FollowingATrail)),
+            ("search", |_, p| is(p, R::SearchingForATrail)),
+            ("to-carcass", |_, p| is(p, R::GoingToACarcass)),
+            ("butcher-hide", |s, p| left(s, p).is_some_and(|l| l > 97)),
+            ("butcher-legs", |s, p| {
+                left(s, p).is_some_and(|l| (45..80).contains(&l))
+            }),
+            ("butcher-ribs", |s, p| left(s, p).is_some_and(|l| l < 20)),
+            ("carry", |_, p| {
+                is(p, R::CarryingMeatHome)
+                    && p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Walk)
+            }),
+            ("roast", |_, p| {
+                p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Cook)
+                    && p.carried.iter().any(|l| l.food == FoodKind::Venison)
+            }),
+            ("hang", |_, p| {
+                p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Hang)
+                    && p.carried.iter().any(|l| l.food == FoodKind::Venison)
+            }),
+            ("kept", |_, p| {
+                p.hunting.kept.hides > 0
+                    && p.weapons.spears > 0
+                    && p.position == p.hearth
+                    && p.task.as_ref().is_some_and(|t| t.kind != TaskKind::Walk)
+            }),
+            ("carcass", |s, p| {
+                s.carcasses
+                    .list
+                    .iter()
+                    .any(|c| c.by.contains(&p.id) && c.worked == 0)
+            }),
+            ("bones", |s, p| {
+                s.carcasses
+                    .list
+                    .iter()
+                    .any(|c| c.by.contains(&p.id) && c.left.0 == 0)
+            }),
+        ];
+        let only = std::env::var("SHOTS").ok();
+        let mut wanted: Vec<(&str, Wish)> = wishes
+            .into_iter()
+            .filter(|w| only.as_ref().is_none_or(|o| o.split(',').any(|n| n == w.0)))
+            .collect();
+
+        let mut cfg = RunSettings::default().to_valley_config().expect("valid");
+        cfg.founders = 24;
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        for p in &mut state.foragers {
+            p.weapons.knows_spears = true;
+            p.hunting.knows = true;
+            p.weapons.thrown = 400;
+            // What hunting has brought them so far.
+            for ledger in &mut p.hunting.ledgers {
+                ledger.kcal = 400_000;
+            }
+            p.stone += 2;
+            state.totals.initial_stones += 2;
+        }
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let days: i64 = std::env::var("DAYS").map_or(20, |d| d.parse().expect("days"));
+        for minute in state.minute.0..days * 1_440 {
+            advance_valley_with_cache(&mut state, Minute(minute), &mut workspace);
+            if !(6 * 60..20 * 60).contains(&(minute % 1_440)) {
+                continue;
+            }
+            if minute > 3 * 1_440 && minute % 1_440 == 9 * 60 {
+                // Somebody has hit the deer nearest to them in the chest.
+                let cs = minute * 6_000 + 100;
+                let free = |p: &&Forager| {
+                    p.alive && p.nature.work_per_mille.0 >= 1_000 && p.hunting.trail.is_none()
+                };
+                let deer = |p: &Forager| {
+                    let far = |d: &valley_core::deer::Deer| {
+                        let at = state.deer.pose(d, minute * 60).point;
+                        (
+                            valley_core::geometry::distance(at, p.position).0,
+                            d.id,
+                            (at.x.0, at.y.0),
+                        )
+                    };
+                    let grown =
+                        |d: &&valley_core::deer::Deer| !d.is_calf(&state.config, state.minute);
+                    state.deer.list.iter().filter(grown).map(far).min()
+                };
+                let near = state
+                    .foragers
+                    .iter()
+                    .filter(free)
+                    .filter_map(|p| Some((deer(p)?, p.id)));
+                if let Some(((_, id, at), who)) = near.min() {
+                    use valley_core::shots::{Missile, Part as Hit};
+                    let at = PointCm::new(Cm(at.0), Cm(at.1));
+                    valley_core::wounds::wound(
+                        &mut state,
+                        id,
+                        cs,
+                        Hit::Chest,
+                        who,
+                        Missile::Spear,
+                        at,
+                    );
+                    let trail = valley_core::hunting::Trail::new(id, Hit::Chest, cs, at);
+                    state.foragers[who].hunting.trail = Some(trail);
+                }
+            }
+            let mut found = Vec::new();
+            wanted.retain(|&(name, wish)| {
+                let who = state.foragers.iter().find(|p| p.alive && wish(&state, p));
+                found.extend(who.map(|p| (name, p.id)));
+                who.is_none()
+            });
+            if found.is_empty() {
+                if wanted.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            let metres =
+                |p: PointCm| Vec2::new(p.x.0 as f32 - half_cm, p.y.0 as f32 - half_cm) * 0.01;
+            for (name, id) in found {
+                let p = &state.foragers[id];
+                println!(
+                    "{name}: minute {minute}, person {id}, {:?}",
+                    p.task.as_ref().map(|t| t.reason)
+                );
+                studio.scratch = FrameScratch {
+                    camps: std::mem::take(&mut studio.scratch.camps),
+                    ..Default::default()
+                };
+                let far = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                studio.frame(&mut world, &snap, &far, 0.0);
+                let stands = studio.scratch.animator.get(id).map(|f| plan(f.pos));
+                let mut at = stands.unwrap_or_else(|| metres(p.position));
+                let mut from = (0.8, 4.6, 0.22, 0.9);
+                let mut seconds: Vec<f32> = vec![1.0, 2.0];
+                match name {
+                    "carcass" | "bones" => {
+                        let mut all = state.carcasses.list.iter();
+                        let c = all.find(|c| c.by.contains(&id)).expect("it lies there");
+                        at = metres(c.at);
+                        from = (0.2, 4.5, 0.55, 0.9);
+                        seconds = vec![1.0];
+                    }
+                    "kept" => {
+                        let plot = studio.scratch.camps.place(Item::Store(id)).copied();
+                        at = plot.map_or(at, |p| p.mid);
+                        from = (0.1, 5.0, 0.7, 0.9);
+                        seconds = vec![1.0];
+                    }
+                    "throw" | "hit" | "hare-hit" | "hare-throw" | "practice" => {
+                        let l = shot(&state, p).expect("they throw");
+                        let (a, b) = (metres(l.from), metres(l.to));
+                        println!("  {l:?}");
+                        let way = b - a;
+                        // Over the shoulder of whoever throws.
+                        at = a + way.normalize_or(Vec2::Y) * 1.5;
+                        let back = right_of(way) * 0.8 - way;
+                        from = (0.9, 5.0, 0.2, back.x.atan2(back.y));
+                        let let_go = (l.cs - minute * 6_000) as f32 * 0.01;
+                        let lands = (l.lands - minute * 6_000) as f32 * 0.01;
+                        let fly = lands - let_go;
+                        seconds = [-0.7, -0.12, 0.0].map(|t| let_go + t).to_vec();
+                        seconds.extend([0.25, 0.6, 0.95].map(|t| let_go + t * fly + 0.01));
+                        seconds.extend([0.3, 1.5].map(|t| lands + t));
+                    }
+                    _ if p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Walk) => {
+                        // They walk through the picture.
+                        let snap_p = snap.persons.iter().find(|s| s.id == id).expect("lives");
+                        let route = snap_p.route.as_ref();
+                        let here = route.and_then(|r| r.sample(minute as f64 + 1.5 / 60.0));
+                        at = here.map_or(at, |h| plan(Vec3::from_array(h)));
+                        let way = route.and_then(|r| r.heading(minute as f64 + 1.5 / 60.0));
+                        let side = right_of(way.map_or(Vec2::Y, plan));
+                        from.3 = side.x.atan2(side.y);
+                    }
+                    _ => {}
+                }
+                hunt_shot(&mut studio, &mut world, &snap, at, from, &seconds, name);
+            }
+        }
+        println!(
+            "never seen: {:?}",
+            wanted.iter().map(|w| w.0).collect::<Vec<_>>()
+        );
+        println!("{:?}", state.arms.of(valley_core::shots::Missile::Spear));
     }
 
     /// Pictures of hares, saved as `target/pictures/hare-*.png`: every way they hold themselves in a
@@ -3647,7 +4002,7 @@ mod tests {
                 hanging: vec![crate::camp::Hung {
                     kg: 7.0,
                     dry: 0.5,
-                    hare: false,
+                    flesh: crate::goods::Flesh::Fish,
                 }],
                 bed_kg: 5,
                 bed_share: 1.0,

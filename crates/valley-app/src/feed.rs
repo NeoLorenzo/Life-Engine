@@ -7,6 +7,7 @@ use valley_core::calendar::{season_of, year_of};
 use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
 use valley_core::hides::SkinWork;
+use valley_core::hunting::HuntNews;
 use valley_core::huts::Hut;
 use valley_core::mesh::mesh_height;
 use valley_core::nature::Sex;
@@ -364,6 +365,23 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::EatingFromTheStore | R::GoingHomeToEatFromTheStore => Icon::Store,
         R::FetchingAChild | R::WaitingToBeCarried | R::Carried => Icon::Baby,
         R::WaitingToSetOff | R::MovingCamp => Icon::TentMoved,
+        R::CuttingAPole
+        | R::MakingASpear
+        | R::GoingHomeToMakeASpear
+        | R::ThrowingASpear
+        | R::PractisingThrows
+        | R::FetchingASpear => Icon::Spear,
+        R::StalkingAHare | R::PickingUpAHare => Icon::Hare,
+        R::LookingForDeer
+        | R::StalkingDeer
+        | R::GoingToWaitForDeer
+        | R::WaitingForDeer
+        | R::DrivingDeer
+        | R::FollowingATrail
+        | R::SearchingForATrail
+        | R::GoingToACarcass
+        | R::CuttingUpADeer
+        | R::CarryingMeatHome => Icon::Deer,
         R::NoKnownRoute
         | R::Satiated
         | R::WaitingToSwap
@@ -484,6 +502,23 @@ fn small_news(homes: &[Option<usize>], event: &ValleyEvent) -> Option<Told> {
                 }
                 TrapNews::Skinned { killed: false, .. } => {
                     (Icon::Hare, " killed and skinned a hare caught in a trap")
+                }
+            };
+            told(icon, &[e.forager_id], vec![who(e.forager_id), say(text)])
+        }
+        ValleyEvent::Hunt(e) => {
+            let (icon, text) = match e.news {
+                HuntNews::ThoughtOfASpear => (Icon::Idea, " thought of a spear".to_string()),
+                HuntNews::ThoughtOfHunting => (Icon::Idea, " thought of hunting deer".to_string()),
+                HuntNews::MadeASpear => (Icon::Spear, " made a spear".to_string()),
+                HuntNews::FoundADeer => {
+                    (Icon::Deer, " found the deer they had hit, dead".to_string())
+                }
+                HuntNews::LostTheTrail => {
+                    (Icon::Deer, " lost the trail of a wounded deer".to_string())
+                }
+                HuntNews::CutMeat { kcal } => {
+                    (Icon::Deer, format!(" cut {kcal} kcal of meat off a deer"))
                 }
             };
             told(icon, &[e.forager_id], vec![who(e.forager_id), say(text)])
@@ -646,6 +681,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Learnt(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
+        ValleyEvent::Hunt(e) => e.minute,
         _ => state.minute,
     }
     .0

@@ -14,6 +14,7 @@ mod geometry;
 mod goods;
 mod ground;
 mod hares;
+mod hunt;
 mod icons;
 mod inspect;
 mod landscape;

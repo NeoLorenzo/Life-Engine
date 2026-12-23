@@ -61,6 +61,7 @@ pub struct Carcass {
     pub deer: u32,
     pub species: Species,
     pub female: bool,
+    pub birth: Minute,
     /// Its height at the shoulder, and its antlers.
     pub tall_mm: i32,
     pub antlers: Antlers,
@@ -126,6 +127,7 @@ impl Carcass {
             deer: deer.id,
             species: deer.species,
             female: deer.female,
+            birth: deer.birth,
             tall_mm: deer.shoulder_mm(config, died),
             antlers,
             at,
@@ -167,6 +169,20 @@ impl Carcass {
 
     fn food_in(&self, minutes: i64) -> i64 {
         i64::from(self.whole.0) * minutes / (self.work() - self.skinning())
+    }
+
+    /// What some more minutes of work cut off of it, for somebody with so much room for it.
+    fn gives(&self, minutes: i64, room: i64) -> i64 {
+        let cutting = self.worked + minutes - self.worked.max(self.skinning());
+        let most = room.min(i64::from(self.left.0));
+        self.food_in(cutting.max(0)).min(most).max(0)
+    }
+
+    /// Whether the hide is still on it after that, and the food.
+    pub fn after(&self, minutes: i64, room: i64) -> (bool, Kcal) {
+        let hide = self.remains.hides > 0 && self.worked + minutes < self.skinning();
+        let left = i64::from(self.left.0) - self.gives(minutes, room);
+        (hide, Kcal(left as i32))
     }
 
     pub const fn meat(&self, kcal: Kcal) -> FoodLot {
@@ -229,18 +245,13 @@ pub(crate) fn cut_up(state: &mut ValleyState, id: usize, minutes: i64) -> i64 {
     cut(state, id, minutes);
     let room = meat_room(&state.config, &state.foragers[id]);
     let c = &mut state.carcasses.list[i];
+    let kcal = c.gives(minutes, room);
     let before = c.worked;
     c.worked += minutes;
     let mut bag = Remains::default();
     if before < c.skinning() && c.worked >= c.skinning() {
         bag.hides = std::mem::take(&mut c.remains.hides);
     }
-    let cutting = c.worked - before.max(c.skinning());
-    let kcal = c
-        .food_in(cutting.max(0))
-        .min(room)
-        .min(i64::from(c.left.0))
-        .max(0);
     c.left.0 -= kcal as i32;
     if c.left.0 == 0 {
         bag.antlers = std::mem::take(&mut c.remains.antlers);

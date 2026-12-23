@@ -8,6 +8,7 @@ use crate::engine::ValleyState;
 use crate::food::{FoodKind, FoodLot, add_lots};
 use crate::forager::hunt::practice_range;
 use crate::geometry::distance;
+use crate::hares::Hare;
 use crate::hunting::{Trail, Way, aim, by_them};
 use crate::rng::{RngStream, StreamKind};
 use crate::shots::{Mark, Missile, Part, Release, Shot, Struck, is_there, settle};
@@ -48,7 +49,7 @@ pub struct Lying {
     pub owner: usize,
     pub missile: Missile,
     pub at: PointCm,
-    /// Where it was thrown from, and how high it sticks.
+    /// Where it was thrown from, and how high it sticks in a tree.
     pub from: PointCm,
     pub up: i64,
     pub since: Minute,
@@ -67,8 +68,10 @@ pub struct Tally {
 }
 
 /// A hare that was hit and lies where it fell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeadHare {
+    /// The hare as it lived.
+    pub hare: Hare,
     pub at: PointCm,
     pub grams: i32,
     pub died: Minute,
@@ -185,9 +188,9 @@ pub(crate) fn settle_shots(state: &mut ValleyState, minute: Minute) {
             keep(state, release);
             continue;
         }
-        let shot = settle(state, release);
+        let mut shot = settle(state, release);
+        shot.broke = land(state, &shot);
         state.arms.log.push(shot);
-        land(state, &shot);
     }
 }
 
@@ -201,8 +204,8 @@ fn keep(state: &mut ValleyState, release: &Release) {
     tally.at_animals -= 1;
 }
 
-/// What a throw leaves behind: a hit animal, and the spear itself.
-fn land(state: &mut ValleyState, shot: &Shot) {
+/// What a throw leaves behind: a hit animal, and the spear itself. Returns whether that broke.
+fn land(state: &mut ValleyState, shot: &Shot) -> bool {
     let minute = Minute(shot.lands.div_euclid(MINUTE_CS));
     let mut rng = RngStream::for_substream(
         state.config.seed,
@@ -246,6 +249,7 @@ fn land(state: &mut ValleyState, shot: &Shot) {
                 state.arms.hares.push(DeadHare {
                     at: shot.to,
                     grams: hare.grams(&state.config, minute),
+                    hare,
                     died: minute,
                     owner: shot.who,
                 });
@@ -256,7 +260,7 @@ fn land(state: &mut ValleyState, shot: &Shot) {
     let arms = &mut state.arms;
     if rng.int(100) < breaks {
         arms.of_mut(shot.missile).broken += 1;
-        return;
+        return true;
     }
     arms.lying.push(Lying {
         id: arms.next_id,
@@ -264,10 +268,15 @@ fn land(state: &mut ValleyState, shot: &Shot) {
         missile: shot.missile,
         at: shot.to,
         from: shot.from,
-        up: shot.end_up,
+        // It drops out of an animal.
+        up: match shot.hit {
+            Struck::Tree { .. } => shot.end_up.max(1),
+            _ => 0,
+        },
         since: minute,
     });
     arms.next_id += 1;
+    false
 }
 
 /// Every hour: old records and what nobody looks for any more are dropped, and dead hares rot.

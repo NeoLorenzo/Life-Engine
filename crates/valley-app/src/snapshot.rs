@@ -31,6 +31,7 @@ use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
 use crate::fibre::Fibre;
 use crate::ground::Ground;
+use crate::hunt::HuntSnap;
 use crate::landscape::{Land, build_land};
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
 use crate::people::Carrying;
@@ -38,6 +39,7 @@ use crate::plants::{PlantScene, PlantState, PlantsSeen, drawn_plants};
 use crate::season::SkyParams;
 use crate::traps::{TrapSnap, traps_of};
 use crate::work::{Work, carrying_of};
+use valley_core::weapons::Weapons;
 
 /// Minimap texture resolution (baked once per run).
 pub const MINIMAP_SIZE: usize = 256;
@@ -219,6 +221,8 @@ pub struct FollowedDetail {
     pub axe_logs_left: i32,
     pub has_spare_axe: bool,
     pub gear: Gear,
+    pub weapons: Weapons,
+    pub hunts_deer: bool,
     pub total_ties: usize,
     pub close_ties: usize,
     pub top_ties: Vec<TieSummary>,
@@ -261,6 +265,7 @@ pub struct MacroDay {
     pub eaten_store: f64,
     pub eaten_fish: f64,
     pub eaten_hare: f64,
+    pub eaten_venison: f64,
     pub food_on_land: f64,
     pub food_in_stores: f64,
     pub food_in_bodies: f64,
@@ -319,6 +324,7 @@ pub struct LiveSnapshot {
     pub hares: Hares,
     pub deer: Deers,
     pub traps: Vec<TrapSnap>,
+    pub hunt: HuntSnap,
     pub fibre: Fibre,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
     pub plant_changes: Vec<(u32, PlantState)>,
@@ -709,6 +715,7 @@ fn finished_day(state: &ValleyState, d: &DaySummary, before: &MacroDay) -> Macro
         eaten_store: d.eaten.eaten_store_kcal as f64,
         eaten_fish: d.eaten.eaten_fish_kcal as f64,
         eaten_hare: d.eaten.eaten_hare_kcal as f64,
+        eaten_venison: d.eaten.eaten_venison_kcal as f64,
         food_on_land: (d.bush_stock_kcal + d.hazel_stock_kcal + d.fish_kcal).max(0) as f64,
         food_in_stores: stored,
         food_in_bodies: energy.iter().sum(),
@@ -1015,6 +1022,7 @@ pub fn extract_live_snapshot(
         hares: state.hares.clone(),
         deer: state.deer.clone(),
         traps: traps_of(state, half_cm),
+        hunt: HuntSnap::of(state, half_cm),
         fibre: Fibre::of(state),
         plant_changes,
         active_trails,
@@ -1186,6 +1194,8 @@ fn extract_followed_detail(
         axe_logs_left: p.axe.map_or(0, |a| a.logs_left),
         has_spare_axe: p.spare_axe.is_some(),
         gear: p.gear.clone(),
+        weapons: p.weapons.clone(),
+        hunts_deer: p.hunting.knows,
         total_ties,
         close_ties,
         top_ties: ties_vec,
@@ -1230,6 +1240,10 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Knap) => "Striking a flake",
         Some(TaskKind::Strip) => "Cutting bark or nettles",
         Some(TaskKind::Twist) => "Twisting cord",
+        Some(TaskKind::Shape) => "Shaping wood",
+        Some(TaskKind::Wait) => "Keeping still",
+        Some(TaskKind::Throw) => "Throwing",
+        Some(TaskKind::Butcher) => "Cutting up an animal",
         None => "Idle",
     }
 }
@@ -1329,6 +1343,24 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingToStackWood) => "Going to stack wood lying about",
         Some(ActionReason::MakingABed) => "Making a bed of leaves",
         Some(ActionReason::CoveringTheHut) => "Covering the hut with leaves",
+        Some(ActionReason::CuttingAPole) => "Cutting a pole for a spear",
+        Some(ActionReason::MakingASpear) => "Making a spear",
+        Some(ActionReason::GoingHomeToMakeASpear) => "Going home to make a spear",
+        Some(ActionReason::LookingForDeer) => "Looking for deer and their tracks",
+        Some(ActionReason::StalkingDeer) => "Creeping up on deer",
+        Some(ActionReason::StalkingAHare) => "Creeping up on a hare",
+        Some(ActionReason::GoingToWaitForDeer) => "Going to lie in wait for deer",
+        Some(ActionReason::WaitingForDeer) => "Lying in wait for deer",
+        Some(ActionReason::DrivingDeer) => "Driving deer towards the others",
+        Some(ActionReason::ThrowingASpear) => "Throwing a spear",
+        Some(ActionReason::PractisingThrows) => "Practising with a spear",
+        Some(ActionReason::FetchingASpear) => "Fetching a thrown spear",
+        Some(ActionReason::FollowingATrail) => "Following a wounded deer",
+        Some(ActionReason::SearchingForATrail) => "Searching for a lost trail",
+        Some(ActionReason::PickingUpAHare) => "Picking up a hare they hit",
+        Some(ActionReason::GoingToACarcass) => "Going to a dead deer",
+        Some(ActionReason::CuttingUpADeer) => "Cutting up a deer",
+        Some(ActionReason::CarryingMeatHome) => "Carrying meat home",
         None => "—",
     }
 }

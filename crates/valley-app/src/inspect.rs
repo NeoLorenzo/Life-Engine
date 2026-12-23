@@ -7,7 +7,7 @@ use valley_core::food::FoodKind;
 use crate::camera::Camera;
 use crate::camp::{Camps, Goods, Item, Plot, plan};
 use crate::flora;
-use crate::goods::{FISH_ON_A_RACK, food_hanging};
+use crate::goods::{FISH_ON_A_RACK, Flesh, food_hanging};
 use crate::ground::Ground;
 use crate::plants::{PlantKind, PlantState};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
@@ -393,13 +393,20 @@ impl Scene<'_> {
                     }
                     _ => {
                         let racks = g.racks.max(1) as usize;
-                        let here: Vec<(f32, bool)> = (food_hanging(g).into_iter().enumerate())
+                        let here: Vec<(f32, Flesh)> = (food_hanging(g).into_iter().enumerate())
                             .filter(|(k, _)| (k / FISH_ON_A_RACK) % racks == i)
                             .map(|(_, food)| food)
                             .collect();
-                        let halves = here.iter().filter(|(_, hare)| *hare).count();
-                        let mut short = count(here.len() - halves, "fish", "fish");
-                        line("Fish", (here.len() - halves).to_string());
+                        let of = |kind: Flesh| here.iter().filter(|f| f.1 == kind).count();
+                        let (fish, halves) = (of(Flesh::Fish), of(Flesh::Hare));
+                        let cuts = of(Flesh::Venison);
+                        let mut short = count(fish, "fish", "fish");
+                        line("Fish", fish.to_string());
+                        if cuts > 0 {
+                            short +=
+                                &format!(", {}", count(cuts, "cut of venison", "cuts of venison"));
+                            line("Cuts of venison", cuts.to_string());
+                        }
                         if halves > 0 {
                             short += &format!(", {}", count(halves, "half hare", "half hares"));
                             line("Halves of hare", halves.to_string());
@@ -481,6 +488,9 @@ fn food_name(food: FoodKind) -> &'static str {
         FoodKind::Hare => "Fresh hare",
         FoodKind::DriedHare => "Dried hare",
         FoodKind::CookedHare => "Cooked hare",
+        FoodKind::Venison => "Fresh venison",
+        FoodKind::DriedVenison => "Dried venison",
+        FoodKind::CookedVenison => "Cooked venison",
     }
 }
 

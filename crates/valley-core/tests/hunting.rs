@@ -1,5 +1,6 @@
 //! People make spears, look for deer and hares, creep up on them or wait for them, and throw.
 
+use valley_core::carcass::meat_room;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::deer::{Doing, Species};
@@ -9,6 +10,7 @@ use valley_core::hunting::{Ledger, Trail};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::routes::walkable_triangle;
 use valley_core::shots::{Mark, Missile, Part, Struck};
+use valley_core::tasks::ActionReason;
 use valley_core::units::{Cm, Kg, MINUTES_PER_DAY, Minute, PointCm};
 use valley_core::weapons::let_go;
 use valley_core::wounds::wound;
@@ -152,6 +154,12 @@ fn a_deer_that_a_thrown_spear_kills_lies_where_it_fell() {
             assert!(distance(carcass.at, at).0 < 30_000);
             assert!(s.deer.get(carcass.deer).is_none());
         }
+        // It drops out of what it hit, but for a tree.
+        let in_a_tree = matches!(s.arms.log[0].hit, Struck::Tree { .. });
+        for lies in &s.arms.lying {
+            assert_eq!(lies.up > 0, in_a_tree, "{:?}", s.arms.log);
+        }
+        assert_eq!(s.arms.log[0].broke, s.arms.lying.is_empty());
         assert_eq!(broken(&s), [""; 0]);
     }
     assert!(
@@ -295,6 +303,39 @@ fn a_dead_deer_is_cut_up_and_carried_home() {
 }
 
 #[test]
+fn a_carcass_can_be_looked_at_half_way_through_the_work_on_it() {
+    let mut s = hunters(20260813, 60);
+    let who = grown(&s)[0];
+    kill(&mut s, who, Part::Chest);
+    let mut seen = 0;
+    let mut before = None;
+    for _ in 0..600 {
+        let at = |s: &ValleyState| {
+            let task = s.foragers[who].task.clone();
+            let task = task.filter(|t| t.reason == ActionReason::CuttingUpADeer)?;
+            let room = meat_room(&s.config, &s.foragers[who]);
+            let c = s.carcasses.list.first()?.clone();
+            Some((task.start_minute, task.end_minute, room, c))
+        };
+        let next = Minute(s.minute.0 + 1);
+        if let Some((start, end, room, c)) = at(&s)
+            && next == end
+        {
+            before = Some((c.after(end.0 - start.0, room), end));
+        }
+        advance_valley(&mut s, next);
+        if let Some(((hide, left), end)) = before.take()
+            && let Some(now) = s.carcasses.list.first()
+            && end == s.minute
+        {
+            assert_eq!((hide, left), (now.remains.hides > 0, now.left));
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "nobody cut it up");
+}
+
+#[test]
 fn hunters_get_near_deer_by_waiting_and_creeping_and_throw_from_close_by() {
     let mut at_deer = Vec::new();
     let mut thrown = 0;
@@ -431,6 +472,20 @@ fn hares_near_by_are_hunted_with_spears_and_skinned() {
             valley_core::wake::address(&mut s, who, soon);
             advance_valley(&mut s, next);
             assert_eq!(broken(&s), [""; 0], "seed {seed} hour {hour}");
+            // Until the spear got there the hare was where its own way had it.
+            for shot in &s.arms.log {
+                let Struck::Animal {
+                    mark: Mark::Hare(id),
+                    ..
+                } = shot.hit
+                else {
+                    continue;
+                };
+                if let Some(dead) = s.arms.hares.iter().find(|h| h.hare.id == id) {
+                    let alive = s.hares.pose_cs(&s.config, &dead.hare, shot.lands);
+                    assert!(distance(alive.point, dead.at).0 <= 15);
+                }
+            }
         }
         thrown += s.arms.of(Missile::Spear).at_animals;
         hit += s.arms.hares_hit;

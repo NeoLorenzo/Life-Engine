@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::{PI, TAU};
 
 use glam::{Vec2, Vec3};
+use valley_core::carcass::Remains;
 use valley_core::cooking::{Structure, by_hand_per_hour};
 use valley_core::engine::{Forager, ValleyState};
 use valley_core::food::{FoodKind, kcal_per_kg_of};
@@ -16,17 +17,17 @@ use valley_core::mesh::{GROUND_AREA, triangle_at};
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::tidy::loose_wood;
 
-use crate::goods::{RAW_AT, hut_tie_at};
+use crate::goods::{Flesh, RAW_AT, hut_tie_at};
 use crate::plants::{PlantKind, PlantState, log_points};
 use crate::season::visual_hash01;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
-/// Fish or hare someone is cooking.
+/// Fish or meat someone is cooking.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cooking {
     pub on_spit: bool,
     pub kg: f32,
-    pub hare: bool,
+    pub flesh: Flesh,
 }
 
 /// Food on a rack that was hung up together.
@@ -36,7 +37,7 @@ pub struct Hung {
     pub kg: f32,
     /// From 0 to 1.
     pub dry: f32,
-    pub hare: bool,
+    pub flesh: Flesh,
 }
 
 /// Hare skins somebody has at home, by what has been done to them.
@@ -77,6 +78,10 @@ pub struct Goods {
     pub flakes: i32,
     pub tied_m: f32,
     pub tray: bool,
+    /// Spears and poles for them, while their owner is there, and what they keep of deer.
+    pub spears: usize,
+    pub poles: usize,
+    pub kept: Remains,
     pub cooking: Option<Cooking>,
     /// The parent whose bed someone too small to walk shares.
     pub in_bed_of: Option<usize>,
@@ -103,14 +108,15 @@ impl Goods {
             Hung {
                 kg: kg(h.food, i64::from(h.kcal.0)),
                 dry: dried.min(1.0),
-                hare: h.food == FoodKind::Hare,
+                flesh: Flesh::of(h.food),
             }
         });
         let raw = |food: FoodKind| {
             let lots = p.carried.iter().filter(|lot| lot.food == food);
             lots.map(|lot| i64::from(lot.kcal.0)).sum::<i64>()
         };
-        let (raw_fish, raw_hare) = (raw(FoodKind::Fish), raw(FoodKind::Hare));
+        let raw_foods = [FoodKind::Fish, FoodKind::Hare, FoodKind::Venison];
+        let raw_kg = raw_foods.map(|food| kg(food, raw(food)));
         let doing = |kind: TaskKind| p.task.as_ref().filter(|t| t.kind == kind);
         let building = p.building.filter(|b| b.at == p.hearth).map(|b| {
             let now = doing(TaskKind::Build).map_or(0, |t| (minute.0 - t.start_minute.0).max(0));
@@ -123,6 +129,7 @@ impl Goods {
             .as_ref()
             .is_some_and(|t| t.reason == ActionReason::SofteningASkin);
         let here = at_home && doing(TaskKind::Walk).is_none();
+        let shaping = doing(TaskKind::Shape).is_some();
         let bed_kg = if p.bed.at == p.hearth {
             p.bed.leaves.0
         } else {
@@ -164,10 +171,23 @@ impl Goods {
             flakes: if here { p.gear.flakes } else { 0 },
             tied_m: if here { tied_m(p) } else { 0.0 },
             tray: here && p.gear.tray.is_some(),
+            spears: if here {
+                p.weapons.spears.max(0) as usize
+            } else {
+                0
+            },
+            // The one they are at work on is in their hands.
+            poles: if here {
+                (p.weapons.poles - i32::from(shaping)).max(0) as usize
+            } else {
+                0
+            },
+            kept: p.hunting.kept,
             cooking: doing(TaskKind::Cook).map(|t| Cooking {
                 on_spit: t.production_per_hour > by_hand_per_hour(config),
-                kg: kg(FoodKind::Fish, raw_fish) + kg(FoodKind::Hare, raw_hare),
-                hare: raw_fish == 0,
+                kg: raw_kg.iter().sum(),
+                // They are cooked together: the first of them is what shows.
+                flesh: Flesh::of(raw_foods[raw_kg.iter().position(|&kg| kg > 0.0).unwrap_or(0)]),
             }),
             in_bed_of: (!can_walk(config, p))
                 .then(|| parents_at_hearth(&state.foragers, p).first().copied())
@@ -186,6 +206,8 @@ impl Goods {
             || self.axes + self.stones + self.logs + self.flakes > 0
             || self.tied_m > 0.0
             || self.tray
+            || self.spears + self.poles > 0
+            || self.kept != Remains::default()
             || matches!(self.building, Some((Structure::Floor, _)))
     }
 
@@ -537,7 +559,8 @@ impl Camps {
         let mut new = Vec::new();
         for p in &snap.persons {
             // A skin is smoked where others cook in the hand.
-            let smoking = p.carrying.rubbing.then_some(false);
+            // So is the point of a spear.
+            let smoking = (p.carrying.rubbing || p.carrying.points_a_spear()).then_some(false);
             let Some(on_spit) = p.goods.cooking.map(|c| c.on_spit).or(smoking) else {
                 continue;
             };
@@ -737,6 +760,7 @@ impl Camps {
         match (p.task?, p.goods.building) {
             (TaskKind::Cook, _) => self.cook_seat(p.id),
             (TaskKind::Skins, _) if p.carrying.rubbing => self.cook_seat(p.id),
+            (TaskKind::Shape, _) => self.cook_seat(p.id),
             (TaskKind::Skins, _) => {
                 let plot = self.place(Item::Skins(p.id))?;
                 Some((plot.at(RAW_AT.x, plot.half.y + SCRAPING_FROM), -plot.way))

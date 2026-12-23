@@ -51,6 +51,8 @@ pub enum Icon {
     Trap,
     Hare,
     Skin,
+    Spear,
+    Deer,
 }
 
 /// Draws on a 16 by 16 grid laid over a square of the screen.
@@ -372,6 +374,23 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             ]);
             pen.line(&[(11.0, 6.6), (7.8, 1.6)]);
             pen.line(&[(12.2, 6.6), (10.8, 1.2)]);
+        }
+        Icon::Spear => {
+            pen.line(&[(1.6, 14.4), (12.0, 4.0)]);
+            pen.outline(&[(11.0, 3.0), (14.6, 1.4), (13.0, 5.0)]);
+        }
+        Icon::Deer => {
+            pen.outline(&[
+                (5.4, 7.6),
+                (10.6, 7.6),
+                (9.4, 12.2),
+                (8.0, 14.6),
+                (6.6, 12.2),
+            ]);
+            pen.line(&[(6.2, 7.6), (3.6, 4.8), (4.0, 1.4)]);
+            pen.line(&[(3.6, 4.8), (1.4, 3.4)]);
+            pen.line(&[(9.8, 7.6), (12.4, 4.8), (12.0, 1.4)]);
+            pen.line(&[(12.4, 4.8), (14.6, 3.4)]);
         }
         Icon::Skin => {
             pen.outline(&[

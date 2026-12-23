@@ -3,9 +3,10 @@
 use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Vec2, Vec3};
+use valley_core::carcass::Carcass;
 use valley_core::config::ValleyConfig;
 use valley_core::deer::{Antlers, Deer, Deers, Doing, Pose, Species, shoulder_mm};
-use valley_core::units::{Minute, PointCm};
+use valley_core::units::{MINUTES_PER_DAY, Minute, PointCm};
 
 use crate::geometry::ModelMeshData;
 use crate::season::visual_hash01;
@@ -412,6 +413,8 @@ impl Stance {
             Doing::Chewing => (1.0, 0.0, 0.52, 0.34, 0.0),
             Doing::Trotting => (0.0, 0.0, 0.58, 0.24, 0.0),
             Doing::Running => (0.0, 0.0, 0.92, 0.22, 0.0),
+            // Limp; `place_dead` lays it on its side.
+            Doing::Dead => (0.0, 0.0, 1.25, 1.10, 0.0),
         };
         Self {
             lie,
@@ -631,6 +634,104 @@ pub fn place_deer(
     }
 }
 
+/// A deer that is dead, or falls down dead.
+pub struct Dead<'a> {
+    pub look: &'a Look,
+    /// From 0, on its feet, to 1, on its side.
+    pub fallen: f32,
+    pub hide: bool,
+    /// Share of its food still on it.
+    pub left: f32,
+}
+
+/// The colour of meat with the skin off.
+const MEAT: [f32; 3] = [0.33, 0.14, 0.12];
+
+/// Puts a dead deer on its right side at `at`. The meat comes off it leg by leg, then off the neck
+/// and the back. Returns where its bare ribs are to go once there is little left.
+pub fn place_dead(
+    at: Vec2,
+    yaw: f32,
+    dead: &Dead<'_>,
+    mut floor: impl FnMut(f32, f32) -> f32,
+    mut put: impl FnMut(DeerPart, Mat4, [f32; 3]),
+) -> Option<Mat4> {
+    let turn = Mat4::from_rotation_x;
+    let look = dead.look;
+    let (root, pitch) = lay(at, yaw, look.size, &mut floor);
+    let down = ease(0.0, 1.0, dead.fallen);
+    let y = TRUNK_Y + (0.150 * look.bulk - TRUNK_Y) * down;
+    let body = root
+        * Mat4::from_translation(Vec3::Y * y)
+        * turn(pitch)
+        * Mat4::from_rotation_z(PI * 0.5 * down);
+    let skin = |hair: [f32; 3]| if dead.hide { hair } else { MEAT };
+    // Shares of the food at which each piece is gone.
+    let bare = dead.left < 0.22;
+    let lean = 0.72 + 0.28 * ease(0.2, 0.6, dead.left);
+    if !bare {
+        let stout = Vec3::new(look.bulk * lean, (0.5 + 0.5 * look.bulk) * lean, 1.0);
+        let stout = Mat4::from_scale(stout);
+        put(DeerPart::Trunk, body * stout, skin(look.coat));
+        if dead.hide {
+            put(DeerPart::Rump, body, look.rump);
+            if look.spotted {
+                put(DeerPart::Spots, body, TINT);
+            }
+        }
+    }
+
+    let limp = Stance::of(Doing::Dead);
+    let neck = body * Mat4::from_translation(NECK_AT) * turn(0.62 + (limp.neck - 0.62) * down);
+    let thin = if look.red { 1.0 } else { 0.86 };
+    let thick = thin * look.mane * if dead.left < 0.34 { 0.55 } else { 1.0 };
+    let wide = Mat4::from_scale(Vec3::new(thick, 1.0, thick));
+    if dead.left > 0.1 {
+        put(DeerPart::Neck, neck * wide, skin(look.neck));
+    }
+    let head = neck * Mat4::from_translation(Vec3::Y * NECK_M) * turn(limp.head - limp.neck);
+    // Nobody skins the head or the shanks.
+    put(DeerPart::Head, head, look.coat);
+    if let Some((part, scale, color)) = look.antlers {
+        let on = Mat4::from_translation(Vec3::new(0.0, 0.066, 0.005));
+        let lean = on * turn(-0.45) * Mat4::from_scale(Vec3::splat(scale));
+        put(part, head * lean, color);
+    }
+
+    let slim = Mat4::from_scale(Vec3::new(thin, 1.0, thin));
+    // Hind left and right, fore left and right. The upper ones go first.
+    for (leg, gone) in [0.70, 0.42, 0.86, 0.58].into_iter().enumerate() {
+        if dead.left < gone {
+            continue;
+        }
+        let fore = leg > 1;
+        let side = if leg % 2 == 0 { 1.0 } else { -1.0 };
+        let (joint, halves, bends) = if fore {
+            (SHOULDER, FORE_M, (-0.30, 0.25))
+        } else {
+            (HIP, HIND_M, (-0.35, 0.30))
+        };
+        let (upper, lower) = (
+            (bends.0 + 0.16 * side) * down,
+            (bends.1 + 0.10 * side) * down,
+        );
+        let from = joint * Vec3::new(side * look.bulk, 1.0, 1.0);
+        // The upper legs sink on the lower ones.
+        let sag = Mat4::from_rotation_z(-0.14 * side.max(0.0) * down);
+        let hip = body * Mat4::from_translation(from) * sag;
+        let (above, below) = if fore {
+            (DeerPart::Arm, DeerPart::Cannon)
+        } else {
+            (DeerPart::Thigh, DeerPart::Shank)
+        };
+        put(above, hip * turn(upper) * slim, skin(look.coat));
+        let knee = turn(upper).transform_vector3(Vec3::NEG_Y * halves[0]);
+        let shin = hip * Mat4::from_translation(knee) * turn(lower);
+        put(below, shin * slim, look.coat);
+    }
+    bare.then_some(body)
+}
+
 /// Where a deer `size` metres high stands, and how far the ground there tips it forward.
 fn lay(at: Vec2, yaw: f32, size: f32, floor: &mut impl FnMut(f32, f32) -> f32) -> (Mat4, f32) {
     let ahead = Vec2::new(yaw.sin(), yaw.cos()) * size;
@@ -684,10 +785,22 @@ pub fn coat(species: Species, year: f32) -> [f32; 3] {
 /// What this deer looks like at a minute.
 pub fn look_of(deer: &Deer, config: &ValleyConfig, minute: Minute, year: f32) -> Look {
     let age = deer.age_per_mille(config, minute);
-    let red = deer.species == Species::Red;
-    let shade = 0.92 + 0.16 * visual_hash01(deer.id.wrapping_mul(7_727));
-    let coat = coat(deer.species, year).map(|c| c * shade);
-    let stag = red && !deer.female;
+    let antlers = deer.antlers(config, minute);
+    look(deer.id, deer.species, deer.female, age, antlers, year)
+}
+
+/// What a dead deer looks like: as when it died.
+pub fn look_of_dead(c: &Carcass, config: &ValleyConfig, year: f32) -> Look {
+    let year_long = i64::from(config.days_per_year) * MINUTES_PER_DAY;
+    let age = ((c.died.0 - c.birth.0) * 1_000 / year_long) as i32;
+    look(c.deer, c.species, c.female, age, c.antlers, year)
+}
+
+fn look(id: u32, species: Species, female: bool, age: i32, antlers: Antlers, year: f32) -> Look {
+    let red = species == Species::Red;
+    let shade = 0.92 + 0.16 * visual_hash01(id.wrapping_mul(7_727));
+    let coat = coat(species, year).map(|c| c * shade);
+    let stag = red && !female;
     // The neck of a grown stag swells for the rut and keeps its mane till spring.
     let ruff = ease(0.38, 0.50, year) * (1.0 - ease(0.92, 1.0, year));
     let mane = if stag {
@@ -695,13 +808,13 @@ pub fn look_of(deer: &Deer, config: &ValleyConfig, minute: Minute, year: f32) ->
     } else {
         0.0
     };
-    let rump = match deer.species {
+    let rump = match species {
         Species::Red => Vec3::new(0.74, 0.55, 0.34),
         Species::Roe => {
             Vec3::new(0.80, 0.68, 0.50).lerp(Vec3::new(0.93, 0.91, 0.87), wintry(year).min(1.0))
         }
     };
-    let (part, whole) = match deer.species {
+    let (part, whole) = match species {
         Species::Red if age < 1_700 => (DeerPart::Spikes, 1.0),
         Species::Red => (
             DeerPart::StagAntlers,
@@ -712,13 +825,13 @@ pub fn look_of(deer: &Deer, config: &ValleyConfig, minute: Minute, year: f32) ->
             grown(age, &[(800, 0.55), (3_000, 1.0)]),
         ),
     };
-    let antlers = match deer.antlers(config, minute) {
+    let antlers = match antlers {
         Antlers::None => None,
         Antlers::Velvet { grown } => Some((part, whole * grown as f32 / 1_000.0, VELVET)),
         Antlers::Hard => Some((part, whole, BONE)),
     };
     Look {
-        size: shoulder_m(deer.species, deer.female, age),
+        size: shoulder_m(species, female, age),
         red,
         bulk: if stag {
             grown(age, &[(1_000, 0.95), (6_000, 1.14)])
@@ -777,10 +890,26 @@ pub fn draw_deer(
             let (root, pitch) = lay(at, yaw, look.size, &mut floor);
             let shape = match now.doing {
                 Doing::Feeding | Doing::Drinking => DeerPart::FarDown,
-                Doing::Lying | Doing::Chewing => DeerPart::FarLying,
+                Doing::Lying | Doing::Chewing | Doing::Dead => DeerPart::FarLying,
                 _ => DeerPart::FarUp,
             };
             put(shape, root * Mat4::from_rotation_x(pitch), look.coat);
+            continue;
+        }
+
+        if let Some(dies) = deer
+            .wound
+            .and_then(|w| w.dies)
+            .filter(|_| now.doing == Doing::Dead)
+        {
+            let since = (exact * 100.0 - dies as f64) as f32 * 0.01;
+            let dead = Dead {
+                look: &look,
+                fallen: since / 1.1,
+                hide: true,
+                left: 1.0,
+            };
+            place_dead(a, yaw, &dead, &mut floor, &mut put);
             continue;
         }
 

@@ -13,13 +13,14 @@ use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal, take_raw};
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
 use valley_core::places::capacity_of;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
+use valley_core::units::PointCm;
 use valley_core::view::PlaceKind;
 
-use crate::camp::{Camps, Goods, Hung, Item, plan, skins_carried, tied_m};
+use crate::camp::{Camps, Goods, Hung, Item, plan, right_of, skins_carried, tied_m};
 use crate::fibre::{STRIP_CM, cut_spot, peel_spot};
 use crate::flora;
-use crate::goods::{FISH_KG, hung_at, hut_tie_at, loose_at};
-use crate::people::{Carrying, PICK_M};
+use crate::goods::{FISH_KG, Flesh, hung_at, hut_tie_at, loose_at};
+use crate::people::{Act, Carrying, PICK_M};
 use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
@@ -41,8 +42,8 @@ pub struct Work {
     pub full_cover: i32,
     /// Sticks that can be stacked in the time, or metres of cord.
     pub kg: f32,
-    /// What is hung, in kilograms, and whether it is hare.
-    pub hangs: Vec<(f32, bool)>,
+    /// What is hung, in kilograms.
+    pub hangs: Vec<(f32, Flesh)>,
 }
 
 impl Work {
@@ -70,7 +71,7 @@ impl Work {
                 let taken = take_raw(&mut p.carried.clone(), made.div_euclid(60).min(most));
                 let hangs = taken.into_iter().map(|(food, kcal)| {
                     let kg = kcal.0 as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
-                    (kg, food == FoodKind::Hare)
+                    (kg, Flesh::of(food))
                 });
                 Self {
                     hangs: hangs.collect(),
@@ -86,6 +87,7 @@ impl Work {
                 full_cover: config.hut_leaves.0,
                 ..work
             },
+            TaskKind::Throw | TaskKind::Butcher => work,
             kind => {
                 let takes = task_takes(state, p.id);
                 let place =
@@ -138,7 +140,9 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         nuts_kg: kg(FoodKind::Nuts, load.nuts_kcal.0),
         fish: some(fresh) + some(dried),
         hares: some(hare) + some(dried_hare),
-        hangs_hare: false,
+        venison_kg: kg(FoodKind::Venison, load.venison_kcal.0)
+            + kg(FoodKind::DriedVenison, load.dried_venison_kcal.0),
+        hangs: Flesh::Fish,
         skins: skins_carried(state, p) > 0,
         skinning: doing(ActionReason::SkinningAHare),
         rubbing: doing(ActionReason::SofteningASkin),
@@ -155,6 +159,14 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         tied_m: if goods.tied_m > 0.0 { 0.0 } else { tied_m(p) },
         peeled_m: 0.0,
         twisted_m: 0.0,
+        act: Act::of(state, p),
+        throwing: None,
+        spears: if goods.spears > 0 {
+            0
+        } else {
+            p.weapons.spears.max(0) as usize
+        },
+        bag: p.hunting.bag,
     }
 }
 
@@ -216,6 +228,23 @@ pub struct Doing {
     pub trunk: Option<Vec2>,
 }
 
+/// Where somebody kneels to cut up a deer, and the way they face: at its belly, its back, its
+/// belly again and so on, among all who are at it.
+fn butchering_at(snap: &LiveSnapshot, p: &PersonSnap) -> Option<(Vec2, Vec2)> {
+    let here = plan(Vec3::from_array(p.world_pos));
+    let (at, way, half) = snap.hunt.carcass_by(here)?;
+    let before = snap.persons.iter().filter(|o| {
+        o.id < p.id
+            && o.task == Some(TaskKind::Butcher)
+            && plan(Vec3::from_array(o.world_pos)).distance(at) <= 2.0
+    });
+    let k = before.count();
+    let out = right_of(way) * if k % 2 == 0 { 1.0 } else { -1.0 };
+    // By the hindquarters first, then by the shoulders.
+    let along = way * [-0.30, 0.25, 0.30, -0.35][k % 4] * half;
+    Some((at + along + out * (half * 0.35 + 0.42), -out))
+}
+
 /// All tasks under way, and the things they are changing.
 #[derive(Debug, Default)]
 pub struct Works {
@@ -266,6 +295,10 @@ impl Works {
                         stand: None,
                         beat: None,
                         trunk: None,
+                        with: Carrying {
+                            throwing: None,
+                            ..doing.with
+                        },
                         ..doing
                     };
                     let faithful = pace <= FAITHFUL_PACE;
@@ -302,6 +335,20 @@ impl Works {
                 }
                 self.pick_up(world, snap, p, minute, &mut doing);
             }
+            Some(TaskKind::Throw) => {
+                let cs = minute * 6_000.0;
+                doing.with.spears = snap.hunt.in_hand(p.id, p.carrying.spears, cs);
+                if let Some((since, shot)) = snap.hunt.throwing(p.id, cs) {
+                    let place = |p: PointCm| {
+                        Vec2::new(p.x.0 as f32, p.y.0 as f32) * 0.01
+                            - Vec2::splat(world.half_cm * 0.01)
+                    };
+                    let from = place(shot.from);
+                    doing.with.throwing = Some(since);
+                    doing.stand = Some((from, (place(shot.to) - from).normalize_or(Vec2::Y)));
+                }
+            }
+            Some(TaskKind::Butcher) => doing.stand = butchering_at(snap, p),
             Some(TaskKind::Strip) => self.cut_fibre(world, snap, work, share, &mut doing),
             Some(TaskKind::Build) => {
                 if let Some((Structure::Hut, share)) = p.goods.building {
@@ -640,7 +687,7 @@ impl Works {
         }
     }
 
-    /// Each fish or half hare is opened on the ground, then hung in the next free place.
+    /// Each fish, half hare or cut of venison is opened on the ground, then hung in the next free place.
     fn hang(&mut self, camps: &Camps, p: &PersonSnap, work: &Work, share: f32, doing: &mut Doing) {
         let kg: f32 = work.hangs.iter().map(|h| h.0).sum();
         let n = (kg / FISH_KG).round().max(1.0);
@@ -656,31 +703,36 @@ impl Works {
             ((c - UP) / (1.0 - UP), false)
         });
         let in_hand = usize::from((0.20..0.70).contains(&((c - UP) / (1.0 - UP))));
-        // Whether the piece that is this far along is hare.
-        let is_hare = |i: usize| {
+        // What the piece that is this far along is of.
+        let of = |i: usize| {
             let mut upto = 0.0;
             let at = (i as f32 + 0.5) * kg / n;
             let lot = work.hangs.iter().find(|h| {
                 upto += h.0;
                 at < upto
             });
-            lot.is_some_and(|h| h.1)
+            lot.map_or(Flesh::Fish, |h| h.1)
         };
-        doing.with.hangs_hare = is_hare(now.floor() as usize);
+        doing.with.hangs = of(now.floor() as usize);
         let gone = hung as usize + in_hand;
-        let halves = (0..gone).filter(|&i| is_hare(i)).count();
-        doing.with.hares = doing.with.hares.saturating_sub(halves);
-        doing.with.fish = doing.with.fish.saturating_sub(gone - halves);
+        for i in 0..gone {
+            let with = &mut doing.with;
+            match of(i) {
+                Flesh::Fish => with.fish = with.fish.saturating_sub(1),
+                Flesh::Hare => with.hares = with.hares.saturating_sub(1),
+                Flesh::Venison => with.venison_kg = (with.venison_kg - kg / n).max(0.0),
+            }
+        }
         let mut goods = p.goods.clone();
         let hanging = goods.hanging.iter().map(|h| h.kg).sum::<f32>() + now.floor();
         if hung > 0.0 {
             let mut left = kg * hung / n;
-            for &(most, hare) in &work.hangs {
+            for &(most, flesh) in &work.hangs {
                 let kg = most.min(left);
                 left -= kg;
                 if kg > 0.0 {
                     let dry = 0.0;
-                    goods.hanging.push(Hung { kg, dry, hare });
+                    goods.hanging.push(Hung { kg, dry, flesh });
                 }
             }
             self.goods.insert(p.id, goods);
@@ -736,6 +788,26 @@ mod tests {
                 world.plants.set_state(index as usize, state);
             }
             before = after;
+        }
+    }
+
+    /// They have no place of the valley to work at, and are still shown at it.
+    #[test]
+    fn throwing_and_butchering_are_shown() {
+        let settings = RunSettings {
+            world_km: 2,
+            ..RunSettings::default()
+        };
+        let config = settings.to_valley_config().expect("valid");
+        let mut state = valley_core::engine::create_valley(config).expect("valley");
+        valley_core::engine::advance_valley(&mut state, Minute(10));
+        let busy = state.foragers.iter().find(|p| p.task.is_some());
+        let mut p = busy.expect("somebody does something").clone();
+        for kind in [TaskKind::Throw, TaskKind::Butcher] {
+            let task = p.task.as_mut().expect("a task");
+            (task.kind, task.place_id) = (kind, None);
+            let work = Work::of(&state, &p).expect("work to show");
+            assert_eq!(work.start, p.task.as_ref().expect("a task").start_minute.0);
         }
     }
 

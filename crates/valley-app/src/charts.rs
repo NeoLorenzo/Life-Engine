@@ -297,12 +297,13 @@ pub fn draw_food_tab(ui: &mut Ui, snap: &LiveSnapshot) {
     let h = snap.history.as_slice();
     chart_grid(ui, 6, |ui, i, size| match i {
         0 => {
-            let bands: [Series; 5] = [
+            let bands: [Series; 6] = [
                 ("Fish", BLUE, |m| m.eaten_fish / 1e3),
                 ("Fresh nuts", ORANGE, |m| m.eaten_nuts / 1e3),
                 ("Berries", GREEN, |m| m.eaten_berries / 1e3),
                 ("Stored nuts", AMBER, |m| m.eaten_store / 1e3),
                 ("Hare", VIOLET, |m| m.eaten_hare / 1e3),
+                ("Venison", PINK, |m| m.eaten_venison / 1e3),
             ];
             stacked_chart(ui, size, "Food eaten", "thousand kcal a day", h, &bands);
         }

@@ -101,6 +101,8 @@ pub struct Shot {
     /// How fast it rose when it was let go, in cm/s.
     pub rise: i64,
     pub hit: Struck,
+    /// Whether that broke the spear or arrow.
+    pub broke: bool,
 }
 
 impl Missile {
@@ -451,5 +453,6 @@ pub fn settle(state: &mut ValleyState, release: &Release) -> Shot {
         end_up,
         rise,
         hit,
+        broke: false,
     }
 }
