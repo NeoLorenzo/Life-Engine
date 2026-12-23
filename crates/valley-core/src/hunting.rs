@@ -293,8 +293,9 @@ pub(crate) fn aim(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mar
     let (start, end) = (minute.0 * 6_000 + 150, minute.0 * 6_000 + 5_000);
     let far = |p: PointCm| i64::from(distance(p, here).0);
     let mut marks: Vec<Mark> = Vec::new();
-    for herd in &state.deer.herds {
-        if far(state.deer.centre(herd, minute.0 * 60)) < 12_000 {
+    let second = minute.0 * 60;
+    for herd in state.deer.herds_near(here, 12_000, (second, second)) {
+        if far(state.deer.centre(herd, second)) < 12_000 {
             marks.extend(herd.members.iter().map(|&m| Mark::Deer(m)));
         }
     }
@@ -350,7 +351,7 @@ fn game(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mark, PointCm
     };
     let deer = &state.deer;
     let saw = state.foragers[id].hunting.saw;
-    for herd in &deer.herds {
+    for herd in deer.herds_near(here, SEE_DEER_CM, (second, second)) {
         let centre = deer.centre(herd, second);
         let away = far(centre);
         if away > SEE_DEER_CM
@@ -646,7 +647,8 @@ pub(crate) fn watch(state: &mut ValleyState, id: usize, minute: Minute, until: M
     let (good, _) = state.foragers[id].hunts_with().reach();
     let mut ends = until.0 * 60;
     let mut leave: Vec<(i64, u32)> = Vec::new();
-    for herd in &state.deer.herds {
+    let whole = (minute.0 * 60, ends.max(minute.0 * 60));
+    for herd in state.deer.herds_near(here, 8_000, whole) {
         let hush = Quiet::Hidden.hush(state.config.seed, id, herd.id, minute);
         let mut second = minute.0 * 60;
         while second < ends {

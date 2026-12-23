@@ -1012,6 +1012,22 @@ impl Deers {
         herd.centre(&self.land, second)
     }
 
+    /// The groups whose middle may be within `reach` of a place at some time from second `from` to
+    /// `to`, and some that are further off.
+    pub(crate) fn herds_near(
+        &self,
+        place: PointCm,
+        reach: i64,
+        (from, to): (i64, i64),
+    ) -> impl Iterator<Item = &Herd> {
+        let place = Around {
+            low: place,
+            high: place,
+        };
+        let near = move |h: &&Herd| h.comes_near(&self.land, (from, to), &place, reach);
+        self.herds.iter().filter(near)
+    }
+
     /// Where every deer of a group is at `second`, noted on each as the start of a new stay.
     fn note_places(&mut self, members: &[u32], second: i64) {
         let points: Vec<PointCm> = members
