@@ -19,7 +19,7 @@ use crate::cord::Job;
 use crate::deer::Deers;
 use crate::drying::{HungEvent, Larder};
 use crate::fire::{FeedEvent, FireEvent};
-use crate::fish::{FishStock, fish_capacity};
+use crate::fish::{FishStock, lake_capacity};
 use crate::food::{EatenTotals, FoodLot, carried_by_food, carried_kcal};
 use crate::forager::{ForagerView, at_hearth, build_place_heights};
 use crate::gathering::{bush_at_work, picked};
@@ -1831,13 +1831,7 @@ fn settle_valley(
     let mut fish = Vec::with_capacity(terrain.water.bodies.len());
     let mut fish_kcal = 0i64;
     for body in &terrain.water.bodies {
-        let cap = fish_capacity(
-            body.area_m2,
-            i64::from(config.fish_min_area_m2),
-            i64::from(config.fish_kg_per_hectare),
-            i64::from(config.fish_kcal_per_kg.0),
-        )
-        .map_err(LayoutError)?;
+        let cap = lake_capacity(&config, body.area_m2).map_err(LayoutError)?;
         fish_kcal += cap;
         fish.push(FishStock {
             body_id: body.id,

@@ -1,6 +1,10 @@
 //! Exact integer fish capacity and hourly logistic growth ported from
 //! `archive/ts-browser-life19:src/valley/fish.ts`.
 
+use crate::config::ValleyConfig;
+use crate::units::Minute;
+use crate::year::REAL_DAYS;
+
 /// JS `Number.MAX_SAFE_INTEGER` parity ceiling (`2^53 - 1`) kept from Life 19.
 const MAX_SAFE_CAPACITY_SCALED: i128 = 9_007_199_254_740_991;
 
@@ -49,6 +53,32 @@ pub fn fish_capacity(
     }
     i64::try_from(capacity)
         .map_err(|_| "fish capacity exceeds supported stock/remainder limits".to_string())
+}
+
+/// The most fish a lake of `area_m2` holds, in kcal.
+pub fn lake_capacity(config: &ValleyConfig, area_m2: i64) -> Result<i64, String> {
+    fish_capacity(
+        area_m2,
+        i64::from(config.fish_min_area_m2),
+        i64::from(config.fish_kg_per_hectare),
+        i64::from(config.fish_kcal_per_kg.0),
+    )
+}
+
+/// Lets the fish in a lake grow for the day that `minute` ends or begins. Returns what grew.
+pub fn grow_lake(config: &ValleyConfig, fish: &mut FishStock, _minute: Minute) -> i64 {
+    let percent = i64::from(config.fish_growth_percent_per_year);
+    let growth = fish_growth(
+        fish.capacity,
+        fish.stock,
+        fish.remainder,
+        percent,
+        REAL_DAYS,
+    );
+    fish.stock += growth.grown;
+    fish.grown += growth.grown;
+    fish.remainder = growth.remainder;
+    growth.grown
 }
 
 /// Exact logistic growth using `i128` intermediate products so large populations stay exact.

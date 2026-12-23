@@ -7,6 +7,7 @@
 use crate::geometry::{isqrt_u64, ring_of};
 use crate::lore::{ASSUMED, SKILL_RULES, Skill, SkillRule, SkillSet};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PerMille};
+use crate::year::{days_by_year, share_of_year};
 
 /// Exact !Kung Siler mean yearly mortality hazards per million for ages `0..=110`
 /// (Gurven & Kaplan 2007, Table 2; `b1 = 0.913`), sourced in `docs/CALIBRATION.md`.
@@ -52,7 +53,14 @@ pub enum TimingScale {
     MilliYearsToDays,
     /// Season window length in per-mille of a year: at least 1 day.
     SeasonSpanPerMille,
-    /// Annual yield defined at 365 days/year: `(value * days_per_year) / 365`.
+    /// Duration in real days of nature's clock, the same share of a year of any length: see
+    /// [`crate::year`].
+    NaturalDays,
+    /// The same in hours.
+    NaturalHours,
+    /// Rate for each natural day, of which [`crate::year::REAL_DAYS`] go by in a year of any length.
+    NaturalRate,
+    /// Amount of a real year, that people use up by the day: a year of the valley has its share.
     AnnualYield365,
     /// Annual rate per mille/percent spread over `days_per_year`.
     AnnualRate,
@@ -81,9 +89,12 @@ impl TimingSpec {
             TimingScale::MilliYearsToDays | TimingScale::SeasonSpanPerMille => {
                 Some(((value * dpy) / 1_000).max(1))
             }
+            TimingScale::NaturalDays => Some(days_by_year(days_per_year, value)),
+            TimingScale::NaturalHours => Some(days_by_year(days_per_year, value / 24)),
             TimingScale::FixedMinutes
             | TimingScale::FixedHours
             | TimingScale::FixedRate
+            | TimingScale::NaturalRate
             | TimingScale::AnnualYield365
             | TimingScale::AnnualRate => None,
         }
@@ -92,7 +103,7 @@ impl TimingSpec {
     /// Scales an annual yield from its 365-day baseline to the configured `days_per_year`.
     pub fn scaled_annual_365(self, value: i64, days_per_year: i32) -> Option<i64> {
         match self.scale {
-            TimingScale::AnnualYield365 => Some((value * i64::from(days_per_year)) / 365),
+            TimingScale::AnnualYield365 => Some(share_of_year(days_per_year, value)),
             _ => None,
         }
     }
@@ -3312,6 +3323,9 @@ mod tests {
                 | TimingScale::YearsToDays
                 | TimingScale::MilliYearsToDays
                 | TimingScale::SeasonSpanPerMille
+                | TimingScale::NaturalDays
+                | TimingScale::NaturalHours
+                | TimingScale::NaturalRate
                 | TimingScale::AnnualYield365
                 | TimingScale::AnnualRate => {
                     assert_eq!(

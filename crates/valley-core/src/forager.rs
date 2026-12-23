@@ -1161,13 +1161,7 @@ pub fn food_sources(
                 let area = boxes
                     .binary_search_by_key(&bank.body_id, |b| b.id)
                     .map_or(0, |i| boxes[i].area_m2);
-                let full = crate::fish::fish_capacity(
-                    area,
-                    i64::from(config.fish_min_area_m2),
-                    i64::from(config.fish_kg_per_hectare),
-                    i64::from(config.fish_kcal_per_kg.0),
-                )
-                .unwrap_or(0);
+                let full = crate::fish::lake_capacity(config, area).unwrap_or(0);
                 let rate = if full > 0 {
                     i64::from(untried_fish_rate(config, person))
                 } else {

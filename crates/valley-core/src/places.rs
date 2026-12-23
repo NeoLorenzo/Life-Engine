@@ -14,6 +14,7 @@ use crate::geometry::{distance_sq, distance_sq_xy};
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
+use crate::year::REAL_DAYS;
 
 /// Year-to-year crop outcome class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -663,7 +664,7 @@ pub const fn crop_factor(config: &ValleyConfig, kind: PlaceKind, class: CropClas
     }
 }
 
-/// One bush's crop in a year of factor `factor` per mille (day-anchored to 365 days/year).
+/// One bush's crop in a year of factor `factor` per mille: as much for each day as in a real year.
 #[inline]
 pub fn crop_of(config: &ValleyConfig, kind: PlaceKind, factor: PerMille) -> Kcal {
     let per_year = match kind {
@@ -672,7 +673,7 @@ pub fn crop_of(config: &ValleyConfig, kind: PlaceKind, factor: PerMille) -> Kcal
         _ => return Kcal::ZERO,
     };
     let num = per_year * i128::from(config.days_per_year) * i128::from(factor.0);
-    Kcal(num.div_euclid(365 * 1_000) as i32)
+    Kcal(num.div_euclid(i128::from(REAL_DAYS) * 1_000) as i32)
 }
 
 /// Maximum kcal one bush holds: its good-year crop, at least 1 kcal.
