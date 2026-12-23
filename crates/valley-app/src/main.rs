@@ -32,6 +32,7 @@ mod traps;
 mod tree;
 mod ui;
 mod work;
+mod wound;
 
 use std::path::PathBuf;
 

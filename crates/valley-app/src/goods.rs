@@ -14,7 +14,7 @@ use crate::camp::{
     Camps, Fire, Goods, Hung, Item, Piece, Plot, SkinPiles, household_goods, right_of, spit_line,
 };
 use crate::deer::{DEER_PARTS, DeerPart, deer_meshes};
-use crate::fibre::{BUNCHES, nettles_mesh, scar_mesh};
+use crate::fibre::{BUNCHES, nettles_mesh};
 use crate::geometry::ModelMeshData;
 use crate::ground::Ground;
 use crate::hares::hare_meshes;
@@ -189,7 +189,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
         part_mesh(Part::Coil),
         part_mesh(Part::Flake),
         part_mesh(Part::Tray),
-        scar_mesh(),
+        crate::wound::strip_mesh(),
     ];
     out.extend(hare_meshes());
     out.extend([meat_mesh(), skin_mesh(false), skin_mesh(true), sheet_mesh()]);

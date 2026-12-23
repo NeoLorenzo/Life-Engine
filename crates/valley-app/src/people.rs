@@ -12,7 +12,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use glam::{Mat4, Quat, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use valley_core::carcass::Remains;
 use valley_core::engine::{Forager, ValleyState};
 use valley_core::tasks::{ActionReason, TaskKind};
@@ -28,6 +28,7 @@ use crate::hunt::{
 use crate::season::{
     BERRY_RED, HAIR_DARK, HUT_LOG, NUT_BROWN, ROCK_GREY, SKIN_TONE, TRUNK_BROWN, visual_hash01,
 };
+use crate::wound::{FRESH, PEEL_M, RIND, gathered, gripped, pulled};
 use valley_core::weapons::Craft;
 
 /// Wood hardened in the fire.
@@ -332,6 +333,8 @@ pub struct Carrying {
     pub tied_m: f32,
     /// Metres of strip hanging from the hands, coming off a tree.
     pub peeled_m: f32,
+    /// How they are peeling it, when it is known to the hand's breadth.
+    pub peel: Option<Peel>,
     /// Metres of the cord they are twisting.
     pub twisted_m: f32,
     /// How high the fruit they are picking hangs, against a height of 1.70 m, when it is known.
@@ -349,6 +352,17 @@ pub struct Carrying {
     pub arrows: usize,
     /// What they have of a deer besides its meat.
     pub bag: Remains,
+}
+
+/// A strip of bark coming off a trunk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Peel {
+    /// Where it is still fast, in the world, and how high that is for someone of 1.70 m.
+    pub tear: Vec3,
+    pub up: f32,
+    /// Which pull at it this is, and how far through they are.
+    pub pull: i32,
+    pub through: f32,
 }
 
 /// How somebody moves on a hunt and at the work for it.
@@ -862,19 +876,132 @@ fn stripping(c: f32) -> Pose {
     p.hand(0, l.0, l.1).hand(1, r.0, r.1)
 }
 
-/// Pulling a strip of bark up and off a trunk with both hands, leaning back into it.
-fn peeling(c: f32) -> Pose {
-    let up = pulse(c.fract(), 0.0, 0.9);
+/// Where the hands are on `long` metres of strip that are fast at `up`: just below, and once it is
+/// pulled off further. A short end is held closer.
+fn hold_on(up: f32, long: f32, pulled: f32) -> Vec2 {
+    let s = (long / 0.5).clamp(0.5, 1.0);
+    let low = Vec2::new(PEEL_M - 0.07, (up - 0.11).clamp(0.16, 1.70));
+    let out = Vec2::new(PEEL_M - 0.32 * s, (up - 0.21 * s).clamp(0.16, 1.62));
+    low.lerp(out, pulled)
+}
+
+/// Pulling a strip of bark off a trunk with both hands: they take hold of it close to where it is
+/// still fast, one hand after the other, lean back until it has torn on, and take hold again.
+fn peeling(c: f32, with: &Carrying) -> Pose {
+    let peel = with.peel.unwrap_or(Peel {
+        tear: Vec3::ZERO,
+        up: 0.22 + with.peeled_m,
+        pull: 1,
+        through: c.fract(),
+    });
+    let (n, f) = (peel.pull, peel.through);
+    let (off, up_again) = (pulled(n, f), gathered(n, f));
+    // Where it was fast before this pull.
+    let from = peel.up - off * 0.25;
+    let long = with.peeled_m - off * 0.25;
+    let lap = Vec2::new(0.24, 1.02);
+    let before = if n == 0 {
+        lap
+    } else {
+        hold_on(from, long, 1.0)
+    };
+    let at = |hand: usize| {
+        let held = before.lerp(hold_on(from, long, 0.0), gripped(hand, f));
+        let out = hold_on(from + 0.25, long + 0.25, 1.0);
+        held.lerp(out, off).lerp(lap, up_again)
+    };
+    let (left, right) = (at(0), at(1));
+    let down = ((1.12 - (left.y + right.y) * 0.5) / 0.92).clamp(0.0, 1.0);
+    let still = if n == 0 { 0.0 } else { 1.0 - gripped(1, f) };
+    let back = off.max(still) * (1.0 - up_again);
     let p = Pose {
-        lean: 0.30 - 0.36 * up,
-        head_pitch: 0.15 - 0.25 * up,
-        hip: [0.45 - 0.35 * up, 0.15 - 0.05 * up],
-        knee: [0.55 - 0.40 * up, 0.35 - 0.20 * up],
-        arm_out: [-0.05, -0.05],
+        lean: 0.14 + 0.66 * down - 0.15 * back,
+        head_pitch: 0.10 * down + 0.45 * (1.12 - right.y).min(0.0),
+        // One foot is put forward.
+        hip: [0.26 + 1.34 * down, 0.02 + 1.20 * down],
+        knee: [0.30 + 1.85 * down + 0.10 * back, 0.14 + 2.15 * down],
         ..STANDING
     };
-    let (z, y) = (0.46 - 0.06 * up, 0.62 + 0.72 * up);
-    p.hand(0, z, y).hand(1, z, y + 0.06)
+    let lower = 0.11 * ((long + off * 0.25) / 0.5).clamp(0.5, 1.0);
+    p.grab(0, (0.03, left.x - 0.03, left.y - lower))
+        .grab(1, (-0.015, right.x, right.y))
+}
+
+/// The strip of bark somebody peels: from where it is still fast on the trunk to their right hand,
+/// their left hand and down to the ground, in short straight pieces.
+fn strip_in_hand(
+    peel: &Peel,
+    long: f32,
+    root: Mat4,
+    [left, right]: [Vec3; 2],
+    mut put: impl FnMut(Mat4),
+) {
+    let gathered = gathered(peel.pull, peel.through);
+    let tear = root.inverse().transform_point3(peel.tear);
+    // The end that came off last falls over the hand.
+    let fast = tear.lerp(right + Vec3::new(-0.05, -0.12, 0.06), ease(gathered * 2.5));
+    let out = (fast.z - right.z).max(0.05);
+    // A short end is pulled straight.
+    let spare = (long - right.distance(left)) / fast.distance(right).max(0.01) - 1.0;
+    let slack = (spare * 4.0).clamp(0.0, 1.0);
+    let bend = [
+        Vec3::new(0.0, 0.01, -0.35 * out),
+        Vec3::new(0.0, 0.5 * (fast.y - right.y).abs() + 0.03, 0.30 * out),
+    ];
+    let bend = [
+        fast.lerp(right, 0.33).lerp(fast + bend[0], slack),
+        fast.lerp(right, 0.67).lerp(right + bend[1], slack),
+    ];
+    let mut points = vec![fast];
+    points.extend((1..=8).map(|i| {
+        let t = i as f32 / 8.0;
+        let s = 1.0 - t;
+        fast * (s * s * s)
+            + bend[0] * (3.0 * s * s * t)
+            + bend[1] * (3.0 * s * t * t)
+            + right * (t * t * t)
+    }));
+    points.push(left);
+    let gone: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+    // What is left hangs down and lies in loops by their feet.
+    const PIECE: f32 = 0.09;
+    let (mut at, mut fallen) = (left, 0.0);
+    for i in 0..((long - gone) / PIECE).max(0.0) as usize {
+        let a = i as f32 * 0.55;
+        let hangs = at.y > 0.03;
+        let way = if hangs {
+            // Clear of the trunk.
+            let back = ((0.20 - at.z) * 2.5).clamp(-0.6, 0.2);
+            Vec3::new(0.10 * a.sin(), -1.0, back + 0.06 * (a * 0.7).cos())
+        } else {
+            fallen += 1.0;
+            let a: f32 = 0.6 + fallen * 0.42;
+            Vec3::new(a.sin(), 0.0, a.cos() * 0.7)
+        };
+        at += way.normalize() * PIECE;
+        at.y = at.y.max(0.02);
+        points.push(at);
+    }
+    let mut left_over = long;
+    for (i, pair) in points.windows(2).enumerate() {
+        let (from, to) = (pair[0], pair[1]);
+        let piece = from.distance(to).min(left_over);
+        if piece < 0.004 {
+            break;
+        }
+        left_over -= piece;
+        let y = (from - to).normalize();
+        // It turns over as it hangs.
+        let turn = Quat::from_axis_angle(y, (i as f32 - 9.0).max(0.0) * 0.07);
+        let x = turn * (Vec3::X - y * y.x).normalize_or(Vec3::Z);
+        let at = Mat4::from_cols(
+            x.extend(0.0),
+            (y * piece * 1.05).extend(0.0),
+            x.cross(y).extend(0.0),
+            from.extend(1.0),
+        );
+        put(root * at);
+    }
 }
 
 /// Bent down to cut a nettle at its foot, then drawing the fibre off along the stem.
@@ -1315,7 +1442,7 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -
         Some(TaskKind::Gather) => gathering(c),
         Some(TaskKind::Cut) => chopping(c),
         Some(TaskKind::Make | TaskKind::Knap) => knapping(c),
-        Some(TaskKind::Strip) if with.peeled_m > 0.0 => peeling(c),
+        Some(TaskKind::Strip) if with.peeled_m > 0.0 => peeling(c, with),
         Some(TaskKind::Strip) => cutting_nettles(c),
         Some(TaskKind::Twist) => twisting(c),
         Some(TaskKind::Cook) if with.spit => turning_a_spit(c),
@@ -1650,21 +1777,14 @@ fn loads(
         put(Part::Turn, torso * at(0.0, 0.055 + 0.014 * k, 0.0) * turn);
     }
     if with.peeled_m > 0.0 && !m.moving {
-        // Still on the trunk at the top end, and what is loose hangs from the hand.
-        let hand = right.w_axis.truncate();
-        let held_on = Vec3::new(hand.x, 0.20 + with.peeled_m.min(2.0), 0.42) - hand;
-        let taut = held_on.length().max(0.05);
-        let y = -held_on / taut;
-        let z = Vec3::X.cross(y).normalize_or(Vec3::Z);
-        let x = y.cross(z);
-        let way = |s: f32, x: Vec3, y: Vec3, z: Vec3| {
-            let [x, y, z] = [x, y * s, z].map(|a| a.extend(0.0));
-            root * Mat4::from_cols(x, y, z, hand.extend(1.0))
-        };
-        put(Part::Ribbon, way(taut, x, y, z));
-        let loose = with.peeled_m - taut;
-        if loose > 0.05 {
-            put(Part::Ribbon, way(loose.min(0.8), Vec3::X, Vec3::Y, Vec3::Z));
+        let hands = [left, right].map(|m| m.w_axis.truncate());
+        if let Some(peel) = &with.peel {
+            let long = with.peeled_m / root.y_axis.length();
+            strip_in_hand(peel, long, root, hands, |m| put(Part::Ribbon, m));
+        } else {
+            let hang = Vec3::new(1.0, with.peeled_m.min(hands[1].y / 1.05), 1.0);
+            let m = Mat4::from_translation(hands[1]) * Mat4::from_scale(hang);
+            put(Part::Ribbon, root * m);
         }
     }
     if with.twisted_m > 0.0 && !m.moving {
@@ -2678,8 +2798,8 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
         Part::Ribbon => {
             let (a, b) = (v(0.026, 0.0, 0.0), v(-0.026, 0.0, 0.0));
             let (c, d) = (v(-0.024, -1.0, 0.0), v(0.024, -1.0, 0.0));
-            m.push_quad(a, b, c, d, BAST, 0.0);
-            m.push_quad(d, c, b, a, [0.40, 0.31, 0.21], 0.0);
+            m.push_quad(a, b, c, d, FRESH, 0.0);
+            m.push_quad(d, c, b, a, RIND, 0.0);
         }
         Part::Nettle => push_nettle(
             &mut m,
@@ -2824,6 +2944,7 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wound::{Bare, STRIP_CM, pull};
 
     const TASKS: [Option<TaskKind>; 29] = [
         Some(TaskKind::Shape),
@@ -3145,6 +3266,78 @@ mod tests {
             let pose = |t: f32| pose_for(task, motion(task, moving, t), 3, &with);
             let differs = (1..40).any(|i| pose(i as f32 * 0.1) != pose(0.0));
             assert!(differs, "{task:?} is frozen");
+        }
+    }
+
+    /// Someone of 1.70 m who peels the first strip off, with `cm` of it due to be off. The trunk
+    /// is where it is from their feet.
+    fn peeler(cm: f32) -> (Pose, Carrying) {
+        let bare = Bare {
+            cm,
+            end: STRIP_CM as f32,
+        };
+        let up = 0.2 + bare.long(0);
+        let (pull, through) = pull(cm);
+        let with = Carrying {
+            peeled_m: bare.long(0),
+            peel: Some(Peel {
+                tear: Vec3::new(0.0, up, PEEL_M),
+                up,
+                pull,
+                through,
+            }),
+            ..Carrying::default()
+        };
+        (peeling(0.0, &with), with)
+    }
+
+    #[test]
+    fn a_peeler_holds_the_strip_from_the_tear_to_the_ground() {
+        for cm in 1..STRIP_CM {
+            let (pose, with) = peeler(cm as f32);
+            let [left, right] = palms(&pose);
+            let (n, f) = pull(cm as f32);
+            let up = with.peel.expect("peels").up;
+            assert!(right.z < PEEL_M - 0.03, "a hand in the trunk at {cm} cm");
+            // Once they have hold of it, the hand is just below the tear.
+            if f > 0.35 && f < 0.6 && up < 1.9 {
+                let tear = with.peel.expect("peels").tear;
+                let far = right.distance(tear);
+                assert!(far < 0.45, "{far} m from the tear at {cm} cm");
+            }
+            let mut ends = Vec::new();
+            let peel = with.peel.expect("peels");
+            strip_in_hand(&peel, with.peeled_m, Mat4::IDENTITY, [left, right], |m| {
+                ends.push([m.w_axis.truncate(), m.transform_point3(-Vec3::Y)]);
+            });
+            for pair in ends.windows(2) {
+                assert!(pair[0][1].distance(pair[1][0]) < 0.02, "torn at {cm} cm");
+            }
+            let long: f32 = ends.iter().map(|[a, b]| a.distance(*b)).sum();
+            assert!(long < with.peeled_m * 1.06 + 0.01, "{long} m at {cm} cm");
+            let low = |p: &[Vec3; 2]| p[0].y.min(p[1].y) > -0.02;
+            assert!(ends.iter().all(low), "in the ground at {cm} cm");
+            if n > 0 {
+                let near = |hand: Vec3| {
+                    let far = ends.iter().flatten().map(|a| a.distance(hand));
+                    far.fold(f32::MAX, f32::min)
+                };
+                assert!(near(right) < 0.08, "{} m at {cm} cm", near(right));
+                assert!(near(left) < 0.08, "{} m at {cm} cm", near(left));
+            }
+        }
+    }
+
+    #[test]
+    fn a_peeler_goes_from_one_pull_into_the_next() {
+        // Three and a third cm a second.
+        let hands = |frame: i32| palms(&peeler(frame as f32 / 18.0).0);
+        for frame in 0..STRIP_CM * 18 - 1 {
+            let (a, b) = (hands(frame), hands(frame + 1));
+            for i in 0..2 {
+                let far = a[i].distance(b[i]);
+                assert!(far < 0.035, "hand {i} jumps {far} m in frame {frame}");
+            }
         }
     }
 

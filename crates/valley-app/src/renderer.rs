@@ -20,7 +20,7 @@ use valley_core::terrain::{Terrain, height_at};
 use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
 use crate::deer::{DeerView, draw_deer};
-use crate::fibre::draw_fibre;
+use crate::fibre::{draw_fibre, draw_wound};
 use crate::flora;
 use crate::geometry::{
     INSTANCE_FLOATS, LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, ModelMeshData, SharedMesh,
@@ -1812,6 +1812,12 @@ pub fn build_frame_data(
         eye,
     };
     let buckets = &mut scratch.buckets[MeshSlot::Things as usize..];
+    for (&tree, &bare) in &scratch.works.bare {
+        let wound = (tree, bare);
+        draw_wound(world, &snap.fibre, wound, display_minute, eye, |t, m, c| {
+            push_thing(buckets, t, m, c);
+        });
+    }
     draw_hares(&snap.hares, &hares, &mut ground, |thing, m, c| {
         push_thing(buckets, thing, m, c);
     });
@@ -2118,7 +2124,16 @@ impl FrameScratch {
             let hut = HutSnap { covered, ..*hut };
             draw_hut(ground, &hut, &mut put);
         }
-        draw_fibre(world, &snap.fibre, &self.works.fibre, ground, eye, &mut put);
+        draw_fibre(
+            world,
+            &snap.fibre,
+            &self.works.fibre,
+            &self.works.bare,
+            snap.minute as f64,
+            ground,
+            eye,
+            &mut put,
+        );
     }
 
     /// Regrows the small plants round the camera's target when it has moved or the season turned.
@@ -4312,7 +4327,7 @@ mod tests {
     ) -> HutSnap {
         use valley_core::huts::{hut_leaves, parts};
         let frames = [parts(config, tier, sleeps), parts(config, becomes, planned)];
-        let bark_m2 = frames[1].bark.0 as f32 * 0.01 * crate::fibre::STRIP_WIDE_M;
+        let bark_m2 = frames[1].bark.0 as f32 * 0.01 * crate::wound::STRIP_WIDE_M;
         HutSnap {
             builder_id: 7,
             world_pos: [0.0; 3],
