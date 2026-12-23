@@ -1029,9 +1029,7 @@ pub fn draw_hut(
         let y = r * (1.0 + 1.8 * layer as f32);
         lie([x - 0.7, x + 0.7], z, y, r, wood(i + 90));
     }
-    let used = (new_logs.len() > 0)
-        .then(|| posts_up as f32 / new_logs.len() as f32)
-        .unwrap_or(0.0);
+    let used = posts_up as f32 / new_logs.len().max(1) as f32;
     let brought = hut.logs - old_logs.len().min(hut.logs);
     for i in 0..(brought as f32 * (1.0 - used)).round() as usize {
         let z = -behind - 0.60 - 2.05 * LOG_R * (i % 5) as f32;
