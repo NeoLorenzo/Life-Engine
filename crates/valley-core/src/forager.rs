@@ -2782,8 +2782,8 @@ fn expected_wood(view: &ForagerView<'_>, id: usize) -> i32 {
 }
 
 /// Work on a shelter: one they promised to help with, or one for those of their own hearth who sleep
-/// without a roof. They begin one once the food it saves over the nights it will stand is worth more
-/// than what they would find in the time it takes: ties, poles, frame and a cover of leaves.
+/// without a roof. They begin one once the food it saves over the nights it will stand, and the comfort
+/// it gives, are worth more than what they would find in the time it takes: ties, poles, frame and a cover of leaves.
 fn shelter_work(
     view: &ForagerView<'_>,
     speed: i32,
@@ -2839,9 +2839,9 @@ fn shelter_work(
         config.conscientiousness_rule,
         person.nature.traits.conscientiousness,
     );
-    let worth = roof.night_kcal * roof.nights * i64::from(care);
     let food_rate = i64::from(food_per_hour(config, skills, view.minute));
-    let pays = |minutes: i64| worth * 60 > minutes * food_rate * 1_000;
+    let worth = (roof.night_kcal * 60 * i64::from(care) + roof.comfort * food_rate) * roof.nights;
+    let pays = |minutes: i64| worth > minutes * food_rate * 1_000;
     if !pays(work) {
         return None;
     }
@@ -2907,8 +2907,8 @@ fn expected_trunks(view: &ForagerView<'_>, id: usize) -> i32 {
 }
 
 /// Making the shelter over them the next kind they know. They set about it once the food it saves
-/// at night, and the work on the next shelter that it puts off by lasting longer, are worth more
-/// than what it takes.
+/// at night, the work on the next shelter that it puts off by lasting longer, and the comfort it
+/// gives are worth more than what it takes.
 fn better_work(
     view: &ForagerView<'_>,
     speed: i32,
@@ -2962,7 +2962,8 @@ fn better_work(
         person.nature.traits.conscientiousness,
     ));
     let food_rate = i64::from(food_per_hour(config, skills, view.minute));
-    let worth = (roof.night_kcal * roof.nights * 60 + roof.spares * food_rate) * care;
+    let worth = (roof.night_kcal * roof.nights * 60 + roof.spares * food_rate) * care
+        + roof.comfort * roof.nights * food_rate;
     let pays = |minutes: i64| worth > minutes * food_rate * 1_000;
     if !pays(work) {
         return None;

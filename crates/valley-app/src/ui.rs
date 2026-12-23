@@ -920,6 +920,16 @@ impl ValleyApp {
             );
             bar_row(
                 ui,
+                "Comfort",
+                d.comfort_pct.unwrap_or(0) as f32 / 100.0,
+                d.comfort_pct.map_or_else(
+                    || "not slept yet".to_owned(),
+                    |pct| format!("{pct}%, from their last nights"),
+                ),
+                ACCENT_MOSS,
+            );
+            bar_row(
+                ui,
                 "Load",
                 (d.load_kg as f32 / d.load_cap_kg as f32).clamp(0.0, 1.0),
                 format!(

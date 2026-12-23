@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{HOUR, books_balance, give_shelter, one_hearth, people, run, spring};
+use common::{HOUR, books_balance, days, give_shelter, one_hearth, people, run, spring};
 use valley_core::axes::Axe;
 use valley_core::calendar::run_day_of;
 use valley_core::config::ValleyConfig;
@@ -14,33 +14,6 @@ use valley_core::shelter_ideas::{
 };
 use valley_core::tasks::TaskKind;
 use valley_core::units::{Cm, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
-
-/// `days` go by with nobody hungry, thirsty or short of firewood.
-fn days(s: &mut ValleyState, days: i64) -> Vec<ValleyEvent> {
-    let mut events = Vec::new();
-    for _ in 0..days {
-        for p in s.foragers.iter_mut().filter(|p| p.alive) {
-            let more = (12 - p.wood.0).max(0);
-            p.wood.0 += more;
-            s.totals.initial_wood += i64::from(more);
-            let (food, water) = (
-                p.nature.reserve_max_kcal.0 - p.energy_kcal.0,
-                p.water_deficit_ml.0,
-            );
-            s.totals.initial_kcal += i64::from(food);
-            p.water_drunk_ml += i64::from(water);
-            p.energy_kcal.0 += food;
-            p.water_deficit_ml.0 = 0;
-            // What they are doing counts on from what they had when they began.
-            if let Some(task) = &mut p.task {
-                task.start_energy_kcal.0 += food;
-                task.start_water_ml.0 -= water;
-            }
-        }
-        events.extend(run(s, MINUTES_PER_DAY));
-    }
-    events
-}
 
 /// Someone who lives alone under a whole lean-to and knows how to close it.
 fn alone_under_a_lean_to(day: i64) -> ValleyState {
@@ -83,6 +56,7 @@ fn each_tier_takes_more_and_stands_longer() {
 #[test]
 fn whoever_knows_how_closes_their_lean_to_with_bark() {
     let mut s = alone_under_a_lean_to(spring());
+    s.config.idea_post_house_per_mille = PerMille(0);
     let begun = s.huts[0].begun_minute;
     let mut roofless = 0;
     for _ in 0..6 {

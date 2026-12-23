@@ -2,6 +2,7 @@
 //! a house on posts. Who has a place under which, how one goes up or gets better, and what becomes
 //! of it.
 
+use crate::comfort::{of_a_better_roof, of_a_first_roof};
 use crate::config::ValleyConfig;
 use crate::cooking::{BuiltEvent, QUIET, Structure};
 use crate::cord::{Gear, Job, gear_minutes, tie_up};
@@ -193,6 +194,8 @@ pub struct Roof {
     pub leaves: Kg,
     /// Food those without a place burn in a night for want of one.
     pub night_kcal: i64,
+    /// What the comfort of it is worth to those it is for, in thousandths of a minute a day.
+    pub comfort: i64,
     /// Nights it will stand.
     pub nights: i64,
     /// Work on the next shelter that they put off by making this one last longer.
@@ -648,6 +651,11 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
         .chain(at_home().filter(|p| !can_walk(config, p) && hut_over(state, p.id).is_none()))
         .map(|p| Hut::wind_kcal(config, p))
         .sum();
+    roof.comfort = at_home()
+        .filter(roofless)
+        .take((roof.to - roof.from) as usize)
+        .map(|p| of_a_first_roof(config, p, roof.to))
+        .sum();
     roof
 }
 
@@ -713,6 +721,7 @@ fn better_of(state: &ValleyState, id: usize, minute: Minute, mut roof: Roof) -> 
             .map(|p| for_body(config, &p.nature, Kcal(warmer)) * i64::from(NIGHT_HOURS))
             .sum();
     }
+    roof.comfort = of_a_better_roof(state, id, new);
     roof
 }
 

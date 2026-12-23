@@ -7,6 +7,7 @@ use crate::axes::{
 use crate::body::{energy_at_map, first_threshold_minute_map, water_at_map, water_thresholds};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
+use crate::comfort::feel_the_night;
 use crate::config::ValleyConfig;
 use crate::cooking::{
     COOK_MINUTES, CookedEvent, Structure, begin_building, by_hand_per_hour, cook_carried,
@@ -937,6 +938,9 @@ fn credit_task(
         worked_at = picked.last;
         state.foragers[id].leaves.0 += picked.amount;
         state.totals.gathered_leaves += i64::from(picked.amount);
+    }
+    if task.kind == TaskKind::Sleep {
+        feel_the_night(state, id, task, minute);
     }
     if task.kind == TaskKind::Sleep
         && let Some(idea) = wake_with_an_idea(state, id, minute)

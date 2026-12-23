@@ -697,6 +697,8 @@ pub struct Forager {
     pub larder: Larder,
     pub trapping: Trapping,
     pub shelter_lore: ShelterLore,
+    /// How comfortable the last nights were, in millionths. `None` until they have slept once.
+    pub comfort: Option<i32>,
     pub skins: Skins,
     /// Leaves they are carrying.
     pub leaves: Kg,

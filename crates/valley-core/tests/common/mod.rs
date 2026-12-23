@@ -139,6 +139,33 @@ pub fn run(s: &mut ValleyState, minutes: i64) -> Vec<ValleyEvent> {
     s.last_interval.clone()
 }
 
+/// `days` go by with nobody hungry, thirsty or short of firewood.
+pub fn days(s: &mut ValleyState, days: i64) -> Vec<ValleyEvent> {
+    let mut events = Vec::new();
+    for _ in 0..days {
+        for p in s.foragers.iter_mut().filter(|p| p.alive) {
+            let more = (12 - p.wood.0).max(0);
+            p.wood.0 += more;
+            s.totals.initial_wood += i64::from(more);
+            let (food, water) = (
+                p.nature.reserve_max_kcal.0 - p.energy_kcal.0,
+                p.water_deficit_ml.0,
+            );
+            s.totals.initial_kcal += i64::from(food);
+            p.water_drunk_ml += i64::from(water);
+            p.energy_kcal.0 += food;
+            p.water_deficit_ml.0 = 0;
+            // What they are doing counts on from what they had when they began.
+            if let Some(task) = &mut p.task {
+                task.start_energy_kcal.0 += food;
+                task.start_water_ml.0 -= water;
+            }
+        }
+        events.extend(run(s, MINUTES_PER_DAY));
+    }
+    events
+}
+
 /// All stocks add up. (The bodies and characters [`people`] and [`middling`] give are not those
 /// drawn for these founders.)
 pub fn books_balance(s: &ValleyState) {

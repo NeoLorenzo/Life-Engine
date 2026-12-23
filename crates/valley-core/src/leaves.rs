@@ -3,7 +3,7 @@
 
 use crate::calendar::{day_of_year, window_days};
 use crate::config::ValleyConfig;
-use crate::engine::ValleyState;
+use crate::engine::{Forager, ValleyState};
 use crate::forager::at_hearth;
 use crate::huts::{Hut, hut_leaves, hut_over, wind_kcal_per_hour};
 use crate::kin::{can_walk, children_at_home, parents_at_hearth};
@@ -100,27 +100,49 @@ pub fn leaf_load(config: &ValleyConfig, nature: &PersonNature) -> Kg {
     Kg(config.leaf_load.0.min(nature.load_capacity_kg.0))
 }
 
-/// Leaves in the bed `id` lies on at home, or skins that do the work of them. Those too small to walk share a parent's.
+/// Leaves in the bed `id` lies on at home, or skins that do the work of them.
 fn bed_of(state: &ValleyState, id: usize) -> Kg {
-    let person = &state.foragers[id];
-    let own = |pid: usize| {
-        let owner = &state.foragers[pid];
-        let leaves = if owner.bed.at == person.hearth {
-            owner.bed.leaves
-        } else {
-            Kg::ZERO
-        };
-        leaves + owner.skins.as_leaves(&state.config)
-    };
-    if can_walk(&state.config, person) {
-        return own(id);
+    let owner = &state.foragers[bed_owner(state, id)];
+    leaves_in(owner, state.foragers[id].hearth) + owner.skins.as_leaves(&state.config)
+}
+
+fn leaves_in(owner: &Forager, hearth: PointCm) -> Kg {
+    if owner.bed.at == hearth {
+        owner.bed.leaves
+    } else {
+        Kg::ZERO
     }
-    parents_at_hearth(&state.foragers, person)
-        .into_iter()
-        .map(own)
-        .max()
-        .unwrap_or(Kg::ZERO)
-        .max(own(id))
+}
+
+/// Whose bed `id` lies in at home. Those too small to walk share the better of their parents'.
+fn bed_owner(state: &ValleyState, id: usize) -> usize {
+    let person = &state.foragers[id];
+    if can_walk(&state.config, person) {
+        return id;
+    }
+    let good = |&pid: &usize| {
+        let owner = &state.foragers[pid];
+        leaves_in(owner, person.hearth) + owner.skins.as_leaves(&state.config)
+    };
+    let parents = parents_at_hearth(&state.foragers, person);
+    std::iter::once(id)
+        .chain(parents)
+        .max_by_key(good)
+        .unwrap_or(id)
+}
+
+/// The leaves and the soft skins `id` lies on at home, each as a share of a whole bed.
+pub fn bed_parts(state: &ValleyState, id: usize) -> (PerMille, PerMille) {
+    let config = &state.config;
+    let owner = &state.foragers[bed_owner(state, id)];
+    let share = |amount: i32, whole: i32| PerMille(amount.min(whole) * 1_000 / whole.max(1));
+    (
+        share(
+            leaves_in(owner, state.foragers[id].hearth).0,
+            config.bed_leaves.0,
+        ),
+        share(owner.skins.soft, config.bed_skins),
+    )
 }
 
 /// `extra` of a grown body of `reference_body_kg`, for a body of this weight.

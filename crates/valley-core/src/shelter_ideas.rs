@@ -1,5 +1,6 @@
 //! How people come to know the kinds of shelter: they hit on the idea, see one, or are shown.
 
+use crate::comfort::FULL;
 use crate::engine::{Forager, ValleyState};
 use crate::forager::at_hearth;
 use crate::hares::away_from_line;
@@ -97,27 +98,36 @@ fn idea_comes(state: &ValleyState, id: usize, per_mille: PerMille, minute: Minut
     )
 }
 
-/// Someone gets up. After a night in the open they may think of a roof. One night is one chance,
+/// Someone gets up. After a night in the open they may think of a roof, and after bad ones under a
+/// lean-to, which they tied together with bark, of closing it with more. One night is one chance,
 /// however often they woke.
-pub(crate) fn wake_with_an_idea(
+pub fn wake_with_an_idea(
     state: &mut ValleyState,
     id: usize,
     minute: Minute,
 ) -> Option<ShelterIdeaEvent> {
-    let person = &state.foragers[id];
-    if !next_to_learn(person, Tier::LeanTo) || hut_over(state, id).is_some() {
+    let (config, person) = (&state.config, &state.foragers[id]);
+    let (tier, per_mille) = match hut_over(state, id).map(|hut| state.huts[hut].tier) {
+        None => (Tier::LeanTo, config.idea_lean_to_per_mille),
+        Some(Tier::LeanTo) => {
+            let bad = i64::from(config.idea_bark_hut_per_mille.0) * person.discomfort() / FULL;
+            (Tier::BarkHut, PerMille(bad as i32))
+        }
+        Some(_) => return None,
+    };
+    if !next_to_learn(person, tier) {
         return None;
     }
     let noon = MINUTES_PER_DAY / 2;
     let night = Minute((minute.0 + noon).div_euclid(MINUTES_PER_DAY) * MINUTES_PER_DAY - noon);
-    if !idea_comes(state, id, state.config.idea_lean_to_per_mille, night) {
+    if !idea_comes(state, id, per_mille, night) {
         return None;
     }
-    learn(&mut state.foragers[id], Tier::LeanTo);
+    learn(&mut state.foragers[id], tier);
     Some(ShelterIdeaEvent {
         minute,
         forager_id: id,
-        tier: Tier::LeanTo,
+        tier,
     })
 }
 

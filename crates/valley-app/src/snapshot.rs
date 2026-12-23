@@ -239,6 +239,8 @@ pub struct FollowedDetail {
     /// Sleep pressure, and melatonin as a share of its nightly height.
     pub sleep_pressure_pct: i64,
     pub melatonin_pct: i64,
+    /// How comfortable their last nights were, once they have slept.
+    pub comfort_pct: Option<i64>,
     pub load_kg: i32,
     pub load_cap_kg: i32,
     pub carried_food_kcal: i64,
@@ -1226,6 +1228,7 @@ fn extract_followed_detail(
         thirst_fatal_ml: p.nature.thirst_thresholds.fatal.0.max(1),
         sleep_pressure_pct: sleep::pressure_now(&state.config, p, state.minute) * 100 / sleep::FULL,
         melatonin_pct: sleep::melatonin_per_mille(&state.config, p, state.minute) / 10,
+        comfort_pct: p.comfort().map(|felt| felt / 10),
         load_kg: cur_load_kg,
         load_cap_kg: p.nature.load_capacity_kg.0.max(1),
         carried_food_kcal: carried_total,

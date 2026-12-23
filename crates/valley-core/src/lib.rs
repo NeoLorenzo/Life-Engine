@@ -9,6 +9,7 @@ pub mod banks;
 pub mod body;
 pub mod calendar;
 pub mod clock;
+pub mod comfort;
 pub mod config;
 pub mod cooking;
 pub mod cord;

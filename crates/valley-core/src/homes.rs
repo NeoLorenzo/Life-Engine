@@ -9,19 +9,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
+use crate::comfort::of_leaving;
 use crate::cooking::{abandon_building, inherit_spits};
-use crate::cord::{Gear, Job, food_load, gear_minutes};
+use crate::cord::{Gear, Job, bark_peels, food_load, gear_minutes};
 use crate::engine::{Forager, ValleyEvent, ValleyState, ValleyWorkspace};
 use crate::food::kcal_per_kg_of;
 use crate::forager::{FoodSource, at_hearth, food_sources, route_for_scratch};
 use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, day_need};
-use crate::huts::{hut_over, shelter_minutes, wind_kcal_per_hour};
+use crate::huts::{Tier, hut_over, whole_minutes, wind_kcal_per_hour};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
 use crate::leaves::{cover_of, drop_leaves, leaves_of_a_tree};
 use crate::nature::trait_factor;
 use crate::routes::learn_triangle;
-use crate::shelter_ideas::knows_lean_to;
+use crate::shelter_ideas::knows;
 use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
 use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::TaskKind;
@@ -342,26 +343,31 @@ impl Evening<'_> {
             })
             .sum();
         let left = (stored - load * i64::from(config.nut_kcal_per_kg.0)).max(0);
-        // Without a roof they sleep colder, and eat more for it: for one night if they can build
-        // again, or every night when they do not know how, there are no leaves or it takes longer.
+        // Without a roof they sleep colder and eat more for it, and less comfortably: for one night
+        // if they can build again what they had, or every night when they do not know how, there is
+        // nothing to build it of or it takes longer.
         let colder = wind_kcal_per_hour(config, head).0;
-        let cover = hut_over(state, head.id)
+        let hut = hut_over(state, head.id)
             .filter(|_| !has_hut_there)
-            .map_or(0, |hut| cover_of(config, &state.huts[hut]).0);
+            .map(|hut| &state.huts[hut]);
+        let cover = hut.map_or(0, |hut| cover_of(config, hut).0);
+        let people = || home.people().map(|id| &state.foragers[id]);
+        let missed: i64 = hut.map_or(0, |hut| {
+            people().map(|p| of_leaving(config, p, hut)).sum::<i64>() / 1_000
+        });
         let chill = i64::from(colder)
             * i64::from(NIGHT_HOURS)
             * home.people().count() as i64
             * i64::from(cover)
             / 1_000;
         let days = i64::from(config.home_outlook_days);
-        let bare = chill * 60 / i64::from(head.skills.fish_rate.max(1));
-        let knows = home.people().any(|id| knows_lean_to(&state.foragers[id]));
-        let cold = if knows && leaves_of_a_tree(config, state.minute) > Kg::ZERO {
-            let places = home
-                .people()
-                .filter(|&id| can_walk(config, &state.foragers[id]))
-                .count();
-            bare.min((bare + shelter_minutes(config, places as i32)) / days)
+        let bare = chill * 60 / i64::from(head.skills.fish_rate.max(1)) + missed;
+        let tier = hut.map_or(Tier::LeanTo, |hut| hut.tier);
+        let grows = leaves_of_a_tree(config, state.minute) > Kg::ZERO
+            && (!tier.closed() || bark_peels(config, state.minute));
+        let cold = if grows && people().any(|p| knows(p, tier)) {
+            let places = people().filter(|p| can_walk(config, p)).count();
+            bare.min((bare + whole_minutes(config, tier, places as i32)) / days)
         } else {
             bare
         };
