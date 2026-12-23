@@ -791,9 +791,8 @@ fn begin_frame(state: &mut ValleyState, id: usize, minute: Minute) -> Option<usi
     Some(hut)
 }
 
-/// Puts the poles `id` can spare, from their own wood and the pile by the fire, into the frame, and
-/// the bark and log they carry.
-fn bring_parts(state: &mut ValleyState, id: usize, hut: usize) {
+/// Puts the bark and log `id` carries by the frame, as far as it takes them.
+pub(crate) fn lay_parts(state: &mut ValleyState, id: usize, hut: usize) {
     let (bark, logs) = (
         state.huts[hut].bark_missing(&state.config).0,
         state.huts[hut].logs_missing(&state.config),
@@ -804,6 +803,12 @@ fn bring_parts(state: &mut ValleyState, id: usize, hut: usize) {
     person.log -= logs;
     state.huts[hut].bark.0 += bark;
     state.huts[hut].logs += logs;
+}
+
+/// Puts the poles `id` can spare, from their own wood and the pile by the fire, into the frame, and
+/// the bark and log they carry.
+fn bring_parts(state: &mut ValleyState, id: usize, hut: usize) {
+    lay_parts(state, id, hut);
     let missing = state.huts[hut].poles_missing(&state.config).0;
     let person = &state.foragers[id];
     let tonight = wood_for_tonight(&state.config, person).0;
@@ -1223,17 +1228,6 @@ pub(crate) fn drop_parts(state: &mut ValleyState, id: usize) {
     state.totals.rotted_logs += i64::from(person.log);
     person.bark = Cm(0);
     person.log = 0;
-}
-
-/// Whether the shelter `id` is making better still takes bark or logs.
-pub(crate) fn takes_parts(state: &ValleyState, id: usize) -> bool {
-    hut_over(state, id).is_some_and(|hut| {
-        let hut = &state.huts[hut];
-        let (config, person) = (&state.config, &state.foragers[id]);
-        hut.improving()
-            && (person.bark.0 == 0 || hut.bark_missing(config).0 > 0)
-            && (person.log == 0 || hut.logs_missing(config) > 0)
-    })
 }
 
 /// Midnight pass: frames whose poles have rotted through come down, shelters nobody lives at are

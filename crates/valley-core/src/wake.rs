@@ -47,8 +47,8 @@ use crate::hunting::{
     set_out, tell_of_deer, walk_among_deer, watch,
 };
 use crate::huts::{
-    Tier, ask_for_help, begin_work, drop_help, drop_parts, hut_over, leave_places,
-    looks_for_an_axe, settle_places, share_a_roof, takes_parts, work_on_frame,
+    Tier, ask_for_help, begin_work, drop_help, drop_parts, hut_over, lay_parts, leave_places,
+    looks_for_an_axe, settle_places, share_a_roof, work_on_frame,
 };
 use crate::kin::{
     are_kin_foragers, can_walk, carrier_of, children_at_home, closeness, fire_warms,
@@ -78,7 +78,7 @@ use crate::tidy::{settle_stack, stack_wood};
 use crate::ties::{
     TieContext, TieEvent, ask, count_together, needs_food, needs_wood, offer, pair_at,
 };
-use crate::trade::{next_short_of_wood, swap};
+use crate::trade::{known_terms, next_short_of_wood, swap};
 use crate::traps::{look_at_traps, notice_signs, show_catch, work_left, work_on_trap};
 use crate::trunks::{beside_tree, round_trunks};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
@@ -1881,8 +1881,11 @@ fn wake_up(
         if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
             drop_leaves(state, id);
         }
-        if (state.foragers[id].bark.0 > 0 || state.foragers[id].log > 0) && !takes_parts(state, id)
-        {
+        if state.foragers[id].bark.0 > 0 || state.foragers[id].log > 0 {
+            // They leave it by the shelter it is for, whatever they do next.
+            if let Some(hut) = hut_over(state, id).filter(|&hut| state.huts[hut].improving()) {
+                lay_parts(state, id, hut);
+            }
             drop_parts(state, id);
         }
         let person = &mut state.foragers[id];
@@ -2310,6 +2313,9 @@ fn wake_up(
     {
         let target = wood_target(state, id);
         let p = &mut state.foragers[id];
+        // The hungry keep what they could sell for food.
+        let sells = p.hungry && known_terms(&state.config, p.heard_terms, minute).is_some();
+        let target = if sells { p.wood.max(target) } else { target };
         if let Some(fed) = feed_fire(
             &state.config,
             &mut state.groups[gid],

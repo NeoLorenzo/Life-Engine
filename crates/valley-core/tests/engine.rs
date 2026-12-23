@@ -6,6 +6,7 @@ use crate::shared_land::create_valley;
 use valley_core::calendar::{last_window_start_minute, minute_of_day};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
+use valley_core::cord::stick_load;
 use valley_core::engine::{
     DeathCause, Forager, TripGoal, ValleyEvent, ValleyState, advance_valley, clone_valley,
     release_routes, step_valley,
@@ -561,6 +562,67 @@ fn hungry_person_eats_their_own_store_before_trading_wood_for_food() {
             ..
         }
     ));
+}
+
+/// The spare wood of someone hungry who knows what it sells for is their way to food, so it does not
+/// go on the fire of the camp each time they come home.
+#[test]
+fn whoever_means_to_sell_wood_for_food_keeps_it_off_the_fire() {
+    let given = |hungry: bool| {
+        let mut s = flat_at(600, 2, false);
+        s.groups[0].fire_wood = Kg(10_000);
+        let p = &mut s.foragers[0];
+        let spare = p.nature.wood_stock_target.0 + 10;
+        p.wood = Kg(spare);
+        p.store.clear();
+        if hungry {
+            p.energy_kcal = Kcal(p.nature.hungry_below_kcal.0 - 500);
+        }
+        p.hungry = hungry;
+        p.heard_terms = Some(HeardTerms {
+            kcal_per_wood: 1_000,
+            minute: Minute(590),
+        });
+        let after = step_valley(&s, Minute(601));
+        after.foragers[0].fire_given
+    };
+    assert_eq!(given(true), 0);
+    assert_eq!(given(false), 10);
+}
+
+/// Nobody hauls wood for sale all day: they fetch one load, and go for food until that is sold.
+#[test]
+fn whoever_means_to_sell_wood_fetches_one_load_of_it() {
+    let mut s = flat_at(600, 2, false);
+    let load = stick_load(&s.config, &s.foragers[0]).0;
+    let target = s.foragers[0].nature.wood_stock_target;
+    let p = &mut s.foragers[0];
+    p.energy_kcal = Kcal(p.nature.hungry_below_kcal.0 - 500);
+    p.hungry = true;
+    p.trip = None;
+    p.skills.forage_rate = 1;
+    p.heard_terms = Some(HeardTerms {
+        kcal_per_wood: 10,
+        minute: Minute(590),
+    });
+    let mut work = |spare: i32| {
+        s.foragers[0].wood = Kg(target.0 + spare);
+        let work = choose_work(&s.config, &s.foragers[0], 0, target, Minute(600));
+        if let Work::Do { trip, .. } = work {
+            s.foragers[0].trip = trip;
+        }
+        matches!(
+            work,
+            Work::Do {
+                good: Good::Wood,
+                ..
+            }
+        )
+    };
+    assert!(work(0));
+    assert!(work(load - 1));
+    assert!(!work(load));
+    assert!(!work(load));
 }
 
 #[test]

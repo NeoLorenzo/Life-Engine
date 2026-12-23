@@ -6,6 +6,7 @@ use crate::common::{
 };
 use valley_core::axes::Axe;
 use valley_core::calendar::run_day_of;
+use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyEvent, ValleyState};
 use valley_core::huts::{Tier, hut_over, parts, stand_days};
@@ -72,6 +73,37 @@ fn whoever_knows_how_closes_their_lean_to_with_bark() {
     );
     assert_eq!(hut.begun_minute, begun, "the same poles, no younger");
     assert_eq!(roofless, 0, "they keep their roof meanwhile");
+}
+
+/// Whoever comes home puts the bark down, even when they do something else than build next. With it
+/// in their arms they would turn back at the first step to anywhere else.
+#[test]
+fn bark_is_put_down_at_the_shelter_it_is_for() {
+    let mut s = alone_under_a_lean_to(spring());
+    while !s.huts[0].improving() {
+        run(&mut s, 1);
+    }
+    // They come home with some after dark, too late to build.
+    s.minute = Minute((s.minute.day() + 1) * MINUTES_PER_DAY - 2 * HOUR);
+    let (p, there, load) = (&mut s.foragers[0], s.huts[0].bark, 1_000);
+    p.position.x.0 += 5_000;
+    (p.task, p.last_wake_minute) = (None, s.minute);
+    p.bark.0 += load;
+    s.totals.cord.bark_cut += i64::from(load);
+    s.totals.cord.bark_regrown += i64::from(load);
+    s.queue = WakeQueue::new();
+    let world = Minute(s.minute.0 + HOUR);
+    for (at, phase, kind) in [
+        (s.minute, WakePhase::Person, WakeKind::End),
+        (world, WakePhase::World, WakeKind::World),
+    ] {
+        s.queue.schedule(WakeEntry::new(at, phase, 0, kind));
+    }
+    run(&mut s, 30);
+    let p = &s.foragers[0];
+    assert_eq!(p.position, p.hearth);
+    assert_eq!((p.bark, s.huts[0].bark), (Cm(0), there + Cm(load)));
+    books_balance(&s);
 }
 
 #[test]

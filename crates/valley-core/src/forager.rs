@@ -4240,8 +4240,10 @@ pub fn choose_work(
                     - i64::from(person.energy_kcal.0)
                     - carried)
                     .max(0);
-                let goal_spare_wood =
-                    ceil_div(i128::from(request), i128::from(kcal_per_wood)) as i32;
+                // One load to sell; they fetch no more before that is gone.
+                let goal_spare_wood = (ceil_div(i128::from(request), i128::from(kcal_per_wood))
+                    as i32)
+                    .min(stick_load(config, person).0);
                 if goal_spare_wood > 0 {
                     return Work::Do {
                         good: Good::Wood,
