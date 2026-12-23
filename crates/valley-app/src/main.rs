@@ -28,6 +28,8 @@ mod settings;
 mod shelter;
 mod sim_thread;
 mod snapshot;
+mod story;
+mod story_ui;
 mod traps;
 mod tree;
 mod ui;
@@ -72,7 +74,8 @@ struct Cli {
     /// Optional hour of day (0..=23) to advance to for `--screenshot` (defaults to 12:00 daylight when omitted).
     #[arg(long)]
     hour: Option<u32>,
-    /// Optional panel to open at startup (`macro`, `food`, `people`, `work`, `skills`, `inventions` or `person`).
+    /// Optional panel to open at startup (`macro`, `food`, `people`, `work`, `skills`, `inventions`,
+    /// `person`, `story` or `dead`).
     #[arg(long)]
     open_panel: Option<String>,
     /// Analytics pane height for `--screenshot`.
@@ -88,6 +91,9 @@ struct Cli {
     /// up to a day for it.
     #[arg(long)]
     watch: Option<String>,
+    /// Whose story to open with `--open-panel story`, by the number they are shown with.
+    #[arg(long, default_value_t = 1)]
+    person: usize,
     /// Camera distance in metres for `--screenshot`.
     #[arg(long)]
     distance: Option<f32>,
@@ -136,6 +142,8 @@ fn main() -> eframe::Result<()> {
         Some("skills") => InitialPanel::Analytics(AnalyticsTab::SkillsRelations),
         Some("inventions") => InitialPanel::Analytics(AnalyticsTab::Inventions),
         Some("person") => InitialPanel::Person,
+        Some("story") => InitialPanel::Story,
+        Some("dead") => InitialPanel::Dead,
         _ => InitialPanel::None,
     };
 
@@ -148,6 +156,7 @@ fn main() -> eframe::Result<()> {
         speed_idx: cli.speed_idx,
         camp_closeup: cli.camp_closeup,
         watch: cli.watch,
+        person: cli.person.saturating_sub(1),
         distance: cli.distance,
         pitch: cli.pitch,
         play_frames: cli.play_frames,

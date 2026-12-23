@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::calendar::is_daylight;
 use crate::carcass::Remains;
 use crate::cord::hands_full;
-use crate::deer::{Doing, walk_past_quietly};
+use crate::deer::{Doing, Species, walk_past_quietly};
 use crate::deer_land::DeerLand;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::forager::food_per_hour;
@@ -201,6 +201,15 @@ pub enum HuntNews {
     MadeABow,
     MadeAnArrow,
     BrokeABow,
+    /// A deer they hit has died, at once or after running off.
+    Killed {
+        species: Species,
+        female: bool,
+        missile: Missile,
+        at: PointCm,
+        /// Who hunted with them.
+        with: Option<usize>,
+    },
     /// They have come upon the deer they hit, dead.
     FoundADeer,
     LostTheTrail,

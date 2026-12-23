@@ -74,11 +74,11 @@ pub struct Reporter {
     news: Vec<News>,
 }
 
-fn say(text: impl Into<String>) -> Part {
+pub fn say(text: impl Into<String>) -> Part {
     Part::Say(text.into())
 }
 
-fn who(id: usize) -> Part {
+pub fn who(id: usize) -> Part {
     Part::Name(format!("Forager {}", id + 1))
 }
 
@@ -315,7 +315,7 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
     })
 }
 
-const fn death_icon(cause: DeathCause) -> Icon {
+pub const fn death_icon(cause: DeathCause) -> Icon {
     match cause {
         DeathCause::Starvation => Icon::Starved,
         DeathCause::Dehydration => Icon::Thirst,
@@ -599,6 +599,8 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
         }
         ValleyEvent::Hunt(e) => {
             let (icon, text) = match e.news {
+                // Told when they find it.
+                HuntNews::Killed { .. } => return None,
                 HuntNews::MadeASpear => (Icon::Spear, " made a spear".to_string()),
                 HuntNews::MadeABow => (Icon::Bow, " made a bow".to_string()),
                 HuntNews::MadeAnArrow => (Icon::Arrow, " made an arrow".to_string()),
@@ -632,7 +634,7 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
 
 /// Follows people from group to group, so that news read a day at a time still names the group
 /// they were in when it happened.
-fn follow_homes(homes: &mut Vec<Option<usize>>, event: &ValleyEvent) {
+pub fn follow_homes(homes: &mut Vec<Option<usize>>, event: &ValleyEvent) {
     let mut settle = |people: &[usize], group: Option<usize>| {
         for &id in people {
             if homes.len() <= id {
