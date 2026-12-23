@@ -2,6 +2,8 @@
 
 This document records measurements, derivations, estimates and proposals for the Life core. The current specification gives implemented defaults; earlier tables retain the context in which their evidence was gathered. It follows [design rule 15](../SIMULATION_DESIGN_RULES.md#15-do-not-calibrate-by-aesthetics): parameters come from documented measurements, not from how the run looks.
 
+**Days and years.** Every number of days, and every rate, here and in the settings, is a real-life one. A year in the valley may have 8 to 365 days. `crates/valley-core/src/year.rs` fits the real numbers to it, and [One clock for everything](DELTA_SPEC_SAME_TIME.md) says which go by the day and which by the year. "Natural days" are days of a real year, of which 365 go by in a year of any length, so about four in each day of a 90-day year. Runs recorded before 2026-12-23 were made before this: in them lakes and hares grew at a quarter of the speed, stores lost a quarter as much, and shelters stood for four times as many winters.
+
 Each real-world figure is marked by how far it can be trusted:
 
 - **Measured:** the source reports the number.
@@ -297,8 +299,8 @@ The rules approved in Life 18, kept in the [current specification](LIFE19_SPEC.m
 | `berryThicketKcalPerYear` | 5,400 kcal (9 kg) a normal year | 200 kg a hectare over a thicket's 452 m²; wild bilberry gives 4 to 65 kg a hectare on forest average and up to 630 in an exceptional field [4] | Measured range, judged |
 | `hazelThicketKcalPerYear` | 150,000 kcal (60 kg in shells) | Kept from Life 9.7: wild woodland hazel about 400 kg a hectare [30] | Measured |
 | Year classes | Poor, normal or good with chances 250‰, 500‰, 250‰; berries 500‰, 1,000‰, 1,400‰ of normal; hazel 300‰, 1,000‰, 1,600‰ | Nut crops swing widely and in step over regions; hazel bears heavy and light years [31] | Estimate |
-| `berryLossPerMille`, `nutLossPerMille` | 48 a day, half gone in 14 days | Fallen hazelnuts removed by rodents with a median of about two weeks [49] | Estimate from a related species |
-| `nutShelfLifeHours` | 8,760, a year | Dry hazelnuts in their shells keep about a year; Mesolithic people roasted them | Estimate |
+| `berryLossPerMille`, `nutLossPerMille` | 48 each natural day, half gone in 14 of them | Fallen hazelnuts removed by rodents with a median of about two weeks [49] | Estimate from a related species |
+| `nutShelfLifeHours` | 8,760 real hours, one year of any length | Dry hazelnuts in their shells keep about a year; Mesolithic people roasted them | Estimate |
 | `storeKcalPerDay` | 2,500 for the 60 kg reference body, scaled by weight | A day's food for the reference body, as in the eating rules above | Derived |
 | `storeKcalPerHour` | 6,000 | Cracking and eating stored nuts at home; faster than picking because the walking and searching are done | Estimate |
 
@@ -421,7 +423,7 @@ Sources added for Step 19.2. All were opened and read, in full or in the part ci
 | Build-up in the young | 4 hours at birth, 11.5 at ten | Faster before puberty [2]; set so that babies sleep 13 to 16 hours and ten-year-olds about 10 | Fitted |
 | Middle of the biological night | 02:00, moved by age from an hour early to 45 minutes late | Set so that grown-ups sleep within hunter-gatherers' hours [3] | Fitted |
 | Biological night in winter | grows by half of what the real night does | Melatonin lasts longer in winter under natural light [4] | Direction sourced, size judged |
-| Days ahead people look when choosing a home | 15 | A sixth of the 90-day year | Judged |
+| Days ahead people look when choosing a home | 61 natural days | A sixth of any year; 15 days in a 90-day one | Judged |
 | Leisure that company can fill | 4 hours a day | | Judged |
 | Living with one's partner | worth 8 hours a day; half that for the hope of finding one | Couples should hardly ever live apart | Judged |
 | Packing and waiting for the others | 3 hours | | Judged |
@@ -448,7 +450,7 @@ Approved in [the specification](DELTA_SPEC_COOKING_DRYING_BEDS_AND_ORDER.md). Fe
 | `dried_fish_shelf_life_per_mille` | Half a year | Nearly six months [68] | Measured |
 | `cooked_fish_shelf_life_hours` | 48 | Between fresh and dried | Estimate |
 | `floor_wood`, `floor_build_minutes` | 15 kg, 20 minutes (was 1 hour) | A platform of sticks about a metre across | Estimate |
-| `ground_loss_per_mille`, `floor_loss_per_mille` | 5‰ and 1‰ a day | Damp and mice | Estimate |
+| `ground_loss_per_mille`, `floor_loss_per_mille` | 5‰ and 1‰ each natural day | Damp and mice | Estimate |
 | `leaf_kg_per_year`, `leaf_season` | 5 kg within reach of the ground on one tree; on the tree or freshly fallen from 100‰ to 720‰ of the year, about 25 April to 8 December, then rotting away until spring | Only low branches can be reached. The dates are those the viewer draws | Estimate |
 | `leaf_load`, `leaf_kg_per_hour`, `leaf_lay_kg_per_hour` | 5 kg in the arms; gathers 120 and lays 300 kg an hour (were 10, 20 and 60) | See the audit of task times | Estimate |
 | `bed_leaves`, `bed_kg_days` | 10 kg, crushed in 30 days | About 5 cm of pressed leaves under a sleeper | Estimate |
@@ -470,7 +472,7 @@ Sources added for step 19.4:
 | `hares_per_km2` | 25 | Chosen by the owner for a valley without foxes. The pages with sourced densities could not be opened to check their numbers, so none is quoted here | Owner's choice |
 | `hare_grams` | 3.3 kg | Mountain hares weigh 2 to 5.3 kg [70] | Tertiary source |
 | `hare_kcal`, `hare_kcal_per_kg` | 2,000 kcal a hare, 1,300 a kg | 129 kcal in 100 g of raw hare [71]; about half the animal is meat | Measured, then estimate |
-| `hare_young_per_year`, `hare_grown_days`, `hare_life_days` | 5 for each female in 365 days, grown in 180 days, at most 5 years | They live by the day, so a 90-day game year brings a quarter of a real year's young | Estimate |
+| `hare_young_per_year`, `hare_grown_days`, `hare_life_days` | 5 for each female in 365 days, grown in 180 days, at most 5 years | Real days. They live by the year, so a year of any length brings a real year's young | Estimate |
 | `hare_range_hectares` | 20 ha | Good land without foxes | Estimate |
 | Young hares moving on | They look one run further on about once a week and move where there is more room | Without it, land emptied by traps never filled again | Estimate |
 | `trap_wood`, `trap_build_minutes`, `trap_reset_minutes`, `trap_stands_days` | 15 kg, 30 minutes, 5 minutes, 30 days | A bundle that kills a hare, on three sticks | Estimate |
@@ -668,7 +670,7 @@ The difference is nearly all in seed 1. One run a valley is too few to tell chan
 | `crib_wood`, `crib_build_minutes`, `crib_ties_cm` | 25 kg, 40 minutes and 8 m of strip on top of the floor | Sticks laid on each other round the edge between stakes, as log pens and corn cribs are [92] | Estimate |
 | `SKILL_RULES`, floor and crib | An idea 20 in a thousand nights of need, times openness | Nobody can measure it | Estimate |
 
-A heap loses 5‰ a day. A floor and a crib lose 1‰, as the floor did; a crib is open and mice climb it, so it is not better. No source was found for an open stick-walled store of nuts as such.
+A heap loses 5‰ each natural day. A floor and a crib lose 1‰, as the floor did; a crib is open and mice climb it, so it is not better. No source was found for an open stick-walled store of nuts as such.
 
 Measured with `cargo run --release -p valley-cli --example households -- <seed> 90`, before → after, on day 90:
 
@@ -820,8 +822,8 @@ A lean-to of fallen poles, ties and leaves for one to four sleepers takes the pl
 | `hut_ties_per_m2` | 2 m | A strip of half a metre for each joint | Estimate |
 | `hut_minutes_per_m2` | 20 minutes | With poles and leaves to fetch, a one-person shelter comes to between one and two hours. A lean-to takes under an hour [104], a one-person leaf hut a couple of hours [105], and Mbuti huts a matter of hours [106] | Derived |
 | `hut_leaves_per_m2` | 10 kg | 8 to 10 cm of loose leaves over roof and ends, enough to stop the wind. Survival schools pile up 60 to 90 cm against real frost [105, 107], which this shelter does not claim to do | Estimate |
-| `hut_cover_days` | 200 days | The rate the leaves on the log hut rotted at | Estimate |
-| `hut_days` | 180 days | **No source gives the life of a tied frame.** Debris shelters are said to last days to several weeks and camps of Mbuti move about every three weeks [106], so nobody waits to see one fall. Half a year is a guess for thin poles on damp ground | Estimate |
+| `hut_cover_days` | 200 natural days | The rate the leaves on the log hut rotted at | Estimate |
+| `hut_days` | 180 natural days | **No source gives the life of a tied frame.** Debris shelters are said to last days to several weeks and camps of Mbuti move about every three weeks [106], so nobody waits to see one fall. Half a year is a guess for thin poles on damp ground | Estimate |
 
 What the wind takes from a sleeper is as before: see `cold_sleep_kcal_per_hour` and the settings beside it.
 
@@ -865,12 +867,12 @@ Measured before this step was joined with the others of the day; the chances of 
 | `bark_hut_wood_per_10_m2`, `bark_hut_ties_per_m2` | 100 kg, 4 m | Laths over the bark, as on wigwams, which hold it down with a second frame [142, 143] | Estimate |
 | `bark_hut_bark_cm_per_m2`, `bark_hut_ends_cm` | 70 m and 120 m of strip | Worked out from the slope, the front and both ends, with a third lost to overlap. The drawing uses the same area within 12% | Derived |
 | `bark_hut_minutes_per_m2` | 80 minutes | A wickiup takes about three days, fetching included [143]. For two sleepers this comes to one to two days with the bark to peel and carry | Derived |
-| `bark_hut_days` | 360 days | Bark itself lasts 10 to 20 years [144], but the poles are those of the lean-to and stand on damp ground | Estimate |
+| `bark_hut_days` | 360 natural days | Bark itself lasts 10 to 20 years [144], but the poles are those of the lean-to and stand on damp ground | Estimate |
 | `closed_sleep_kcal_per_hour` | 65 | Between a hut open on one side (75) and no loss at all (60) | Estimate |
 | `post_house_logs`, `post_house_place_logs` | 7, and 1 a sleeper | Corner and ridge posts, ridge and wall beams | Derived |
 | `post_house_place_dm2` | 1.8 m² a sleeper | Near the 20 square feet a person that Cook and Heizer (1965) are cited for [145]; their own formula was not checked | Second-hand |
 | `post_house_minutes_per_m2` | 300 minutes | A reconstructed Mesolithic house at Howick went up in a fortnight [146]; one dug into the ground at Toruń took about 64 person-days with a ground stone axe [147]. Those are larger and heavier. This one is not dug in and has no turf | **Estimate, on the low side** |
-| `post_house_days` | 900 days | Howick stood about eight years [146]; Toruń was still sound after four with slight repair [147]. Nobody here repairs | Estimate |
+| `post_house_days` | 900 natural days | Howick stood about eight years [146]; Toruń was still sound after four with slight repair [147]. Nobody here repairs | Estimate |
 | Lean-to: chance of the idea, per mille | 200 a night in the open | An easy idea, as the owner asked | Judgment |
 | Bark hut: the same | 50 each time they peel bark, and up to 50 a night under a lean-to, by how uncomfortable they are | Need or related work | Judgment |
 | Post house: the same | 100 each time they work with an axe or on one | Related work | Judgment |
