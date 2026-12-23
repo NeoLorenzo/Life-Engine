@@ -832,6 +832,17 @@ impl Forager {
         self.skills = ss.skills;
     }
 
+    /// Whether they are at work on a house, which takes an axe.
+    pub(crate) fn wants_an_axe(&self) -> bool {
+        matches!(
+            self.job,
+            Some(Job::Better {
+                tier: Tier::PostHouse,
+                ..
+            })
+        )
+    }
+
     pub fn axe_actor(&self) -> AxeActor {
         AxeActor {
             id: self.id,
@@ -839,13 +850,7 @@ impl Forager {
             position: self.position,
             hearth: self.hearth,
             group_id: self.group_id,
-            needs_axe: matches!(
-                self.job,
-                Some(Job::Better {
-                    tier: Tier::PostHouse,
-                    ..
-                })
-            ),
+            needs_axe: self.wants_an_axe(),
             nature: self.nature,
             experience: self.experience.clone(),
             ideas: self.ideas(),

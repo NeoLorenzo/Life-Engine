@@ -1354,7 +1354,16 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
     let silent = speakers(state, id, &near, minute);
     let mut local_idx = 0usize;
     let mut traders = Vec::with_capacity(participants.len());
-    let mut axe_actors = Vec::with_capacity(participants.len());
+    let deals_in_axes = {
+        let person = &state.foragers[id];
+        person.spare_axe.is_some()
+            || person.promised
+            || person.heard_ask.is_some()
+            || (person.axe.is_none()
+                && person.making.is_none()
+                && (person.wants_an_axe() || looks_for_an_axe(state, id)))
+    };
+    let mut axe_actors = Vec::new();
     for (idx, &(oid, point)) in participants.iter().enumerate() {
         if oid == id {
             local_idx = idx;
@@ -1385,12 +1394,14 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
             t.wood = t.wood_stock_target;
         }
         traders.push(t);
-        let mut a = other.axe_actor();
-        a.position = point;
-        a.energy_kcal = energy;
-        a.alive = alive_now;
-        a.needs_axe |= looks_for_an_axe(state, oid);
-        axe_actors.push(a);
+        if deals_in_axes {
+            let mut a = other.axe_actor();
+            a.position = point;
+            a.energy_kcal = energy;
+            a.alive = alive_now;
+            a.needs_axe |= looks_for_an_axe(state, oid);
+            axe_actors.push(a);
+        }
     }
 
     let exchanged = swap(&state.config, local_idx, &mut traders, minute);
@@ -1418,24 +1429,29 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
     }
 
     // Keep axe actors aligned with carried food/wood updated by swaps.
-    for idx in 0..participants.len() {
-        axe_actors[idx].carried = traders[idx].carried.clone();
-        axe_actors[idx].wood = if silent.contains(&near[idx]) {
+    for (idx, actor) in axe_actors.iter_mut().enumerate() {
+        actor.carried = traders[idx].carried.clone();
+        actor.wood = if silent.contains(&near[idx]) {
             state.foragers[state.foragers[near[idx]].household].wood
         } else {
             traders[idx].wood
         };
     }
 
-    let mut world_totals = state.axe_world_totals();
-    let axe_events = exchange_axes(
-        &state.config,
-        &mut world_totals,
-        &mut axe_actors,
-        local_idx,
-        minute,
-    );
-    state.apply_axe_world_totals(world_totals);
+    let axe_events = if deals_in_axes {
+        let mut world_totals = state.axe_world_totals();
+        let axe_events = exchange_axes(
+            &state.config,
+            &mut world_totals,
+            &mut axe_actors,
+            local_idx,
+            minute,
+        );
+        state.apply_axe_world_totals(world_totals);
+        axe_events
+    } else {
+        Vec::new()
+    };
     let mut ideas = Vec::new();
     for ev in axe_events {
         match ev {
@@ -1476,6 +1492,13 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
         let owner = &mut state.foragers[oid];
         owner.swap_totals = traders[idx].swap_totals;
         owner.heard_terms = traders[idx].heard_terms;
+        if !deals_in_axes {
+            owner.carried = std::mem::take(&mut traders[idx].carried);
+            if !silent.contains(&oid) {
+                owner.wood = traders[idx].wood;
+            }
+            continue;
+        }
         // Take carried/wood from axe_actors (which includes both swap and axe-sale updates).
         owner.carried = std::mem::take(&mut axe_actors[idx].carried);
         if !silent.contains(&oid) {
