@@ -363,7 +363,7 @@ impl Evening<'_> {
         // Without a roof they sleep colder and eat more for it, and less comfortably: for one night
         // if they can build again, or every night when they do not know how, there is nothing to
         // build it of or it takes longer. Under a plainer roof than they had they miss the rest.
-        let colder = wind_kcal_per_hour(config, head).0;
+        let colder = wind_kcal_per_hour(&state.felt, head).0;
         let hut = hut_over(state, head.id)
             .filter(|_| !has_hut_there)
             .map(|hut| &state.huts[hut]);
@@ -371,7 +371,8 @@ impl Evening<'_> {
         let people = || home.people().map(|id| &state.foragers[id]);
         let missed = |next: Option<Tier>| -> i64 {
             hut.map_or(0, |hut| {
-                let each = people().map(|p| of_leaving(config, p, hut, next));
+                let wind = |p| wind_kcal_per_hour(&state.felt, p);
+                let each = people().map(|p| of_leaving(config, p, hut, next, wind(p)));
                 each.sum::<i64>() / 1_000
             })
         };

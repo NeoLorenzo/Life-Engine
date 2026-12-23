@@ -77,6 +77,10 @@ pub enum ActionReason {
     Sleepy,
     /// Awake at home in the dark.
     ByTheFire,
+    /// At home in the cold, by day.
+    WarmingUp,
+    GoingHomeToWarmUp,
+    OutOfTheRain,
     FillingALoad,
     Satiated,
     WaitingToSwap,
@@ -242,6 +246,15 @@ pub struct TaskRates {
     pub water_per_hour: Ml,
 }
 
+/// What the weather asks of a body from `minute` on: heat it makes at least, whatever it is doing,
+/// and sweat on top of the task's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Demand {
+    pub minute: Minute,
+    pub kcal_per_hour: Kcal,
+    pub sweat_ml_per_hour: Ml,
+}
+
 /// Immutable snapshot captured at task start for lazy integration and settlement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRecord {
@@ -278,6 +291,7 @@ pub struct TaskRecord {
     pub hut: Option<usize>,
     pub warmth: Warmth,
     pub rate_changes: Vec<RateChange>,
+    pub demands: Vec<Demand>,
     pub technique: Option<usize>,
     pub practice: Option<bool>,
     pub store_target: Option<Kcal>,
@@ -537,6 +551,7 @@ pub fn start_task(
         hut: None,
         warmth: params.warmth,
         rate_changes: Vec::new(),
+        demands: Vec::new(),
         technique: None,
         practice: None,
         store_target: None,

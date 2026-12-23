@@ -73,10 +73,11 @@ at 27 °C, the measured limit of comfort for the naked [8], and 192 kcal, 3.2 ti
 
 | What | Effect | |
 |---|---|---|
-| Wind at the body | thins the 0.7 clo of air: 0.7 / (1 + v) for v in m/s | *estimate* |
+| Wind at the body | leaves 1 / (0.61 + 0.19 √v) clo of still air, v in cm/s; people stir 0.2 m/s themselves | [14] |
+| Sun | up to +10 °C under a clear sky with the sun overhead, less as it sinks or clouds over | *estimate* |
 | Wet | 0.58 kcal for each ml that dries, 80 to 250 ml an hour by wind; naked skin holds 150 ml | physics |
 | Work | the heat of work counts; only what is missing costs food | |
-| A lit fire near by | +10 °C on whoever lies or sits by it, half of that in strong wind or if the fire is weak | *estimate*; measured: enough for naked sleepers to rest in balance on windless nights [10] |
+| A lit fire near by | +10 °C on whoever lies or sits by it, less in wind (half at 6 m/s) | *estimate*; measured: enough for naked sleepers to rest in balance on windless nights [10] |
 | Roof | no rain; wind × 0.4 (lean-to), 0.1 (bark hut), 0 (post house); air +2, +4, +5 °C from the people inside; with fire, bark hut and post house +5 more | *estimate* |
 | Bed of leaves, soft skins | up to 0.8 clo | *estimate* |
 | Bare ground | −0.2 clo asleep without a bed | *estimate*, from the 10 kcal used before |
@@ -86,7 +87,8 @@ at 27 °C, the measured limit of comfort for the naked [8], and 192 kcal, 3.2 ti
 A person can shiver up to 3.5 times rest, about 60 % of the peak, for hours [9]; below a fifth of the
 reserve only 2 times (*estimate*). What is missing beyond that is **owed heat**: 50 kcal for each °C of
 a 60 kg body. Below 35 °C (100 kcal owed) they are chilled through, and stop work that is not about getting warm.
-At 30 °C (350 kcal) they die [12], with cause `Cold`. Warmth pays the debt back.
+At 30 °C (350 kcal) they die [12], with cause `Cold`. A cooled body goes on making up to 100 kcal an hour more
+than it loses until the debt is paid (*estimate*).
 
 **Heat** adds water: 5 % more for each °C over 20 while working (*estimate*).
 
@@ -94,13 +96,15 @@ At 30 °C (350 kcal) they die [12], with cause `Cold`. Warmth pays the debt back
 
 Done, in the order in which they change what people choose:
 
-1. **Rain and fire.** An open fire burns half as much wood again in rain, and 3 mm an hour puts it out.
-   A fire under a closed roof is not touched.
+1. **Rain and fire.** 3 mm of rain in an hour puts an open fire out (*estimate*), unless one of those who
+   share it has a roof to keep it under.
 2. **Being wet**, as above. Heavy rain drives people home or under a tree.
-3. **Snow and walking.** Speed ÷ (1 + depth / 20 cm), from the cost of walking in snow at 15 to 35 cm [13].
+3. **Snow and walking.** Speed ÷ (1 + depth / 20 cm), from the cost of walking in snow at 15 to 35 cm [13]
+   and the terrain factor for snow of Pandolf, Haisman and Goldman 1976.
 4. **Snow hides** fallen wood, stones, leaves and nuts on the ground: twice the time at 5 cm, nothing
-   found at 25 cm but standing dead wood (half pace).
-5. **Ice** ends fishing at a frozen water. People find out when they see it.
+   found at 25 cm but standing dead wood (half pace). All *estimates*.
+5. **Ice** ends fishing at a frozen water. People find out when they see it, and remember
+   it for five days. Rivers stay open.
 6. **Drying** stands still in rain when no fire smokes the rack.
 7. **Tracks** are easy to follow in snow.
 
@@ -121,7 +125,8 @@ The weighing of minutes and food stays as it is; weather only changes the prices
 Sky, light and fog by cloud; rain and snow around the camera, wet ground, rings on the water; snow on
 ground, roofs and trees by its true depth; ice; breath below 5 °C; people who hunch in rain. At high speed the
 eye gets the average of the last hours, so that nothing flickers. Temperature and weather stand in
-the top line, unusual days in the feed, and a chart shows the year.
+the top line, and a chart shows the year. The feed tells of the first snow that lies (1 cm), lakes that freeze
+or open, frost of −12 °C, heat of 28 °C, 20 mm of rain in a day and a gale (17 m/s for an hour).
 
 ## 6. Clothes (second part, after the weather)
 
@@ -132,7 +137,8 @@ skill, made of real hides, takes real hours, wears out, and gives clo to the bal
 ## Left out
 
 Fog, thunder, hail and storms that fell trees; floods and rising rivers; frost on plants, crops that hang on
-the weather of the year; walking on ice; frostbite; illness from cold; wet firewood that needs a day by the fire;
+the weather of the year; walking on ice; frostbite; illness from cold; wet firewood and the wood that rain costs a fire; drinking through a hole in the ice; telling others that a
+lake is frozen;
 swimming animals; sunstroke; wind direction. Deer and hares keep the winters they have.
 
 ## Sources
@@ -152,3 +158,4 @@ swimming animals; sunstroke; wind direction. Deer and hares keep the winters the
 11. en.wikipedia.org/wiki/Interception_(water): about 38 % under maple and lime.
 12. Tikuisis 1995, PubMed 8530210.
 13. en.wikipedia.org/wiki/Pandolf_equation; Richmond 2019, PubMed 30487109.
+14. Burton and Edholm 1955, *Man in a Cold Environment*: the still air on the skin in wind.

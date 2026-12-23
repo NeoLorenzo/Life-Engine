@@ -17,6 +17,7 @@ use crate::store_tiers::{StoreTier, spill, take_excess};
 use crate::stores::{DependentChild, day_kcal, family_day_kcal, store_kcal, store_target};
 use crate::tasks::ActionReason;
 use crate::units::{Kcal, Kg, Minute, PerMille};
+use crate::warming::more_wood_for_the_cold;
 
 /// What a household keeps at its hearth.
 struct Stock {
@@ -393,7 +394,9 @@ pub(crate) fn wood_target(state: &ValleyState, id: usize) -> Kg {
             )
         })
         .max()
-        .map_or(Kg::ZERO, |(_, target)| target)
+        .map_or(Kg::ZERO, |(_, target)| {
+            more_wood_for_the_cold(state, target)
+        })
 }
 
 /// Whether somebody else of the household is putting up `what`, or fetching what it takes.

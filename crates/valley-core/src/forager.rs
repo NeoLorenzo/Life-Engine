@@ -54,6 +54,7 @@ use crate::traps::{OwnTrap, TRAP_WOOD_CM, TrapNeed, build_minutes};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::wading::wades;
+use crate::warming::{Feel, away_from_the_weather};
 use crate::water::CellHeap;
 use crate::ways::{WalkFound, find_walk_scratch};
 
@@ -188,6 +189,7 @@ pub struct ForagerView<'a> {
     others_build: [bool; 2],
     roof: Roof,
     hunt: Option<HuntSeen>,
+    feel: Feel,
 }
 
 impl<'a> ForagerView<'a> {
@@ -234,6 +236,7 @@ impl<'a> ForagerView<'a> {
             others_build: [false; 2],
             roof: Roof::default(),
             hunt: None,
+            feel: Feel::default(),
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -307,6 +310,13 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_roof(mut self, roof: Roof) -> Self {
         self.roof = roof;
+        self
+    }
+
+    /// What they feel of the weather.
+    #[inline]
+    pub fn with_feel(mut self, feel: Feel) -> Self {
+        self.feel = feel;
         self
     }
 
@@ -401,7 +411,7 @@ pub fn walk_speed(config: &ValleyConfig, forager: &Forager) -> i32 {
     loaded_speed(
         config,
         nature.weight_kg,
-        nature.walk_cm_per_second,
+        nature.walks(),
         forager_load_kg(config, forager),
     )
     .0
@@ -1577,6 +1587,9 @@ fn fish_the_near_side(
 /// The hourly catch, raw, that a person expects from a water.
 fn catch_rate(view: &ForagerView<'_>, body_id: i32) -> i32 {
     let person = view.person;
+    if person.thinks_frozen(body_id, view.minute) {
+        return 0;
+    }
     match person.fish_memory.get(&body_id) {
         Some(mem) if mem.capacity > 0 => {
             (i64::from(person.skills.fish_rate) * i64::from(mem.stock))
@@ -2184,7 +2197,7 @@ fn food_goal_body(
         0
     };
     let fish_rate_at = |body_id: i32| -> i32 {
-        if person.fish_memory.contains_key(&body_id) {
+        if person.fish_memory.contains_key(&body_id) || person.thinks_frozen(body_id, view.minute) {
             cooked(catch_rate(view, body_id))
         } else if is_puddle(view.nav, view.config, body_id) {
             0
@@ -2266,7 +2279,7 @@ fn food_goal_body(
     }
 
     let full_berries = person.skills.forage_rate;
-    let full_nuts = person.skills.nut_rate;
+    let full_nuts = person.finds_fallen(person.skills.nut_rate);
     let places = view.places;
     let speed_i128 = i128::from(speed.max(1));
     let share = person.expected_share(view.config);
@@ -2761,7 +2774,8 @@ fn leaf_work(
     let load = leaf_load(config, &person.nature);
     let skills = &person.skills;
     let food_rate = food_per_hour(config, skills, view.minute);
-    let rate = config.leaf_kg_per_hour.0 * skills.wood_rate / config.wood_per_hour.0.max(1);
+    let rate = person.finds_fallen(config.leaf_kg_per_hour.0) * skills.wood_rate
+        / config.wood_per_hour.0.max(1);
     let home = TaskChoice::walk_to(person.hearth, ActionReason::TakingLeavesHome);
     let carrying = person.leaves.0 > 0;
     if person.leaves >= load {
@@ -3289,7 +3303,7 @@ fn axe_step(
                 id,
                 TaskKind::Gather,
                 ActionReason::PickingUpAStone,
-                60,
+                person.finds_fallen(60).max(1),
                 1,
             )
         });
@@ -3320,7 +3334,7 @@ fn wood_goal(
             } else {
                 ActionReason::Gathering
             },
-            person.skills.wood_rate,
+            person.finds_sticks(person.skills.wood_rate),
             expected(id),
         )
     })
@@ -3561,6 +3575,9 @@ pub fn decide_task_with_workspace(
             .filter(|tidy| tidy.kind == TaskKind::Tidy)
             .or_else(|| hunt::by_the_camp(view, speed, shared))
             .unwrap_or(TaskChoice::rest(ActionReason::TooLateToSetOut));
+    }
+    if let Some(shelter) = away_from_the_weather(person, &view.feel) {
+        return shelter;
     }
     if person.thirsty {
         return water_goal(view, false, speed, kcache, shared);

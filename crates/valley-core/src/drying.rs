@@ -107,6 +107,9 @@ const fn dry_enough(config: &ValleyConfig) -> i64 {
     24 * config.dry_days_warm as i64 * config.dry_days_cold as i64 * config.dry_days_fire as i64
 }
 
+/// Rain in which nothing dries, in thousandths of a mm an hour.
+const WETS: i32 = 100;
+
 /// How far it dries in an hour: fastest in the smoke of a fire, else by the season.
 fn dries_in_an_hour(config: &ValleyConfig, minute: Minute, fire: bool) -> i64 {
     let days = if fire {
@@ -165,7 +168,12 @@ pub(crate) fn dry_racks(state: &mut ValleyState, minute: Minute) {
         if state.foragers[id].larder.hanging.is_empty() {
             continue;
         }
-        let step = dries_in_an_hour(&state.config, minute, burns_for(state, id, minute));
+        let fire = burns_for(state, id, minute);
+        // Racks stand out in the open.
+        if !fire && state.config.weather && state.sky.now.rain(state.sky.now.air) >= WETS {
+            continue;
+        }
+        let step = dries_in_an_hour(&state.config, minute, fire);
         for lot in &mut state.foragers[id].larder.hanging {
             lot.dried += step;
         }

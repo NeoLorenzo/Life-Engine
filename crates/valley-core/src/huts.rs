@@ -657,12 +657,12 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
         .filter(roofless)
         .take((roof.to - roof.from) as usize)
         .chain(at_home().filter(|p| !can_walk(config, p) && hut_over(state, p.id).is_none()))
-        .map(|p| Hut::wind_kcal(config, p))
+        .map(|p| Hut::wind_kcal(&state.felt, p))
         .sum();
     roof.comfort = at_home()
         .filter(roofless)
         .take((roof.to - roof.from) as usize)
-        .map(|p| of_a_first_roof(config, p, roof.to))
+        .map(|p| of_a_first_roof(config, p, roof.to, wind_kcal_per_hour(&state.felt, p)))
         .sum();
     roof
 }
@@ -723,7 +723,8 @@ fn better_of(state: &ValleyState, id: usize, minute: Minute, mut roof: Roof) -> 
     roof.spares = (roof.nights - still).max(0) * whole_minutes(config, old, hut.sleeps)
         / i64::from(stand_days(config, old));
     if !old.closed() && person.group_id.is_none() {
-        let warmer = config.hut_sleep_kcal_per_hour.0 - config.closed_sleep_kcal_per_hour.0;
+        let felt = &state.felt;
+        let warmer = felt.hut_sleep_kcal_per_hour.0 - felt.closed_sleep_kcal_per_hour.0;
         roof.night_kcal = at_home()
             .filter(|p| hut_over(state, p.id) == Some(hut.id))
             .map(|p| for_body(config, &p.nature, Kcal(warmer)) * i64::from(NIGHT_HOURS))

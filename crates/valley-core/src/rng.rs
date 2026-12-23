@@ -35,6 +35,7 @@ const WOUND_STREAM_SALT: u32 = 0x574f_554e;
 const STALK_STREAM_SALT: u32 = 0x5354_414c;
 const TRAIL_STREAM_SALT: u32 = 0x5452_4c53;
 const BREAKS_STREAM_SALT: u32 = 0x4252_4b53;
+const WEATHER_STREAM_SALT: u32 = 0x5754_4852;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
 #[inline]
@@ -219,6 +220,11 @@ pub enum StreamKind {
         minute: Minute,
         forager_id: u32,
     },
+    /// One knot of one of the waves the weather is made of.
+    Weather {
+        layer: u32,
+        knot: u32,
+    },
 }
 
 #[inline]
@@ -316,6 +322,9 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         }
         StreamKind::Trail { minute, forager_id } => {
             mix_seed(root ^ TRAIL_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::Weather { layer, knot } => {
+            mix_seed(root ^ WEATHER_STREAM_SALT ^ mix_seed(mix_seed(knot) ^ layer.wrapping_add(1)))
         }
     };
     normalize_seed(mixed)

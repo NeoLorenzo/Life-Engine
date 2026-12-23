@@ -18,6 +18,7 @@ use crate::store_tiers::StoreTier;
 use crate::tasks::TaskKind;
 use crate::trade::wood_matters;
 use crate::units::{Kcal, Kg, Minute, PointCm};
+use crate::warming::fire_drowns;
 use crate::work::tend_fire;
 
 /// Longest someone sits cooking before they look at what else there is to do.
@@ -293,6 +294,7 @@ pub fn home_fire(state: &ValleyState, id: usize, minute: Minute) -> HomeFire {
     let person = &state.foragers[id];
     let home = at_hearth(person);
     let free = !wood_matters(config);
+    let drowned = fire_drowns(state, id);
     let on_spit = |o: &Forager| {
         o.id != id
             && cooks_at(o, minute)
@@ -317,7 +319,7 @@ pub fn home_fire(state: &ValleyState, id: usize, minute: Minute) -> HomeFire {
                 .count() as i32
         };
         return HomeFire {
-            ready: free || (home && group.fire_lit) || wood.0 >= burn,
+            ready: free || (!drowned && ((home && group.fire_lit) || wood.0 >= burn)),
             wood,
             spits: group.spits,
             spit_free: group.spits > 0 && home && used() < group.spits,
@@ -358,6 +360,9 @@ pub(crate) fn light_fire(
 ) -> bool {
     if !wood_matters(&state.config) {
         return true;
+    }
+    if fire_drowns(state, id) {
+        return false;
     }
     crate::household::take_up(state, id, minute);
     if let Some(gid) = state.foragers[id].group_id {

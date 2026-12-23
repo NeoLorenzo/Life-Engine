@@ -5,10 +5,11 @@
 //! The parts and what comfort is worth are judgments (`docs/CALIBRATION.md`). Comfort does nothing
 //! to the body: what the cold costs is already in the food they burn.
 
+use crate::body::heat_made;
 use crate::config::ValleyConfig;
 use crate::engine::{Forager, ValleyState};
 use crate::forager::at_hearth;
-use crate::huts::{Hut, Tier, hut_over, parts, wind_kcal_per_hour};
+use crate::huts::{Hut, Tier, hut_over, parts};
 use crate::kin::can_walk;
 use crate::leaves::{bed_parts, cover_of, for_body};
 use crate::nature::trait_factor;
@@ -151,12 +152,7 @@ pub(crate) fn feel_the_night(
     if slept <= 0 {
         return;
     }
-    let (mut from, mut rate, mut burnt) = (sleep.start_minute, sleep.energy_per_hour, 0);
-    for change in sleep.rate_changes.iter().filter(|c| c.minute < minute) {
-        burnt += (change.minute.0 - from.0) * i64::from(rate.0);
-        (from, rate) = (change.minute, change.energy_per_hour);
-    }
-    burnt += (minute.0 - from.0) * i64::from(rate.0);
+    let burnt = heat_made(sleep, minute);
     let felt = rest_of(state, id, burnt / slept).comfort() * 1_000;
     let person = &mut state.foragers[id];
     let before = person.comfort.map_or(felt, i64::from);
@@ -193,7 +189,8 @@ pub fn of_a_better_roof(state: &ValleyState, id: usize, tier: Tier) -> i64 {
     let mut gain = part(tier, PerMille(1_000)) - part(hut.tier, cover_of(config, hut));
     // A camp's fire keeps them as warm under either.
     if tier.closed() && !hut.tier.closed() && state.foragers[id].group_id.is_none() {
-        let less = config.hut_sleep_kcal_per_hour.0 - config.closed_sleep_kcal_per_hour.0;
+        let felt = &state.felt;
+        let less = felt.hut_sleep_kcal_per_hour.0 - felt.closed_sleep_kcal_per_hour.0;
         gain += warmer(config, Kcal(less));
     }
     sleepers_in(state, hut)
@@ -202,22 +199,29 @@ pub fn of_a_better_roof(state: &ValleyState, id: usize, tier: Tier) -> i64 {
 }
 
 /// What a place under a whole lean-to for `places` is worth in comfort to someone who sleeps in the
-/// open, as [`worth`] has it.
-pub(crate) fn of_a_first_roof(config: &ValleyConfig, person: &Forager, places: i32) -> i64 {
+/// open, where `wind` costs a grown body that much an hour, as [`worth`] has it.
+pub(crate) fn of_a_first_roof(
+    config: &ValleyConfig,
+    person: &Forager,
+    places: i32,
+    wind: Kcal,
+) -> i64 {
     let floor = floor_each(config, Tier::LeanTo, places, places);
     let gain = roof_part(Some((Tier::LeanTo, PerMille(1_000))), Some(floor))
         - roof_part(None, None)
-        + warmer(config, wind_kcal_per_hour(config, person));
+        + warmer(config, wind);
     worth(config, person, gain)
 }
 
 /// What `person` would lose in comfort by leaving `hut` for a new shelter of the kind `next`, or for
-/// a night in the open, in thousandths of a minute a day. It counts from how they would feel by then.
+/// a night in the open, where `wind` costs a grown body that much an hour, in thousandths of a minute
+/// a day. It counts from how they would feel by then.
 pub(crate) fn of_leaving(
     config: &ValleyConfig,
     person: &Forager,
     hut: &Hut,
     next: Option<Tier>,
+    wind: Kcal,
 ) -> i64 {
     let floor = |tier| Some(floor_each(config, tier, hut.sleeps, hut.sleeps));
     let cover = cover_of(config, hut);
@@ -225,9 +229,9 @@ pub(crate) fn of_leaving(
         || roof_part(None, None),
         |tier| roof_part(Some((tier, PerMille(1_000))), floor(tier)),
     );
-    let wind = if next.is_some() { 0 } else { cover.0 };
+    let bared = if next.is_some() { 0 } else { cover.0 };
     let loss = roof_part(Some((hut.tier, cover)), floor(hut.tier)) - after
-        + warmer(config, wind_kcal_per_hour(config, person)) * i64::from(wind) / 1_000;
+        + warmer(config, wind) * i64::from(bared) / 1_000;
     let loss = loss.max(0);
     let mut later = person.clone();
     later.set_comfort(person.comfort().unwrap_or(FULL) - loss);
