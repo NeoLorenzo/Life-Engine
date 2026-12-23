@@ -932,6 +932,24 @@ Twenty-two valleys (seeds 20260813, 1 to 20 and 23), 900 days, compared valley b
 - **What differs:** with the better houses people walk about 7 minutes a day more in the first five years (6.5 ± 1.3 in the first 90 days), rest less, store a little less, and leave more fish in the lakes. That fits people living farther from their food for the sake of a good house. It was not tested by itself.
 - **Moving away from empty water:** weighing a move used to count every night to come as a night in the open when no bark peeled, so people with a good house stayed at fished-out water. That is corrected and has a test (`good_houses_do_not_hold_a_camp_to_empty_water_when_no_bark_peels`), but over ten years it made no difference that can be seen (−0.3 ± 2.5 alive at the end, ten valleys).
 
+### Ten years with everything joined, 2026-12-23
+
+Measured again once steps 19.7 to 19.15 were joined, seeds 1 to 6, 900 days, with and without the ideas of a bark hut and a post house. Each cell is alive after ten years / starved in ten years / mean number alive.
+
+| Seed | All three tiers | Lean-tos only |
+|---|---|---|
+| 1 | 19 / 49 / 50 | 23 / 43 / 46 |
+| 2 | 25 / 39 / 52 | 13 / 44 / 47 |
+| 3 | 53 / 4 / 49 | 59 / 1 / 51 |
+| 4 | 15 / 50 / 38 | 17 / 47 / 42 |
+| 5 | 33 / 40 / 56 | 40 / 35 / 56 |
+| 6 | 20 / 41 / 51 | 29 / 30 / 51 |
+| All six | 165 / 223 / 49.3 | 181 / 200 / 48.8 |
+
+- **Better houses no longer show a cost:** +0.5 ± 1.4 people alive on average over the ten years, and −2.7 ± 3.1 at the end. Six valleys are too few to rule out a small one. The build measured above had people carrying the same bark back and forth, which is mended (see STATUS, "Joining the steps"); that may be the reason, but was not tested by itself.
+- **The famines are still there:** three quarters of the starved, with either kind of house, die in years nine and ten, after the lakes have been fished down.
+- **Not in these runs:** two later corrections, to people who live alone and to the cord for an axe.
+
 142. Building a wigwam. https://www.nativetech.org/wigwam/construction.html
 143. Wigwam, with the time a wickiup takes. https://en.wikipedia.org/wiki/Wigwam
 144. Life of bark covers. https://exhibitions.nysm.nysed.gov/iroquoisvillage/constructiontwo.html, http://www.woodlandindianedu.com/wigwamlonghouselodge.html
