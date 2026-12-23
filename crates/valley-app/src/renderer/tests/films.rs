@@ -13,6 +13,7 @@ const W: usize = 360;
 const H: usize = 430;
 
 struct Set {
+    state: ValleyState,
     world: StaticWorld,
     snap: LiveSnapshot,
     studio: Studio,
@@ -42,6 +43,7 @@ impl Set {
         snap.minute = 11 * 60;
         let studio = Studio::new(&mut world);
         Self {
+            state,
             world,
             snap,
             studio,
@@ -321,6 +323,136 @@ fn films_of_movements() {
             set.go(eye, 1.5);
         }
         save_sheet(name, &pictures, N);
+    }
+}
+
+/// Hares and deer going from one thing to the next, saved as `target/films/hares.png` and
+/// `deer.png`.
+/// `cargo test --release -p valley-app films_of_animals -- --ignored --nocapture`
+#[test]
+#[ignore = "pictures to look at; needs a graphics card"]
+fn films_of_animals() {
+    use valley_core::deer::{self, Doing as D, walk_past};
+    use valley_core::hares::Doing as H;
+    use valley_core::shots::{Missile, Part};
+    use valley_core::wounds::Wound;
+    const N: usize = 6;
+    let mut set = Set::new(true);
+    let half_cm = set.half_cm;
+    let metres = move |p: PointCm| Vec2::new(p.x.0 as f32 - half_cm, p.y.0 as f32 - half_cm) * 0.01;
+    let day = set.state.minute.0 * 60;
+    let shoot = |set: &mut Set, second: f64, at: Vec2, eye: (f32, f32, f32, f32)| {
+        set.studio.scratch = FrameScratch::default();
+        let camera = set.camera(at, eye);
+        let minute = (second / 60.0).floor();
+        set.snap.minute = minute as _;
+        set.studio.passed = second - minute * 60.0 - 1.0 / 60.0;
+        set.studio
+            .frame(&mut set.world, &set.snap, &camera, 1.0 / 60.0);
+        set.cut()
+    };
+    if wanted("hares") {
+        let config = &set.state.config;
+        let hares = &set.state.hares;
+        let mut strips = Vec::new();
+        for (from, to) in [
+            (H::Resting, H::Hopping),
+            (H::Hopping, H::Feeding),
+            (H::Feeding, H::Hopping),
+            (H::Hopping, H::Resting),
+        ] {
+            let found = hares.list.iter().find_map(|h| {
+                let doing = |s| hares.pose(config, h, s).doing;
+                let change = (day..day + 86_400).find(|&s| doing(s - 1) == from && doing(s) == to);
+                change.map(|s| (h, s))
+            });
+            let Some((h, s)) = found else {
+                println!("no hare goes from {from:?} to {to:?}");
+                continue;
+            };
+            for k in 0..N {
+                let t = s as f64 - 1.0 + k as f64 * 0.4;
+                let (a, b) = (t.floor() as i64, t.fract() as f32);
+                let point = |s| metres(hares.pose(config, h, s).point);
+                strips.push((t, point(a).lerp(point(a + 1), b)));
+            }
+        }
+        let pictures: Vec<_> = strips
+            .into_iter()
+            .map(|(t, at)| {
+                // By the light of noon.
+                shoot(&mut set, t, at, (0.18, 1.5, 0.25, 0.8))
+            })
+            .collect();
+        save_sheet("hares", &pictures, N);
+    }
+    if wanted("deer") {
+        let mut pictures = Vec::new();
+        let deers = set.state.deer.clone();
+        let mut film = |set: &mut Set, deers: &deer::Deers, id: u32, s: f64, step: f64| {
+            set.snap.deer = deers.clone();
+            let deer = deers.get(id).expect("lives");
+            for k in 0..N {
+                let t = s + k as f64 * step;
+                let point = |s| metres(deers.pose(deer, s).point);
+                let (a, b) = (t.floor() as i64, t.fract() as f32);
+                let at = point(a).lerp(point(a + 1), b);
+                pictures.push(shoot(set, t, at, (0.7, 5.4, 0.16, 0.8)));
+            }
+        };
+        let change = |from: D, to: D| {
+            deers.list.iter().find_map(|d| {
+                let doing = |s| deers.pose(d, s).doing;
+                let s = (day..day + 40_000).find(|&s| doing(s - 1) == from && doing(s) == to)?;
+                Some((d.id, s))
+            })
+        };
+        for (from, to) in [
+            (D::Feeding, D::Walking),
+            (D::Chewing, D::Feeding),
+            (D::Walking, D::Lying),
+        ] {
+            match change(from, to) {
+                Some((id, s)) => film(&mut set, &deers, id, s as f64 - 1.0, 0.4),
+                None => println!("no deer goes from {from:?} to {to:?}"),
+            }
+        }
+        // One that feeds and one that runs, hit so that they die there.
+        let dies = |mut deers: deer::Deers, id: u32, cs: i64| {
+            let deer = deers.list.iter_mut().find(|d| d.id == id).expect("lives");
+            deer.wound = Some(Wound {
+                cs: cs - 300,
+                part: Part::Chest,
+                by: 0,
+                missile: Missile::Spear,
+                dies: Some(cs),
+            });
+            deers
+        };
+        if let Some((id, s)) = change(D::Walking, D::Feeding) {
+            let deers = dies(deers.clone(), id, (s + 3) * 100 + 40);
+            film(&mut set, &deers, id, s as f64 + 3.3, 0.32);
+        }
+        let now = set.state.minute.0 * 60;
+        let herds = set.state.deer.herds.iter();
+        let herd = herds.max_by_key(|h| h.members.len()).expect("a group");
+        let (id, to) = (herd.members[0], set.state.deer.centre(herd, now));
+        let from = PointCm::new(Cm(to.x.0 - 14_000), to.y);
+        walk_past(
+            &mut set.state,
+            Minute(now / 60),
+            &[(from, 0), (to, 120_000)],
+        );
+        let deers = set.state.deer.clone();
+        let deer = deers.get(id).expect("lives");
+        if let Some(s) = (now..now + 600).find(|&s| deers.pose(deer, s).doing == D::Running) {
+            film(&mut set, &deers, id, s as f64 - 0.6, 0.3);
+            let deers = dies(deers.clone(), id, (s + 4) * 100 + 60);
+            film(&mut set, &deers, id, s as f64 + 4.4, 0.32);
+        } else {
+            println!("no deer runs");
+        }
+        save_sheet("deer", &pictures, N);
     }
 }
 

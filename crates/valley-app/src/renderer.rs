@@ -3640,6 +3640,8 @@ mod tests {
                         from = (0.1, 5.0, 0.7, 0.9);
                         seconds = vec![1.0];
                     }
+                    // Past the hut behind them.
+                    "roast" => from = (0.6, 3.4, 0.30, 3.6),
                     "throw" | "hit" | "hare-hit" | "hare-throw" | "practice" | "bow-mark"
                     | "bow-shoot" | "bow-hit" => {
                         let l = shot(&state, p).expect("they throw");
