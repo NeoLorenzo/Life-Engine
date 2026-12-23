@@ -372,8 +372,9 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
 
     let place_logs: i64 = state.stocks.log_stock.iter().map(|&v| i64::from(v)).sum();
     let person_logs: i64 = state.foragers.iter().map(|p| i64::from(p.log)).sum();
+    let hut_logs: i64 = state.huts.iter().map(|h| i64::from(h.logs)).sum();
     let log_diff = (state.totals.initial_logs + state.totals.regrown_logs)
-        - (place_logs + person_logs + state.totals.rotted_logs);
+        - (place_logs + person_logs + hut_logs + state.totals.rotted_logs);
     if log_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::LogStockConservation,

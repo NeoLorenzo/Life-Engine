@@ -13,7 +13,7 @@ use valley_core::engine::{DaySummary, DeathCause, Forager, ValleyState, plant_at
 use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
 use valley_core::hares::Hares;
-use valley_core::huts::{Hut, hut_minutes, hut_over, hut_wood};
+use valley_core::huts::{Hut, Tier, hut_minutes, hut_over, hut_wood};
 use valley_core::leaves::leaves_of_a_tree;
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
@@ -1352,6 +1352,14 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         }
         Some(ActionReason::StrikingAFlake) => "Striking a stone flake to cut with",
         Some(ActionReason::FetchingAStoneForFlakes) => "Fetching stone for flakes",
+        Some(ActionReason::PeelingSheets) => "Peeling sheets of bark for a hut",
+        Some(ActionReason::TakingBarkHome) => "Taking bark home",
+        Some(ActionReason::ImprovingAShelter(Tier::PostHouse)) => "Building a house on posts",
+        Some(ActionReason::ImprovingAShelter(_)) => "Closing their shelter with bark",
+        Some(ActionReason::GoingHomeToImprove(Tier::PostHouse)) => "Going to build a house",
+        Some(ActionReason::GoingHomeToImprove(_)) => "Going to close their shelter",
+        Some(ActionReason::FetchingPolesToImprove(Tier::PostHouse)) => "Fetching poles for a house",
+        Some(ActionReason::FetchingPolesToImprove(_)) => "Fetching poles for a bark hut",
         Some(ActionReason::PeelingBark) => "Peeling bark to tie with",
         Some(ActionReason::CuttingNettles) => "Cutting nettles for cord",
         Some(ActionReason::TwistingCord) => "Twisting cord",

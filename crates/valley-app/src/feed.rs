@@ -358,7 +358,10 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::FetchingAStoneToPractise
         | R::FetchingAStoneForFlakes
         | R::StrikingAFlake => Icon::Stone,
-        R::PeelingBark => Icon::Wood,
+        R::PeelingBark | R::PeelingSheets | R::TakingBarkHome | R::FetchingPolesToImprove(_) => {
+            Icon::Wood
+        }
+        R::ImprovingAShelter(_) | R::GoingHomeToImprove(_) => Icon::Hut,
         R::CuttingNettles | R::TwistingCord | R::GoingHomeToTwistCord => Icon::Leaf,
         R::EatingFromTheStore | R::GoingHomeToEatFromTheStore => Icon::Store,
         R::FetchingAChild | R::WaitingToBeCarried | R::Carried => Icon::Baby,
@@ -533,9 +536,20 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
         ValleyEvent::ShelterIdea(e) => {
             let text = match e.tier {
                 Tier::LeanTo => " thought of a roof of poles and leaves",
+                Tier::BarkHut => " thought of closing a shelter with bark",
+                Tier::PostHouse => " thought of a house on posts",
             };
             let line = vec![who(e.forager_id), say(text)];
             told(Icon::Idea, &[e.forager_id], line)
+        }
+        ValleyEvent::Better(e) => {
+            let text = match e.tier {
+                Tier::LeanTo => " finished a shelter",
+                Tier::BarkHut => " closed their shelter with bark",
+                Tier::PostHouse => " finished a house on posts",
+            };
+            let line = vec![who(e.forager_id), say(text)];
+            told(Icon::Hut, &[e.forager_id], line)
         }
         ValleyEvent::Skin(e) => told(
             Icon::Skin,
@@ -680,6 +694,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
         ValleyEvent::ShelterIdea(e) => e.minute,
+        ValleyEvent::Better(e) => e.minute,
         _ => state.minute,
     }
     .0

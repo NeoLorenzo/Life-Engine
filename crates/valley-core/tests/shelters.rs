@@ -2,112 +2,24 @@
 
 mod common;
 
-use common::give_shelter;
+use common::{HOUR, books_balance, give_shelter, one_hearth, people, rebalance, run, spring};
 use valley_core::calendar::run_day_of;
-use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
     Pregnancy, ValleyEvent, ValleyState, ValleyWorkspace, advance_valley_with_cache, create_valley,
 };
-use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::geometry::distance;
 use valley_core::huts::{
     HelpEvent, Hut, hut_floor_dm2, hut_leaves, hut_minutes, hut_over, hut_ties, hut_wood,
     settle_places,
 };
-use valley_core::invariants::check_valley_invariants;
 use valley_core::kin::can_walk;
-use valley_core::leaves::Bed;
 use valley_core::lifecycle::{deliver, nature_at, set_nature};
-use valley_core::nature::{Personality, Sex};
+use valley_core::nature::Personality;
 use valley_core::shelter_ideas::{knows_lean_to, notice_shelters};
 use valley_core::social::{HUT_FIRE_CLEARANCE_CM, HUT_MIN_SPACING_FALLBACK_CM};
 use valley_core::ties::{NO_TIE, Tie, tie_of};
 use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
-
-const HOUR: i64 = 60;
-
-/// A quarter into the year: the trees are in leaf and their bark peels.
-fn spring() -> i64 {
-    let config = ValleyConfig::flat_land();
-    run_day_of(&config, 1, i64::from(config.days_per_year) / 4)
-}
-
-/// Grown people at their own hearths at seven in the morning, fed, with a bed, firewood and a store
-/// for the winter, who know the land and are neither partners nor kin. In one camp, or each alone.
-fn people(count: i32, day: i64, in_camp: bool) -> ValleyState {
-    let start = Minute(day * MINUTES_PER_DAY + 7 * HOUR);
-    let mut cfg = ValleyConfig::flat_land();
-    cfg.founders = count;
-    cfg.scattered = !in_camp;
-    cfg.death_per_million_by_age = [0; 111];
-    // There is no water on this land, so nobody gets thirsty for a day.
-    cfg.thirst_body_per_mille = PerMille(80);
-    cfg.urgent_thirst_body_per_mille = PerMille(90);
-    let mut s = create_valley(cfg).expect("create valley");
-    s.minute = start;
-    s.queue = WakeQueue::new();
-    let bed = s.config.bed_leaves;
-    let places = &s.layout.places;
-    for p in &mut s.foragers {
-        p.memory.own_knowledge().fill_all();
-        for patch in 0..places.patches.pow(2) {
-            p.memory.learn_patch(places, patch);
-        }
-        p.partner_id = None;
-        p.shelter_lore.lean_to = true;
-        p.nature.sex = Sex::Female;
-        p.last_wake_minute = start;
-        p.position = p.hearth;
-        p.energy_kcal = p.nature.reserve_max_kcal;
-        p.wood = Kg(12);
-        p.store = vec![FoodLot::new(FoodKind::Nuts, Kcal(500_000), start)];
-        p.bed = Bed {
-            at: p.hearth,
-            leaves: bed,
-        };
-        s.queue.schedule(WakeEntry::new(
-            start,
-            WakePhase::Person,
-            p.id as u32,
-            WakeKind::End,
-        ));
-    }
-    s.queue.schedule(WakeEntry::new(
-        Minute(start.0 + HOUR),
-        WakePhase::World,
-        0,
-        WakeKind::World,
-    ));
-    s.totals.gathered_leaves += i64::from(count * bed.0);
-    s.totals.regrown_leaves += i64::from(count * bed.0);
-    s.totals.initial_wood += 12 * i64::from(count);
-    s.record_events = true;
-    rebalance(&mut s);
-    s
-}
-
-/// Lets the food placed by hand add up.
-fn rebalance(s: &mut ValleyState) {
-    let on_land: i64 = s.stocks.food_stock.iter().map(|&v| i64::from(v)).sum();
-    let held: i64 = s
-        .foragers
-        .iter()
-        .map(|p| i64::from(p.energy_kcal.0) + carried_kcal(&p.carried) + carried_kcal(&p.store))
-        .sum();
-    s.totals.initial_kcal = on_land + s.fish_kcal + held;
-}
-
-/// Everyone in `ids` gets the hearth of the first.
-fn one_hearth(s: &mut ValleyState, ids: &[usize]) {
-    let hearth = s.foragers[ids[0]].hearth;
-    for &id in ids {
-        let p = &mut s.foragers[id];
-        p.hearth = hearth;
-        p.position = hearth;
-        p.bed.at = hearth;
-    }
-}
 
 fn friends(s: &mut ValleyState, a: usize, b: usize) {
     let tie = Tie {
@@ -144,34 +56,6 @@ fn child_of(s: &mut ValleyState, mother: usize, father: usize, years: i64) -> us
     s.foragers[child].memory.own_knowledge().fill_all();
     rebalance(s);
     child
-}
-
-fn run(s: &mut ValleyState, minutes: i64) -> Vec<ValleyEvent> {
-    let mut workspace = ValleyWorkspace::for_valley(s);
-    let end = Minute(s.minute.0 + minutes);
-    advance_valley_with_cache(s, end, &mut workspace);
-    s.last_interval.clone()
-}
-
-/// All stocks add up. (The bodies and characters [`people`] and [`middling`] give are not those
-/// drawn for these founders.)
-fn books_balance(s: &ValleyState) {
-    let wrong: Vec<_> = check_valley_invariants(s)
-        .err()
-        .into_iter()
-        .flatten()
-        .filter(|v| {
-            [
-                "adult_",
-                "grown body differs",
-                "Incorrect personal",
-                "differs from experience",
-            ]
-            .iter()
-            .all(|drawn| !v.message.contains(drawn))
-        })
-        .collect();
-    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 fn help_given(events: &[ValleyEvent]) -> Vec<HelpEvent> {

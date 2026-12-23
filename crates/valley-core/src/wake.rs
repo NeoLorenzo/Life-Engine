@@ -36,8 +36,8 @@ use crate::hares::pass_through;
 use crate::hides::{SkinEvent, SkinWork, skin_work_left, work_on_skin};
 use crate::homes::{set_off, weigh_home};
 use crate::huts::{
-    ask_for_help, begin_work, drop_help, hut_over, leave_places, settle_places, share_a_roof,
-    work_on_frame,
+    Tier, ask_for_help, begin_work, drop_help, drop_parts, hut_over, leave_places, settle_places,
+    share_a_roof, takes_parts, work_on_frame,
 };
 use crate::kin::{
     are_kin_foragers, can_walk, carrier_of, children_at_home, closeness, fire_warms,
@@ -52,7 +52,9 @@ use crate::perception::{
     schedule_arrivals_scratch,
 };
 use crate::routes::{chunk_of, estimate_minutes, nearest_frontier_scratch, route_triangle};
-use crate::shelter_ideas::{look_round_at_home, notice_shelters, wake_with_an_idea};
+use crate::shelter_ideas::{
+    look_round_at_home, notice_shelters, wake_with_an_idea, work_gives_an_idea,
+};
 use crate::skills::{InventTarget, invent_after, practice_budget};
 use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
@@ -493,7 +495,10 @@ fn schedule_task(
                 .max(1);
     }
     let mut frame = None;
-    if choice.reason == ActionReason::Building(Structure::Hut) {
+    if matches!(
+        choice.reason,
+        ActionReason::Building(Structure::Hut) | ActionReason::ImprovingAShelter(_)
+    ) {
         let work = begin_work(state, id, minute);
         end = minute.0 + work.map_or(1, |(_, minutes)| minutes);
         frame = work.map(|(hut, _)| hut);
@@ -507,6 +512,7 @@ fn schedule_task(
             bind_axe(state, id);
             let mut book = state.axe_book();
             let mut actor = state.foragers[id].axe_actor();
+            actor.needs_axe = !choice.practice;
             actor.nearest_stone_cm = nearest_known(
                 &state.layout.places,
                 &state.foragers[id].memory,
@@ -956,7 +962,16 @@ fn credit_task(
         && let Some(pid) = task.place_id
     {
         let wanted = (i64::from(task.production_per_hour) * elapsed).div_euclid(60) as i32;
-        worked_at = strip(state, id, pid, wanted, elapsed, minute);
+        let sheets = task.reason == ActionReason::PeelingSheets;
+        worked_at = strip(state, id, pid, wanted, sheets, elapsed, minute);
+        if state.layout.places.kind[pid] == PlaceKind::WoodStand {
+            let idea = work_gives_an_idea(state, id, Tier::BarkHut, minute);
+            events.extend(idea.map(ValleyEvent::ShelterIdea));
+        }
+    }
+    if matches!(task.kind, TaskKind::Make | TaskKind::Cut) {
+        let idea = work_gives_an_idea(state, id, Tier::PostHouse, minute);
+        events.extend(idea.map(ValleyEvent::ShelterIdea));
     }
     if task.kind == TaskKind::Twist {
         let made = (i64::from(task.production_per_hour) * elapsed).div_euclid(60) as i32;
@@ -1357,6 +1372,7 @@ fn leave_home_to_family(
     pass_on(state, id, heir, minute);
     pass_on_gear(state, id, heir);
     drop_leaves(state, id);
+    drop_parts(state, id);
     let Some(heir) = heir else { return };
     let store = std::mem::take(&mut state.foragers[id].store);
     let skins = std::mem::take(&mut state.foragers[id].skins);
@@ -1592,6 +1608,10 @@ pub(crate) fn person_wake_with_workspace(
         put_by(state, id, minute, &mut events);
         if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
             drop_leaves(state, id);
+        }
+        if (state.foragers[id].bark.0 > 0 || state.foragers[id].log > 0) && !takes_parts(state, id)
+        {
+            drop_parts(state, id);
         }
         let person = &mut state.foragers[id];
         person.store_trip = false;

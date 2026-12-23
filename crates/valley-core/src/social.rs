@@ -803,6 +803,10 @@ mod tests {
         let nav = nav_from_layout(&c, &layout);
         let tris = nav.mesh.triangles;
         let hut = |at: PointCm| Hut {
+            tier: crate::huts::Tier::LeanTo,
+            becomes: crate::huts::Tier::LeanTo,
+            bark: Cm(0),
+            logs: 0,
             id: 0,
             builder_id: 2,
             hearth: at,

@@ -1,11 +1,12 @@
-//! Who has a roof and what they have in store, on a few days of one valley.
+//! Who has a roof, of which kind, who knows how to make it and what they have in store, on a few days of one valley.
 //!
 //! `cargo run --release -p valley-cli --example roofs -- <seed> <day> <day> ...`
 
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{Forager, ValleyWorkspace, advance_valley_with_cache, create_valley};
 use valley_core::growth::{age_milli, age_years};
-use valley_core::huts::hut_over;
+use valley_core::huts::{Tier, hut_over};
+use valley_core::shelter_ideas::knows;
 use valley_core::stores::store_kcal;
 use valley_core::units::Minute;
 
@@ -28,7 +29,7 @@ fn main() {
     let mut workspace = ValleyWorkspace::for_valley(&state);
     let start = std::time::Instant::now();
     println!(
-        "seed {seed}: day | grown in camps, no roof | grown alone, no roof | stores kcal: all, a head of the roofless"
+        "seed {seed}: day | grown in camps, no roof | grown alone, no roof | stores kcal: all, a head of the roofless | knowing, standing, under way: lean-to, bark hut, post house"
     );
     for &day in days {
         // Four in the morning, when everyone is at home.
@@ -63,9 +64,21 @@ fn main() {
             .filter(|p| hut_over(&state, p.id).is_none())
             .collect();
         let theirs: i64 = bare.iter().map(|p| store_kcal(&p.store)).sum();
+        let kinds = [Tier::LeanTo, Tier::BarkHut, Tier::PostHouse].map(|tier| {
+            let huts = || state.huts.iter();
+            format!(
+                "{} {} {}",
+                grown.iter().filter(|p| knows(p, tier)).count(),
+                huts().filter(|h| h.sleeps > 0 && h.tier == tier).count(),
+                huts()
+                    .filter(|h| h.unfinished() && h.becomes == tier)
+                    .count(),
+            )
+        });
         println!(
-            "  {day:4} | {camp:2}, {camp_bare:2} | {alone:2}, {alone_bare:2} | {all:8}, {:6}",
-            theirs / (bare.len() as i64).max(1)
+            "  {day:4} | {camp:2}, {camp_bare:2} | {alone:2}, {alone_bare:2} | {all:8}, {:6} | {}",
+            theirs / (bare.len() as i64).max(1),
+            kinds.join(", ")
         );
     }
     println!("  {:.1} s", start.elapsed().as_secs_f64());

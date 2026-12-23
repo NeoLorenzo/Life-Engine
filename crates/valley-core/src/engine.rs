@@ -25,7 +25,8 @@ use crate::growth::{age_milli, age_years, day_need};
 use crate::hares::{HareLand, Hares};
 use crate::hides::{SkinEvent, Skins, skin_work};
 use crate::huts::{
-    AbandonEvent, FallEvent, Help, HelpEvent, HelpPaidEvent, Hut, hut_over, roof_of,
+    AbandonEvent, BetterEvent, FallEvent, Help, HelpEvent, HelpPaidEvent, Hut, Tier, hut_over,
+    roof_of,
 };
 use crate::kin::{Family, can_walk, carrier_of, children_at_home, relatedness_of};
 use crate::layout::{
@@ -41,7 +42,7 @@ use crate::places::{Harvest, PlaceStocks, PlaceTable, harvest_of, regrow_places}
 use crate::routes::{
     KnowledgeCache, NavMap, Route, SharedNavScratch, chunk_of, nav_from_layout_take,
 };
-use crate::shelter_ideas::{ShelterIdeaEvent, ShelterLore, knows_lean_to};
+use crate::shelter_ideas::{ShelterIdeaEvent, ShelterLore, knows};
 use crate::skills::{
     DerivedSkills, IdeaEvent, SkillState, SkillsEvent, TaskSeconds, founder_skills,
 };
@@ -261,6 +262,7 @@ pub enum ValleyEvent {
     Hung(HungEvent),
     Trap(TrapEvent),
     ShelterIdea(ShelterIdeaEvent),
+    Better(BetterEvent),
     Skin(SkinEvent),
     Gear(crate::cord::GearEvent),
     Together(TogetherEvent),
@@ -658,6 +660,8 @@ pub struct Forager {
     pub craft_today: Vec<i64>,
     pub skills: DerivedSkills,
     pub log: i32,
+    /// Sheets of bark they carry for a hut, as the length of strip they would have made.
+    pub bark: Cm,
     pub stone: i32,
     /// The shelter they have a place in.
     pub hut_id: Option<usize>,
@@ -769,6 +773,7 @@ impl Forager {
             hare_kcal: Kcal((food.hare + food.cooked_hare) as i32),
             dried_hare_kcal: Kcal(food.dried_hare as i32),
             log: self.log,
+            bark: self.bark,
             leaves: self.leaves,
             child_kg: self.child_kg,
         }
@@ -814,7 +819,13 @@ impl Forager {
             position: self.position,
             hearth: self.hearth,
             group_id: self.group_id,
-            needs_axe: false,
+            needs_axe: matches!(
+                self.job,
+                Some(Job::Better {
+                    tier: Tier::PostHouse,
+                    ..
+                })
+            ),
             nature: self.nature,
             experience: self.experience.clone(),
             ideas: self.ideas,
@@ -2688,6 +2699,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(p.water_deficit_ml.0);
         combined_h.write_i32(p.wood.0);
         combined_h.write_i32(p.log);
+        combined_h.write_i32(p.bark.0);
         combined_h.write_i32(p.stone);
         combined_h.write_i64(store_kcal(&p.store));
         combined_h.write_i32(p.larder.racks);
@@ -2705,7 +2717,9 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(gear.cord.0);
         combined_h.write_opt_i64(gear.tray.map(|m| m.0));
         combined_h.write_opt_i64(gear.strap.map(|m| m.0));
-        combined_h.write_bool(knows_lean_to(p));
+        for tier in [Tier::LeanTo, Tier::BarkHut, Tier::PostHouse] {
+            combined_h.write_bool(knows(p, tier));
+        }
     }
     for hut in &state.huts {
         combined_h.write_i32(hut.leaves.0);
@@ -2714,6 +2728,10 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(hut.wood.0);
         combined_h.write_i32(hut.ties.0);
         combined_h.write_i64(hut.worked_minutes);
+        combined_h.write_i32(hut.tier as i32);
+        combined_h.write_i32(hut.becomes as i32);
+        combined_h.write_i32(hut.bark.0);
+        combined_h.write_i32(hut.logs);
     }
     state.hares.digest(&mut |v| combined_h.write_i64(v));
     state.traps.digest(&mut |v| combined_h.write_i64(v));

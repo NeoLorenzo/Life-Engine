@@ -1,5 +1,6 @@
-//! Starter shelters: a frame of poles tied together under a cover of leaves, for one to four
-//! sleepers. Who has a place under which, how a frame goes up, and what becomes of it.
+//! Shelters for one to four sleepers: a lean-to of poles and leaves, the same closed with bark, and
+//! a house on posts. Who has a place under which, how one goes up or gets better, and what becomes
+//! of it.
 
 use crate::config::ValleyConfig;
 use crate::cooking::{BuiltEvent, QUIET, Structure};
@@ -13,7 +14,7 @@ use crate::kin::{can_walk, carrier_of, closeness, parents_at_hearth};
 use crate::leaves::for_body;
 use crate::mesh::circle_walkable;
 use crate::nature::trait_factor;
-use crate::shelter_ideas::{knows_lean_to, work_teaches};
+use crate::shelter_ideas::{knows, knows_lean_to, work_teaches};
 use crate::social::{HUT_MIN_SPACING_CM, HUT_PLACE_CLEARANCE_CM, HUT_SHORE_CLEARANCE_CM};
 use crate::tasks::{ActionReason, TaskKind, position_at_map};
 use crate::ties::{Tie, goodwill_covers, put_tie, tie_of};
@@ -24,10 +25,54 @@ use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
 pub const MOST_SLEEPERS: i32 = 4;
 
 /// The kinds of shelter people make, each better than the one before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum Tier {
     /// A roof of poles and leaves with one side open to the fire.
+    #[default]
     LeanTo,
+    /// The same closed in front and at both ends, with sheets of bark over the leaves.
+    BarkHut,
+    /// Posts dug into the ground with beams across them, walls to stand up in and a roof of bark.
+    PostHouse,
+}
+
+impl Tier {
+    /// The kind that is built on this one.
+    pub const fn better(self) -> Option<Self> {
+        match self {
+            Self::LeanTo => Some(Self::BarkHut),
+            Self::BarkHut => Some(Self::PostHouse),
+            Self::PostHouse => None,
+        }
+    }
+
+    /// The kind it is built on.
+    pub const fn plainer(self) -> Option<Self> {
+        match self {
+            Self::LeanTo => None,
+            Self::BarkHut => Some(Self::LeanTo),
+            Self::PostHouse => Some(Self::BarkHut),
+        }
+    }
+
+    /// Whether it keeps the wind out on every side.
+    pub const fn closed(self) -> bool {
+        !matches!(self, Self::LeanTo)
+    }
+}
+
+/// All that goes into a whole shelter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Parts {
+    /// Ground it covers, in square decimetres.
+    pub floor_dm2: i32,
+    pub wood: Kg,
+    pub ties: Cm,
+    /// Bark in sheets, as the length of strip it would have made.
+    pub bark: Cm,
+    pub logs: i32,
+    /// Work to put it together, from the bare ground up.
+    pub minutes: i64,
 }
 
 /// A shelter, or the frame of one that is going up.
@@ -39,6 +84,9 @@ pub struct Hut {
     /// The hearth whose people it is for.
     pub hearth: PointCm,
     pub position: PointCm,
+    pub tier: Tier,
+    /// What it will be once the work they are at is done.
+    pub becomes: Tier,
     /// Sleepers it covers now: none until the first frame is up.
     pub sleeps: i32,
     /// Sleepers it will cover once the frame they are at is up.
@@ -47,6 +95,10 @@ pub struct Hut {
     pub wood: Kg,
     /// Strips and cord in it.
     pub ties: Cm,
+    /// Sheets of bark in it, as the length of strip they would have made.
+    pub bark: Cm,
+    /// Logs in it, or lying beside it for a house of posts.
+    pub logs: i32,
     /// Work done towards the places it does not have yet.
     pub worked_minutes: i64,
     /// Leaves laid over it.
@@ -85,6 +137,16 @@ pub struct FallEvent {
     pub abandoned: bool,
 }
 
+/// Someone put the last hand to making a shelter a better one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BetterEvent {
+    pub minute: Minute,
+    pub forager_id: usize,
+    pub hut_id: usize,
+    pub tier: Tier,
+    pub sleeps: i32,
+}
+
 /// Someone agreed to work on another's shelter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HelpEvent {
@@ -108,12 +170,21 @@ pub struct HelpPaidEvent {
 /// What someone knows of the roof over their household, and of the frame they could work on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Roof {
+    /// The shelter to work on, if it stands already or is begun.
+    pub hut: Option<usize>,
     /// Places the shelter has, and will have. Equal when nobody lacks one.
     pub from: i32,
     pub to: i32,
+    /// Everyone has a place, but this could become a better shelter.
+    pub better: bool,
+    /// The kind it will be.
+    pub tier: Tier,
     pub begun: bool,
     /// Poles it still takes.
     pub poles: Kg,
+    /// Bark and logs it still takes, besides what others are bringing.
+    pub bark: Cm,
+    pub logs: i32,
     /// Work it still takes.
     pub minutes: i64,
     /// Work they could do with the poles that are in it.
@@ -124,6 +195,8 @@ pub struct Roof {
     pub night_kcal: i64,
     /// Nights it will stand.
     pub nights: i64,
+    /// Work on the next shelter that they put off by making this one last longer.
+    pub spares: i64,
     /// Someone else at the hearth is getting what ties it together.
     pub others_at_it: bool,
     /// Where they have promised to help, while there is work to do.
@@ -159,6 +232,70 @@ pub const fn hut_leaves(config: &ValleyConfig, sleepers: i32) -> Kg {
     Kg(hut_floor_dm2(config, sleepers) * config.hut_leaves_per_m2.0 / 100)
 }
 
+/// What a whole shelter of this kind for `sleepers` is made of.
+pub const fn parts(config: &ValleyConfig, tier: Tier, sleepers: i32) -> Parts {
+    if sleepers <= 0 {
+        return Parts {
+            floor_dm2: 0,
+            wood: Kg::ZERO,
+            ties: Cm(0),
+            bark: Cm(0),
+            logs: 0,
+            minutes: 0,
+        };
+    }
+    let low = hut_floor_dm2(config, sleepers);
+    // The roof of a house is as large as the slopes and ends of a hut.
+    let bark = Cm(config.bark_hut_ends_cm.0 + low * config.bark_hut_bark_cm_per_m2.0 / 100);
+    match tier {
+        Tier::LeanTo => Parts {
+            floor_dm2: low,
+            wood: hut_wood(config, sleepers),
+            ties: hut_ties(config, sleepers),
+            bark: Cm(0),
+            logs: 0,
+            minutes: hut_minutes(config, sleepers),
+        },
+        Tier::BarkHut => Parts {
+            floor_dm2: low,
+            wood: Kg(low * config.bark_hut_wood_per_10_m2.0 / 1_000),
+            ties: Cm(low * config.bark_hut_ties_per_m2.0 / 100),
+            bark,
+            logs: 0,
+            minutes: low as i64 * config.bark_hut_minutes_per_m2.0 / 100,
+        },
+        Tier::PostHouse => {
+            let floor = config.hut_base_dm2 + config.post_house_place_dm2 * sleepers;
+            Parts {
+                floor_dm2: floor,
+                wood: Kg(floor * config.post_house_wood_per_10_m2.0 / 1_000),
+                ties: Cm(floor * config.post_house_ties_per_m2.0 / 100),
+                bark,
+                logs: config.post_house_logs + config.post_house_place_logs * sleepers,
+                minutes: floor as i64 * config.post_house_minutes_per_m2.0 / 100,
+            }
+        }
+    }
+}
+
+/// Strips or cord to make one of this kind of the kind before it. A house is tied anew.
+pub(crate) const fn added_ties(config: &ValleyConfig, tier: Tier, sleepers: i32) -> Cm {
+    let all = parts(config, tier, sleepers).ties;
+    match tier {
+        Tier::BarkHut => Cm(all.0 - parts(config, Tier::LeanTo, sleepers).ties.0),
+        Tier::LeanTo | Tier::PostHouse => all,
+    }
+}
+
+/// Days a shelter of this kind stands.
+pub const fn stand_days(config: &ValleyConfig, tier: Tier) -> i32 {
+    match tier {
+        Tier::LeanTo => config.hut_days,
+        Tier::BarkHut => config.bark_hut_days,
+        Tier::PostHouse => config.post_house_days,
+    }
+}
+
 impl Hut {
     /// Whether anything of it stands.
     pub const fn stands(&self) -> bool {
@@ -167,7 +304,22 @@ impl Hut {
 
     /// Whether a frame is going up here.
     pub const fn unfinished(&self) -> bool {
-        self.planned > self.sleeps
+        self.planned > self.sleeps || self.improving()
+    }
+
+    /// Whether they are making it a better one.
+    pub const fn improving(&self) -> bool {
+        self.becomes as i32 > self.tier as i32
+    }
+
+    /// What it is made of as it stands.
+    pub const fn parts(&self, config: &ValleyConfig) -> Parts {
+        parts(config, self.tier, self.sleeps)
+    }
+
+    /// What it will be made of.
+    const fn planned_parts(&self, config: &ValleyConfig) -> Parts {
+        parts(config, self.becomes, self.planned)
     }
 
     /// Leaves that cover the places it has.
@@ -175,25 +327,57 @@ impl Hut {
         hut_leaves(config, self.sleeps)
     }
 
+    /// Leaves missing from its cover. Bark keeps the rain off as well without them.
+    pub const fn leaves_missing(&self, config: &ValleyConfig) -> i32 {
+        let missing = self.full_cover(config).0 - self.leaves.0;
+        if self.tier.closed() || missing < 0 {
+            0
+        } else {
+            missing
+        }
+    }
+
     /// Poles the frame going up still takes.
     pub const fn poles_missing(&self, config: &ValleyConfig) -> Kg {
-        Kg(hut_wood(config, self.planned).0 - self.wood.0)
+        Kg(self.planned_parts(config).wood.0 - self.wood.0)
     }
 
-    /// Work the frame going up takes from beginning to end.
+    pub const fn bark_missing(&self, config: &ValleyConfig) -> Cm {
+        Cm(self.planned_parts(config).bark.0 - self.bark.0)
+    }
+
+    pub const fn logs_missing(&self, config: &ValleyConfig) -> i32 {
+        self.planned_parts(config).logs - self.logs
+    }
+
+    /// Work the frame going up takes from beginning to end. A house of posts is a new one, whatever
+    /// of the hut goes into it.
     const fn frame_minutes(&self, config: &ValleyConfig) -> i64 {
-        hut_minutes(config, self.planned) - hut_minutes(config, self.sleeps)
+        let whole = self.planned_parts(config).minutes;
+        if matches!(self.becomes, Tier::PostHouse) {
+            whole
+        } else {
+            whole - self.parts(config).minutes
+        }
     }
 
-    /// Work left that the poles in it allow: nobody ties what has not been brought.
+    /// Work left that the poles, bark and logs in it allow: nobody ties what has not been brought.
     fn workable(&self, config: &ValleyConfig) -> i64 {
         if !self.unfinished() {
             return 0;
         }
-        let old = hut_wood(config, self.sleeps).0;
-        let all = i64::from(hut_wood(config, self.planned).0 - old).max(1);
-        let here = i64::from(self.wood.0 - old);
-        self.frame_minutes(config) * here / all - self.worked_minutes
+        let (old, new) = (self.parts(config), self.planned_parts(config));
+        let all = self.frame_minutes(config);
+        let ready = [
+            (old.wood.0, new.wood.0, self.wood.0),
+            (old.bark.0, new.bark.0, self.bark.0),
+            (old.logs, new.logs, self.logs),
+        ]
+        .into_iter()
+        .filter(|(old, new, _)| new > old)
+        .map(|(old, new, here)| all * i64::from(here - old) / i64::from(new - old))
+        .min();
+        ready.unwrap_or(all) - self.worked_minutes
     }
 
     /// Food burnt in a night by someone of this body in the wind that a whole cover keeps out.
@@ -348,10 +532,10 @@ fn ready_minutes(state: &ValleyState, hut: usize, id: usize, minute: Minute) -> 
     (state.huts[hut].workable(&state.config) - done).max(0)
 }
 
-/// The frame going up at a hearth.
+/// The frame going up at a hearth for those who have no roof yet.
 fn frame_at(huts: &[Hut], hearth: PointCm) -> Option<&Hut> {
     huts.iter()
-        .find(|hut| hut.unfinished() && hut.hearth == hearth)
+        .find(|hut| hut.planned > hut.sleeps && hut.hearth == hearth)
 }
 
 /// Where the next shelter of a household goes: at its hearth, or beside the one that is there.
@@ -415,7 +599,10 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
     let lacking = at_home().filter(roofless).count() as i32;
     // Whoever cannot make one can still lend a hand with one that is going up.
     let knows = knows_lean_to(person) || frame_at(&state.huts, person.hearth).is_some();
-    if lacking == 0 || !knows {
+    if lacking == 0 {
+        return better_of(state, id, minute, roof);
+    }
+    if !knows {
         return roof;
     }
     let days = i64::from(config.hut_days);
@@ -425,11 +612,13 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
             .huts
             .iter()
             .filter(|hut| hut.hearth == person.hearth && hut.sleeps > 0)
-            .find(|hut| hut.sleeps < MOST_SLEEPERS)
+            // One closed at both ends has no side to widen.
+            .find(|hut| hut.sleeps < MOST_SLEEPERS && hut.becomes == Tier::LeanTo)
     };
     let mut covered = Kg::ZERO;
     if let Some(hut) = frame_at(&state.huts, person.hearth) {
         roof.begun = true;
+        roof.hut = Some(hut.id);
         (roof.from, roof.to) = (hut.sleeps, hut.planned);
         roof.poles = hut.poles_missing(config);
         roof.minutes = hut.frame_minutes(config) - hut.worked_minutes;
@@ -437,6 +626,7 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
         roof.nights = stands(hut);
         covered = hut_leaves(config, hut.sleeps);
     } else if let Some(hut) = widened() {
+        roof.hut = Some(hut.id);
         (roof.from, roof.to) = (hut.sleeps, MOST_SLEEPERS.min(hut.sleeps + lacking));
         roof.nights = stands(hut);
         covered = hut_leaves(config, hut.sleeps);
@@ -461,6 +651,71 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
     roof
 }
 
+/// Days an old hut has to stand yet for someone to begin a house in its place.
+const DAYS_TO_BUILD: i64 = 20;
+
+/// What `id` knows of the better shelter that the one over them could become.
+fn better_of(state: &ValleyState, id: usize, minute: Minute, mut roof: Roof) -> Roof {
+    let config = &state.config;
+    let person = &state.foragers[id];
+    let Some(hut) = hut_over(state, id).map(|hut| &state.huts[hut]) else {
+        return roof;
+    };
+    let old = hut.tier;
+    let Some(new) = old.better().filter(|_| hut.planned == hut.sleeps) else {
+        return roof;
+    };
+    let left = |tier: Tier, since: Minute| {
+        i64::from(stand_days(config, tier)) - (minute.0 - since.0) / MINUTES_PER_DAY
+    };
+    roof.begun = hut.improving();
+    let still = left(old, hut.begun_minute);
+    // Whoever cannot make one can still lend a hand with one that is begun.
+    if !roof.begun && (!knows(person, new) || (new == Tier::PostHouse && still < DAYS_TO_BUILD)) {
+        return roof;
+    }
+    let at_home = || {
+        state
+            .foragers
+            .iter()
+            .filter(|p| p.alive && p.hearth == person.hearth)
+    };
+    let mut whole = *hut;
+    whole.becomes = new;
+    roof.better = true;
+    roof.hut = Some(hut.id);
+    roof.tier = new;
+    (roof.from, roof.to) = (hut.sleeps, hut.sleeps);
+    roof.poles = whole.poles_missing(config);
+    roof.minutes = whole.frame_minutes(config) - hut.worked_minutes;
+    roof.ready = ready_minutes(state, hut.id, id, minute);
+    let others = || at_home().filter(|p| p.id != id);
+    let coming: i32 = others().map(|p| p.bark.0).sum();
+    roof.bark = Cm((whole.bark_missing(config).0 - coming).max(0));
+    let cutting = |p: &Forager| p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Cut);
+    let coming: i32 = others().map(|p| p.log.max(i32::from(cutting(p)))).sum();
+    roof.logs = (whole.logs_missing(config) - coming).max(0);
+    roof.others_at_it = !roof.begun
+        && others().any(|p| matches!(p.job, Some(Job::Shelter { .. } | Job::Better { .. })));
+    // The hut grows old on its poles, and a house on posts of its own.
+    let since = if new == Tier::PostHouse {
+        minute
+    } else {
+        hut.begun_minute
+    };
+    roof.nights = left(new, since);
+    roof.spares = (roof.nights - still).max(0) * whole_minutes(config, old, hut.sleeps)
+        / i64::from(stand_days(config, old));
+    if !old.closed() && person.group_id.is_none() {
+        let warmer = config.hut_sleep_kcal_per_hour.0 - config.closed_sleep_kcal_per_hour.0;
+        roof.night_kcal = at_home()
+            .filter(|p| hut_over(state, p.id) == Some(hut.id))
+            .map(|p| for_body(config, &p.nature, Kcal(warmer)) * i64::from(NIGHT_HOURS))
+            .sum();
+    }
+    roof
+}
+
 /// Wood that must stay by the fire of `person` tonight.
 pub(crate) fn wood_for_tonight(config: &ValleyConfig, person: &Forager) -> Kg {
     let own = night_wood(config).0;
@@ -473,14 +728,22 @@ pub(crate) fn wood_for_tonight(config: &ValleyConfig, person: &Forager) -> Kg {
 
 /// Begins the next shelter of `id`'s household, or the places it adds to one, with all its ties.
 fn begin_frame(state: &mut ValleyState, id: usize, minute: Minute) -> Option<usize> {
-    let Roof { from, to, .. } = roof_of(state, id, minute);
+    let roof = roof_of(state, id, minute);
+    let (from, to, tier) = (roof.from, roof.to, roof.tier);
+    if roof.better {
+        let hut = roof.hut?;
+        tie_up(state, id, Job::Better { tier, sleeps: to });
+        let frame = &mut state.huts[hut];
+        frame.becomes = tier;
+        frame.ties.0 += added_ties(&state.config, tier, to).0;
+        return Some(hut);
+    }
     if to <= from {
         return None;
     }
     let hearth = state.foragers[id].hearth;
     let hut = if from > 0 {
-        let widened = |hut: &Hut| hut.hearth == hearth && hut.sleeps == from;
-        state.huts.iter().position(widened)?
+        roof.hut?
     } else {
         let position = free_site(state, hearth)?;
         let hut = state.huts.len();
@@ -489,10 +752,14 @@ fn begin_frame(state: &mut ValleyState, id: usize, minute: Minute) -> Option<usi
             builder_id: id,
             hearth,
             position,
+            tier: Tier::LeanTo,
+            becomes: Tier::LeanTo,
             sleeps: 0,
             planned: 0,
             wood: Kg::ZERO,
             ties: Cm(0),
+            bark: Cm(0),
+            logs: 0,
             worked_minutes: 0,
             leaves: Kg::ZERO,
             begun_minute: minute,
@@ -507,8 +774,19 @@ fn begin_frame(state: &mut ValleyState, id: usize, minute: Minute) -> Option<usi
     Some(hut)
 }
 
-/// Puts the poles `id` can spare, from their own wood and the pile by the fire, into the frame.
-fn bring_poles(state: &mut ValleyState, id: usize, hut: usize) {
+/// Puts the poles `id` can spare, from their own wood and the pile by the fire, into the frame, and
+/// the bark and log they carry.
+fn bring_parts(state: &mut ValleyState, id: usize, hut: usize) {
+    let (bark, logs) = (
+        state.huts[hut].bark_missing(&state.config).0,
+        state.huts[hut].logs_missing(&state.config),
+    );
+    let person = &mut state.foragers[id];
+    let (bark, logs) = (person.bark.0.min(bark), person.log.min(logs));
+    person.bark.0 -= bark;
+    person.log -= logs;
+    state.huts[hut].bark.0 += bark;
+    state.huts[hut].logs += logs;
     let missing = state.huts[hut].poles_missing(&state.config).0;
     let person = &state.foragers[id];
     let tonight = wood_for_tonight(&state.config, person).0;
@@ -537,12 +815,12 @@ pub(crate) fn begin_work(
     let hut = if promised {
         state.foragers[id].helps?.hut
     } else {
-        let hearth = state.foragers[id].hearth;
-        let hut = match frame_at(&state.huts, hearth) {
-            Some(hut) => hut.id,
-            None => begin_frame(state, id, minute)?,
+        let roof = roof_of(state, id, minute);
+        let hut = match roof.hut {
+            Some(hut) if roof.begun => hut,
+            _ => begin_frame(state, id, minute)?,
         };
-        bring_poles(state, id, hut);
+        bring_parts(state, id, hut);
         hut
     };
     let hands = 1 + others_at_work(state, hut, id).count() as i64;
@@ -564,21 +842,41 @@ pub(crate) fn work_on_frame(
     if let Some(help) = help {
         thank(state, id, help, minutes, minute, events);
     }
-    work_teaches(state, id, Tier::LeanTo);
+    work_teaches(state, id, state.huts[hut].becomes);
     let left = state.huts[hut].workable(&state.config).max(0);
     let frame = &mut state.huts[hut];
     frame.worked_minutes += minutes.min(left);
     if frame.unfinished() && frame.worked_minutes >= frame.frame_minutes(&state.config) {
         frame.sleeps = frame.planned;
         frame.worked_minutes = 0;
-        let (hearth, position) = (frame.hearth, frame.position);
-        settle_places(state, hearth);
-        events.push(ValleyEvent::Built(BuiltEvent {
-            minute,
-            forager_id: id,
-            what: Structure::Hut,
-            position,
-        }));
+        if frame.improving() {
+            frame.tier = frame.becomes;
+            if frame.tier == Tier::PostHouse {
+                frame.begun_minute = minute;
+                // The poles and bark of the hut are in it now, but not its old ties and leaves.
+                let ties = frame.parts(&state.config).ties;
+                state.totals.cord.ties_gone += i64::from(frame.ties.0 - ties.0);
+                state.totals.rotted_leaves += i64::from(frame.leaves.0);
+                frame.ties = ties;
+                frame.leaves = Kg::ZERO;
+            }
+            events.push(ValleyEvent::Better(BetterEvent {
+                minute,
+                forager_id: id,
+                hut_id: hut,
+                tier: frame.tier,
+                sleeps: frame.sleeps,
+            }));
+        } else {
+            let (hearth, position) = (frame.hearth, frame.position);
+            settle_places(state, hearth);
+            events.push(ValleyEvent::Built(BuiltEvent {
+                minute,
+                forager_id: id,
+                what: Structure::Hut,
+                position,
+            }));
+        }
     }
     if ready_minutes(state, hut, id, minute) > 0 {
         return Vec::new();
@@ -883,10 +1181,41 @@ pub(crate) fn shelter_minutes(config: &ValleyConfig, sleepers: i32) -> i64 {
         + hours(leaves, config.leaf_lay_kg_per_hour.0)
 }
 
+/// Work in a whole shelter of this kind for someone who gathers at the usual pace.
+pub(crate) fn whole_minutes(config: &ValleyConfig, tier: Tier, sleepers: i32) -> i64 {
+    let (first, all) = (
+        parts(config, Tier::LeanTo, sleepers),
+        parts(config, tier, sleepers),
+    );
+    shelter_minutes(config, sleepers) + all.minutes - first.minutes
+        + i64::from(all.wood.0 - first.wood.0) * 60 / i64::from(config.wood_per_hour.0.max(1))
+        + i64::from((all.bark.0 + all.ties.0 - first.ties.0) / config.strip_cm_per_minute.0)
+        + i64::from(all.logs) * config.log_chop_minutes.0
+}
+
+/// Lays down what `id` carries for a shelter that takes no more of it.
+pub(crate) fn drop_parts(state: &mut ValleyState, id: usize) {
+    let person = &mut state.foragers[id];
+    state.totals.cord.strips_lost += i64::from(person.bark.0);
+    state.totals.rotted_logs += i64::from(person.log);
+    person.bark = Cm(0);
+    person.log = 0;
+}
+
+/// Whether the shelter `id` is making better still takes bark or logs.
+pub(crate) fn takes_parts(state: &ValleyState, id: usize) -> bool {
+    hut_over(state, id).is_some_and(|hut| {
+        let hut = &state.huts[hut];
+        let (config, person) = (&state.config, &state.foragers[id]);
+        hut.improving()
+            && (person.bark.0 == 0 || hut.bark_missing(config).0 > 0)
+            && (person.log == 0 || hut.logs_missing(config) > 0)
+    })
+}
+
 /// Midnight pass: frames whose poles have rotted through come down, shelters nobody lives at are
 /// given up, and the places in the others go to whoever needs them now.
 pub(crate) fn weather_huts(state: &mut ValleyState, minute: Minute, events: &mut Vec<ValleyEvent>) {
-    let days = i64::from(state.config.hut_days) * MINUTES_PER_DAY;
     let mut hearths = Vec::new();
     for hut in 0..state.huts.len() {
         let old = state.huts[hut];
@@ -896,17 +1225,24 @@ pub(crate) fn weather_huts(state: &mut ValleyState, minute: Minute, events: &mut
         if !hearths.contains(&old.hearth) {
             hearths.push(old.hearth);
         }
-        if minute.0 - old.begun_minute.0 < days {
+        let days = i64::from(stand_days(&state.config, old.tier));
+        if minute.0 - old.begun_minute.0 < days * MINUTES_PER_DAY {
             continue;
         }
         state.totals.left_wood += i64::from(old.wood.0);
         state.totals.cord.ties_gone += i64::from(old.ties.0);
+        state.totals.cord.strips_lost += i64::from(old.bark.0);
+        state.totals.rotted_logs += i64::from(old.logs);
         state.totals.rotted_leaves += i64::from(old.leaves.0);
         state.huts[hut] = Hut {
+            tier: Tier::LeanTo,
+            becomes: Tier::LeanTo,
             sleeps: 0,
             planned: 0,
             wood: Kg::ZERO,
             ties: Cm(0),
+            bark: Cm(0),
+            logs: 0,
             worked_minutes: 0,
             leaves: Kg::ZERO,
             ..old

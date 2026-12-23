@@ -10,7 +10,7 @@ use crate::cooking::Structure;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::food::{FoodKind, add_lots, kcal_per_kg_of, ready_kcal, take_oldest};
 use crate::forager::ceil_div;
-use crate::huts::hut_ties;
+use crate::huts::{Tier, added_ties, hut_ties};
 use crate::kin::closeness;
 use crate::nature::wood_armful;
 use crate::places::{PlaceStocks, PlaceTable, Taken, TreeKind};
@@ -83,6 +83,13 @@ pub enum Job {
         from: i32,
         to: i32,
     },
+    /// The shelter they have, made into the next kind.
+    Better {
+        tier: Tier,
+        sleeps: i32,
+    },
+    /// Sheets of bark for one.
+    PeelSheets,
     Axe,
     SplitFish,
     SkinHares,
@@ -113,6 +120,10 @@ impl Job {
                 ties: Cm(hut_ties(config, to).0 - hut_ties(config, from).0),
                 ..none
             },
+            Self::Better { tier, sleeps } => Needs {
+                ties: added_ties(config, tier, sleeps),
+                ..none
+            },
             Self::Build(Structure::Tray) => Needs {
                 cord: config.tray_cord_cm,
                 sheet: config.tray_bark_cm,
@@ -126,7 +137,7 @@ impl Job {
                 cord: config.axe_cord_cm,
                 ..none
             },
-            Self::SplitFish | Self::SkinHares => none,
+            Self::PeelSheets | Self::SplitFish | Self::SkinHares => none,
         }
     }
 }
@@ -550,12 +561,14 @@ pub(crate) fn cut(state: &mut ValleyState, id: usize, minutes: i64) {
     state.totals.cord.flakes_blunt += i64::from(blunt);
 }
 
-/// Peels bark or cuts nettles where `id` stands. Returns the plant they ended at.
+/// Peels bark or cuts nettles where `id` stands. Returns the plant they ended at. `sheets` of bark
+/// for a hut stay whole, and make a load of their own.
 pub(crate) fn strip(
     state: &mut ValleyState,
     id: usize,
     place: usize,
     wanted: i32,
+    sheets: bool,
     minutes: i64,
     minute: Minute,
 ) -> Option<usize> {
@@ -565,9 +578,14 @@ pub(crate) fn strip(
     let taken = state
         .stocks
         .take_fibre(&state.config, places, place, wanted, from);
-    let gear = &mut state.foragers[id].gear;
+    let person = &mut state.foragers[id];
+    let gear = &mut person.gear;
     if places.kind[place] == PlaceKind::WoodStand {
-        gear.put_strips(Cm(taken.amount), minute);
+        if sheets {
+            person.bark.0 += taken.amount;
+        } else {
+            gear.put_strips(Cm(taken.amount), minute);
+        }
         state.totals.cord.bark_cut += i64::from(taken.amount);
     } else {
         gear.fibre.0 += taken.amount * state.config.nettle_cord_cm.0;
@@ -835,6 +853,12 @@ pub fn gear_faults(state: &ValleyState) -> Vec<String> {
         .values()
         .map(|&n| i64::from(n))
         .sum();
+    let sheets: i64 = state
+        .foragers
+        .iter()
+        .map(|p| i64::from(p.bark.0))
+        .chain(state.huts.iter().map(|h| i64::from(h.bark.0)))
+        .sum();
     let checks = [
         (
             "flakes",
@@ -845,7 +869,7 @@ pub fn gear_faults(state: &ValleyState) -> Vec<String> {
         (
             "strips",
             t.bark_cut,
-            sum(&|g| g.strips_cm().0) + t.strips_twisted + t.strips_tied + t.strips_lost,
+            sum(&|g| g.strips_cm().0) + sheets + t.strips_twisted + t.strips_tied + t.strips_lost,
         ),
         ("nettles", t.nettles_cut, t.nettles_regrown + nettles),
         (
