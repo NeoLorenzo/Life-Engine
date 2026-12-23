@@ -241,17 +241,24 @@ fn toil(
     let eaten =
         mouths * i64::from(config.store_kcal_per_day.0) * i64::from(config.home_outlook_days);
     let mut best = MINUTES_PER_DAY;
+    let mut farthest_sq = {
+        let f = best * speed / 2;
+        (f * f) as u64
+    };
+    let effort = i64::from(who.nature.rates.effort_kcal_per_hour());
+    let skill_num = i64::from(skill.0);
+    let skill_den = i64::from(skill.1.max(1));
+    let half_eaten = eaten / 2;
     for s in sources {
         let way = distance_sq(at, s.at);
         // Too far to beat the best so far, however little work it is there.
-        let farthest = best.max(0) * speed / 2;
-        if way >= (farthest * farthest) as u64 {
+        if way >= farthest_sq {
             continue;
         }
-        let full = s.rate * i64::from(skill.0) / i64::from(skill.1.max(1));
-        let left = s.stock_kcal - (eaten / 2).min(s.stock_kcal);
+        let full = s.rate * skill_num / skill_den;
+        let left = s.stock_kcal - half_eaten.min(s.stock_kcal);
         let rate = full * left / s.stock_kcal.max(1);
-        if rate <= i64::from(who.nature.rates.effort_kcal_per_hour()) {
+        if rate <= effort {
             continue;
         }
         let work = need * 60 / rate;
@@ -259,6 +266,8 @@ fn toil(
         let within = (best - work) * speed / 2;
         if within > 0 && way < (within * within) as u64 {
             best = work + 2 * i64::from(distance(at, s.at).0) / speed;
+            let f = best.max(0) * speed / 2;
+            farthest_sq = (f * f) as u64;
         }
     }
     best
@@ -559,22 +568,27 @@ fn better_home(
         }
     }
     // The nearest shore of each water far enough off to be new ground.
-    let mut shores: BTreeMap<i32, &FoodSource> = BTreeMap::new();
+    let mut shores: BTreeMap<i32, (u64, &FoodSource)> = BTreeMap::new();
+    let new_ground_sq = (i64::from(NEW_GROUND_CM) * i64::from(NEW_GROUND_CM)) as u64;
     for s in &evening.sources[&id] {
         let Some(body) = s.body_id else { continue };
-        let way = distance(s.at, me.hearth).0;
-        if way > NEW_GROUND_CM
-            && shores
-                .get(&body)
-                .is_none_or(|best| way < distance(best.at, me.hearth).0)
-        {
-            shores.insert(body, s);
+        let way_sq = distance_sq(s.at, me.hearth);
+        if way_sq > new_ground_sq && distance(s.at, me.hearth).0 > NEW_GROUND_CM {
+            let replace = match shores.get(&body) {
+                None => true,
+                Some(&(best_sq, best)) => {
+                    way_sq < best_sq && distance(s.at, me.hearth).0 < distance(best.at, me.hearth).0
+                }
+            };
+            if replace {
+                shores.insert(body, (way_sq, s));
+            }
         }
     }
     let need = need_kcal(state, home);
     let mut shores: Vec<(i64, PointCm)> = shores
         .values()
-        .map(|s| {
+        .map(|&(_, s)| {
             (
                 toil(state, me, (1, 1), std::slice::from_ref(s), s.at, need, 0),
                 s.at,
@@ -610,8 +624,25 @@ fn better_home(
     };
     for (best, place) in &mut places {
         *best = if can_reach(state, home, place.at()) {
-            let alone = gain(&evening, home, *place, &[], None, stay);
-            alone.max(gain(&evening, home, *place, &campmates, None, stay))
+            let move_cost = evening.cost(home, place.at(), hut_there(home, *place));
+            let (known_base, all_base) = match *place {
+                Home::Camp(gid, _) => (known_in(state, home.heads[0], gid), living_in(state, gid)),
+                Home::New(_) => (Vec::new(), Vec::new()),
+            };
+            let alone =
+                evening.worth(home, place.at(), &known_base, &all_base, None) - move_cost - stay;
+            if campmates.is_empty() {
+                alone
+            } else {
+                let mut known_with = known_base;
+                let mut all_with = all_base;
+                known_with.extend_from_slice(&campmates);
+                all_with.extend_from_slice(&campmates);
+                let with_camp = evening.worth(home, place.at(), &known_with, &all_with, None)
+                    - move_cost
+                    - stay;
+                alone.max(with_camp)
+            }
         } else {
             i64::MIN
         };
@@ -675,7 +706,7 @@ fn way_there(
     workspace: &mut ValleyWorkspace,
 ) -> bool {
     workspace.ensure_people(state.foragers.len());
-    let ValleyWorkspace { nav, persons } = workspace;
+    let ValleyWorkspace { nav, persons, .. } = workspace;
     route_for_scratch(
         &state.config,
         &state.nav,
@@ -880,7 +911,7 @@ fn new_hearths(
         let cell = core::cell::RefCell::new(&mut *workspace);
         let can_route = |p: PointCm| {
             let mut ws = cell.borrow_mut();
-            let ValleyWorkspace { nav, persons } = &mut **ws;
+            let ValleyWorkspace { nav, persons, .. } = &mut **ws;
             let who = &state.foragers[lead];
             route_for_scratch(
                 &state.config,

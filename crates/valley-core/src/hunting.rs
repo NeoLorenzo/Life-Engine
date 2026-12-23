@@ -323,8 +323,8 @@ pub(crate) fn aim(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mar
         if far(pose.point) < 2 * most {
             if let Some(const_pose) = hares.constant_pose_in(&state.config, hare, s0, s1) {
                 let runs = const_pose.doing == hares::Doing::Running;
-                let pt = (!runs && const_pose.doing != hares::Doing::Caught)
-                    .then_some(const_pose.point);
+                let pt =
+                    (!runs && const_pose.doing != hares::Doing::Caught).then_some(const_pose.point);
                 targets.push(Target::Still(Mark::Hare(hare.id), pt));
             } else {
                 targets.push(Target::Hare(Mark::Hare(hare.id), hare));
@@ -341,7 +341,11 @@ pub(crate) fn aim(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mar
             Target::Still(mark, pt) => (mark, pt, false),
             Target::Deer(mark, body, herd) => {
                 let pose = state.deer.pose_cs_in_herd(herd, body, start);
-                (mark, (pose.doing != Doing::Dead).then_some(pose.point), true)
+                (
+                    mark,
+                    (pose.doing != Doing::Dead).then_some(pose.point),
+                    true,
+                )
             }
             Target::Hare(mark, hare) => {
                 let pose = state.hares.pose_cs(&state.config, hare, start);

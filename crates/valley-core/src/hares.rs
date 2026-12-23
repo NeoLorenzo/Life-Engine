@@ -402,7 +402,13 @@ impl HareLand {
 
     /// Appends the spots whose hares somebody walking from `a` to `b` may come close to,
     /// along with `(along, whole)` along the segment so callers avoid recomputing `away_from_line`.
-    fn spots_met_into(&self, a: PointCm, b: PointCm, seg: usize, out: &mut Vec<(u16, usize, i64, i64)>) {
+    fn spots_met_into(
+        &self,
+        a: PointCm,
+        b: PointCm,
+        seg: usize,
+        out: &mut Vec<(u16, usize, i64, i64)>,
+    ) {
         let start_len = out.len();
         let whole = i64::from(distance(a, b).0);
         let pad = MEET_CM as i32;

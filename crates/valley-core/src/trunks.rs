@@ -291,7 +291,8 @@ pub fn round_trunks(
                         continue;
                     }
                     if s_sq > 0 {
-                        let cross = i128::from(i64::from(x - s.x0) * sdy - i64::from(y - s.y0) * sdx);
+                        let cross =
+                            i128::from(i64::from(x - s.x0) * sdy - i64::from(y - s.y0) * sdx);
                         if cross * cross > cross_lim {
                             continue;
                         }

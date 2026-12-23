@@ -617,8 +617,8 @@ impl StockExpecter {
         }
         let plants = i64::from(plants);
         if seen.minute >= self.today_start_minute {
-            return (i64::from(seen.stock) + self.delta_today * plants)
-                .min(self.capacity * plants) as i32;
+            return (i64::from(seen.stock) + self.delta_today * plants).min(self.capacity * plants)
+                as i32;
         }
         let day = if seen.minute >= 0 {
             seen.minute / MINUTES_PER_DAY
@@ -1239,7 +1239,7 @@ pub fn food_sources(
         let side = places.patches.div_ceil(SOURCE_PATCHES);
         // Stock, room and a place to walk to in each square.
         let mut squares: Vec<(i64, i64, Option<usize>)> = vec![(0, 0, None); side * side];
-        for (patch, _) in memory.known_patches.iter().enumerate().filter(|p| *p.1) {
+        let mut visit_patch = |patch: usize| {
             let (col, row) = (patch % places.patches, patch / places.patches);
             let square = &mut squares[row / SOURCE_PATCHES * side + col / SOURCE_PATCHES];
             for id in places.places_of(patch, kind) {
@@ -1247,6 +1247,34 @@ pub fn food_sources(
                 square.0 += i64::from(expect.expected(plants, checked.get(&(id as u32)), share));
                 square.1 += each * i64::from(plants);
                 square.2 = square.2.or(Some(id));
+            }
+        };
+        let kp = memory.known_patches.as_slice();
+        let mut base = 0usize;
+        let (chunks, rem) = kp.as_chunks::<8>();
+        for chunk in chunks {
+            let word = u64::from_ne_bytes([
+                u8::from(chunk[0]),
+                u8::from(chunk[1]),
+                u8::from(chunk[2]),
+                u8::from(chunk[3]),
+                u8::from(chunk[4]),
+                u8::from(chunk[5]),
+                u8::from(chunk[6]),
+                u8::from(chunk[7]),
+            ]);
+            if word != 0 {
+                for (j, &known) in chunk.iter().enumerate() {
+                    if known {
+                        visit_patch(base + j);
+                    }
+                }
+            }
+            base += 8;
+        }
+        for (j, &known) in rem.iter().enumerate() {
+            if known {
+                visit_patch(base + j);
             }
         }
         for (stock, room, place) in squares {

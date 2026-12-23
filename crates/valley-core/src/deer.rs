@@ -990,7 +990,10 @@ impl Deers {
         if !self.land.is_ground(stay.node) {
             return None;
         }
-        if herd.path(&self.land, i, deer, true).is_some_and(|p| s0 < p.arrives) {
+        if herd
+            .path(&self.land, i, deer, true)
+            .is_some_and(|p| s0 < p.arrives)
+        {
             return None;
         }
         let there = herd
