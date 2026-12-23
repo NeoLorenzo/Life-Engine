@@ -843,3 +843,164 @@ People alive after 900 days, one run each, for seeds 20260813 and 1 to 9: before
 105. A one-person debris shelter. https://wildernessawareness.org/articles/how-to-build-a-survival-shelter/
 106. Mbuti people. https://en.wikipedia.org/wiki/Mbuti_people
 107. Debris hut. https://www.wildernesscollege.com/debris-hut.html
+
+
+## Step 19.14: deer, 2026-12-22
+
+[Specification](DELTA_SPEC_DEER.md). Two amounts of food were fitted to the density of deer in Białowieża, and the fat of calves to the share that live to two years on Rum. Nothing was tuned to help people. Several papers could not be opened. Where a figure was read only in a search summary, the table says so.
+
+| Setting | Value | Reason | Quality |
+|---|---|---|---|
+| `red_deer_per_km2`, `roe_deer_per_km2` | 3 and 3 at the start only | Red deer in Białowieża 2 to 3.5 a km² [108]; over a century 0 to 5.4 red and 0.6 to 4.8 roe [109] | Measured, read as a summary |
+| `red_deer_food_kg_per_hectare`, `roe_deer_food_kg_per_hectare` | 20 and 8 kg of dry food at the end of summer | Fitted, so that numbers settle near those densities. They stand for grass, herbs and browse, which are not plants in the valley yet | Fitted |
+| Food eaten in a day, dry | Red hind 2.6 kg, stag 3.6 kg; roe 0.65 and 0.7 kg | About 2 to 3% of body weight | Estimate |
+| Red deer births, rut | Late May to mid June; mid September to early November | Calves late May to June, rut mid September to mid November [110] | Measured |
+| Roe deer births, rut | Late May to mid June; mid July to late August | Fawns in June, usually two; rut July and August [111] | Tertiary, read as a summary |
+| Antlers, red | Cast around 1 April, clean in late August | Cast in March and April, velvet cleaned in August and September [110] | Measured |
+| Antlers, roe | Cast in late November, clean in April | Cast in November and December, clean by April or May [112] | Secondary, read as a summary |
+| Calves lie hidden | Red 10 days, roe 22 days | Red calves follow from 7 to 10 days [113]; roe estimated | Secondary; estimate |
+| Newborns lost early | Red 16%, roe 28% in the first month | Cold, illness and foxes | Estimate |
+| Accidents and illness, grown | Red 4%, roe 7% a year | | Estimate |
+| Worn teeth | From 9.5 years (red) and 7 years (roe) | Red deer on Rum that lived past youth died just under 9 (stags) and just over 10 years old (hinds) [110]; roe live 7 to 8 years [111] | Measured; tertiary, read as a summary |
+| Calves' fat | 74% of a grown deer's share | Fitted so that about as many red calves see their second birthday as on Rum | Fitted |
+| Largest winter group | Red 12, stags 5, roe 6 | Red groups of 2.7 on average in spring and summer and 6.9 in autumn and winter [114] | Measured, read as a summary; the limits are estimates |
+| Home range radius | Red 1.5 km, roe 500 m | Roe does use about 60 ha in winter [115]; red ranges run from 26 ha to over 5,000 ha | Read as a summary, then estimate |
+| Distance at which a walker makes them run | Roe 55 m, red 100 m in the open | Roe and fallow deer fled a walker at 42 to 65 m, sooner in open land than in cover [116]. No figure in metres was found for red deer | Roe measured; red estimate |
+| Cover | Trunks and bushes on the line of sight shorten it: twelve trunks halve it | Shorter in dense cover [116], amount not given | Estimate |
+| Watching, shunning | They stand and look from up to twice that distance; they keep off the place for 5 days | | Estimate |
+| Feeding and chewing | Bouts of about two hours, day and night | Several bouts in 24 hours, more of them by day in winter [117] | Measured, read as a summary; bout length estimate |
+| Drinking | After 14 to 21 hours in the warm half of the year, 36 to 54 in the cold half | Fresh plants hold much of their water | Estimate |
+| Walk, trot, gallop | 1.25, 4 and 11 m/s; a gallop of 250 m at most | | Estimate |
+| Water they walk through | Up to 80 cm (red) and 40 cm (roe) | About the length of their legs | Estimate |
+| Shoulder height, drawn | Red hind 113 cm, stag 124 cm; roe 65 and 67 cm | Red 95 to 130 cm [118]; roe 63 to 67 cm [111] | Tertiary |
+
+Predators: wolves were the main killer of red deer in Białowieża and took 9 to 13% of the spring and summer number a year, and 3 to 4% of the roe [108]. The valley has none. Hunger at the end of winter, worn teeth, accidents and the early loss of calves take their place. On Rum, when culling stopped, numbers rose and then levelled because fewer calves were born and fewer lived [119]; the same happens here.
+
+Pattern check over ten years, with no people:
+
+| | Seed 20260813 | Seed 3 | Compared with |
+|---|---|---|---|
+| Red deer a km², lowest and highest year | 2.8 to 4.1 | 1.8 to 4.0 | 2 to 3.5 [108] |
+| Roe deer a km² | 2.7 to 3.4 | 2.8 to 3.9 | 0.6 to 4.8 [109] |
+| Red group, summer / winter | 1.6 / 6.1 | 1.5 / 6.2 | 2.7 / 6.9 [114] |
+| Red calves that reached two years, female / male | 50% / 50% | 40% / 40% | 50% / 45% [110] |
+| Age of grown red deer at death, female / male | 8.5 / 8.2 | 8.6 / 8.7 | just over 10 / just under 9 [110] |
+
+Red deer therefore stand a little above the forest's figures in good years, hinds die about a year and a half too young, and summer groups are too small. In seed 3 one hard winter took red deer from 4.0 to 2.5 a km².
+
+Speed, 90 days with people: the deer's own work, timed inside the run, is 5.2% (seed 20260813) and 5.6% (seed 3) of the rest. Whole runs side by side differ by 5 to 7%.
+
+Sources added for step 19.14:
+
+108. Survival and cause-specific mortality of red deer in Białowieża, Wildlife Biology 13(1), 2007; read as a search summary.
+109. Jędrzejewska and others, ungulates of Białowieża over a century; read as a search summary. https://rcin.org.pl/dlibra/publication/edition/12705/content
+110. Isle of Rum red deer project: the deer year. https://biology.ed.ac.uk/rumdeer/deer-year
+111. Roe deer, a tertiary source. https://en.wikipedia.org/wiki/Roe_deer
+112. British Deer Society: antler cycles; read as a search summary. https://bds.org.uk/index.php/advice-education/species/deer-antler-cycles
+113. Wildlife Online: red deer breeding biology; read as a search summary. https://www.wildlifeonline.me.uk/animals/article/red-deer-breeding-biology
+114. Red deer group sizes in Białowieża; read as a search summary, and the paper is not certain. https://link.springer.com/doi/10.1007/BF00317805
+115. Winter ranges of roe deer, Wildlife Biology 2(3), 1996; read as a search summary.
+116. de Boer and others, 2004: flight distance of roe and fallow deer; abstract. https://agris.fao.org/search/en/records/65def2bb0f3e94b9e5d32977
+117. Kamler and others, 2007: activity of red deer in Białowieża; read as a search summary.
+118. Red deer, a tertiary source. https://en.wikipedia.org/wiki/Red_deer
+119. Isle of Rum red deer project: population ecology. https://biology.ed.ac.uk/rumdeer/current-research/population-ecology
+
+## Step 19.15: hunting with spears and bows, 2026-12-23
+
+[Specification](DELTA_SPEC_HUNTING.md). Nothing was tuned towards a number of deer killed. "Estimate" means that no figure was found; several figures come from people of our time with modern arrowheads or dogs, which is said where it matters.
+
+| Setting | Value | Reason | Quality |
+|---|---|---|---|
+| Spear in the air | 16 m/s, let go at 170 cm | Trained throwers with 760 and 800 g copies let go at 15.9 m/s on average, 11.8 to 20.1 [120] | Measured |
+| Aim with a spear | Fitted so that 150 throws of practice hit about as in the trial | 58, 25, 25, 17 and 0% at 5, 10, 15, 20 and 25 m on a bale of 105 by 55 cm [120] | Fitted to a measurement |
+| Distance people try for with a spear | 8 m, 13 m at most when the animal leaves | Recent hunters threw from 7.8 m on average, give or take 2.2 [121] | Measured, read as a summary |
+| Arrow in the air | 35 m/s, let go at 145 cm | 43 m/s for a 30 g arrow from a 42 lb copy of the Meare Heath bow [122], 45 m/s for Hadza bows of 70 lb [123]; less for a hazel bow and a 45 g arrow | Estimate from measurements |
+| Aim with a bow | Fitted: a lifelong archer hits a chest 24 cm across about 60, 20 and 5% of the time at 10, 15 and 20 m | No trial with arrows without feathers was found. An early 20th-century archer called them erratic beyond 10 yards [124]; long front-heavy ones from New Guinea still hit at 20 yards [125] | Estimate |
+| Distance people try for with a bow | 12 m, 18 m at most | As above | Estimate |
+| `pole_minutes`, `spear_minutes` | 30 and 90 min | No timed copy was found. Hardening a point over the fire takes about half an hour [126] | Estimate |
+| `stave_minutes`, `bow_minutes` | 45 min and 25 h | 23 h for a bow with stone tools from green wood [127]; an expert needs far less | Measured, one maker |
+| `bow_cord_cm` | 540 cm of cord | Twisted from nettle, the oldest bowstring known [128]. In the trial a string took 7 h [127] | Estimate |
+| `shaft_minutes`, `arrow_minutes` | 4 min and 2.5 h | 10 h for an arrow with feathers and a stone tip [127], 1 to 2 h among the Tsimane [129]; these have neither | Between two sources |
+| `bow_lasts_shots` | 1,500 on average | The elm bows of Tybrind Vig often broke [130] | Estimate |
+| Spears and arrows that break | Spears 10% on wood, 25% on bone, 1% on the ground; arrows 20, 40 and 3% | | Estimate |
+| Arrows that nobody finds again | 20% of those that miss away from home | Young Ache lose several on one hunt [131] | Estimate |
+| Startled by the shot | 85% of animals, after 0.07 to 0.15 s | Reaction times of white-tailed deer to a bow | Secondary |
+| A hit in heart or lungs | Dies in 4 to 25 s | Deer hit with a bow ran 60 m on average, half of them under 45 m [132] | Measured with modern arrowheads |
+| Hits that do not kill | All in leg and shoulder, 60 to 70% of those in neck, head and haunch | Of 22 deer hit with traditional bows 11 were found, 3 died unfound and 8 lived [133] | Pattern measured, shares estimated |
+| Weights | Red stag 170 kg, hind 110; roe 26 and 24 | Stags 90 to 260 kg, hinds under 150 [118] | Tertiary |
+| Meat and fat of the living weight | 45% (red), 50% (roe) | A carcass is 51 to 65% of a red deer [134]; what can be eaten is 57% of a roe [135] | Measured |
+| `venison_kcal_per_kg` | 1,050 | Roe 950 [136]; a little more for fat | Measured, rounded up |
+| Cutting up | 27 min at least, then 1,180 kcal a minute | A young doe took about 95 min of cutting, and half an hour the second time [137] | Measured, two animals |
+
+What was left out and why:
+
+- **Running a sound deer down.** The well-described cases are kudu at 39 to 42 °C [138], deer in deep snow, and red deer before hounds, half of which got away. A survey found the method among 40% of forest peoples, and snow helped in a third of the cases [139]. The valley has no snow, no dogs and mild summers, so people only follow deer that they have wounded.
+- **Stone tips.** They go in about 10% deeper than sharpened wood [140] and need glue, which the valley does not have.
+- **Feathers.** The valley has no birds. This is what limits the bow most: beyond 10 m an arrow swings, and its spread grows with the square of the distance.
+- **Elm and yew.** Early northern bows are of elm. The valley has no elm, so a stave is a hazel stem about 5 cm thick. Hazel makes a weaker bow.
+- **No plain hunting spear from the Mesolithic was found.** Barbed points and arrows are what survives, so the bow was probably the main weapon. Spears come first here because they need less.
+
+Hits by distance, in trials without an animal (400 shots each):
+
+| | 5 m | 10 m | 15 m | 20 m | 25 m |
+|---|---|---|---|---|---|
+| Spear at a bale of 105 by 55 cm, 150 throws of practice | 64% | 19% | 10% | 6% | 2% |
+| The same in Milks 2019 [120] | 58% | 25% | 25% | 17% | 0% |
+| Spear at the bale, first throws | 34% | 8% | 3% | 1% | 2% |
+| Arrow at the bale, 1,000 shots of practice | 100% | 96% | 60% | 23% | 10% |
+| Arrow at a chest 24 cm across, lifelong archer | 99% | 58% | 17% | 6% | 2% |
+| The same as assumed from the sources | | 60% | 20% | 5% | |
+| Arrow at a chest, first shots | 23% | 5% | 1% | 0% | 0% |
+
+At 15 and 20 m the spears here hit less often than in the trial, which had 24 and 18 throws there. Nobody in the valley throws at an animal from so far.
+
+Ten years in two valleys, where nobody knows any of this at the start:
+
+| | Seed 20260813 | Seed 3 |
+|---|---|---|
+| Deer killed (red and roe) | 59 (23 and 36) | 45 (19 and 26) |
+| Killed in the best and the worst year | 17 and 0 | 12 and 1 |
+| Venison in all food eaten | 1.3% | 0.7% |
+| Best year | 3.8% | 3.9% |
+| Hunter-days for a deer | 28 | 41 |
+| Red deer per km², lowest and highest at the end of a year | 2.59 and 3.11 | 2.58 and 3.34 |
+| Roe deer per km² | 2.25 and 3.17 | 1.99 and 3.51 |
+| Hares hit | 1 | 1 |
+
+Among the Hadza, with better bows, 3.4% of hunter-days ended with a large animal [141]; here 3.6 and 2.4%. The herds hold in both valleys. Without hunting they ran from 1.84 to 4.05 red and from 2.68 to 3.86 roe (step 19.7), so roe stand somewhat lower where they are hunted.
+
+Throws and shots at live animals, both valleys together (hits of tries):
+
+| | under 5 m | 5 to 10 m | 10 to 15 m | 15 to 20 m | further |
+|---|---|---|---|---|---|
+| Spear at a deer | 1 of 5 | 8 of 37 | 1 of 7 | none tried | none tried |
+| Arrow at a deer | 6 of 6 | 57 of 94 | 129 of 270 | 1 of 23 | 0 of 2 |
+| Spear at a hare | 0 of 1 | 0 of 2 | none tried | none tried | none tried |
+| Arrow at a hare | 1 of 2 | 0 of 2 | 1 of 9 | none tried | 0 of 1 |
+
+People tried for a hare 17 times in twenty years of both valleys. A hare sits tight and is hard to see, and one that is seen is small, so hunting them seldom works and snares stay the way to catch them.
+
+Sources added for step 19.15:
+
+120. Milks and others, 2019: external ballistics of Pleistocene hand-thrown spears. https://doi.org/10.1038/s41598-018-37904-w
+121. Churchill, 1993: weapon technology and prey size; read as a search summary.
+122. Somerset Archaeology and Natural History Society: a copy of the Meare Heath bow.
+123. Hadza bows; abstract. https://scholars.duke.edu/publication/1323613
+124. Pope, Hunting with the Bow and Arrow, 1923.
+125. Ashby on arrows of New Guinea, on the site of a maker of arrows.
+126. Ennos and Chan, 2016: fire-hardening spear wood does slightly harden it, but makes it much weaker and more brittle; the time read as a search summary.
+127. A bow, a string and arrows made with stone tools for the Kierikki centre, EXARC Journal. https://exarc.net/ark:/88735/10538
+128. The bowstrings of La Draga, read in a news report.
+129. Tsimane bows and arrows; read as a search summary.
+130. Bows and arrows of Tybrind Vig, Journal of Danish Archaeology. https://tidsskrift.dk/jda/article/download/126204/172585/265976
+131. Hill and Hawkes, 1983: hunting among the Ache. https://www.unm.edu/~robwal/achehunt.pdf
+132. Bow hunting of roe deer in Denmark, technical report 218. https://dce2.au.dk/pub/TR218.pdf
+133. Ditchkoff and others, 1998: wounding of white-tailed deer by traditional archery.
+134. FAO: deer farming, carcass yields. https://www.fao.org/4/X6529E/X6529E08.htm
+135. Weiner, 1973: dressing percentage and composition of roe deer; Acta Theriologica.
+136. Norwegian food composition table. https://www.matvaretabellen.no
+137. Butchering a deer with stone tools, University of California Archaeological Research Facility 33.
+138. Liebenberg, 2006: persistence hunting by modern hunter-gatherers; page read.
+139. Morin and Winterhalder, 2024: running down prey. https://escholarship.org/content/qt09p20578/qt09p20578.pdf
+140. Making a point: wood- versus stone-tipped projectiles, Antiquity.
+141. Hawkes, O'Connell and Blurton Jones, 2014: more lessons from the Hadza about men's work.

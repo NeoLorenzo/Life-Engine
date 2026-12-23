@@ -206,6 +206,11 @@ impl PlaceTable {
         }
     }
 
+    pub(crate) fn patch_middle(&self, patch: usize) -> PointCm {
+        let middle = |k: usize| Cm(k as i32 * PATCH_CM + PATCH_CM / 2);
+        PointCm::new(middle(patch % self.patches), middle(patch / self.patches))
+    }
+
     /// Visits patches ring by ring outwards from `(x, y)` with the least distance in cm that a plant
     /// in the ring can lie at, until `visit` returns false.
     pub fn patches_outwards(&self, x: i32, y: i32, mut visit: impl FnMut(i64, usize) -> bool) {

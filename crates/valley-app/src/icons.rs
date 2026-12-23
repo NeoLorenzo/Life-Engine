@@ -51,7 +51,7 @@ pub enum Icon {
     Hare,
     Skin,
     // What people know how to do.
-    Spear,
+    FishSpear,
     Flake,
     Bark,
     Cord,
@@ -63,6 +63,11 @@ pub enum Icon {
     GroundAxe,
     LeanTo,
     BarkHut,
+    Spear,
+    Bow,
+    Arrow,
+    Shooting,
+    Deer,
 }
 
 /// Draws on a 16 by 16 grid laid over a square of the screen.
@@ -409,6 +414,49 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             pen.line(&[(11.0, 6.6), (7.8, 1.6)]);
             pen.line(&[(12.2, 6.6), (10.8, 1.2)]);
         }
+        Icon::Spear => {
+            pen.line(&[(1.6, 14.4), (12.0, 4.0)]);
+            pen.outline(&[(11.0, 3.0), (14.6, 1.4), (13.0, 5.0)]);
+        }
+        Icon::Bow => {
+            pen.line(&[
+                (4.0, 1.6),
+                (8.6, 3.0),
+                (11.4, 8.0),
+                (8.6, 13.0),
+                (4.0, 14.4),
+            ]);
+            pen.line(&[(4.0, 1.6), (4.0, 14.4)]);
+            pen.line(&[(1.6, 8.0), (14.6, 8.0)]);
+        }
+        Icon::Arrow => {
+            pen.line(&[(3.4, 12.6), (12.4, 3.6)]);
+            pen.solid(&[(14.8, 1.2), (13.6, 5.6), (10.4, 2.4)]);
+            pen.line(&[(1.2, 12.0), (3.4, 12.6), (4.0, 14.8)]);
+            pen.line(&[(3.6, 9.6), (5.8, 10.2), (6.4, 12.4)]);
+        }
+        Icon::Shooting => {
+            // An arrow in a mark on a trunk.
+            pen.line(&[(9.4, 1.0), (9.4, 15.0)]);
+            pen.line(&[(14.8, 1.0), (14.8, 15.0)]);
+            pen.outline(&[(12.1, 4.6), (13.9, 8.0), (12.1, 11.4), (10.3, 8.0)]);
+            pen.line(&[(2.4, 8.0), (12.1, 8.0)]);
+            pen.line(&[(1.0, 6.0), (2.8, 8.0), (1.0, 10.0)]);
+            pen.line(&[(3.4, 6.0), (5.2, 8.0), (3.4, 10.0)]);
+        }
+        Icon::Deer => {
+            pen.outline(&[
+                (5.4, 7.6),
+                (10.6, 7.6),
+                (9.4, 12.2),
+                (8.0, 14.6),
+                (6.6, 12.2),
+            ]);
+            pen.line(&[(6.2, 7.6), (3.6, 4.8), (4.0, 1.4)]);
+            pen.line(&[(3.6, 4.8), (1.4, 3.4)]);
+            pen.line(&[(9.8, 7.6), (12.4, 4.8), (12.0, 1.4)]);
+            pen.line(&[(12.4, 4.8), (14.6, 3.4)]);
+        }
         Icon::Skin => {
             pen.outline(&[
                 (6.2, 1.8),
@@ -428,7 +476,7 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
                 (5.4, 4.4),
             ]);
         }
-        Icon::Spear => {
+        Icon::FishSpear => {
             // Coming down on a fish.
             pen.line(&[(1.6, 0.6), (6.8, 7.0)]);
             pen.solid(&[(5.4, 7.0), (7.4, 5.4), (8.8, 9.6)]);

@@ -23,7 +23,7 @@ cargo run --release -p valley-app
 
 Optional CLI flags: `--seed`, `--days-per-year`, `--world-km`, `--founders`, `--scattered`, `--width`, `--height`, and headless capture verification (`--screenshot out.png --sim-days 30 --hour 12 --open-panel macro|food|people|work|skills|person --camp-closeup --watch walking --distance 6 --speed-idx 5 --frames 12 --frame-step 0.25`; see `--help`).
 
-People move according to their task. Every tree, bush, stone and stick on the ground is the simulation's own: people use it, and using it changes it. Grass is only ground cover.
+People move according to their task. Every tree, bush, stone and stick on the ground is the simulation's own: people use it, and using it changes it. Red deer and roe deer feed, rest, breed and run from people, who learn to hunt them with spears and then with bows; every throw and shot is real and flies its true arc. Grass is only ground cover.
 
 Speeds run from real time (one second a second) to as fast as the machine can go. In real time people move as in life. Sped up, they work visibly faster, up to about 1 hr/s, where one movement on screen stands for many. From 6 hr/s you see a time-lapse: five times a second, everyone exactly where they are and doing what they are doing.
 

@@ -23,6 +23,7 @@ use crate::skills::skills_of;
 use crate::tasks::{ActionReason, TaskKind, TaskRecord};
 use crate::units::{Cm, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
+use crate::weapons::Craft;
 
 /// Something people can know how to do. Each comes after what it needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -53,13 +54,20 @@ pub enum Skill {
     PostHouse,
     Traps,
     SoftSkins,
+    /// A pole with a hardened point, to throw at animals.
+    Spear,
+    /// Lying in wait for deer, creeping up on them and following those they hit.
+    Hunting,
+    Bow,
+    Arrows,
+    Shooting,
 }
 
 /// The skill of making an axe by each technique, in the order of `config.axe_techniques`.
 pub const AXES: [Skill; 3] = [Skill::FlakedAxe, Skill::TranchetAxe, Skill::GroundAxe];
 
 impl Skill {
-    pub const COUNT: usize = 19;
+    pub const COUNT: usize = 24;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Fire,
         Self::FishSpear,
@@ -80,6 +88,11 @@ impl Skill {
         Self::PostHouse,
         Self::Traps,
         Self::SoftSkins,
+        Self::Spear,
+        Self::Hunting,
+        Self::Bow,
+        Self::Arrows,
+        Self::Shooting,
     ];
 
     /// What someone has to know before this can occur to them, or be shown to them.
@@ -100,6 +113,37 @@ impl Skill {
             Self::BarkHut => &[Self::Flakes, Self::Bark, Self::LeanTo],
             // It takes logs too, but not everybody makes their own axe.
             Self::PostHouse => &[Self::Flakes, Self::Bark, Self::LeanTo, Self::BarkHut],
+            // It is cut with a flake, and its point hardened in the fire.
+            Self::Spear => &[Self::Fire, Self::Flakes],
+            Self::Hunting => &[Self::Fire, Self::Flakes, Self::Spear],
+            // The string is cord.
+            Self::Bow => &[
+                Self::Fire,
+                Self::Flakes,
+                Self::Bark,
+                Self::Cord,
+                Self::Spear,
+                Self::Hunting,
+            ],
+            Self::Arrows => &[
+                Self::Fire,
+                Self::Flakes,
+                Self::Bark,
+                Self::Cord,
+                Self::Spear,
+                Self::Hunting,
+                Self::Bow,
+            ],
+            Self::Shooting => &[
+                Self::Fire,
+                Self::Flakes,
+                Self::Bark,
+                Self::Cord,
+                Self::Spear,
+                Self::Hunting,
+                Self::Bow,
+                Self::Arrows,
+            ],
         }
     }
 
@@ -124,6 +168,11 @@ impl Skill {
             Self::PostHouse => "building a house on posts",
             Self::Traps => "trapping hares",
             Self::SoftSkins => "softening skins",
+            Self::Spear => "making a throwing spear",
+            Self::Hunting => "hunting deer",
+            Self::Bow => "making a bow",
+            Self::Arrows => "making arrows",
+            Self::Shooting => "shooting with a bow",
         }
     }
 
@@ -225,6 +274,11 @@ pub const SKILL_RULES: [SkillRule; Skill::COUNT] = [
     rule(100_000, 100, 50), // PostHouse: for each stretch of work on an axe or with one
     rule(0, 300, 100),      // Traps: comes from the runs of hares
     rule(20_000, 200, 100), // SoftSkins: for each time they brought home a raw skin
+    rule(10_000, 300, 200), // Spear: for each hour of work on wood
+    rule(200_000, 300, 200), // Hunting: for each time they came on deer
+    rule(10_000, 100, 50),  // Bow: for each hour of work on wood or cord
+    rule(100_000, 200, 100), // Arrows: the same, once they know of the bow
+    rule(0, 300, 0),        // Shooting: comes from trying a bow, and nobody learns it from talk
 ];
 
 /// How someone came by a skill.
@@ -538,6 +592,14 @@ pub(crate) fn on_the_way(
     }
 }
 
+/// Work that somebody does with wood and that may bring them to a pointed pole.
+const fn is_woodwork(kind: TaskKind) -> bool {
+    matches!(
+        kind,
+        TaskKind::Trap | TaskKind::Build | TaskKind::Cut | TaskKind::Make | TaskKind::Strip
+    )
+}
+
 /// What the task `id` has just done, and how it went, may suggest to them.
 pub(crate) fn after_task(
     state: &mut ValleyState,
@@ -551,6 +613,15 @@ pub(crate) fn after_task(
         return;
     }
     let hours = elapsed * ONE / 60;
+    let on_wood = is_woodwork(task.kind);
+    if on_wood || matches!(task.kind, TaskKind::Twist | TaskKind::Shape) {
+        for skill in [Skill::Arrows, Skill::Bow] {
+            wonder(state, id, skill, hours, minute, events);
+        }
+    }
+    if on_wood {
+        wonder(state, id, Skill::Spear, hours, minute, events);
+    }
     let person = &state.foragers[id];
     match task.kind {
         TaskKind::Fish if !person.spears_fish() => {
@@ -631,6 +702,13 @@ fn shown_by(state: &ValleyState, person: &Forager, task: &TaskRecord) -> Option<
         TaskKind::Make => AXES[task.technique?],
         TaskKind::Trap => Skill::Traps,
         TaskKind::Skins => skin_work_of(task.reason).map(|_| Skill::SoftSkins)?,
+        TaskKind::Shape => match Craft::of(task.reason)? {
+            Craft::Pole | Craft::Spear => Skill::Spear,
+            Craft::Stave | Craft::Bow => Skill::Bow,
+            Craft::Shafts | Craft::Arrow => Skill::Arrows,
+        },
+        TaskKind::Throw if task.reason == ActionReason::PractisingShooting => Skill::Shooting,
+        TaskKind::Butcher if task.reason == ActionReason::CuttingUpADeer => Skill::Hunting,
         TaskKind::Build if task.hut.is_some() => skill_of(state.huts[task.hut?].becomes),
         TaskKind::Build => match task.reason {
             ActionReason::Building(what) => Skill::of(what),

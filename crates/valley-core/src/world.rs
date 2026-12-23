@@ -4,9 +4,12 @@
 
 use crate::body::first_threshold_minute_map;
 use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
+use crate::carcass::age_carcasses;
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::cooking::{cooks_at, light_fire};
 use crate::cord::wear_gear;
+use crate::deer::deer_look_about;
+use crate::deer_year::deer_at_midnight;
 use crate::drying::{dry_racks, lose_to_the_ground};
 use crate::engine::{
     FireTendEvent, FishRegrowthEvent, HarvestEvent, RateChangeEvent, RegrowthEvent,
@@ -18,6 +21,7 @@ use crate::forager::at_hearth;
 use crate::hares::hares_at_midnight;
 use crate::hides::age_skins;
 use crate::household::{settle, take_up};
+use crate::hunting::hunters_at_midnight;
 use crate::huts::weather_huts;
 use crate::kin::fire_warms;
 use crate::leaves::{crush_beds_and_covers, night_rate};
@@ -33,6 +37,7 @@ use crate::ties::fade_ties;
 use crate::traps::{age_traps, catch_ahead};
 use crate::units::Minute;
 use crate::wake::{address, person_wake_with_workspace};
+use crate::weapons::age_arms;
 use crate::work::{tend_fire, warmth_at};
 
 /// Advances the world at hourly boundaries (and midnight maintenance when `minute % 1440 == 0`).
@@ -53,7 +58,10 @@ pub(crate) fn world_wake_with_workspace(
         Vec::new()
     };
 
+    deer_look_about(state, minute);
     age_traps(state, minute);
+    age_arms(state, minute);
+    age_carcasses(state, minute);
     age_skins(state, minute);
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
@@ -165,6 +173,8 @@ pub(crate) fn world_wake_with_workspace(
         }
 
         hares_at_midnight(state, minute);
+        deer_at_midnight(state, minute);
+        hunters_at_midnight(state, minute);
 
         // Midnight lifecycle: growth, illness deaths, births due, conceptions.
         let lc_events = lifecycle(

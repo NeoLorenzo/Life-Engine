@@ -13,16 +13,18 @@ use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal, take_raw};
 use valley_core::gathering::catches;
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
 use valley_core::places::capacity_of;
+use valley_core::shots::Missile;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
 use valley_core::units::Cm;
 use valley_core::units::Kcal;
+use valley_core::units::PointCm;
 use valley_core::view::PlaceKind;
 
-use crate::camp::{Camps, Goods, Hung, Item, Piece, plan, skins_carried, tied_m};
+use crate::camp::{Camps, Goods, Hung, Item, Piece, plan, right_of, skins_carried, tied_m};
 use crate::fibre::{STRIP_CM, cut_spot, peel_spot};
 use crate::flora;
-use crate::goods::{hung_at, loose_at};
-use crate::people::{BERRY_M, Carrying, NUT_M, PICK_M, thrust_at};
+use crate::goods::{Flesh, hung_at, loose_at};
+use crate::people::{Act, BERRY_M, Carrying, NUT_M, PICK_M, thrust_at};
 use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
@@ -99,6 +101,7 @@ impl Work {
                 full_bed: config.bed_leaves.0,
                 ..work
             },
+            TaskKind::Throw | TaskKind::Butcher => work,
             kind => {
                 let takes = task_takes(state, p.id);
                 let picking = state.stocks.pickers.get(&p.id);
@@ -155,7 +158,11 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         bark: load.bark > Cm(0),
         berries_kg: kg(FoodKind::Berries, load.berries_kcal.0),
         nuts_kg: kg(FoodKind::Nuts, load.nuts_kcal.0),
-        strung: pieces(true).chain(pieces(false)).collect(),
+        strung: (pieces(true).chain(pieces(false)))
+            .filter(|piece| piece.flesh != Flesh::Venison)
+            .collect(),
+        venison_kg: kg(FoodKind::Venison, load.venison_kcal.0)
+            + kg(FoodKind::DriedVenison, load.dried_venison_kcal.0),
         hangs: None,
         over_fire: (goods.cooking.as_ref().filter(|c| !c.on_spit))
             .map_or_else(Vec::new, |c| c.food.clone()),
@@ -181,6 +188,25 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         twisted_m: 0.0,
         fruit_up: None,
         thrust: None,
+        act: Act::of(state, p),
+        throwing: None,
+        with_bow: false,
+        spears: if goods.spears > 0 {
+            0
+        } else {
+            p.weapons.spears.max(0) as usize
+        },
+        bows: if goods.bows > 0 {
+            0
+        } else {
+            p.weapons.bows.max(0) as usize
+        },
+        arrows: if goods.arrows > 0 {
+            0
+        } else {
+            p.weapons.arrows.max(0) as usize
+        },
+        bag: p.hunting.bag,
     }
 }
 
@@ -244,6 +270,23 @@ pub struct Doing {
     pub trunk: Option<Vec2>,
 }
 
+/// Where somebody kneels to cut up a deer, and the way they face: at its belly, its back, its
+/// belly again and so on, among all who are at it.
+fn butchering_at(snap: &LiveSnapshot, p: &PersonSnap) -> Option<(Vec2, Vec2)> {
+    let here = plan(Vec3::from_array(p.world_pos));
+    let (at, way, half) = snap.hunt.carcass_by(here)?;
+    let before = snap.persons.iter().filter(|o| {
+        o.id < p.id
+            && o.task == Some(TaskKind::Butcher)
+            && plan(Vec3::from_array(o.world_pos)).distance(at) <= 2.0
+    });
+    let k = before.count();
+    let out = right_of(way) * if k % 2 == 0 { 1.0 } else { -1.0 };
+    // By the hindquarters first, then by the shoulders.
+    let along = way * [-0.30, 0.25, 0.30, -0.35][k % 4] * half;
+    Some((at + along + out * (half * 0.35 + 0.42), -out))
+}
+
 /// All tasks under way, and the things they are changing.
 #[derive(Debug, Default)]
 pub struct Works {
@@ -303,6 +346,10 @@ impl Works {
                             stand: None,
                             beat: None,
                             trunk: None,
+                            with: Carrying {
+                                throwing: None,
+                                ..doing.with
+                            },
                             ..doing
                         }
                     };
@@ -341,6 +388,23 @@ impl Works {
                 }
                 self.pick_up(world, snap, p, minute, &mut doing);
             }
+            Some(TaskKind::Throw) => {
+                let cs = minute * 6_000.0;
+                let hunt = &snap.hunt;
+                doing.with.spears = hunt.in_hand(p.id, Missile::Spear, p.carrying.spears, cs);
+                doing.with.arrows = hunt.in_hand(p.id, Missile::Arrow, p.carrying.arrows, cs);
+                if let Some((since, shot)) = hunt.throwing(p.id, cs) {
+                    doing.with.with_bow = shot.missile == Missile::Arrow;
+                    let place = |p: PointCm| {
+                        Vec2::new(p.x.0 as f32, p.y.0 as f32) * 0.01
+                            - Vec2::splat(world.half_cm * 0.01)
+                    };
+                    let from = place(shot.from);
+                    doing.with.throwing = Some(since);
+                    doing.stand = Some((from, (place(shot.to) - from).normalize_or(Vec2::Y)));
+                }
+            }
+            Some(TaskKind::Butcher) => doing.stand = butchering_at(snap, p),
             Some(TaskKind::Strip) => self.cut_fibre(world, snap, work, share, &mut doing),
             Some(TaskKind::Build) => {
                 if let Some((at, face, high)) = camps.frame_spot(p) {
@@ -750,7 +814,7 @@ impl Works {
         }
     }
 
-    /// Each fish or half hare is opened on the ground, then hung in the next free place. A heavy one
+    /// Each fish or piece of meat is opened on the ground, then hung in the next free place. A heavy one
     /// takes longer than a light one.
     fn hang(
         &mut self,
@@ -784,7 +848,7 @@ impl Works {
         let hung = i + usize::from(c >= LEFT);
         let in_hand = usize::from((0.20..0.70).contains(&((c - UP) / (1.0 - UP))));
         for piece in &work.hangs[..hung + in_hand] {
-            take_off(&mut doing.with.strung, *piece);
+            take_off(&mut doing.with, *piece);
         }
         let Some(goods) = self.goods_of(snap, p.household) else {
             return;
@@ -807,10 +871,15 @@ impl Works {
     }
 }
 
-/// Takes as much as `piece` weighs off the string, of the same kind and from the first on.
-fn take_off(strung: &mut Vec<Piece>, piece: Piece) {
+/// Takes as much as `piece` weighs off what they carry, of the same kind and from the first on.
+fn take_off(with: &mut Carrying, piece: Piece) {
+    if piece.flesh == Flesh::Venison {
+        with.venison_kg = (with.venison_kg - piece.kg).max(0.0);
+        return;
+    }
     let mut left = piece.kg;
-    for there in strung.iter_mut().filter(|p| p.hare == piece.hare) {
+    let strung = &mut with.strung;
+    for there in strung.iter_mut().filter(|p| p.flesh == piece.flesh) {
         let kg = there.kg.min(left);
         there.kg -= kg;
         left -= kg;
@@ -866,6 +935,26 @@ mod tests {
                 world.plants.set_state(index as usize, state);
             }
             before = after;
+        }
+    }
+
+    /// They have no place of the valley to work at, and are still shown at it.
+    #[test]
+    fn throwing_and_butchering_are_shown() {
+        let settings = RunSettings {
+            world_km: 2,
+            ..RunSettings::default()
+        };
+        let config = settings.to_valley_config().expect("valid");
+        let mut state = valley_core::engine::create_valley(config).expect("valley");
+        valley_core::engine::advance_valley(&mut state, Minute(10));
+        let busy = state.foragers.iter().find(|p| p.task.is_some());
+        let mut p = busy.expect("somebody does something").clone();
+        for kind in [TaskKind::Throw, TaskKind::Butcher] {
+            let task = p.task.as_mut().expect("a task");
+            (task.kind, task.place_id) = (kind, None);
+            let work = Work::of(&state, &p).expect("work to show");
+            assert_eq!(work.start, p.task.as_ref().expect("a task").start_minute.0);
         }
     }
 

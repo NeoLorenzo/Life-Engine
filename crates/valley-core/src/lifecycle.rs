@@ -227,6 +227,8 @@ pub fn new_person(
         trapping: crate::traps::Trapping::default(),
         comfort: None,
         skins: crate::hides::Skins::default(),
+        weapons: crate::weapons::Weapons::default(),
+        hunting: crate::hunting::Hunting::default(),
         fire_given: 0,
         warm_by_fire_minutes: 0,
         swap_totals: crate::trade::SwapTotals::default(),

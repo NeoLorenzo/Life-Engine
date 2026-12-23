@@ -1,5 +1,7 @@
 //! Every tree, bush and stone is real: densities, scatter, use plant by plant, and regrowth.
 
+use std::sync::Arc;
+
 use crate::shared_land::create_valley;
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyState, plant_at_work, step_valley};
@@ -105,7 +107,7 @@ fn the_same_seed_grows_the_same_plants() {
 }
 
 /// The fullest place of `kind` in a small flat valley, and the valley's stocks.
-fn flat(kind: PlaceKind) -> (ValleyConfig, PlaceTable, PlaceStocks, usize) {
+fn flat(kind: PlaceKind) -> (ValleyConfig, Arc<PlaceTable>, PlaceStocks, usize) {
     let cfg = ValleyConfig::flat_land();
     let places = generate_layout(&cfg).expect("layout").places;
     let stocks = PlaceStocks::full(&cfg, &places);

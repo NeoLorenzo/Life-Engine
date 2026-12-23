@@ -8,7 +8,7 @@ use valley_core::store_tiers::StoreTier;
 use crate::camera::Camera;
 use crate::camp::{Camps, Goods, Hung, Item, Plot, household_goods, plan};
 use crate::flora;
-use crate::goods::food_hanging;
+use crate::goods::{Flesh, food_hanging};
 use crate::ground::Ground;
 use crate::plants::{PlantKind, PlantState};
 use crate::shelter;
@@ -156,7 +156,7 @@ impl Scene<'_> {
                 let g = self.goods(id)?;
                 let any = g.tier > StoreTier::Heap
                     || g.food_kg.iter().any(|&kg| kg > 0.0)
-                    || g.axes + g.spears + g.stones + g.logs + g.flakes + g.trays > 0
+                    || g.axes + g.fish_spears + g.stones + g.logs + g.flakes + g.trays > 0
                     || g.tied_m > 0.0
                     || g.store_begun.is_some();
                 any.then_some(())?;
@@ -386,7 +386,7 @@ impl Scene<'_> {
                 }
                 for (n, one, many) in [
                     (g.axes, "axe", "axes"),
-                    (g.spears, "fishing spear", "fishing spears"),
+                    (g.fish_spears, "fishing spear", "fishing spears"),
                     (g.stones, "stone", "stones"),
                     (g.logs, "log", "logs"),
                     (g.flakes, "stone flake", "stone flakes"),
@@ -436,9 +436,16 @@ impl Scene<'_> {
                             .filter(|(_, spot)| spot.rack == i)
                             .map(|(hung, _)| hung)
                             .collect();
-                        let halves = here.iter().filter(|h| h.piece.hare).count();
-                        let mut short = count(here.len() - halves, "fish", "fish");
-                        line("Fish", (here.len() - halves).to_string());
+                        let of = |kind| here.iter().filter(|h| h.piece.flesh == kind).count();
+                        let (fish, halves) = (of(Flesh::Fish), of(Flesh::Hare));
+                        let cuts = of(Flesh::Venison);
+                        let mut short = count(fish, "fish", "fish");
+                        line("Fish", fish.to_string());
+                        if cuts > 0 {
+                            short +=
+                                &format!(", {}", count(cuts, "cut of venison", "cuts of venison"));
+                            line("Cuts of venison", cuts.to_string());
+                        }
                         if halves > 0 {
                             short += &format!(", {}", count(halves, "half hare", "half hares"));
                             line("Halves of hare", halves.to_string());
@@ -562,6 +569,9 @@ fn food_name(food: FoodKind) -> &'static str {
         FoodKind::Hare => "Fresh hare",
         FoodKind::DriedHare => "Dried hare",
         FoodKind::CookedHare => "Cooked hare",
+        FoodKind::Venison => "Fresh venison",
+        FoodKind::DriedVenison => "Dried venison",
+        FoodKind::CookedVenison => "Cooked venison",
     }
 }
 

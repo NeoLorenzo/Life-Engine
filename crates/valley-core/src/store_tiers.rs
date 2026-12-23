@@ -94,7 +94,12 @@ pub(crate) fn next_known(person: &Forager) -> Option<StoreTier> {
 }
 
 /// Foods that are kept in a store.
-const KEPT: [FoodKind; 3] = [FoodKind::Nuts, FoodKind::DriedFish, FoodKind::DriedHare];
+const KEPT: [FoodKind; 4] = [
+    FoodKind::Nuts,
+    FoodKind::DriedFish,
+    FoodKind::DriedHare,
+    FoodKind::DriedVenison,
+];
 
 /// Kcal in a cubic metre of `food`, loosely heaped.
 fn kcal_per_m3(config: &ValleyConfig, food: FoodKind) -> i64 {

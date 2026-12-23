@@ -7,6 +7,7 @@ use valley_core::calendar::{season_of, year_of};
 use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
 use valley_core::hides::SkinWork;
+use valley_core::hunting::HuntNews;
 use valley_core::huts::Tier;
 use valley_core::lore::{How, Skill};
 use valley_core::mesh::mesh_height;
@@ -331,7 +332,7 @@ const fn structure_icon(what: Structure) -> Icon {
         Structure::Hut => Icon::Hut,
         Structure::Tray => Icon::Tray,
         Structure::Strap => Icon::Strap,
-        Structure::Spear => Icon::Spear,
+        Structure::Spear => Icon::FishSpear,
     }
 }
 
@@ -383,6 +384,31 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::EatingFromTheStore | R::GoingHomeToEatFromTheStore => Icon::Store,
         R::FetchingAChild | R::WaitingToBeCarried | R::Carried => Icon::Baby,
         R::WaitingToSetOff | R::MovingCamp => Icon::TentMoved,
+        R::CuttingAPole
+        | R::MakingASpear
+        | R::GoingHomeToMakeASpear
+        | R::ThrowingASpear
+        | R::PractisingThrows
+        | R::FetchingASpear => Icon::Spear,
+        R::CuttingAStave
+        | R::MakingABow
+        | R::CuttingShafts
+        | R::MakingAnArrow
+        | R::GoingHomeToMakeABow
+        | R::ShootingAnArrow
+        | R::PractisingShooting
+        | R::FetchingAnArrow => Icon::Bow,
+        R::StalkingAHare | R::PickingUpAHare => Icon::Hare,
+        R::LookingForDeer
+        | R::StalkingDeer
+        | R::GoingToWaitForDeer
+        | R::WaitingForDeer
+        | R::DrivingDeer
+        | R::FollowingATrail
+        | R::SearchingForATrail
+        | R::GoingToACarcass
+        | R::CuttingUpADeer
+        | R::CarryingMeatHome => Icon::Deer,
         R::NoKnownRoute
         | R::Satiated
         | R::WaitingToSwap
@@ -571,6 +597,24 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             let line = vec![who(e.forager_id), say(text)];
             told(Icon::Hut, &[e.forager_id], line)
         }
+        ValleyEvent::Hunt(e) => {
+            let (icon, text) = match e.news {
+                HuntNews::MadeASpear => (Icon::Spear, " made a spear".to_string()),
+                HuntNews::MadeABow => (Icon::Bow, " made a bow".to_string()),
+                HuntNews::MadeAnArrow => (Icon::Arrow, " made an arrow".to_string()),
+                HuntNews::BrokeABow => (Icon::Bow, " broke their bow drawing it".to_string()),
+                HuntNews::FoundADeer => {
+                    (Icon::Deer, " found the deer they had hit, dead".to_string())
+                }
+                HuntNews::LostTheTrail => {
+                    (Icon::Deer, " lost the trail of a wounded deer".to_string())
+                }
+                HuntNews::CutMeat { kcal } => {
+                    (Icon::Deer, format!(" cut {kcal} kcal of meat off a deer"))
+                }
+            };
+            told(icon, &[e.forager_id], vec![who(e.forager_id), say(text)])
+        }
         ValleyEvent::Skin(e) => told(
             Icon::Skin,
             &[e.forager_id],
@@ -723,6 +767,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,
+        ValleyEvent::Hunt(e) => e.minute,
         _ => state.minute,
     }
     .0

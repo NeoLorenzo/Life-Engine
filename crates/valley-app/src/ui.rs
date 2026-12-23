@@ -1079,6 +1079,32 @@ impl ValleyApp {
                 0 => "none".to_string(),
                 _ => format!("{:.1} m", cm as f32 * 0.01),
             };
+            let w = &d.weapons;
+            let spears = match (w.spears, w.poles) {
+                (0, 0) => "None".to_string(),
+                (n, 0) => n.to_string(),
+                (n, poles) => format!("{n}, and {poles} not yet pointed"),
+            };
+            kv_row(ui, "Spears", &spears);
+            if w.thrown > 0 {
+                kv_row(ui, "Spears thrown so far", &w.thrown.to_string());
+            }
+            let bow = match (w.bows, w.staves) {
+                (0, 0) => "None".to_string(),
+                (0, _) => "Has a stave for one".to_string(),
+                (n, _) => n.to_string(),
+            };
+            kv_row(ui, "Bows", &bow);
+            if w.arrows + w.shafts > 0 {
+                let arrows = match w.shafts {
+                    0 => w.arrows.to_string(),
+                    n => format!("{}, and {n} shafts", w.arrows),
+                };
+                kv_row(ui, "Arrows", &arrows);
+            }
+            if w.shot > 0 {
+                kv_row(ui, "Arrows shot so far", &w.shot.to_string());
+            }
             kv_row(ui, "Stone flakes", &gear.flakes.to_string());
             kv_row(ui, "Bark strips", &much(gear.strips_cm().0));
             kv_row(ui, "Nettle fibre", &much(gear.fibre.0));

@@ -13,10 +13,12 @@ use valley_core::store_tiers::StoreTier;
 use crate::camp::{
     Camps, Fire, Goods, Hung, Item, Piece, Plot, SkinPiles, household_goods, right_of, spit_line,
 };
+use crate::deer::{DEER_PARTS, DeerPart, deer_meshes};
 use crate::fibre::{BUNCHES, nettles_mesh, scar_mesh};
 use crate::geometry::ModelMeshData;
 use crate::ground::Ground;
 use crate::hares::hare_meshes;
+use crate::hunt::{HUNT_PARTS, HuntPart, draw_kept, hunt_meshes, strip_mesh};
 use crate::people::{Part, part_mesh};
 use crate::season::{ROCK_GREY, visual_hash01};
 use crate::snapshot::LiveSnapshot;
@@ -45,6 +47,50 @@ const NUT_HEAP_KG: [f32; 13] = [
 const NUT_FILL_KG: [f32; 7] = [14.0, 20.0, 28.0, 40.0, 57.0, 80.0, 110.0];
 /// As `nut_kg_per_m3` in the engine.
 const NUTS_KG_M3: f32 = 450.0;
+
+/// What a piece of food that was an animal is of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Flesh {
+    #[default]
+    Fish,
+    Hare,
+    Venison,
+}
+
+impl Flesh {
+    pub const fn of(food: FoodKind) -> Self {
+        match food {
+            FoodKind::Hare | FoodKind::CookedHare | FoodKind::DriedHare => Self::Hare,
+            FoodKind::Venison | FoodKind::CookedVenison | FoodKind::DriedVenison => Self::Venison,
+            _ => Self::Fish,
+        }
+    }
+
+    const fn thing(self) -> Thing {
+        match self {
+            Self::Fish => Thing::Fish,
+            Self::Hare => Thing::Meat,
+            Self::Venison => Thing::Hunt(HuntPart::Strip),
+        }
+    }
+
+    /// A piece of a kilogram, hanging from the origin.
+    pub fn mesh(self) -> ModelMeshData {
+        match self {
+            Self::Fish => fish_mesh(),
+            Self::Hare => meat_mesh(),
+            Self::Venison => strip_mesh(),
+        }
+    }
+
+    pub const fn fresh(self) -> [f32; 3] {
+        FRESH[self as usize]
+    }
+
+    pub const fn roast(self) -> [f32; 3] {
+        ROAST[self as usize]
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Thing {
@@ -86,9 +132,13 @@ pub enum Thing {
     Nuts(usize),
     /// Nuts between the walls of a crib.
     NutFill(usize),
+    Deer(DeerPart),
+    Hunt(HuntPart),
 }
 
-pub const THINGS: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + NUT_FILL_KG.len();
+pub const THINGS: usize = HUNT + HUNT_PARTS;
+const HUNT: usize = DEER + DEER_PARTS;
+const DEER: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + NUT_FILL_KG.len();
 const NETTLES: usize = 22;
 
 impl Thing {
@@ -119,6 +169,8 @@ impl Thing {
             Self::Nettles(more, dry) => NETTLES + more + if dry { BUNCHES } else { 0 },
             Self::Nuts(size) => NETTLES + 2 * BUNCHES + size,
             Self::NutFill(size) => NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + size,
+            Self::Deer(part) => DEER + part as usize,
+            Self::Hunt(part) => HUNT + part as usize,
         }
     }
 }
@@ -146,6 +198,8 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
     }
     out.extend(NUT_HEAP_KG.map(nut_heap_mesh));
     out.extend(NUT_FILL_KG.map(nut_fill_mesh));
+    out.extend(deer_meshes());
+    out.extend(hunt_meshes());
     out
 }
 
@@ -167,10 +221,10 @@ const NUT: [f32; 3] = [0.62, 0.41, 0.20];
 const FRESH_FISH: [f32; 3] = [0.62, 0.68, 0.68];
 const DRY_FISH: [f32; 3] = [0.70, 0.46, 0.22];
 const ROAST_FISH: [f32; 3] = [0.66, 0.44, 0.24];
-/// Fish is drawn in the first of these pairs of colours and hare in the second.
-const FRESH: [[f32; 3]; 2] = [FRESH_FISH, [0.60, 0.25, 0.20]];
-const DRY: [[f32; 3]; 2] = [DRY_FISH, [0.36, 0.15, 0.09]];
-const ROAST: [[f32; 3]; 2] = [ROAST_FISH, [0.48, 0.25, 0.13]];
+/// The colours of each [`Flesh`].
+const FRESH: [[f32; 3]; 3] = [FRESH_FISH, [0.60, 0.25, 0.20], [0.50, 0.13, 0.11]];
+const DRY: [[f32; 3]; 3] = [DRY_FISH, [0.36, 0.15, 0.09], [0.25, 0.09, 0.07]];
+const ROAST: [[f32; 3]; 3] = [ROAST_FISH, [0.48, 0.25, 0.13], [0.40, 0.20, 0.11]];
 /// The inside of a skin, raw and dry, and its fur once it has been smoked.
 const RAW_SKIN: [f32; 3] = [0.76, 0.52, 0.46];
 const DRY_SKIN: [f32; 3] = [0.78, 0.69, 0.54];
@@ -961,7 +1015,7 @@ const RACK_KG: f32 = 20.0;
 /// Something this long would lie on the ground if it hung from a rail.
 const RAIL_FISH_M: f32 = 0.85;
 
-/// Where a fish or half a hare hangs: on which rack, and where there, along it, up and across.
+/// Where a fish or a piece of meat hangs: on which rack, and where there, along it, up and across.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spot {
     pub rack: usize,
@@ -1404,7 +1458,7 @@ fn draw_store(
     let laid = built * FLOOR_STICKS as f32;
     let top = |from: f32| if laid > from { FLOOR_TOP } else { 0.0 };
 
-    // Only nuts, dried fish and dried hare keep, so nothing else is ever put by.
+    // Only nuts and what has been dried keep, so nothing else is ever put by.
     let nuts = goods.food_kg[FoodKind::Nuts.index()];
     // So many that they lie from wall to wall.
     let level = crib && nuts > NUT_FILL_KG[0] * 0.8;
@@ -1457,9 +1511,9 @@ fn draw_store(
                 up += 0.022 * size / 4.0;
                 lying_fish(mid - way * FISH_M * 0.5 * size, way, size)
             };
-            let hare = goods.dried[i].hare;
-            let c = shade(DRY[usize::from(hare)], 0.80 + 0.38 * h(67));
-            put(flesh(hare), at * m, c);
+            let flesh = goods.dried[i].flesh;
+            let c = shade(DRY[flesh as usize], 0.80 + 0.38 * h(67));
+            put(flesh.thing(), at * m, c);
         }
     }
 
@@ -1473,7 +1527,7 @@ fn draw_store(
         put(Thing::Axe, m, WHITE);
     }
     // Fishing spears lie along the stack, their charred points to the front.
-    for i in 0..goods.spears.max(0) {
+    for i in 0..goods.fish_spears.max(0) {
         let from = Vec3::new(-0.20 - 0.05 * i as f32, 0.02, -0.95);
         let neck = from + Vec3::Z * 1.90;
         put(Thing::Pole, wood * pole(from, neck, 0.014), PEELED);
@@ -1513,6 +1567,7 @@ fn draw_store(
             WHITE,
         );
     }
+    draw_kept(floor, goods, id, put);
     for i in 0..goods.stones.max(0) {
         let at = Vec3::new(0.50 + out, 0.0, 0.85 - 0.18 * i as f32);
         put(Thing::Stone, floor * Mat4::from_translation(at), WHITE);
@@ -1565,7 +1620,7 @@ fn draw_racks(
             if whose != rack {
                 continue;
             }
-            let hare = piece.hare;
+            let flesh = piece.flesh;
             let h = |k: usize| hash(id * 59 + i, k);
             let p = plot.at(at.x, at.z);
             // Three quarters of fish and meat is water: it dries thin and brown.
@@ -1575,8 +1630,8 @@ fn draw_racks(
                 * turn
                 * Mat4::from_rotation_y((h(70) - 0.5) * 0.7)
                 * Mat4::from_scale(thin * size);
-            let c = mix(FRESH[usize::from(hare)], DRY[usize::from(hare)], dry);
-            put(flesh(hare), m, shade(c, 0.88 + 0.22 * h(71)));
+            let c = mix(flesh.fresh(), DRY[flesh as usize], dry);
+            put(flesh.thing(), m, shade(c, 0.88 + 0.22 * h(71)));
         }
     }
 }
@@ -1615,7 +1670,7 @@ fn spit_sticks(fire: Vec2, k: usize, foot: f32) -> Vec<Pole> {
     out
 }
 
-/// The fish or halves of hare of someone at a spit, turned by `turn`, side by side on the stick.
+/// The fish or meat of someone at a spit, turned by `turn`, side by side on the stick.
 pub fn draw_roast(
     ground: &mut Ground<'_>,
     (fire, k): (Vec2, usize),
@@ -1633,7 +1688,7 @@ pub fn draw_roast(
     let wide = (1.24 / all).min(0.165);
     let mut x = -0.5 * all * wide;
     for (i, piece) in food.iter().enumerate() {
-        let (size, hare) = (piece.size(), piece.hare);
+        let (size, flesh) = (piece.size(), piece.flesh);
         x += 0.5 * size * wide;
         let p = mid + along * x;
         let spin = Quat::from_axis_angle(axis, turn + 0.25 * (hash(i, 73) - 0.5));
@@ -1644,15 +1699,11 @@ pub fn draw_roast(
             * Mat4::from_translation(Vec3::Y * FISH_M * 0.60);
         x += 0.5 * size * wide;
         put(
-            flesh(hare),
+            flesh.thing(),
             m,
-            shade(ROAST[usize::from(hare)], 0.85 + 0.3 * hash(i, 74)),
+            shade(flesh.roast(), 0.85 + 0.3 * hash(i, 74)),
         );
     }
-}
-
-fn flesh(hare: bool) -> Thing {
-    if hare { Thing::Meat } else { Thing::Fish }
 }
 
 #[cfg(test)]
@@ -1745,7 +1796,10 @@ mod tests {
     }
 
     fn a_fish(kg: f32) -> Piece {
-        Piece { kg, hare: false }
+        Piece {
+            kg,
+            flesh: Flesh::Fish,
+        }
     }
 
     #[test]

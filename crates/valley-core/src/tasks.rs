@@ -43,6 +43,14 @@ pub enum TaskKind {
     Strip,
     /// Rolling strips or nettle fibre into cord.
     Twist,
+    /// Cutting a pole for a spear, or working one into a spear.
+    Shape,
+    /// Keeping still and hidden for animals, or bending over the ground for a lost trail.
+    Wait,
+    /// Throwing a spear.
+    Throw,
+    /// Cutting up a deer, or a hare hit with a spear.
+    Butcher,
     Store,
     EatStore,
     Carried,
@@ -150,6 +158,54 @@ pub enum ActionReason {
     CuttingNettles,
     TwistingCord,
     GoingHomeToTwistCord,
+    CuttingAPole,
+    MakingASpear,
+    GoingHomeToMakeASpear,
+    CuttingAStave,
+    MakingABow,
+    CuttingShafts,
+    MakingAnArrow,
+    GoingHomeToMakeABow,
+    LookingForDeer,
+    StalkingDeer,
+    StalkingAHare,
+    GoingToWaitForDeer,
+    WaitingForDeer,
+    DrivingDeer,
+    ThrowingASpear,
+    PractisingThrows,
+    FetchingASpear,
+    ShootingAnArrow,
+    PractisingShooting,
+    FetchingAnArrow,
+    FollowingATrail,
+    SearchingForATrail,
+    PickingUpAHare,
+    GoingToACarcass,
+    CuttingUpADeer,
+    CarryingMeatHome,
+}
+
+impl ActionReason {
+    /// Whether somebody does this to get at animals with a weapon.
+    pub const fn is_hunting(self) -> bool {
+        matches!(
+            self,
+            Self::LookingForDeer
+                | Self::StalkingDeer
+                | Self::StalkingAHare
+                | Self::PickingUpAHare
+                | Self::GoingToWaitForDeer
+                | Self::WaitingForDeer
+                | Self::DrivingDeer
+                | Self::ThrowingASpear
+                | Self::FetchingASpear
+                | Self::ShootingAnArrow
+                | Self::FetchingAnArrow
+                | Self::FollowingATrail
+                | Self::SearchingForATrail
+        )
+    }
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -169,7 +225,9 @@ pub struct Load {
     pub fish_kcal: Kcal,
     pub dried_fish_kcal: Kcal,
     pub hare_kcal: Kcal,
+    pub venison_kcal: Kcal,
     pub dried_hare_kcal: Kcal,
+    pub dried_venison_kcal: Kcal,
     pub log: i32,
     /// Sheets of bark, as the length of strip they would have made.
     pub bark: Cm,
@@ -256,7 +314,9 @@ pub struct TaskActor<'a> {
     pub fish_kcal: Kcal,
     pub dried_fish_kcal: Kcal,
     pub hare_kcal: Kcal,
+    pub venison_kcal: Kcal,
     pub dried_hare_kcal: Kcal,
+    pub dried_venison_kcal: Kcal,
     pub log: i32,
     pub bark: Cm,
     pub leaves: Kg,
@@ -323,7 +383,9 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
         fish_kcal: actor.fish_kcal,
         dried_fish_kcal: actor.dried_fish_kcal,
         hare_kcal: actor.hare_kcal,
+        venison_kcal: actor.venison_kcal,
         dried_hare_kcal: actor.dried_hare_kcal,
+        dried_venison_kcal: actor.dried_venison_kcal,
         log: actor.log,
         bark: actor.bark,
         leaves: actor.leaves,
@@ -334,12 +396,14 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
 /// Total carried load in whole kilograms (`forager.ts:loadKg`).
 #[inline]
 pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
-    // Dried food and hare as the fresh fish that weighs the same.
+    // Dried food and meat as the fresh fish that weighs the same.
     let dried = |kcal: Kcal| i64::from(kcal.0) * i64::from(config.dried_weight_per_mille.0) / 1_000;
     let hare = i64::from(load.hare_kcal.0) + dried(load.dried_hare_kcal);
+    let venison = i64::from(load.venison_kcal.0) + dried(load.dried_venison_kcal);
     let fish = i64::from(load.fish_kcal.0)
         + dried(load.dried_fish_kcal)
-        + hare * i64::from(config.fish_kcal_per_kg.0) / i64::from(config.hare_kcal_per_kg.0);
+        + hare * i64::from(config.fish_kcal_per_kg.0) / i64::from(config.hare_kcal_per_kg.0)
+        + venison * i64::from(config.fish_kcal_per_kg.0) / i64::from(config.venison_kcal_per_kg.0);
     let fish = Kcal(fish as i32);
     Kg(load.wood.0
         + food_kg(config, load.berries_kcal, load.nuts_kcal, fish).0
@@ -406,10 +470,15 @@ pub fn task_rates(
         | TaskKind::Trap
         | TaskKind::Skins
         | TaskKind::Knap
-        | TaskKind::Twist => personal.make_kcal_per_hour,
-        TaskKind::Rest | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
-            personal.rest_kcal_per_hour
-        }
+        | TaskKind::Twist
+        | TaskKind::Shape
+        | TaskKind::Throw
+        | TaskKind::Butcher => personal.make_kcal_per_hour,
+        TaskKind::Rest
+        | TaskKind::Wait
+        | TaskKind::Drink
+        | TaskKind::EatStore
+        | TaskKind::Carried => personal.rest_kcal_per_hour,
     };
     let activity = i64::from(personal.water_extra_ml_per_kcal.0)
         * i64::from((energy_per_hour.0 - personal.rest_kcal_per_hour.0).max(0));
@@ -580,7 +649,9 @@ mod tests {
             fish_kcal: Kcal(0),
             dried_fish_kcal: Kcal(0),
             hare_kcal: Kcal(0),
+            venison_kcal: Kcal(0),
             dried_hare_kcal: Kcal(0),
+            dried_venison_kcal: Kcal(0),
             log: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,

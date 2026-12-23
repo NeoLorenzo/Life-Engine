@@ -383,11 +383,21 @@ pub struct ValleyConfig {
     /// The longest a hare can live. Any age up to it is as likely.
     pub hare_life_days: i32,
 
+    // Deer
+    /// Red deer and roe deer in the valley at the start. Their numbers later follow from their food.
+    pub red_deer_per_km2: i32,
+    pub roe_deer_per_km2: i32,
+    /// What each kind can find to eat, dry, where nothing has fed since the growing season.
+    pub red_deer_food_kg_per_hectare: i32,
+    pub roe_deer_food_kg_per_hectare: i32,
+
     // Traps, meat & skins
     /// Food in one grown hare.
     pub hare_kcal: Kcal,
     /// Food in a kg of its meat.
     pub hare_kcal_per_kg: Kcal,
+    /// Food in a kg of the meat of deer, with the fat on it.
+    pub venison_kcal_per_kg: Kcal,
     /// Hours raw hare keeps in the warm and in the cold half of the year.
     pub hare_keeps_warm_hours: i32,
     pub hare_keeps_cold_hours: i32,
@@ -402,6 +412,21 @@ pub struct ValleyConfig {
     pub trap_idea_per_mille: PerMille,
     /// How often someone who walks past a closed shelter sees how it is made.
     pub shelter_seen_per_mille: PerMille,
+    // Spears & hunting
+    /// Work to cut and peel a pole, and to point it and harden the point over the fire.
+    pub pole_minutes: Minute,
+    pub spear_minutes: Minute,
+    // Bows & arrows
+    /// Work to cut a stave and to shape it into a bow, to cut one shoot for a shaft, and to scrape,
+    /// straighten and point it.
+    pub stave_minutes: Minute,
+    pub bow_minutes: Minute,
+    pub shaft_minutes: Minute,
+    pub arrow_minutes: Minute,
+    /// Two-ply cord in a string of three strands with its loops.
+    pub bow_cord_cm: Cm,
+    /// Shots a bow stands on average before it breaks.
+    pub bow_lasts_shots: i32,
     /// How often a hare that comes along the run of a set trap goes under it and trips it.
     pub trap_catch_per_mille: PerMille,
     /// Share of trapped hares killed at once. The others are only pinned.
@@ -878,6 +903,11 @@ impl Default for ValleyConfig {
             fish_kg_per_hectare: 100,
             initial_water_deficit_ml: Ml(0),
 
+            red_deer_per_km2: 3,
+            roe_deer_per_km2: 3,
+            red_deer_food_kg_per_hectare: 20,
+            roe_deer_food_kg_per_hectare: 8,
+
             hares_per_km2: 25,
             hare_range_hectares: 20,
             hare_grams: 3_300,
@@ -886,6 +916,7 @@ impl Default for ValleyConfig {
             hare_life_days: 1_825,
             hare_kcal: Kcal(2_000),
             hare_kcal_per_kg: Kcal(1_300),
+            venison_kcal_per_kg: Kcal(1_050),
             hare_keeps_warm_hours: 24,
             hare_keeps_cold_hours: 96,
             trap_wood: Kg(15),
@@ -894,6 +925,14 @@ impl Default for ValleyConfig {
             trap_stands_days: 30,
             trap_idea_per_mille: PerMille(20),
             shelter_seen_per_mille: PerMille(100),
+            pole_minutes: Minute(30),
+            spear_minutes: Minute(90),
+            stave_minutes: Minute(45),
+            bow_minutes: Minute(1_500),
+            shaft_minutes: Minute(4),
+            arrow_minutes: Minute(150),
+            bow_cord_cm: Cm(540),
+            bow_lasts_shots: 1_500,
             trap_catch_per_mille: PerMille(30),
             trap_kill_per_mille: PerMille(750),
             skin_hare_minutes: Minute(15),
@@ -2344,7 +2383,7 @@ impl ValleyConfig {
     }
 
     /// The same land, with founders who arrive as practised people: they know every craft but
-    /// trapping, and some know the better axes. For trying the crafts themselves.
+    /// trapping and hunting, and some know the better axes. For trying the crafts themselves.
     #[must_use]
     pub fn skilled(mut self) -> Self {
         let left_to_find = [
@@ -2352,6 +2391,11 @@ impl ValleyConfig {
             Skill::TranchetAxe,
             Skill::GroundAxe,
             Skill::Traps,
+            Skill::Spear,
+            Skill::Hunting,
+            Skill::Bow,
+            Skill::Arrows,
+            Skill::Shooting,
         ];
         self.founder_skills = Skill::ALL
             .into_iter()
@@ -2490,12 +2534,40 @@ impl ValleyConfig {
     fn validate_hares(&self, errors: &mut Vec<String>) {
         for (name, value, min, max) in [
             ("hares_per_km2", self.hares_per_km2, 0, 200),
+            ("red_deer_per_km2", self.red_deer_per_km2, 0, 10),
+            ("roe_deer_per_km2", self.roe_deer_per_km2, 0, 10),
+            (
+                "red_deer_food_kg_per_hectare",
+                self.red_deer_food_kg_per_hectare,
+                0,
+                500,
+            ),
+            (
+                "roe_deer_food_kg_per_hectare",
+                self.roe_deer_food_kg_per_hectare,
+                0,
+                500,
+            ),
             ("hare_range_hectares", self.hare_range_hectares, 5, 300),
             ("hare_grams", self.hare_grams, 1_000, 6_000),
             ("hare_kcal", self.hare_kcal.0, 500, 10_000),
             ("hare_kcal_per_kg", self.hare_kcal_per_kg.0, 500, 5_000),
+            (
+                "venison_kcal_per_kg",
+                self.venison_kcal_per_kg.0,
+                500,
+                5_000,
+            ),
             ("trap_wood", self.trap_wood.0, 5, 60),
             ("trap_idea_per_mille", self.trap_idea_per_mille.0, 0, 1_000),
+            ("pole_minutes", self.pole_minutes.0 as i32, 5, 240),
+            ("spear_minutes", self.spear_minutes.0 as i32, 10, 1_440),
+            ("stave_minutes", self.stave_minutes.0 as i32, 5, 480),
+            ("bow_minutes", self.bow_minutes.0 as i32, 60, 6_000),
+            ("shaft_minutes", self.shaft_minutes.0 as i32, 1, 60),
+            ("arrow_minutes", self.arrow_minutes.0 as i32, 10, 1_440),
+            ("bow_cord_cm", self.bow_cord_cm.0, 150, 3_000),
+            ("bow_lasts_shots", self.bow_lasts_shots, 1, 100_000),
             (
                 "shelter_seen_per_mille",
                 self.shelter_seen_per_mille.0,

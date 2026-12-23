@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::{PI, TAU};
 
 use glam::{Vec2, Vec3};
+use valley_core::carcass::Remains;
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::{Structure, by_hand_per_hour};
 use valley_core::engine::{Forager, ValleyState};
@@ -17,53 +18,53 @@ use valley_core::mesh::{GROUND_AREA, triangle_at};
 use valley_core::store_tiers::{StoreTier, store_ml};
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::tidy::loose_wood;
+use valley_core::weapons::Craft;
 
-use crate::goods::RAW_AT;
+use crate::goods::{Flesh, RAW_AT};
 use crate::plants::{PlantKind, PlantState, log_points};
 use crate::season::visual_hash01;
 use crate::shelter::{PLACE_M, Shape};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
-/// A fish, or half a hare. What is left of one after a meal is drawn as a smaller one.
+/// A fish, half a hare or a cut of venison. What is left of one after a meal is drawn as a smaller one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Piece {
     /// What it weighed fresh.
     pub kg: f32,
-    pub hare: bool,
+    pub flesh: Flesh,
 }
 
 impl Piece {
-    /// Those in one lot of food: a fish is a lot of its own, and a hare is cut up. Nothing is lost
+    /// Those in one lot of food: a fish is a lot of its own, and hares and deer are cut up. Nothing is lost
     /// in drying or over the fire but water.
     pub fn of(config: &ValleyConfig, food: FoodKind, kcal: i32) -> Vec<Self> {
-        let of_fish = |per_kg: i32| kcal as f32 / per_kg.max(1) as f32;
-        match food {
-            FoodKind::Fish | FoodKind::CookedFish | FoodKind::DriedFish => vec![Self {
-                kg: of_fish(config.fish_kcal_per_kg.0),
-                hare: false,
-            }],
-            FoodKind::Hare | FoodKind::CookedHare | FoodKind::DriedHare => {
-                let kg = of_fish(config.hare_kcal_per_kg.0);
-                let n = kg.round().max(1.0);
-                vec![
-                    Self {
-                        kg: kg / n,
-                        hare: true
-                    };
-                    n as usize
-                ]
+        let per_kg = match food {
+            FoodKind::Berries | FoodKind::Nuts => return Vec::new(),
+            FoodKind::Fish | FoodKind::CookedFish | FoodKind::DriedFish => config.fish_kcal_per_kg,
+            FoodKind::Hare | FoodKind::CookedHare | FoodKind::DriedHare => config.hare_kcal_per_kg,
+            FoodKind::Venison | FoodKind::CookedVenison | FoodKind::DriedVenison => {
+                config.venison_kcal_per_kg
             }
-            FoodKind::Berries | FoodKind::Nuts => Vec::new(),
-        }
+        };
+        let kg = kcal as f32 / per_kg.0.max(1) as f32;
+        let flesh = Flesh::of(food);
+        let n = match flesh {
+            Flesh::Fish => 1.0,
+            _ => kg.round().max(1.0),
+        };
+        vec![Self { kg: kg / n, flesh }; n as usize]
     }
 
     /// Its length against the drawn fish, which weighs a kilogram.
     pub fn size(&self) -> f32 {
-        if self.hare { 1.0 } else { self.kg.cbrt() }
+        match self.flesh {
+            Flesh::Fish => self.kg.cbrt(),
+            _ => 1.0,
+        }
     }
 }
 
-/// Fish or hare someone is cooking.
+/// Fish or meat someone is cooking.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cooking {
     pub on_spit: bool,
@@ -92,7 +93,7 @@ fn over_the_fire(food: &[Piece], most: f32, share: f32) -> Vec<Piece> {
     now
 }
 
-/// A fish or half a hare on a rack.
+/// A fish or a piece of meat on a rack.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hung {
     pub piece: Piece,
@@ -116,7 +117,7 @@ const FOOD_KINDS: usize = FoodKind::ALL.len();
 pub struct Goods {
     /// Food put by, by [`FoodKind::index`].
     pub food_kg: [f32; FOOD_KINDS],
-    /// The dried fish and halves of hare in it, the oldest first.
+    /// The dried fish and pieces of meat in it, the oldest first.
     pub dried: Vec<Piece>,
     /// What it is kept in, and how much of the room there is taken, from 0 to 1.
     pub tier: StoreTier,
@@ -140,13 +141,21 @@ pub struct Goods {
     /// The fire of someone of no camp burns.
     pub fire_lit: bool,
     pub axes: i32,
-    pub spears: i32,
+    pub fish_spears: i32,
     pub stones: i32,
     pub logs: i32,
     /// Flakes, bark strip, fibre and cord in metres, and a bark tray, while their owner is there.
     pub flakes: i32,
     pub tied_m: f32,
     pub trays: i32,
+    /// Spears and poles for them, while their owner is there, and what they keep of deer.
+    pub spears: usize,
+    pub poles: usize,
+    pub bows: usize,
+    pub staves: usize,
+    pub arrows: usize,
+    pub shafts: usize,
+    pub kept: Remains,
     pub cooking: Option<Cooking>,
     /// The parent whose bed someone too small to walk shares.
     pub in_bed_of: Option<usize>,
@@ -175,8 +184,7 @@ impl Goods {
             pieces.map(move |piece| Hung { piece, dry })
         });
         let pieces = |lot: &FoodLot| Piece::of(config, lot.food, lot.kcal.0);
-        let kept_dry =
-            |lot: &&FoodLot| matches!(lot.food, FoodKind::DriedFish | FoodKind::DriedHare);
+        let kept_dry = |lot: &&FoodLot| lot.food.is_dried();
         let raw: Vec<Piece> = (p.carried.iter().filter(|lot| !lot.food.is_ready()))
             .flat_map(pieces)
             .collect();
@@ -192,6 +200,16 @@ impl Goods {
             .as_ref()
             .is_some_and(|t| t.reason == ActionReason::SofteningASkin);
         let here = at_home && doing(TaskKind::Walk).is_none();
+        let shaping = doing(TaskKind::Shape).and_then(|t| Craft::of(t.reason));
+        // What they are at work on is in their hands.
+        let arms = |n: i32, craft: Option<Craft>| {
+            let busy = craft.is_some() && craft == shaping;
+            if here {
+                (n - i32::from(busy)).max(0) as usize
+            } else {
+                0
+            }
+        };
         let bed_kg = if p.bed.at == p.hearth {
             p.bed.leaves.0
         } else {
@@ -228,7 +246,7 @@ impl Goods {
                 && p.fire_hour == Some(minute.0.div_euclid(60)),
             axes: i32::from(p.spare_axe.is_some())
                 + i32::from(at_home && p.axe.is_some() && doing(TaskKind::Walk).is_none()),
-            spears: i32::from(here && p.spear.is_some()),
+            fish_spears: i32::from(here && p.spear.is_some()),
             stones: if at_home { p.stone } else { 0 },
             logs: if at_home && doing(TaskKind::Walk).is_none() {
                 p.log
@@ -238,6 +256,13 @@ impl Goods {
             flakes: if here { p.gear.flakes } else { 0 },
             tied_m: if here { tied_m(p) } else { 0.0 },
             trays: i32::from(here && p.gear.tray.is_some()),
+            spears: arms(p.weapons.spears, None),
+            poles: arms(p.weapons.poles, Some(Craft::Spear)),
+            bows: arms(p.weapons.bows, None),
+            staves: arms(p.weapons.staves, Some(Craft::Bow)),
+            arrows: arms(p.weapons.arrows, None),
+            shafts: arms(p.weapons.shafts, Some(Craft::Arrow)),
+            kept: p.hunting.kept,
             cooking: doing(TaskKind::Cook).map(|t| {
                 let on_spit = t.production_per_hour > by_hand_per_hour(config);
                 let most = if on_spit {
@@ -266,9 +291,11 @@ impl Goods {
         self.tier > StoreTier::Heap
             || self.food_kg.iter().any(|&kg| kg > 0.0)
             || self.stacked_kg > 0
-            || self.axes + self.spears + self.stones + self.logs + self.flakes + self.trays > 0
+            || self.axes + self.fish_spears + self.stones + self.logs + self.flakes + self.trays > 0
             || self.tied_m > 0.0
             || self.store_begun.is_some()
+            || self.spears + self.poles + self.bows + self.staves + self.arrows + self.shafts > 0
+            || self.kept != Remains::default()
     }
 
     /// Racks standing or going up.
@@ -288,7 +315,14 @@ pub fn household_goods(
     let now = |p: &PersonSnap| midway.get(&p.id).unwrap_or(&p.goods).clone();
     let mut all = Goods {
         axes: 0,
+        fish_spears: 0,
         spears: 0,
+        poles: 0,
+        bows: 0,
+        staves: 0,
+        arrows: 0,
+        shafts: 0,
+        kept: Remains::default(),
         stones: 0,
         logs: 0,
         flakes: 0,
@@ -302,7 +336,14 @@ pub fn household_goods(
     for of in snap.persons.iter().filter(|o| o.household == p.id) {
         let goods = now(of);
         all.axes += goods.axes;
+        all.fish_spears += goods.fish_spears;
         all.spears += goods.spears;
+        all.poles += goods.poles;
+        all.bows += goods.bows;
+        all.staves += goods.staves;
+        all.arrows += goods.arrows;
+        all.shafts += goods.shafts;
+        all.kept = all.kept.plus(goods.kept);
         all.stones += goods.stones;
         all.logs += goods.logs;
         all.flakes += goods.flakes;
@@ -762,7 +803,8 @@ impl Camps {
         let mut new = Vec::new();
         for p in &snap.persons {
             // A skin is smoked where others cook in the hand.
-            let smoking = p.carrying.rubbing.then_some(false);
+            // So is the point of a spear.
+            let smoking = (p.carrying.rubbing || p.carrying.shapes_wood()).then_some(false);
             let Some(on_spit) = p.goods.cooking.as_ref().map(|c| c.on_spit).or(smoking) else {
                 continue;
             };
@@ -993,6 +1035,7 @@ impl Camps {
         match (p.task?, p.goods.building) {
             (TaskKind::Cook, _) => self.cook_seat(p.id),
             (TaskKind::Skins, _) if p.carrying.rubbing => self.cook_seat(p.id),
+            (TaskKind::Shape, _) => self.cook_seat(p.id),
             (TaskKind::Skins, _) => {
                 let plot = self.place(Item::Skins(p.id))?;
                 Some((plot.at(RAW_AT.x, plot.half.y + SCRAPING_FROM), -plot.way))
@@ -1149,7 +1192,10 @@ mod tests {
 
     #[test]
     fn fish_go_over_the_fire_in_turn_and_no_more_than_fit() {
-        let fish = |kg| Piece { kg, hare: false };
+        let fish = |kg| Piece {
+            kg,
+            flesh: Flesh::Fish,
+        };
         let food = [0.3, 0.6, 0.2, 0.7, 3.0].map(fish);
         let now = |share| over_the_fire(&food, 1.0, share);
         assert_eq!(now(0.0), food[..2]);

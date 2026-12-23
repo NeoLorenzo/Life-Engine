@@ -2,6 +2,7 @@
 //! birth minutes.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::config::ValleyConfig;
 use crate::geometry::{distance_sq, distance_sq_xy};
@@ -32,7 +33,7 @@ const PLANT_INSET_CM: i32 = 100;
 /// Complete immutable geography, navigation mesh, places, plants, and starting hearths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValleyLayout {
-    pub places: PlaceTable,
+    pub places: Arc<PlaceTable>,
     pub mesh: GroundMesh,
     /// Ground class of each mesh triangle at its centroid.
     pub nav_ground: Vec<u8>,
@@ -517,7 +518,7 @@ pub(crate) fn generate_land(config: &ValleyConfig) -> Result<ValleyLayout, Layou
     }
     let chunk_links = build_chunk_links(&mesh);
     Ok(ValleyLayout {
-        places,
+        places: Arc::new(places),
         mesh,
         nav_ground,
         chunk_links,

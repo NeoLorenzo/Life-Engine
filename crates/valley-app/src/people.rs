@@ -13,15 +13,22 @@
 use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Quat, Vec3, Vec4};
-use valley_core::tasks::TaskKind;
+use valley_core::carcass::Remains;
+use valley_core::engine::{Forager, ValleyState};
+use valley_core::tasks::{ActionReason, TaskKind};
 
 use crate::camp::Piece;
 use crate::fibre::push_nettle;
 use crate::geometry::ModelMeshData;
-use crate::goods::{FUR, SHEET_BARK, coil_turn, fish_mesh, meat_mesh, push_leaf, skin_mesh};
+use crate::goods::{FUR, Flesh, SHEET_BARK, coil_turn, push_leaf, skin_mesh};
+use crate::hunt::{
+    BRACED_M, DRAWN_M, HALF_ARROW_M, antlers_mesh, arrow_mesh, bow_mesh, bow_pieces, joint_mesh,
+    limb_mesh, lying_bow, rolled_hide_mesh, spear_mesh, stave_mesh, string_mesh,
+};
 use crate::season::{
     BERRY_RED, HAIR_DARK, HUT_LOG, NUT_BROWN, ROCK_GREY, SKIN_TONE, TRUNK_BROWN, visual_hash01,
 };
+use valley_core::weapons::Craft;
 
 /// Wood hardened in the fire.
 const CHARRED: [f32; 3] = [0.10, 0.085, 0.075];
@@ -80,8 +87,25 @@ pub enum Part {
     Tray,
     /// The two loops of a strap for the back, round the shoulders.
     Strap,
+    /// A straight pole with a point, along +z, held near its middle at the origin.
+    ThrowingSpear,
+    OneCut,
+    RoastCut,
+    /// A kilogram of venison on the bone, along z.
+    Joint,
+    /// A deer's hide rolled up, along x, with the fur in.
+    RolledHide,
+    /// A pair of antlers with the bone between them.
+    Antlers,
+    /// As the spear.
+    Arrow,
+    /// A strung bow, one of its limbs, and a metre of its string along +y.
+    Bow,
+    Limb,
+    BowString,
+    Stave,
 }
-pub const PARTS: [Part; 30] = [
+pub const PARTS: [Part; 41] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -112,6 +136,17 @@ pub const PARTS: [Part; 30] = [
     Part::Turn,
     Part::Tray,
     Part::Strap,
+    Part::ThrowingSpear,
+    Part::RoastCut,
+    Part::OneCut,
+    Part::Joint,
+    Part::RolledHide,
+    Part::Antlers,
+    Part::Arrow,
+    Part::Bow,
+    Part::Limb,
+    Part::BowString,
+    Part::Stave,
 ];
 
 /// Joint angles in radians. Positive swings a limb forward or folds a joint shut. Pairs are
@@ -252,6 +287,7 @@ pub struct Carrying {
     pub hangs: Option<Piece>,
     /// What they hold over the fire on a stick.
     pub over_fire: Vec<Piece>,
+    pub venison_kg: f32,
     /// Raw skins on the way home.
     pub skins: bool,
     /// Takes the skin off a hare.
@@ -282,9 +318,86 @@ pub struct Carrying {
     pub fruit_up: Option<f32>,
     /// How far through driving the spear down at a fish.
     pub thrust: Option<f32>,
+    pub act: Act,
+    /// Seconds since they let go of a spear or an arrow, or before that until they do, below 0.
+    pub throwing: Option<f32>,
+    /// Whether that is an arrow.
+    pub with_bow: bool,
+    /// What they have in their hands of each.
+    pub spears: usize,
+    pub bows: usize,
+    pub arrows: usize,
+    /// What they have of a deer besides its meat.
+    pub bag: Remains,
+}
+
+/// How somebody moves on a hunt and at the work for it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Act {
+    #[default]
+    None,
+    /// Walks bent over the tracks.
+    Track,
+    /// Stands bent and looks for them.
+    Search,
+    /// Goes crouched.
+    Stalk,
+    /// Kneels without moving.
+    LieInWait,
+    CutAPole,
+    ScrapeASpear,
+    /// Turns its point over the fire.
+    HardenASpear,
+    ScrapeABow,
+    ScrapeAnArrow,
+    /// Warms the shaft over the fire, to straighten it and to harden its point.
+    HeatAnArrow,
+}
+
+impl Act {
+    pub fn of(state: &ValleyState, p: &Forager) -> Self {
+        let Some(task) = &p.task else {
+            return Self::None;
+        };
+        match task.reason {
+            ActionReason::FollowingATrail | ActionReason::LookingForDeer => Self::Track,
+            ActionReason::SearchingForATrail => Self::Search,
+            ActionReason::StalkingDeer | ActionReason::StalkingAHare => Self::Stalk,
+            ActionReason::WaitingForDeer => Self::LieInWait,
+            ActionReason::CuttingAPole
+            | ActionReason::CuttingAStave
+            | ActionReason::CuttingShafts => Self::CutAPole,
+            ActionReason::MakingABow => Self::ScrapeABow,
+            ActionReason::MakingASpear | ActionReason::MakingAnArrow => {
+                let craft = Craft::of(task.reason).expect("they shape something");
+                let before = p.weapons.worked[craft as usize];
+                let done = before + state.minute.0 - task.start_minute.0;
+                let scrapes = done * 2 < craft.minutes(&state.config);
+                match (craft, scrapes) {
+                    (Craft::Spear, true) => Self::ScrapeASpear,
+                    (Craft::Spear, false) => Self::HardenASpear,
+                    (_, true) => Self::ScrapeAnArrow,
+                    (_, false) => Self::HeatAnArrow,
+                }
+            }
+            _ => Self::None,
+        }
+    }
 }
 
 impl Carrying {
+    /// Is at work on a spear, a bow or an arrow by the fire.
+    pub fn shapes_wood(&self) -> bool {
+        matches!(
+            self.act,
+            Act::ScrapeASpear
+                | Act::HardenASpear
+                | Act::ScrapeABow
+                | Act::ScrapeAnArrow
+                | Act::HeatAnArrow
+        )
+    }
+
     pub fn food_kg(&self) -> f32 {
         self.berries_kg + self.nuts_kg
     }
@@ -339,13 +452,19 @@ fn leg_to(z: f32, knee: f32) -> [f32; 2] {
 /// The foot on the ground goes back exactly as fast as the body goes forward, so it does not slide.
 fn walking(m: Motion, carrying: &Carrying) -> Pose {
     let reach = m.stride * 0.25;
+    // Creeping up on something, they go with bent legs.
+    let bent = if carrying.act == Act::Stalk {
+        0.95
+    } else {
+        0.06
+    };
     let leg = |phase: f32| {
         let p = (m.strides + phase).rem_euclid(1.0) * 2.0;
         if p < 1.0 {
-            (reach * (1.0 - 2.0 * p), 0.06)
+            (reach * (1.0 - 2.0 * p), bent)
         } else {
             let lift = (0.65 * m.stride).min(1.0) * ((p - 1.0) * PI).sin();
-            (reach * (2.0 * ease(p - 1.0) - 1.0), 0.06 + lift)
+            (reach * (2.0 * ease(p - 1.0) - 1.0), bent + lift)
         }
     };
     let (left, right) = (leg(0.0), leg(0.5));
@@ -381,8 +500,173 @@ fn walking(m: Motion, carrying: &Carrying) -> Pose {
         p.arm_out = [0.10, 0.10];
         p = p.hand(0, 0.36, 1.02).hand(1, 0.36, 1.02);
     }
+    match carrying.act {
+        Act::Stalk => {
+            p.lean = 0.62;
+            p.head_pitch = -0.30;
+            p.twist *= 0.5;
+        }
+        Act::Track => {
+            // From side to side over the ground ahead.
+            p.lean = 0.24;
+            p.head_pitch = 0.42;
+            p.head_yaw = 0.35 * (m.strides * 0.9).sin();
+        }
+        _ => {}
+    }
+    if carrying.spears > 0 && !carrying.armful() {
+        // The arm with the spear hardly swings.
+        p.shoulder[1] = p.lean + 0.10 * s;
+        p.elbow[1] = 0.55;
+    }
     p
 }
+
+/// Kneeling low and still, with only the eyes going round.
+fn lying_in_wait(c: f32) -> Pose {
+    let a = c * TAU;
+    Pose {
+        lean: 0.22 + 0.008 * (a * 5.0).sin(),
+        head_yaw: 0.60 * a.sin(),
+        ..KNEELING
+    }
+    .hand(0, 0.30, 0.52)
+    .hand(1, 0.34, 0.62)
+}
+
+/// Bent over the ground, looking for a track or a drop of blood.
+fn searching(c: f32) -> Pose {
+    let a = c * TAU;
+    Pose {
+        lean: 0.62 + 0.06 * (a * 3.0).sin(),
+        twist: 0.35 * a.sin(),
+        head_pitch: 0.45,
+        head_yaw: 0.45 * (a * 2.0).sin(),
+        hip: [0.42, 0.20],
+        knee: [0.45, 0.35],
+        shoulder: [0.75, 0.60],
+        elbow: [0.35, 0.45],
+        ..STANDING
+    }
+}
+
+/// Kneeling at the foot of a bush: one hand bends the pole over, the other saws at it.
+fn cutting_a_pole(c: f32) -> Pose {
+    let saw = 0.05 * (c * TAU).sin();
+    Pose {
+        lean: 0.62,
+        head_pitch: 0.25,
+        ..KNEELING
+    }
+    .hand(0, 0.52, 0.62)
+    .hand(1, 0.46 + saw, 0.20)
+}
+
+/// Sitting with the spear across the lap, drawing a flake along it.
+fn scraping_a_spear(c: f32) -> Pose {
+    let c = c.fract();
+    let along = 0.13 * (0.5 - pulse(c, 0.0, 0.75));
+    Pose {
+        lean: 0.28,
+        head_pitch: 0.35,
+        ..CROSS_LEGGED
+    }
+    .reach(0, (0.24, 0.36, 0.36))
+    .reach(1, (-0.13 + along, 0.38, 0.40))
+}
+
+/// Sitting with the point of the spear over the embers, turning it in both hands.
+fn hardening_a_spear(c: f32) -> Pose {
+    let a = c * TAU * 0.25;
+    let turn = 0.02 * a.sin();
+    Pose {
+        lean: 0.16 + 0.01 * (a * 0.7).sin(),
+        head_pitch: 0.15,
+        ..CROSS_LEGGED
+    }
+    .reach(0, (0.03, 0.42, 0.44 + turn))
+    .reach(1, (-0.05, 0.14, 0.42 - turn))
+}
+
+/// Where the hand with the spear is when it lets go, in front of the hips and above the ground.
+pub const LETS_GO: [f32; 2] = [0.40, 1.68];
+/// Seconds before letting go at which they draw back, and until they stand easy again.
+pub const DRAWS_S: f32 = 1.3;
+pub const EASES_S: f32 = 1.2;
+
+/// Throwing: the arm goes back, the whole body goes after the spear, and the arm swings through.
+/// `t` counts from the moment it is let go.
+fn throwing(t: f32) -> Pose {
+    let back = ease((t + DRAWS_S) / 0.7);
+    let whip = ease((t + 0.22) / 0.22);
+    let through = ease(t / 0.35);
+    let over = ease((t - 0.45) / (EASES_S - 0.45));
+    let mix = |from: f32, back_to: f32, go: f32, end: f32| {
+        let v = from + (back_to - from) * back;
+        let v = v + (go - v) * whip;
+        let v = v + (end - v) * through;
+        v + (from - v) * over
+    };
+    let mut p = Pose {
+        lean: mix(0.05, -0.16, 0.16, 0.46),
+        twist: mix(0.0, -0.55, 0.05, 0.40),
+        head_pitch: mix(0.0, 0.05, -0.05, -0.25),
+        head_yaw: mix(0.0, 0.50, -0.05, -0.35),
+        // The left foot steps out in front.
+        hip: [mix(0.10, 0.42, 0.40, 0.45), mix(0.0, -0.08, -0.22, -0.30)],
+        knee: [mix(0.10, 0.14, 0.30, 0.42), mix(0.06, 0.22, 0.12, 0.30)],
+        shoulder: [mix(0.30, 1.45, 0.60, 0.05), 0.0],
+        elbow: [mix(0.40, 0.25, 0.60, 0.50), 0.0],
+        arm_out: [mix(0.14, 0.30, 0.25, 0.20), mix(0.12, 0.40, 0.10, -0.10)],
+        ..STANDING
+    };
+    let z = mix(0.16, -0.24, LETS_GO[0], 0.34);
+    let y = mix(1.20, 1.62, LETS_GO[1], 0.72);
+    p = p.hand(1, z, y);
+    p
+}
+
+/// How far behind the grip the string is, `t` seconds after an arrow is let go.
+fn drawn(t: f32) -> f32 {
+    if t >= 0.0 {
+        return BRACED_M;
+    }
+    BRACED_M + (DRAWN_M - BRACED_M) * ease((t + 1.0) / 0.55)
+}
+
+/// Shooting: the left shoulder goes forward and the bow up, the right hand draws the string to the
+/// cheek and holds it there until it lets go. `t` counts from that moment.
+fn shooting(t: f32) -> Pose {
+    let up = ease((t + DRAWS_S) / 0.45) * (1.0 - ease((t - 0.4) / (EASES_S - 0.4)));
+    let mix = |low: f32, high: f32| low + (high - low) * up;
+    let turned = mix(0.0, -SIDEWAYS);
+    let pose = Pose {
+        lean: 0.02,
+        twist: turned,
+        // The head stays on the mark.
+        head_yaw: -turned,
+        hip: [mix(0.05, 0.22), mix(0.0, -0.20)],
+        knee: [0.06, 0.08],
+        ..STANDING
+    };
+    let grip = Vec3::new(mix(0.24, 0.06), mix(0.95, BOW_UP_M), mix(0.22, 0.60));
+    // After the shot the hand goes back a little, off the string.
+    let back = if t < 0.0 {
+        drawn(t)
+    } else {
+        DRAWN_M + 0.06 * ease(t / 0.15)
+    };
+    let nock = grip + Vec3::new(mix(-0.10, 0.0), 0.0, -mix(BRACED_M, back));
+    let in_chest = |at: Vec3| {
+        let at = Mat4::from_rotation_y(-turned).transform_point3(at);
+        (at.x, at.z, at.y)
+    };
+    pose.reach(0, in_chest(grip)).reach(1, in_chest(nock))
+}
+
+/// How far somebody turns their left shoulder forward to shoot, and how high they hold the bow.
+const SIDEWAYS: f32 = 1.05;
+const BOW_UP_M: f32 = 1.42;
 
 /// Shoulder and elbow of an arm with a load on it.
 const CRADLE: [f32; 2] = [0.35, 1.42];
@@ -972,7 +1256,11 @@ fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
         // Shifting their weight and looking about while they wait.
         Some(TaskKind::Fish) => (0.011, 0.2),
         Some(TaskKind::Sleep) => (0.22, 0.25),
-        Some(TaskKind::Rest | TaskKind::Carried | TaskKind::Walk) | None => (0.045, 0.2),
+        Some(TaskKind::Shape | TaskKind::Butcher) => (0.80, 1.0),
+        Some(
+            TaskKind::Rest | TaskKind::Carried | TaskKind::Walk | TaskKind::Wait | TaskKind::Throw,
+        )
+        | None => (0.045, 0.2),
     }
 }
 
@@ -1023,12 +1311,29 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -
         Some(TaskKind::Leaves) => stripping(c),
         Some(TaskKind::EatStore) => eating(c),
         Some(TaskKind::Carried) => carried(c),
-        Some(TaskKind::Walk) | None => standing(c),
+        Some(TaskKind::Shape) => match with.act {
+            Act::ScrapeASpear | Act::ScrapeABow | Act::ScrapeAnArrow => scraping_a_spear(c),
+            Act::HardenASpear | Act::HeatAnArrow => hardening_a_spear(c),
+            _ => cutting_a_pole(c),
+        },
+        Some(TaskKind::Wait) if with.act == Act::Search => searching(c),
+        Some(TaskKind::Wait) => lying_in_wait(c),
+        Some(TaskKind::Butcher) => scraping(c),
+        Some(TaskKind::Throw) if with.throwing.is_some() => {
+            let t = with.throwing.unwrap_or_default();
+            if with.with_bow {
+                shooting(t)
+            } else {
+                throwing(t)
+            }
+        }
+        Some(TaskKind::Throw | TaskKind::Walk) | None => standing(c),
     }
 }
 
 /// Tools and food in the hands during a task.
 fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
+    let at = |x: f32, y: f32, z: f32| Mat4::from_translation(Vec3::new(x, y, z));
     let mut out = Vec::new();
     let working = !m.moving;
     match task {
@@ -1053,10 +1358,10 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
         // On its way up to the pole.
         Some(TaskKind::Hang) if working && !m.pause && (0.20..0.70).contains(&m.cycle.fract()) => {
             if let Some(piece) = with.hangs {
-                let part = if piece.hare {
-                    Part::OneHalf
-                } else {
-                    Part::OneFish
+                let part = match piece.flesh {
+                    Flesh::Fish => Part::OneFish,
+                    Flesh::Hare => Part::OneHalf,
+                    Flesh::Venison => Part::OneCut,
                 };
                 out.push(Held::Below(1, part, piece.size()));
             }
@@ -1068,11 +1373,44 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
             out.push(Held::Between(Part::Pelt, Mat4::IDENTITY))
         }
         Some(TaskKind::Skins) if working => out.push(Held::RightHand(Part::Cobble)),
+        Some(TaskKind::Butcher) if working => out.push(Held::RightHand(Part::Flake)),
+        Some(TaskKind::Shape) if working => match with.act {
+            Act::HardenASpear => {
+                // Its point is over the edge of the fire.
+                let m = Mat4::from_rotation_x(-0.05) * at(0.0, 0.0, -0.35);
+                out.push(Held::Turned(0, Part::ThrowingSpear, m));
+            }
+            Act::ScrapeASpear => {
+                out.push(Held::RightHand(Part::Flake));
+                let m = Mat4::from_rotation_y(-PI * 0.5) * at(0.0, 0.0, -0.55);
+                out.push(Held::Turned(0, Part::ThrowingSpear, m));
+            }
+            Act::HeatAnArrow => {
+                let m = Mat4::from_rotation_x(-0.05) * at(0.0, 0.0, 0.32);
+                out.push(Held::Turned(0, Part::Arrow, m));
+            }
+            Act::ScrapeAnArrow => {
+                out.push(Held::RightHand(Part::Flake));
+                let m = Mat4::from_rotation_y(-PI * 0.5) * at(0.0, 0.0, 0.15);
+                out.push(Held::Turned(0, Part::Arrow, m));
+            }
+            Act::ScrapeABow => {
+                out.push(Held::RightHand(Part::Flake));
+                let m = Mat4::from_rotation_z(PI * 0.5) * at(0.0, 0.25, 0.0);
+                out.push(Held::Turned(0, Part::Stave, m));
+            }
+            _ => out.push(Held::RightHand(Part::Flake)),
+        },
         Some(TaskKind::Walk) => {
             if with.skins && !with.armful() {
                 out.push(Held::Below(0, Part::Pelt, 1.0));
             }
-            if with.axe && !with.log && !with.armful() && with.strung.is_empty() {
+            if with.axe
+                && !with.log
+                && !with.armful()
+                && with.strung.is_empty()
+                && with.spears + with.bows == 0
+            {
                 out.push(Held::RightHand(Part::Axe));
             }
             if with.spear && !with.log && !with.armful() {
@@ -1081,10 +1419,122 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
         }
         _ => {}
     }
+    if with.spears > 0 {
+        out.extend(spears_held(task, m, with));
+    }
+    if with.bows + with.arrows > 0 {
+        out.extend(bow_held(task, m, with));
+    }
     out
 }
 
+/// The bow somebody has with them and their arrows: drawn as they shoot, with an arrow on the
+/// string until it is let go; otherwise in the left hand, or on the back when their arms are full.
+/// There is no quiver.
+fn bow_held(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
+    let at = |x: f32, y: f32, z: f32| Mat4::from_translation(Vec3::new(x, y, z));
+    let bunch = |i: usize| {
+        at(
+            0.011 * (i % 3) as f32,
+            -0.011 * (i / 3) as f32,
+            0.02 * (i % 4) as f32,
+        )
+    };
+    let shoots = with.throwing.filter(|_| with.with_bow && with.bows > 0);
+    if let Some(t) = shoots.filter(|_| task == Some(TaskKind::Throw)) {
+        let drawn = drawn(t);
+        let (limbs, halves) = bow_pieces(drawn);
+        let mut out: Vec<Held> = limbs.map(|l| Held::Turned(0, Part::Limb, l)).into();
+        out.extend(halves.map(|s| Held::Turned(0, Part::BowString, s)));
+        let on_string = !(0.0..EASES_S * 0.8).contains(&t) && with.arrows > 0;
+        if on_string {
+            let nock = at(0.012, 0.01, HALF_ARROW_M - drawn);
+            out.push(Held::Turned(0, Part::Arrow, nock));
+        }
+        // The others are stuck in the ground beside them, ready to take up.
+        let upright = |i: usize| {
+            at(-0.45 - 0.05 * i as f32, HALF_ARROW_M - 0.06, 0.15) * Mat4::from_rotation_x(PI * 0.5)
+        };
+        out.extend(
+            (usize::from(on_string)..with.arrows).map(|i| Held::Ground(Part::Arrow, upright(i))),
+        );
+        return out;
+    }
+    let full = with.armful() || with.log;
+    let walks = m.moving || task == Some(TaskKind::Walk);
+    let waits = matches!(task, Some(TaskKind::Wait | TaskKind::Throw));
+    let bows = 0..with.bows;
+    let arrows = 0..with.arrows;
+    if walks && full {
+        return bows
+            .map(|_| Held::Back(Part::Bow, at(0.0, 0.0, -0.03)))
+            .chain(arrows.map(|i| Held::Back(Part::Arrow, at(0.10, 0.0, -0.02) * bunch(i))))
+            .collect();
+    }
+    if walks || waits {
+        // Along their side, with the string down.
+        let level = Mat4::from_rotation_x(PI * 0.5);
+        return bows
+            .map(|i| Held::Turned(0, Part::Bow, at(0.03 * i as f32, 0.0, 0.0) * level))
+            .chain(arrows.map(|i| Held::Turned(0, Part::Arrow, at(0.02, 0.01, 0.0) * bunch(i))))
+            .collect();
+    }
+    bows.map(|i| {
+        Held::Ground(
+            Part::Bow,
+            at(-0.80, 0.02 + 0.04 * i as f32, 0.0) * lying_bow(),
+        )
+    })
+    .chain(arrows.map(|i| Held::Ground(Part::Arrow, at(-0.95, 0.03, 0.0) * bunch(i))))
+    .collect()
+}
+
+/// The spears somebody has with them: one ready in the right hand and the others beside it, or all
+/// of them on the shoulder when their arms are full.
+fn spears_held(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
+    let at = |x: f32, y: f32, z: f32| Mat4::from_translation(Vec3::new(x, y, z));
+    let tilt = |up: f32| Mat4::from_rotation_x(-up);
+    let beside = |i: usize| at(0.032 * i as f32, -0.012 * i as f32, -0.10 * i as f32);
+    let ready = match task {
+        Some(TaskKind::Walk) if with.armful() || with.log => None,
+        Some(TaskKind::Walk) => Some(tilt(0.10)),
+        Some(TaskKind::Wait) if with.act == Act::Search => Some(tilt(-0.25)),
+        Some(TaskKind::Wait) => Some(tilt(0.16)),
+        Some(TaskKind::Throw) => Some(tilt(0.12)),
+        _ if m.moving => Some(tilt(0.10)),
+        _ => {
+            // Put down beside them.
+            return (0..with.spears)
+                .map(|i| Held::Ground(Part::ThrowingSpear, at(-0.62 - 0.05 * i as f32, 0.02, 0.0)))
+                .collect();
+        }
+    };
+    let Some(ready) = ready else {
+        return (0..with.spears)
+            .map(|i| Held::Back(Part::ThrowingSpear, at(0.0, 0.0, 0.0) * beside(i)))
+            .collect();
+    };
+    if task == Some(TaskKind::Throw) {
+        // The one that is let go is in the air from then on, and the next is taken up afterwards.
+        let gone = with
+            .throwing
+            .is_some_and(|t| (0.0..EASES_S * 0.8).contains(&t));
+        let first = Held::Turned(1, Part::ThrowingSpear, ready);
+        let rest = (usize::from(!gone)..with.spears)
+            .map(|i| Held::Turned(0, Part::ThrowingSpear, ready * beside(i)));
+        return (!gone).then_some(first).into_iter().chain(rest).collect();
+    }
+    (0..with.spears)
+        .map(|i| Held::Turned(1, Part::ThrowingSpear, ready * beside(i)))
+        .collect()
+}
+
 enum Held {
+    /// In hand 0 or 1, turned against the way they face, not with the hand.
+    Turned(usize, Part, Mat4),
+    /// On the ground by their feet, and slung on the back.
+    Ground(Part, Mat4),
+    Back(Part, Mat4),
     RightHand(Part),
     LeftHand(Part),
     /// Straight down from hand 0 or 1, at this size.
@@ -1108,10 +1558,10 @@ fn on_a_stick(food: &[Piece]) -> impl Iterator<Item = (Part, Mat4)> {
     let mut out = 0.95;
     food.iter().map(move |piece| {
         let size = piece.size();
-        let part = if piece.hare {
-            Part::RoastHalf
-        } else {
-            Part::RoastFish
+        let part = match piece.flesh {
+            Flesh::Fish => Part::RoastFish,
+            Flesh::Hare => Part::RoastHalf,
+            Flesh::Venison => Part::RoastCut,
         };
         let wide = 0.075 * size * close;
         let up = if alone { along } else { Vec3::X.cross(-along) };
@@ -1306,13 +1756,48 @@ fn loads(
                 * Mat4::from_rotation_y(-a)
                 * Mat4::from_scale(Vec3::splat(size));
             down += 0.022 * size;
-            let part = if piece.hare {
-                Part::OneHalf
-            } else {
-                Part::OneFish
+            let part = match piece.flesh {
+                Flesh::Hare => Part::OneHalf,
+                _ => Part::OneFish,
             };
             put(part, string * m);
         }
+    }
+    if with.venison_kg > 0.05 && task != Some(TaskKind::Cook) {
+        // As few pieces as can be carried: over one shoulder, the other, and across the back.
+        let n = (with.venison_kg / 12.0).ceil().min(3.0) as usize;
+        let size = Mat4::from_scale(Vec3::splat((with.venison_kg / n as f32).cbrt()));
+        for i in 0..n {
+            let seat = match i {
+                _ if !m.moving => ground(0.4 - 0.9 * i as f32) * at(0.12, 0.02, 0.0),
+                0 => torso * at(0.20, SPINE + 0.05, -0.18),
+                1 => torso * at(-0.20, SPINE + 0.05, -0.18),
+                _ => torso * at(0.0, 0.30, -0.24) * Mat4::from_rotation_y(PI * 0.5),
+            };
+            put(Part::Joint, seat * size);
+        }
+    }
+    if with.bag.hides > 0 {
+        for i in 0..with.bag.hides {
+            let up = 0.16 * i as f32;
+            put(
+                Part::RolledHide,
+                if m.moving {
+                    torso * at(0.0, 0.12 + up, -0.22)
+                } else {
+                    root * at(-0.80, 0.09 + up, -0.30)
+                },
+            );
+        }
+    }
+    if with.bag.antlers > 0 {
+        // The points go up behind the shoulders.
+        let seat = if m.moving {
+            torso * at(0.0, 0.36, -0.22) * Mat4::from_rotation_x(-0.5)
+        } else {
+            root * at(-0.85, 0.05, 0.35)
+        };
+        put(Part::Antlers, seat);
     }
     if with.stone && !with.log && (m.moving || task == Some(TaskKind::Gather)) {
         put(Part::Cobble, root * right);
@@ -1384,6 +1869,12 @@ pub fn place_parts(
             }
             Held::Between(p, on) => put(p, root * at((palm(0) + palm(1)) * 0.5) * turn * on),
             Held::LeftHand(p) => put(p, hands[0]),
+            Held::Turned(i, p, m) => put(p, root * at(palm(i)) * m),
+            Held::Ground(p, m) => put(p, root * m),
+            Held::Back(p, m) => {
+                let slung = at(Vec3::new(-0.10, 0.34, -0.17)) * Mat4::from_rotation_z(-0.45);
+                put(p, torso * slung * Mat4::from_rotation_x(-PI * 0.5) * m);
+            }
             Held::RightHand(p) => put(p, hands[1]),
         }
     }
@@ -1531,6 +2022,8 @@ impl Figure {
                 u32::from(self.motion.pause)
                     + 2 * u32::from(self.with.skinning)
                     + 4 * u32::from(self.with.rubbing)
+                    + 8 * u32::from(self.with.throwing.is_some())
+                    + 16 * self.with.act as u32
             }
         };
         (self.task, self.motion.moving, style)
@@ -1820,8 +2313,6 @@ pub fn asleep_at(at: Vec3, up: Vec3, lying: Quat, [wide, tall]: [f32; 2], soft: 
     at + up * (0.21 * wide + soft) - lying * (Vec3::new(0.0, 0.95, ASLEEP_MID_M) * tall)
 }
 
-const FRESH: [f32; 3] = [0.60, 0.66, 0.66];
-const FRESH_HARE: [f32; 3] = [0.60, 0.25, 0.20];
 /// The inside of bark, and what is made of it.
 const BAST: [f32; 3] = [0.74, 0.58, 0.36];
 
@@ -1829,7 +2320,7 @@ const BAST: [f32; 3] = [0.74, 0.58, 0.36];
 /// normal.
 fn push_catch(
     m: &mut ModelMeshData,
-    hare: bool,
+    flesh: Flesh,
     tail: Vec3,
     way: Vec3,
     side: Vec3,
@@ -1841,8 +2332,7 @@ fn push_catch(
         side.extend(0.0),
         tail.extend(1.0),
     );
-    let mesh = if hare { meat_mesh() } else { fish_mesh() };
-    m.push_mesh(&mesh, turn, color);
+    m.push_mesh(&flesh.mesh(), turn, color);
 }
 
 /// Unit mesh for a part. People wear nothing yet: clothes will be meshes of kind 3.0, which take the
@@ -2246,16 +2736,31 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 }
             }
         }
-        Part::RoastFish => {
-            let color = [0.66, 0.44, 0.24];
-            push_catch(&mut m, false, Vec3::ZERO, -Vec3::Y, Vec3::X, color);
+        Part::RoastFish | Part::RoastHalf | Part::RoastCut => {
+            let flesh = match part {
+                Part::RoastHalf => Flesh::Hare,
+                Part::RoastCut => Flesh::Venison,
+                _ => Flesh::Fish,
+            };
+            push_catch(&mut m, flesh, Vec3::ZERO, -Vec3::Y, Vec3::X, flesh.roast());
         }
-        Part::RoastHalf => {
-            let color = [0.48, 0.25, 0.13];
-            push_catch(&mut m, true, Vec3::ZERO, -Vec3::Y, Vec3::X, color);
+        Part::OneFish | Part::OneHalf | Part::OneCut => {
+            let flesh = match part {
+                Part::OneHalf => Flesh::Hare,
+                Part::OneCut => Flesh::Venison,
+                _ => Flesh::Fish,
+            };
+            push_catch(&mut m, flesh, Vec3::ZERO, -Vec3::Y, Vec3::X, flesh.fresh());
         }
-        Part::OneFish => push_catch(&mut m, false, Vec3::ZERO, -Vec3::Y, Vec3::X, FRESH),
-        Part::OneHalf => push_catch(&mut m, true, Vec3::ZERO, -Vec3::Y, Vec3::X, FRESH_HARE),
+        Part::ThrowingSpear => m = spear_mesh(),
+        Part::Arrow => m = arrow_mesh(),
+        Part::Bow => m = bow_mesh(),
+        Part::Limb => m = limb_mesh(),
+        Part::BowString => m = string_mesh(),
+        Part::Stave => m = stave_mesh(),
+        Part::Joint => m = joint_mesh(),
+        Part::RolledHide => m = rolled_hide_mesh(),
+        Part::Antlers => m = antlers_mesh(),
         Part::Pelt => {
             // Hanging from the neck with the fur out.
             let hang = Mat4::from_translation(v(0.0, -0.19, 0.0))
@@ -2297,7 +2802,11 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
 mod tests {
     use super::*;
 
-    const TASKS: [Option<TaskKind>; 25] = [
+    const TASKS: [Option<TaskKind>; 29] = [
+        Some(TaskKind::Shape),
+        Some(TaskKind::Wait),
+        Some(TaskKind::Throw),
+        Some(TaskKind::Butcher),
         Some(TaskKind::Trap),
         Some(TaskKind::Skins),
         Some(TaskKind::Knap),
@@ -2434,7 +2943,7 @@ mod tests {
     fn many_small_fish_fit_side_by_side_on_a_stick() {
         let fish = Piece {
             kg: 0.06,
-            hare: false,
+            flesh: Flesh::Fish,
         };
         let at: Vec<f32> = on_a_stick(&[fish; 16])
             .map(|(_, m)| m.transform_point3(Vec3::Y * -0.24).dot(stick_way()))
@@ -2455,6 +2964,154 @@ mod tests {
                 assert!((0.02..0.17).contains(&at.y), "{at}");
             }
         }
+    }
+
+    /// Somebody at one of the works of a hunt.
+    fn hunter(act: Act, throwing: Option<f32>) -> Carrying {
+        Carrying {
+            act,
+            throwing,
+            spears: 1,
+            ..Carrying::default()
+        }
+    }
+
+    #[test]
+    fn hunters_keep_their_limbs_off_the_ground_and_move() {
+        let acts = [
+            (TaskKind::Shape, Act::CutAPole),
+            (TaskKind::Shape, Act::ScrapeASpear),
+            (TaskKind::Shape, Act::HardenASpear),
+            (TaskKind::Shape, Act::ScrapeABow),
+            (TaskKind::Shape, Act::HeatAnArrow),
+            (TaskKind::Wait, Act::LieInWait),
+            (TaskKind::Wait, Act::Search),
+            (TaskKind::Walk, Act::Stalk),
+            (TaskKind::Walk, Act::Track),
+        ];
+        for (kind, act) in acts {
+            let (task, moving) = (Some(kind), kind == TaskKind::Walk);
+            let with = hunter(act, None);
+            let pose = |t: f32| pose_for(task, motion(task, moving, t), 1, &with);
+            assert!(
+                (1..60).any(|i| pose(i as f32 * 0.1) != pose(0.0)),
+                "{act:?}"
+            );
+            for i in 0..200 {
+                let still = Motion {
+                    moving,
+                    ..Motion::default()
+                };
+                let pose = pose(i as f32 * 0.1);
+                place_parts(&pose, Mat4::IDENTITY, task, still, &with, 1.0, |part, m| {
+                    let end = match part {
+                        Part::Shin => SHIN,
+                        Part::Forearm => FOREARM,
+                        _ => return,
+                    };
+                    let y = m.transform_point3(Vec3::Y * -end).y;
+                    assert!(y > -0.12, "{act:?}: {part:?} at {y}");
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn a_spear_leaves_the_hand_where_it_is_in_the_air() {
+        let with = hunter(Act::None, Some(0.0));
+        let hand = palms(&pose_for(
+            Some(TaskKind::Throw),
+            motion(Some(TaskKind::Throw), false, 0.0),
+            1,
+            &with,
+        ))[1];
+        assert!((hand.y - 1.70).abs() < 0.12, "{hand}");
+        assert!((hand.z - 0.4).abs() < 0.15, "{hand}");
+    }
+
+    /// Somebody who shoots, with so many arrows left.
+    fn archer(throwing: f32, arrows: usize) -> Carrying {
+        Carrying {
+            act: Act::None,
+            throwing: Some(throwing),
+            with_bow: true,
+            bows: 1,
+            arrows,
+            ..Carrying::default()
+        }
+    }
+
+    #[test]
+    fn a_drawn_arrow_points_at_the_mark_from_the_cheek() {
+        let task = Some(TaskKind::Throw);
+        let [bow, string] = palms(&pose_for(
+            task,
+            motion(task, false, 0.0),
+            1,
+            &archer(-0.01, 1),
+        ));
+        assert!(
+            (bow.y - 1.42).abs() < 0.06 && (string.y - bow.y).abs() < 0.05,
+            "{bow} {string}"
+        );
+        assert!(
+            (bow.x - string.x).abs() < 0.06,
+            "straight ahead: {bow} {string}"
+        );
+        assert!((bow.z - string.z - DRAWN_M).abs() < 0.08, "{bow} {string}");
+        let relaxed = palms(&pose_for(
+            task,
+            motion(task, false, 0.0),
+            1,
+            &archer(-2.0, 1),
+        ));
+        assert!(relaxed[0].y < 1.15, "{}", relaxed[0]);
+    }
+
+    #[test]
+    fn an_arrow_is_on_the_string_until_it_is_let_go() {
+        let on_string = |throwing: f32, left: usize| {
+            let held = props(
+                Some(TaskKind::Throw),
+                Motion::default(),
+                &archer(throwing, left),
+            );
+            let arrow = |h: &&Held| matches!(h, Held::Turned(_, Part::Arrow, _));
+            held.iter().filter(arrow).count()
+        };
+        assert_eq!(
+            (on_string(-0.5, 2), on_string(0.1, 1), on_string(0.1, 0)),
+            (1, 0, 0)
+        );
+        // The string goes back with the arrow, and does not stretch.
+        for i in 0..20 {
+            let (limbs, halves) = bow_pieces(BRACED_M + (DRAWN_M - BRACED_M) * i as f32 / 19.0);
+            for (limb, half) in limbs.iter().zip(halves) {
+                let long = half.transform_vector3(Vec3::Y).length();
+                assert!((long - 0.73).abs() < 0.002, "{long}");
+                let tip = limb.transform_point3(Vec3::Y * 0.745);
+                assert!(tip.distance(half.transform_point3(Vec3::ZERO)) < 1e-4 && tip.z < 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_thrown_spear_is_no_longer_in_the_hand() {
+        let spears = |throwing: f32, left: usize| {
+            let with = Carrying {
+                spears: left,
+                ..hunter(Act::None, Some(throwing))
+            };
+            let still = Motion::default();
+            let held = props(Some(TaskKind::Throw), still, &with);
+            held.iter()
+                .filter(|h| matches!(h, Held::Turned(..)))
+                .count()
+        };
+        // Two in hand, and one once the other flies.
+        assert_eq!(spears(-0.5, 2), 2);
+        assert_eq!(spears(0.1, 1), 1);
+        assert_eq!(spears(0.1, 0), 0);
     }
 
     #[test]

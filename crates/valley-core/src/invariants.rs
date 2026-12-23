@@ -40,6 +40,8 @@ pub enum InvariantKind {
     LogStockConservation,
     StoneStockConservation,
     HareConservation,
+    DeerConservation,
+    HuntingConservation,
     CordConservation,
     StructuralBounds,
     GenerationConsistency,
@@ -330,7 +332,8 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     let energy_diff = (state.totals.initial_kcal
         + state.totals.regrown_kcal
         + state.totals.fish_grown_kcal
-        + state.totals.hare_kcal)
+        + state.totals.hare_kcal
+        + state.totals.venison_kcal)
         - (end_energy_total
             + state.totals.metabolized_kcal
             + state.totals.lost_kcal
@@ -443,11 +446,12 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
 
     let hares = &state.hares;
     let traps = &state.traps;
-    let hare_diff = hares.born - hares.list.len() as i64 - hares.died - traps.trapped;
+    let hare_diff =
+        hares.born - hares.list.len() as i64 - hares.died - traps.trapped - state.arms.hares_hit;
     let held = traps.list.iter().filter(|t| t.holds.is_some()).count() as i64;
     let catch_diff = traps.trapped - held - traps.skinned - traps.rotted;
     let skins: i64 = state.foragers.iter().map(|p| p.skins.count()).sum();
-    let skin_diff = traps.skinned - skins - traps.skins_rotted;
+    let skin_diff = traps.skinned + state.arms.hares_skinned - skins - traps.skins_rotted;
     if hare_diff != 0 || catch_diff != 0 || skin_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::HareConservation,
@@ -455,6 +459,19 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
                 "valley hare conservation discrepancy: {hare_diff}, {catch_diff} caught, \
                  {skin_diff} skins"
             ),
+        ));
+    }
+    for fault in state.deer.faults(config, state.minute) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::DeerConservation,
+            fault,
+        ));
+    }
+    let hunting = crate::weapons::faults(state);
+    for fault in hunting.into_iter().chain(crate::carcass::faults(state)) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::HuntingConservation,
+            fault,
         ));
     }
     for fault in crate::cord::gear_faults(state) {

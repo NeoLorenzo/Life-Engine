@@ -32,7 +32,12 @@ const HOME: Color32 = Color32::from_rgb(112, 72, 118);
 pub const fn skill_icon(skill: Skill) -> Icon {
     match skill {
         Skill::Fire => Icon::Fire,
-        Skill::FishSpear => Icon::Spear,
+        Skill::FishSpear => Icon::FishSpear,
+        Skill::Spear => Icon::Spear,
+        Skill::Hunting => Icon::Deer,
+        Skill::Bow => Icon::Bow,
+        Skill::Arrows => Icon::Arrow,
+        Skill::Shooting => Icon::Shooting,
         Skill::Spit => Icon::Cook,
         Skill::Flakes => Icon::Flake,
         Skill::Bark => Icon::Bark,
@@ -55,7 +60,13 @@ pub const fn skill_icon(skill: Skill) -> Icon {
 
 const fn cloth(skill: Skill) -> Color32 {
     match skill {
-        Skill::FishSpear | Skill::Traps => FOOD,
+        Skill::FishSpear
+        | Skill::Traps
+        | Skill::Spear
+        | Skill::Hunting
+        | Skill::Bow
+        | Skill::Arrows
+        | Skill::Shooting => FOOD,
         Skill::Fire | Skill::Spit | Skill::Rack => FIRE,
         Skill::Flakes | Skill::FlakedAxe | Skill::TranchetAxe | Skill::GroundAxe => STONE,
         Skill::Bark | Skill::Cord | Skill::Tray | Skill::Strap => FIBRE,

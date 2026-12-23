@@ -21,6 +21,8 @@ const BIRTH_STREAM_SALT: u32 = 0x4249_5254;
 const FATE_STREAM_SALT: u32 = 0x4641_5445;
 const HARE_LAND_STREAM_SALT: u32 = 0x4841_4c41;
 const HARES_STREAM_SALT: u32 = 0x4841_5245;
+const DEER_LAND_STREAM_SALT: u32 = 0x4445_4c41;
+const DEER_STREAM_SALT: u32 = 0x4445_4552;
 const TRAPS_STREAM_SALT: u32 = 0x5452_4150;
 const TRAP_IDEA_STREAM_SALT: u32 = 0x5452_4944;
 const FISH_STREAM_SALT: u32 = 0x4649_5348;
@@ -28,6 +30,11 @@ const FISH_SIZE_STREAM_SALT: u32 = 0x4653_495a;
 const IDEA_STREAM_SALT: u32 = 0x4944_4541;
 const LESSON_STREAM_SALT: u32 = 0x4c45_5353;
 const SHELTER_SEEN_STREAM_SALT: u32 = 0x5348_4944;
+const SHOT_STREAM_SALT: u32 = 0x5348_4f54;
+const WOUND_STREAM_SALT: u32 = 0x574f_554e;
+const STALK_STREAM_SALT: u32 = 0x5354_414c;
+const TRAIL_STREAM_SALT: u32 = 0x5452_4c53;
+const BREAKS_STREAM_SALT: u32 = 0x4252_4b53;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
 #[inline]
@@ -151,6 +158,10 @@ pub enum StreamKind {
     Hares {
         day: u32,
     },
+    DeerLand,
+    Deer {
+        day: u32,
+    },
     Traps {
         minute: Minute,
     },
@@ -180,6 +191,31 @@ pub enum StreamKind {
     },
     /// Whether someone who passes a shelter sees how it is made.
     ShelterSeen {
+        minute: Minute,
+        forager_id: u32,
+    },
+    /// `cs` is the hundredth of a second of the run.
+    Shot {
+        cs: i64,
+        forager_id: u32,
+    },
+    /// Whether a spear or arrow breaks where it comes down.
+    Breaks {
+        cs: i64,
+        forager_id: u32,
+    },
+    /// What a hit does to the deer.
+    Wound {
+        cs: i64,
+        deer: u32,
+    },
+    /// Whether deer notice somebody who creeps or keeps still.
+    Stalk {
+        minute: Minute,
+        forager_id: u32,
+    },
+    /// Whether somebody finds the next blood or track of a deer.
+    Trail {
         minute: Minute,
         forager_id: u32,
     },
@@ -230,6 +266,10 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         StreamKind::Hares { day } => {
             mix_seed(root ^ HARES_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
         }
+        StreamKind::DeerLand => mix_seed(root ^ DEER_LAND_STREAM_SALT),
+        StreamKind::Deer { day } => {
+            mix_seed(root ^ DEER_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
+        }
         StreamKind::Traps { minute } => {
             mix_seed(root ^ TRAPS_STREAM_SALT ^ mix_seed(minute_person_tag(minute, 0)))
         }
@@ -261,6 +301,21 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         StreamKind::ShelterSeen { minute, forager_id } => {
             let tag = mix_seed(minute_person_tag(minute, forager_id));
             mix_seed(root ^ SHELTER_SEEN_STREAM_SALT ^ tag)
+        }
+        StreamKind::Shot { cs, forager_id } => {
+            mix_seed(root ^ SHOT_STREAM_SALT ^ mix_seed(minute_person_tag(Minute(cs), forager_id)))
+        }
+        StreamKind::Breaks { cs, forager_id } => mix_seed(
+            root ^ BREAKS_STREAM_SALT ^ mix_seed(minute_person_tag(Minute(cs), forager_id)),
+        ),
+        StreamKind::Wound { cs, deer } => {
+            mix_seed(root ^ WOUND_STREAM_SALT ^ mix_seed(minute_person_tag(Minute(cs), deer)))
+        }
+        StreamKind::Stalk { minute, forager_id } => {
+            mix_seed(root ^ STALK_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::Trail { minute, forager_id } => {
+            mix_seed(root ^ TRAIL_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
         }
     };
     normalize_seed(mixed)

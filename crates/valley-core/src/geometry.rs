@@ -36,6 +36,12 @@ pub const fn distance(a: PointCm, b: PointCm) -> Cm {
     Cm(distance_sq(a, b).isqrt() as i32)
 }
 
+/// Whether two points are further than `reach` apart along either axis, which is quick to tell.
+#[inline]
+pub const fn is_far(a: PointCm, b: PointCm, reach: i64) -> bool {
+    a.x.0.abs_diff(b.x.0) as i64 > reach || a.y.0.abs_diff(b.y.0) as i64 > reach
+}
+
 /// Straight-line distance rounded up to whole centimetres.
 #[inline]
 pub const fn distance_up(a: PointCm, b: PointCm) -> Cm {
