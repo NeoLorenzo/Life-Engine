@@ -488,6 +488,12 @@ pub(crate) fn make_weapon(
         craft.cuts_one_in(),
         state.foragers[id].weapons.worked[craft as usize],
     );
+    if done && craft == Craft::Bow {
+        // The string is cut before the last strokes blunt the flake. As with an axe, it stays with
+        // the bow wherever that ends up.
+        tie_up(state, id, Job::Bow);
+        state.totals.cord.ties_gone += i64::from(state.config.bow_cord_cm.0);
+    }
     cut(state, id, (worked + minutes) / n - worked / n);
     let weapons = &mut state.foragers[id].weapons;
     let worked = &mut weapons.worked[craft as usize];
@@ -529,9 +535,6 @@ pub(crate) fn make_weapon(
             weapons.staves -= 1;
             weapons.bows += 1;
             arms.bows.made += 1;
-            tie_up(state, id, Job::Bow);
-            // As with an axe, the string stays with the bow wherever that ends up.
-            state.totals.cord.ties_gone += i64::from(state.config.bow_cord_cm.0);
             Some(HuntNews::MadeABow)
         }
     }

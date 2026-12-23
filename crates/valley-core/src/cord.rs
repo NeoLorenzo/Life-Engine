@@ -744,7 +744,12 @@ fn spare_for(config: &ValleyConfig, giver: &Forager, asker: &Forager) -> (i32, C
         return (0, Cm(0), Cm(0));
     };
     let lacks = asker.gear.lacks(job.needs(config));
-    let own = giver.job.map_or(Needs::default(), |job| job.needs(config));
+    let mut own = giver.job.map_or(Needs::default(), |job| job.needs(config));
+    // Whoever has the stave of a bow to make keeps the string for it.
+    let arms = &giver.weapons;
+    if arms.staves > 0 && arms.bows == 0 && giver.job != Some(Job::Bow) {
+        own.cord.0 += config.bow_cord_cm.0;
+    }
     // Nobody gives away the flake they cut with.
     let edge = lacks.edge && asker.gear.core == 0 && asker.stone == 0 && giver.gear.flakes > 1;
     let cord = (giver.gear.cord.0 - own.cord.0).clamp(0, lacks.cord.0);
@@ -1067,6 +1072,37 @@ mod tests {
         assert_eq!(s.foragers[1].gear.cord, Cm(300) - s.config.axe_cord_cm);
         assert!(matches!(&events[..], [ValleyEvent::Gear(e)] if e.kcal == 0));
         assert!(tie_of(&s.foragers[1].ties, 0).credit > 0);
+    }
+
+    #[test]
+    fn whoever_has_a_bow_to_make_keeps_the_string_for_it() {
+        for staves in [0, 1] {
+            let mut s = two_people();
+            knows_well(&mut s, 1, 0);
+            let string = s.config.bow_cord_cm;
+            s.foragers[1].gear = gear(0, string.0 + 100);
+            s.foragers[1].weapons.staves = staves;
+            s.foragers[0].job = Some(Job::Shelter { from: 0, to: 4 });
+            ask_for_gear(&mut s, 0, &[1], Minute(0), &mut Vec::new());
+            let left = if staves > 0 { string } else { Cm(0) };
+            assert_eq!(s.foragers[1].gear.cord, left);
+        }
+    }
+
+    #[test]
+    fn a_bow_is_strung_even_when_the_last_stroke_blunts_the_last_flake() {
+        use crate::weapons::{Craft, make_weapon};
+        let mut s = two_people();
+        let (flake, bow) = (s.config.flake_cut_minutes.0, Craft::Bow.minutes(&s.config));
+        let p = &mut s.foragers[0];
+        p.gear = gear(0, s.config.bow_cord_cm.0);
+        (p.gear.flakes, p.gear.cut_minutes) = (1, flake - 1);
+        p.weapons.staves = 1;
+        // Three minutes of scraping cut as much as one of cutting.
+        p.weapons.worked[Craft::Bow as usize] = bow - 3;
+        assert!(make_weapon(&mut s, 0, Craft::Bow, 3).is_some());
+        let p = &s.foragers[0];
+        assert_eq!((p.weapons.bows, p.gear.flakes, p.gear.cord), (1, 0, Cm(0)));
     }
 
     #[test]
