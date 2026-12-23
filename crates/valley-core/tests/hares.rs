@@ -1,10 +1,11 @@
 //! Hares live by the feeding spots of the valley, rest by day, run from people, breed and die.
 
+use crate::shared_land::create_valley;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use valley_core::calendar::{dawn_minute, dusk_minute};
 use valley_core::config::ValleyConfig;
-use valley_core::engine::{ValleyState, advance_valley, create_valley, step_valley};
+use valley_core::engine::{ValleyState, advance_valley, step_valley};
 use valley_core::geometry::distance;
 use valley_core::hares::{Doing, HEARTH_CLEARANCE_CM, Hare, SPOT_RADIUS_CM, pass_through};
 use valley_core::invariants::check_valley_invariants;

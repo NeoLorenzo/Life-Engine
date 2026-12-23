@@ -1,9 +1,8 @@
 //! People drink and fish at the water beside them, not at a bank down the shore or across the river.
 
+use crate::shared_land::create_valley;
 use valley_core::config::ValleyConfig;
-use valley_core::engine::{
-    Forager, ValleyEvent, ValleyWorkspace, advance_valley_with_cache, create_valley,
-};
+use valley_core::engine::{Forager, ValleyEvent, ValleyWorkspace, advance_valley_with_cache};
 use valley_core::geometry::distance;
 use valley_core::tasks::ActionReason;
 use valley_core::units::{Cm, Minute, PointCm};
