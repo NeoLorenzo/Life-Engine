@@ -32,6 +32,7 @@ use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
+use crate::evening::{EveningDetail, lap_of};
 use crate::fibre::{Fibre, STRIP_WIDE_M};
 use crate::ground::Ground;
 use crate::hunt::HuntSnap;
@@ -128,6 +129,8 @@ pub struct PersonSnap {
     pub height_cm: i32,
     pub weight_kg: i32,
     pub carried_by: Option<usize>,
+    /// Whose lap they sleep on.
+    pub on_lap_of: Option<usize>,
     pub walking: bool,
     /// The plant or stone being worked at.
     pub plant: Option<usize>,
@@ -291,6 +294,7 @@ pub struct FollowedDetail {
     pub total_ties: usize,
     pub close_ties: usize,
     pub top_ties: Vec<TieSummary>,
+    pub evening: EveningDetail,
     pub active_route_line: Vec<[f32; 3]>,
     pub remembered_ways: Vec<Vec<[f32; 3]>>,
 }
@@ -942,6 +946,7 @@ pub fn extract_live_snapshot(
             height_cm: p.nature.height_cm.0,
             weight_kg: p.nature.weight_kg.0,
             carried_by,
+            on_lap_of: lap_of(state, p),
             walking,
             plant: plant_at_work(state, p.id, state.minute).or_else(|| tree_picked(state, p)),
             carrying: carrying_of(state, p, &goods),
@@ -1316,6 +1321,7 @@ fn extract_followed_detail(
         total_ties,
         close_ties,
         top_ties: ties_vec,
+        evening: EveningDetail::of(state, p),
         active_route_line,
         remembered_ways,
     }
@@ -1373,6 +1379,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingHome) => "Going home",
         Some(ActionReason::Sleepy) => "Tired",
         Some(ActionReason::ByTheFire) => "Sitting by the fire",
+        Some(ActionReason::GoingToTheFire) => "Going to sit by the fire",
         Some(ActionReason::FillingALoad) => "Filling a load",
         Some(ActionReason::Satiated) => "Satiated",
         Some(ActionReason::WaitingToSwap) => "Waiting to swap",

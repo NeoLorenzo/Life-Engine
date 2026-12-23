@@ -306,6 +306,7 @@ pub enum ValleyEvent {
     Born(BornEvent),
     Fed(FedEvent),
     Carried(CarriedEvent),
+    Told(crate::evenings::ToldEvent),
 }
 
 impl ValleyEvent {
@@ -356,6 +357,7 @@ impl ValleyEvent {
             Self::Born(e) => Some(e.forager_id),
             Self::Fed(e) => Some(e.forager_id),
             Self::Carried(e) => Some(e.forager_id),
+            Self::Told(e) => Some(e.forager_id),
             _ => None,
         }
     }
@@ -717,6 +719,9 @@ pub struct Forager {
     pub skins: Skins,
     pub weapons: crate::weapons::Weapons,
     pub hunting: crate::hunting::Hunting,
+    /// What they lived through and what others told them.
+    pub tales: crate::tales::Tales,
+    pub evening: crate::evenings::EveningSoFar,
     /// Leaves they are carrying.
     pub leaves: Kg,
     /// The bed they lie on at home.
@@ -930,6 +935,8 @@ impl Forager {
             asks_strangers: false,
             feeds_asker: false,
             asker_first: false,
+            regards_asker: 0,
+            regarded_by_asker: 0,
             wood: self.wood,
             wood_stock_target: self.nature.wood_stock_target,
             forage_rate: self.skills.forage_rate,
@@ -1019,6 +1026,8 @@ pub struct ValleyState {
     pub carcasses: Carcasses,
     /// Spears and arrows, and what they were thrown or shot at.
     pub arms: crate::weapons::Arms,
+    /// What is being told at the fires.
+    pub talks: Vec<crate::evenings::Talk>,
     pub stocks: PlaceStocks,
     pub foragers: Vec<Forager>,
     pub groups: Vec<Group>,
@@ -1400,6 +1409,8 @@ impl ValleyState {
         .with_skin_work(skin_work(self, id, firelight))
         .with_roof(roof_of(self, id, minute))
         .with_hunt(crate::hunting::hunt_seen(self, id, minute))
+        .with_evening(crate::evenings::evening_of(self, id, minute))
+        .with_hearsay(crate::tales::Hearsay::of(&self.config, person))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -1988,6 +1999,7 @@ fn settle_valley(
         traps: Traps::default(),
         carcasses: Carcasses::default(),
         arms: crate::weapons::Arms::default(),
+        talks: Vec::new(),
         stocks,
         foragers,
         groups,

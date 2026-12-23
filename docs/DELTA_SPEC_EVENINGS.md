@@ -60,7 +60,7 @@ it. A tale is never changed on the way: there are no lies and no mistakes in thi
   same fire, and someone who has heard that the other can do a thing asks to be shown that thing first.
   The chance an hour is the same as before.
 - *Ties.* Sitting together counts as time together, as it always has.
-- *Regard.* Hearing that somebody gave is worth some minutes of acquaintance with them, and hearing
+- *Regard.* Hearing that somebody gave, or came to a skill, is worth some minutes of acquaintance with them, and hearing
   that they refused costs as many. It fades the better the two know each other. It sways whom people
   ask first, whom they give to, and whose fire they like. Regard is worked out from the tales a person
   holds, so it is their own, and it goes when they forget.
@@ -71,11 +71,11 @@ others, and the viewer only counts who is well spoken of.
 
 ## Agent Boundary (`LocalView`)
 
-`ForagerView` gets `evening`: the lit fires within earshot, who sits at each or is awake around it
-(only people they know), whether they are welcome where they sit, and whether it is their turn to
-speak. It also gets what they have heard of food places, out of their own memory. A listener learns
-only what the teller already held, and only by sitting there. Nobody learns of a death that nobody
-saw.
+`ForagerView` gets `evening`: which lit fire within earshot they would rather sit at than at home,
+and whether they would rather stay where they sit. Only people awake whom they know weigh in it. It
+also gets what they have heard of food places, out of their own memory. A listener learns only what
+the teller already held, and only by sitting there. Nobody learns of a death that nobody saw. Who
+speaks next is nobody's decision: whoever there has the strongest wish begins.
 
 ## Config & Anchoring
 

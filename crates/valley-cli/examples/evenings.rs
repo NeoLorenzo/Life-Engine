@@ -1,5 +1,5 @@
 //! What people do after dark, and what it brings: hours awake and asleep, how many sit together,
-//! skills, ties, and who is alive.
+//! what they talk of, tales, skills, ties, and who is alive.
 //!
 //! `cargo run --release -p valley-cli --example evenings -- <days> <threads> <seed> [<seed> ...]`
 
@@ -11,6 +11,7 @@ use valley_core::calendar::is_daylight;
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{DeathCause, ValleyWorkspace, advance_valley_with_cache, create_valley};
 use valley_core::geometry::distance;
+use valley_core::tales::Tale;
 use valley_core::tasks::TaskKind;
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
@@ -30,6 +31,8 @@ fn report(seed: u32, days: i64) -> String {
     // Minutes asleep and awake in the dark, and minutes awake in the dark with so many others.
     let (mut lives, mut asleep, mut awake) = (0i64, 0i64, 0i64);
     let mut together = [0i64; 9];
+    // Looks at a fire where something is told, by what it is about.
+    let mut talk: BTreeMap<String, i64> = BTreeMap::new();
     for step in 1..=days * MINUTES_PER_DAY / STEP {
         let at = Minute(step * STEP);
         advance_valley_with_cache(&mut state, at, &mut workspace);
@@ -40,6 +43,9 @@ fn report(seed: u32, days: i64) -> String {
                     .as_ref()
                     .is_some_and(|t| !matches!(t.kind, TaskKind::Sleep | TaskKind::Walk))
         };
+        for t in &state.talks {
+            *talk.entry(kind(&t.tale)).or_default() += 1;
+        }
         for p in &state.foragers {
             if !p.alive || p.nature.work_per_mille.0 < 1_000 {
                 continue;
@@ -93,6 +99,24 @@ fn report(seed: u32, days: i64) -> String {
         n * 10 / grown.len().max(1)
     };
     let wakes = state.totals.wake_ups;
+    let tales = || grown.iter().flat_map(|p| p.tales.0.iter());
+    let heard = tales().filter(|h| h.from.is_some()).count();
+    let of_the_dead = tales()
+        .filter(|h| !state.foragers[h.tale.who].alive)
+        .count();
+    let looks: i64 = talk.values().sum();
+    let talk: Vec<String> = talk
+        .iter()
+        .map(|(k, n)| format!("{k} {}%", n * 100 / looks.max(1)))
+        .collect();
+    let regarded: Vec<i64> = (state.foragers.iter().filter(|p| p.alive))
+        .map(|p| {
+            grown
+                .iter()
+                .map(|o| o.tales.regard(&state.config, p.id))
+                .sum()
+        })
+        .collect();
     let mut out = format!(
         "== seed {seed}, {days} days: {} alive ({} grown), {starved} starved, {} s, {wakes} wakes\n",
         alive.count(),
@@ -126,7 +150,28 @@ fn report(seed: u32, days: i64) -> String {
         close(1_440),
         close(7_200)
     );
+    let _ = writeln!(
+        out,
+        "told of: {}\ntales a grown-up x10: {}, {heard} heard and {} seen, passed on up to {} \
+         times, {of_the_dead} of people now dead; regard for one person, in minutes, {:?} to {:?}",
+        talk.join(", "),
+        tales().count() * 10 / grown.len().max(1),
+        tales().count() - heard,
+        tales().map(|h| h.mouths).max().unwrap_or(0),
+        regarded.iter().min(),
+        regarded.iter().max(),
+    );
     out
+}
+
+/// What a tale is about, in one word.
+fn kind(tale: &Tale) -> String {
+    let words = format!("{:?}", tale.what);
+    words
+        .split([' ', '{'])
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn main() {

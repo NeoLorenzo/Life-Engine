@@ -8,6 +8,7 @@ mod camera;
 mod camp;
 mod charts;
 mod deer;
+mod evening;
 mod feed;
 mod fibre;
 mod flora;

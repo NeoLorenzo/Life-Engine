@@ -26,6 +26,7 @@ use crate::cord::{
 };
 use crate::drying::{hang_per_hour, rack_pays, store_pays};
 use crate::engine::{Forager, TripGoal};
+use crate::evenings::Evening;
 use crate::fire::campfire_burn;
 use crate::food::{FoodKind, carried_by_food, carried_kcal, raw_kcal, shelf_life_of};
 use crate::geometry::{distance, distance_sq};
@@ -38,7 +39,7 @@ use crate::nature::{PersonNature, trait_factor, wood_armful};
 use crate::perception::{Checked, CropSeen};
 use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
 use crate::routes::{
-    KnowledgeCache, NavMap, SharedNavScratch, cached_height, estimate_minutes,
+    KnowledgeCache, NavMap, SharedNavScratch, cached_height, estimate_minutes, frontier_toward,
     known_components_ref, nearest_frontier_scratch, route_triangle_scratch,
     standing_triangle_scratch,
 };
@@ -47,6 +48,7 @@ use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
 use crate::store_tiers::{StoreTier, is_full, next_known, room_kcal};
 use crate::stores::{day_kcal, store_kcal};
+use crate::tales::Hearsay;
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, loaded_speed};
 use crate::tidy::{Mess, mess_bearable};
 use crate::trade::{buying_pays, known_terms, selling_pays, spare_wood, wanted_wood};
@@ -188,6 +190,8 @@ pub struct ForagerView<'a> {
     others_build: [bool; 2],
     roof: Roof,
     hunt: Option<HuntSeen>,
+    evening: Evening,
+    hearsay: Hearsay,
 }
 
 impl<'a> ForagerView<'a> {
@@ -234,6 +238,8 @@ impl<'a> ForagerView<'a> {
             others_build: [false; 2],
             roof: Roof::default(),
             hunt: None,
+            evening: Evening::default(),
+            hearsay: Hearsay::default(),
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -336,6 +342,17 @@ impl<'a> ForagerView<'a> {
     #[inline]
     fn home_store_kcal(&self) -> i64 {
         store_kcal(&self.person.store) + self.shared_store_kcal
+    }
+
+    pub(crate) fn with_evening(mut self, evening: Evening) -> Self {
+        self.evening = evening;
+        self
+    }
+
+    /// Hands them what they were told of food.
+    pub(crate) fn with_hearsay(mut self, hearsay: Hearsay) -> Self {
+        self.hearsay = hearsay;
+        self
     }
 
     #[inline]
@@ -900,6 +917,37 @@ fn work_at(
     }
 }
 
+/// The edge of the land they know that is nearest to the nearest food they were told of beyond it.
+fn way_to_told_food(
+    view: &ForagerView<'_>,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+) -> Option<PointCm> {
+    let person = view.person;
+    let unseen = |place: &usize| {
+        let patch = view.places.patch[*place] as usize;
+        !person.memory.known_patches[patch]
+    };
+    let at = |place: usize| PointCm::new(Cm(view.places.x[place]), Cm(view.places.y[place]));
+    let bodies = person.memory.known_banks.known_body_set();
+    let waters = (view.hearsay.waters())
+        .filter(|(body_id, _)| !bodies.contains(body_id))
+        .map(|(_, at)| at);
+    let told = (view.hearsay.places().filter(unseen).map(at))
+        .chain(waters)
+        .filter(|&p| in_range(person, p))
+        .min_by_key(|&p| (distance_sq(p, person.position), p.x.0, p.y.0))?;
+    frontier_toward(
+        view.nav,
+        &person.memory.knowledge,
+        wades(&person.nature),
+        person.position,
+        told,
+        kcache,
+        shared,
+    )?
+}
+
 fn explore(
     view: &ForagerView<'_>,
     reason: ActionReason,
@@ -908,6 +956,12 @@ fn explore(
     kcache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
 ) -> TaskChoice {
+    if reason == ActionReason::SeekingFood
+        && let Some(point) = way_to_told_food(view, kcache, shared)
+        && can_visit(view, point, speed_cm_per_min, &mut shared.height_cache)
+    {
+        return TaskChoice::walk_to(point, reason);
+    }
     if let Some(point) = nearest_frontier_scratch(
         view.nav,
         &view.person.memory.knowledge,
@@ -1577,7 +1631,7 @@ fn fish_the_near_side(
 /// The hourly catch, raw, that a person expects from a water.
 fn catch_rate(view: &ForagerView<'_>, body_id: i32) -> i32 {
     let person = view.person;
-    match person.fish_memory.get(&body_id) {
+    let own = match person.fish_memory.get(&body_id) {
         Some(mem) if mem.capacity > 0 => {
             (i64::from(person.skills.fish_rate) * i64::from(mem.stock))
                 .div_euclid(i64::from(mem.capacity)) as i32
@@ -1585,7 +1639,8 @@ fn catch_rate(view: &ForagerView<'_>, body_id: i32) -> i32 {
         Some(_) => 0,
         None if is_puddle(view.nav, view.config, body_id) => 0,
         None => untried_fish_rate(view.config, person),
-    }
+    };
+    view.hearsay.catch(body_id, own, person.skills.fish_rate)
 }
 
 /// Firewood for the fire at home before there is a catch to cook on it.
@@ -2183,8 +2238,11 @@ fn food_goal_body(
     } else {
         0
     };
+    let heard_or_fished = |body_id: i32| {
+        person.fish_memory.contains_key(&body_id) || view.hearsay.tells_of_water(body_id)
+    };
     let fish_rate_at = |body_id: i32| -> i32 {
-        if person.fish_memory.contains_key(&body_id) {
+        if heard_or_fished(body_id) {
             cooked(catch_rate(view, body_id))
         } else if is_puddle(view.nav, view.config, body_id) {
             0
@@ -2297,10 +2355,23 @@ fn food_goal_body(
         }
         let expect = StockExpecter::for_person(view.config, person, kind, view.minute);
         let checked = &memory.checked[kind as usize];
+        let as_told = |id: usize, own: i32| {
+            view.hearsay.stock(id, own, |minute, left| {
+                let seen = Checked {
+                    minute: minute.0,
+                    stock: left,
+                    logs: 0,
+                    leaves_gone: 0,
+                    fibre_gone: 0,
+                };
+                expect.expected(places.plant_count(id), Some(&seen), share)
+            })
+        };
         for (&id, seen) in checked {
             if seen.minute >= expect.start_minute {
                 let id = id as usize;
-                let stock = expect.expected(places.plant_count(id), Some(seen), share);
+                let own = expect.expected(places.plant_count(id), Some(seen), share);
+                let stock = as_told(id, own);
                 search.weigh(id, stock, full, &mut found, kcache, shared, first_tri);
             }
         }
@@ -2329,7 +2400,8 @@ fn food_goal_body(
                             .get(&(id as u32))
                             .is_none_or(|c| c.minute < expect.start_minute);
                         if unchecked {
-                            let stock = expect.unchecked_stock(places.plant_count(id), share);
+                            let own = expect.unchecked_stock(places.plant_count(id), share);
+                            let stock = as_told(id, own);
                             search.weigh(id, stock, full, &mut found, kcache, shared, first_tri);
                         }
                     }
@@ -2389,7 +2461,11 @@ fn food_goal_body(
         let known_bodies = person.memory.known_banks.known_body_set();
         let unfished = untried;
         let mut top_rate = unfished;
-        for &body_id in person.fish_memory.keys() {
+        let told_of: Vec<i32> = (view.hearsay.waters())
+            .map(|(body_id, _)| body_id)
+            .filter(|body_id| !person.fish_memory.contains_key(body_id))
+            .collect();
+        for &body_id in person.fish_memory.keys().chain(&told_of) {
             if known_bodies.contains(&body_id) {
                 top_rate = top_rate.max(fish_rate_at(body_id));
             }
@@ -2445,6 +2521,7 @@ fn food_goal_body(
             let mut pending: Vec<(i32, i64)> = person
                 .fish_memory
                 .keys()
+                .chain(&told_of)
                 .copied()
                 .filter(|&body_id| {
                     known_bodies.contains(&body_id) && fish_rate_at(body_id) > pick_cost
@@ -2548,7 +2625,7 @@ fn food_goal_body(
                 shared.body_stamp[slot] = bstamp;
                 if person.memory.known_banks.contains_body_slot(slot) {
                     let b = boxes[slot];
-                    let rate = if person.fish_memory.contains_key(&b.id) {
+                    let rate = if heard_or_fished(b.id) {
                         fish_rate_at(b.id)
                     } else {
                         unknown_rate
@@ -2584,7 +2661,7 @@ fn food_goal_body(
                     }
                     // From here on only waters they remember as better than the rest can win.
                     if hopeless(unknown_rate, rm, best_score) {
-                        for body_id in person.fish_memory.keys() {
+                        for body_id in person.fish_memory.keys().chain(&told_of) {
                             if let Ok(slot) = boxes.binary_search_by_key(body_id, |b| b.id) {
                                 take_slot(slot, best_score, &mut ready, shared);
                             }
@@ -3416,7 +3493,10 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
     {
         return work;
     }
-    TaskChoice::rest(ActionReason::ByTheFire)
+    match view.evening.go {
+        Some(fire) if at_hearth(person) => TaskChoice::walk_to(fire, ActionReason::GoingToTheFire),
+        _ => TaskChoice::rest(ActionReason::ByTheFire),
+    }
 }
 
 /// Working on a skin the household has a use for, with nothing better to do.
@@ -3521,6 +3601,13 @@ pub fn decide_task_with_workspace(
 
     if severe {
         return water_goal(view, true, speed, kcache, shared);
+    }
+    // Hunger with food at home and sleep take people from the fire before they tire of the company.
+    if view.evening.stay
+        && !sleepy(view.config, person, view.minute)
+        && !(person.hungry && view.home_store_kcal() > 0)
+    {
+        return TaskChoice::rest(ActionReason::ByTheFire);
     }
     if must_go_home(view, speed, &mut shared.height_cache) {
         return hunt::by_the_camp(view, speed, shared)

@@ -18,6 +18,7 @@ use valley_core::engine::{Forager, ValleyState};
 use valley_core::tasks::{ActionReason, TaskKind};
 
 use crate::camp::Piece;
+use crate::evening::{self, Sitting};
 use crate::fibre::push_nettle;
 use crate::geometry::ModelMeshData;
 use crate::goods::{FUR, Flesh, SHEET_BARK, coil_turn, push_leaf, skin_mesh};
@@ -203,6 +204,10 @@ const CROSS_LEGGED: Pose = Pose {
 };
 
 impl Pose {
+    pub const fn cross_legged() -> Self {
+        CROSS_LEGGED
+    }
+
     fn mix(&self, to: &Pose, t: f32) -> Pose {
         let l = |a: f32, b: f32| a + (b - a) * t;
         let p = |a: [f32; 2], b: [f32; 2]| [l(a[0], b[0]), l(a[1], b[1])];
@@ -319,6 +324,8 @@ pub struct Carrying {
     /// How far through driving the spear down at a fish.
     pub thrust: Option<f32>,
     pub act: Act,
+    /// How they sit by the fire of an evening.
+    pub sitting: Option<Sitting>,
     /// Seconds since they let go of a spear or an arrow, or before that until they do, below 0.
     pub throwing: Option<f32>,
     /// Whether that is an arrow.
@@ -422,7 +429,7 @@ pub fn ease(t: f32) -> f32 {
 }
 
 /// 0 to 1 and back over `from..to`, flat at 1 for the middle of it.
-fn pulse(t: f32, from: f32, to: f32) -> f32 {
+pub fn pulse(t: f32, from: f32, to: f32) -> f32 {
     let ramp = (to - from) * 0.35;
     ease((t - from) / ramp) * ease((to - t) / ramp)
 }
@@ -693,7 +700,7 @@ fn seat_style(c: f32, id: usize) -> u32 {
     (visual_hash01((id as u32 * 7_919) ^ (spell * 104_729)) * 3.0) as u32
 }
 
-fn resting(c: f32, id: usize) -> Pose {
+pub fn resting(c: f32, id: usize) -> Pose {
     let a = c * TAU;
     let breath = 0.02 * (a * 5.0).sin();
     let look = 0.5 * a.sin();
@@ -1283,7 +1290,10 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -
     let c = m.cycle;
     match task {
         Some(TaskKind::Sleep) => sleeping(c),
-        Some(TaskKind::Rest) => resting(c, id),
+        Some(TaskKind::Rest) => match &with.sitting {
+            Some(sitting) => evening::pose(c, id, sitting),
+            None => resting(c, id),
+        },
         Some(TaskKind::Pick) => picking(c, id, with.fruit_up),
         Some(TaskKind::Nuts | TaskKind::Store) => nutting(c, with.fruit_up),
         Some(TaskKind::Fish) if with.spear => spear_fishing(c, with.thrust),
@@ -2017,7 +2027,10 @@ impl Figure {
 
     fn key(&self, id: usize) -> (Option<TaskKind>, bool, u32) {
         let style = match self.task {
-            Some(TaskKind::Rest) => seat_style(self.motion.cycle, id),
+            Some(TaskKind::Rest) => {
+                let sitting = self.with.sitting.map_or(0, |s| 1 + s.style());
+                seat_style(self.motion.cycle, id) + 3 * sitting
+            }
             _ => {
                 u32::from(self.motion.pause)
                     + 2 * u32::from(self.with.skinning)

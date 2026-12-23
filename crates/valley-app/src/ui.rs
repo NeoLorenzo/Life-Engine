@@ -1034,6 +1034,28 @@ impl ValleyApp {
 
         ui.add_space(6.0);
         card(ui, |ui| {
+            ui.label(RichText::new("By the fire").strong().color(INK_MAIN));
+            let evening = &d.evening;
+            for words in [&evening.now, &evening.heard].into_iter().flatten() {
+                ui.label(sentence(words, 12.0));
+            }
+            kv_row(ui, "Tales they can tell", &evening.tales.to_string());
+            kv_row(
+                ui,
+                "Heard good of them",
+                &format!("{} people", evening.well_spoken),
+            );
+            if evening.ill_spoken > 0 {
+                kv_row(
+                    ui,
+                    "Heard bad of them",
+                    &format!("{} people", evening.ill_spoken),
+                );
+            }
+        });
+
+        ui.add_space(6.0);
+        card(ui, |ui| {
             ui.label(RichText::new("Practice & Tools").strong().color(INK_MAIN));
             kv_row(
                 ui,
@@ -1940,6 +1962,21 @@ fn feed_row(ui: &mut Ui, news: &News) -> egui::Response {
     painter.galley(Pos2::new(text_at.x, below_y), below, INK_MUTED);
     painter.galley(Pos2::new(time_x, below_y), time, INK_MUTED);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A sentence with its names in ink and its camps in their colours.
+fn sentence(words: &[Part], size: f32) -> LayoutJob {
+    let mut text = LayoutJob::default();
+    for part in words {
+        let (words, colour) = match part {
+            Part::Say(words) => (words.clone(), INK_MUTED),
+            Part::Name(name) => (name.clone(), INK_MAIN),
+            Part::Camp(id) => (camp_name(Some(*id)), group_colour(Some(*id))),
+        };
+        let format = TextFormat::simple(FontId::proportional(size), colour);
+        text.append(&words, 0.0, format);
+    }
+    text
 }
 
 fn camp_name(group_id: Option<usize>) -> String {

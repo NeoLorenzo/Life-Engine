@@ -19,6 +19,7 @@ use valley_core::units::{MINUTES_PER_DAY, Minute, PointCm};
 
 use crate::badges::skill_icon;
 use crate::camera::Camera;
+use crate::evening::told_of;
 use crate::icons::Icon;
 use crate::season::crop_name;
 use crate::snapshot::{death_cause_label, reason_label};
@@ -74,11 +75,11 @@ pub struct Reporter {
     news: Vec<News>,
 }
 
-fn say(text: impl Into<String>) -> Part {
+pub fn say(text: impl Into<String>) -> Part {
     Part::Say(text.into())
 }
 
-fn who(id: usize) -> Part {
+pub fn who(id: usize) -> Part {
     Part::Name(format!("Forager {}", id + 1))
 }
 
@@ -342,7 +343,7 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::Drinking | R::SeekingWater => Icon::Water,
         R::GoingHome => Icon::Hut,
         R::Sleepy | R::GoingHomeToRest => Icon::Moon,
-        R::ByTheFire => Icon::Fire,
+        R::ByTheFire | R::GoingToTheFire => Icon::Fire,
         R::Foraging
         | R::FillingALoad
         | R::TakingALoadHome
@@ -575,6 +576,20 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             text.extend(from);
             told(skill_icon(e.skill), &[e.forager_id], text)
         }
+        ValleyEvent::Told(e) => {
+            let mut text = vec![who(e.forager_id), say(" told ")];
+            match e.listeners[..] {
+                [one] => text.push(who(one)),
+                [a, b] => text.extend([who(a), say(" and "), who(b)]),
+                _ => text.push(say(format!("{} others", e.listeners.len()))),
+            }
+            text.push(say(" by the fire of "));
+            text.extend(told_of(state, &e.tale, e.minute));
+            if let Some(from) = e.from {
+                text.extend([say(", as heard from "), who(from)]);
+            }
+            told(Icon::People, &[e.forager_id], text)
+        }
         ValleyEvent::Trap(e) => {
             let (icon, text) = match e.news {
                 TrapNews::Built => (Icon::Trap, " built a trap for hares"),
@@ -764,6 +779,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Made(e) => e.minute,
         ValleyEvent::Sale(e) => e.minute,
         ValleyEvent::Skill(e) => e.minute,
+        ValleyEvent::Told(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,

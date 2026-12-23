@@ -166,12 +166,26 @@ pub struct TiePerson {
     pub feeds_asker: bool,
     /// Whether that child is hungrier than they are, so that they keep nothing back.
     pub asker_first: bool,
+    /// What they make of what they were told of the asker, in minutes of acquaintance, and what the
+    /// asker makes of what they were told of them.
+    pub regards_asker: i64,
+    pub regarded_by_asker: i64,
     pub wood: Kg,
     pub wood_stock_target: Kg,
     pub forage_rate: i32,
     pub wood_rate: i32,
     pub give_goodwill_per_mille: PerMille,
     pub ties: TieMap,
+}
+
+impl TiePerson {
+    /// Their `tie` with the asker, with what others say of the asker counted in.
+    fn as_told(&self, tie: Tie) -> Tie {
+        Tie {
+            familiarity: tie.familiarity + self.regards_asker,
+            ..tie
+        }
+    }
 }
 
 #[inline]
@@ -466,7 +480,7 @@ pub fn give(
         && !goodwill_covers(
             config,
             people[giver_idx].give_goodwill_per_mille,
-            tie,
+            people[giver_idx].as_told(tie),
             kin_per_mille,
         )
     {
@@ -553,7 +567,7 @@ pub fn offer(
     if !known
         || spare < 1
         || lack_of(guest, GiftGood::Food) < 1
-        || !goodwill_covers(ctx.config, goodwill, tie, kin_per_mille)
+        || !goodwill_covers(ctx.config, goodwill, giver.as_told(tie), kin_per_mille)
     {
         return None;
     }
@@ -622,7 +636,12 @@ pub fn ask(
                 .feeds_asker
                 .cmp(&people[idx_a].feeds_asker)
                 .then_with(|| closeness_of(asker_id, id_b).cmp(&closeness_of(asker_id, id_a)))
-                .then_with(|| (y.familiarity - y.grievance).cmp(&(x.familiarity - x.grievance)))
+                .then_with(|| {
+                    let thinks = |tie: Tie, of: &TiePerson| {
+                        tie.familiarity + of.regarded_by_asker - tie.grievance
+                    };
+                    thinks(y, &people[idx_b]).cmp(&thinks(x, &people[idx_a]))
+                })
                 .then_with(|| id_a.cmp(&id_b))
         });
 
@@ -916,6 +935,8 @@ mod tests {
             asks_strangers: false,
             feeds_asker: false,
             asker_first: false,
+            regards_asker: 0,
+            regarded_by_asker: 0,
             wood: Kg::ZERO,
             wood_stock_target: Kg(24),
             forage_rate: 1_200,
@@ -952,6 +973,38 @@ mod tests {
         let mut walk_task = again.clone();
         walk_task.kind = TaskKind::Walk;
         assert!(count_together(&c, &mut people, 0, Some(&walk_task), &[1], Minute(640)).is_empty());
+    }
+
+    #[test]
+    fn what_others_say_counts_for_giving_to_someone_hardly_known() {
+        let config = ValleyConfig::flat_land();
+        let gives = |regards_asker: i64| {
+            let mut people = vec![person(0, Sex::Female), person(1, Sex::Male)];
+            people[0].hungry = true;
+            people[0].energy_kcal = Kcal(60_000);
+            people[1].carried = vec![FoodLot::new(FoodKind::Berries, Kcal(3_000), Minute(600))];
+            people[1].energy_kcal = Kcal(70_000);
+            people[1].task = Some(rest_task(&config, 600, 660, Kcal(70_000)));
+            people[1].regards_asker = regards_asker;
+            let little = Tie {
+                familiarity: 30,
+                ..NO_TIE
+            };
+            know(&mut people, 1, 0, little);
+            know(&mut people, 0, 1, little);
+            let mut totals = TieDayTotals::new(2);
+            let mut ctx = TieContext {
+                config: &config,
+                day_totals: &mut totals,
+                routes: None,
+                routes_map: None,
+            };
+            let asked = ask(&mut ctx, &mut people, 0, &[1], Minute(600), false, |_, _| 0);
+            matches!(asked.events[0], TieEvent::Gift(_))
+        };
+        assert!(!gives(0));
+        assert!(gives(1_000));
+        assert!(!gives(-1_000));
     }
 
     #[test]

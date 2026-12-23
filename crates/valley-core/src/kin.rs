@@ -203,9 +203,14 @@ pub fn parents_at_hearth(foragers: &[Forager], person: &Forager) -> Vec<usize> {
         .collect()
 }
 
-/// Whether a fire warms a sleeper: their group's, or with no group their own or that of an
-/// ungrouped living parent at their hearth.
+/// Whether a fire warms someone: the one they sit at away from home, else their group's, or with no
+/// group their own or that of an ungrouped living parent at their hearth.
 pub fn fire_warms(foragers: &[Forager], groups: &[Group], person: &Forager) -> bool {
+    if !crate::forager::at_hearth(person)
+        && let Some(burns) = crate::evenings::fire_away_burns(foragers, groups, person)
+    {
+        return burns;
+    }
     match person.group_id {
         Some(group_id) => groups[group_id].fire_lit,
         None => {
