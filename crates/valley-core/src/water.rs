@@ -77,10 +77,12 @@ impl core::fmt::Display for WaterError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct HeapItem {
-    priority: i64,
-    id: u32,
+/// A priority with the ID below it, so that one comparison settles both.
+type HeapItem = i128;
+
+#[inline]
+fn heap_item(priority: i64, id: u32) -> HeapItem {
+    i128::from(priority) << 32 | i128::from(id)
 }
 
 /// Stable integer-priority binary min-heap keyed by `(priority, id)`, shared by drainage and route search.
@@ -108,7 +110,7 @@ impl CellHeap {
 
     #[inline]
     pub fn min_priority(&self) -> Option<i64> {
-        self.items.first().map(|it| it.priority)
+        self.items.first().map(|&it| (it >> 32) as i64)
     }
 
     #[inline]
@@ -117,7 +119,7 @@ impl CellHeap {
     }
 
     pub fn reprioritize(&mut self, mut priority_of: impl FnMut(u32) -> Option<i64>) {
-        let unique: BTreeSet<u32> = self.items.iter().map(|it| it.id).collect();
+        let unique: BTreeSet<u32> = self.items.iter().map(|&it| it as u32).collect();
         self.clear();
         for id in unique {
             if let Some(priority) = priority_of(id) {
@@ -128,18 +130,19 @@ impl CellHeap {
 
     #[inline]
     pub fn push(&mut self, id: u32, priority: i64) {
+        let item = heap_item(priority, id);
         let mut i = self.items.len();
-        self.items.push(HeapItem { priority, id });
+        self.items.push(item);
         while i > 0 {
             let p = (i - 1) >> 1;
             let parent = self.items[p];
-            if priority > parent.priority || (priority == parent.priority && id >= parent.id) {
+            if item >= parent {
                 break;
             }
             self.items[i] = parent;
             i = p;
         }
-        self.items[i] = HeapItem { priority, id };
+        self.items[i] = item;
     }
 
     #[inline]
@@ -152,32 +155,25 @@ impl CellHeap {
     #[inline]
     pub fn pop_id(&mut self) -> u32 {
         assert!(!self.items.is_empty(), "cannot pop an empty cell heap");
-        let first = self.items[0].id;
+        let first = self.items[0] as u32;
         let last = self.items.pop().expect("non-empty heap");
-        let count = self.items.len();
+        let items = self.items.as_mut_slice();
+        let count = items.len();
         if count > 0 {
             let mut i = 0usize;
             while 2 * i + 1 < count {
                 let mut child = 2 * i + 1;
-                let mut best = self.items[child];
                 if child + 1 < count {
-                    let right = self.items[child + 1];
-                    if right.priority < best.priority
-                        || (right.priority == best.priority && right.id < best.id)
-                    {
-                        child += 1;
-                        best = right;
-                    }
+                    child += usize::from(items[child + 1] < items[child]);
                 }
-                if best.priority > last.priority
-                    || (best.priority == last.priority && best.id >= last.id)
-                {
+                let best = items[child];
+                if best >= last {
                     break;
                 }
-                self.items[i] = best;
+                items[i] = best;
                 i = child;
             }
-            self.items[i] = last;
+            items[i] = last;
         }
         first
     }
