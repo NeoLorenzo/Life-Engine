@@ -432,6 +432,7 @@ pub struct KnowledgeCache {
     pub views_revision: u64,
     pub views_seen: BTreeSet<(i32, i32, i32)>,
     pub bank_query: crate::bank_search::BankQueryCache,
+    pub(crate) found_ways: crate::wading::FoundWays,
     /// Fallback scratch used only by standalone callers that omit a [`SharedNavScratch`].
     pub(crate) local_scratch: Option<Box<SharedNavScratch>>,
 }

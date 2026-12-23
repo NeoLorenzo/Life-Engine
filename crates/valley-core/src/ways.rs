@@ -12,7 +12,7 @@ use crate::routes::{
 };
 use crate::terrain::{DEEPER, GRASS, SHALLOWS, terrain_percent_of};
 use crate::units::{Kg, Minute, PointCm};
-use crate::wading::{LAND, wades, wading_corridor};
+use crate::wading::{LAND, wades};
 
 /// How a walk's corridor was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -199,18 +199,20 @@ pub fn find_walk_scratch(
         return dry_corridor_scratch(nav, knowledge, first, last, from, target, kcache, shared)
             .map(|corridor| planned(corridor, WalkPlan::Steered, shared));
     }
-    let quickest = wading_corridor(
-        nav,
-        config,
-        knowledge,
-        wade,
-        first,
-        last,
-        from,
-        target,
-        &mut shared.search_buffers,
-    )
-    .map(|corridor| planned(corridor, WalkPlan::Steered, shared));
+    let quickest = kcache
+        .found_ways
+        .corridor(
+            nav,
+            config,
+            knowledge,
+            wade,
+            first,
+            last,
+            from,
+            target,
+            &mut shared.search_buffers,
+        )
+        .map(|corridor| planned(corridor, WalkPlan::Steered, shared));
     match (wet, quickest) {
         (Some(wet), Some(other)) if other.route.time_units < wet.route.time_units => Some(other),
         (wet, other) => wet.or(other),

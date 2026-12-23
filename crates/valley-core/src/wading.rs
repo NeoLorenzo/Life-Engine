@@ -3,7 +3,7 @@
 //! A triangle of water is open by its deepest point: the water's surface less the real ground under
 //! it. Water is only ever crossed: every place people walk to is on land.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use crate::config::ValleyConfig;
 use crate::geometry::{distance, distance_sq};
@@ -197,10 +197,63 @@ fn crossing(a: (i64, i64), b: (i64, i64), p: (i64, i64), goal: (i64, i64)) -> (i
     (a.0 + part(dx), a.1 + part(dy))
 }
 
+/// What somebody looked for a way between: the triangles, the points and how deep they wade.
+type Sought = (usize, usize, PointCm, PointCm, u8);
+
+/// How many of the ways that somebody looked for last are kept.
+const KEPT_WAYS: usize = 64;
+
+/// The ways that somebody found by [`wading_corridor`], for as long as they learn of no new ground:
+/// they go between the same few places day after day.
+#[derive(Debug, Clone, Default)]
+pub struct FoundWays {
+    revision: u64,
+    /// The last one looked for comes last.
+    ways: VecDeque<(Sought, Option<Box<[u32]>>)>,
+}
+
+impl FoundWays {
+    /// [`wading_corridor`], or what it gave before.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn corridor(
+        &mut self,
+        nav: &NavMap,
+        config: &ValleyConfig,
+        knowledge: &Knowledge,
+        wade: u8,
+        first: usize,
+        last: usize,
+        from: PointCm,
+        to: PointCm,
+        buffers: &mut SearchBuffers,
+    ) -> Option<Vec<usize>> {
+        if self.revision != knowledge.revision {
+            self.revision = knowledge.revision;
+            self.ways.clear();
+        }
+        let sought = (first, last, from, to, wade);
+        if let Some(i) = self.ways.iter().rposition(|w| w.0 == sought) {
+            let known = self.ways.remove(i)?;
+            let way = known.1.as_deref();
+            let way = way.map(|way| way.iter().map(|&t| t as usize).collect());
+            self.ways.push_back(known);
+            return way;
+        }
+        let way = wading_corridor(nav, config, knowledge, wade, first, last, from, to, buffers);
+        if self.ways.len() == KEPT_WAYS {
+            self.ways.pop_front();
+        }
+        let kept = way.as_deref();
+        let kept = kept.map(|way| way.iter().map(|&t| t as u32).collect());
+        self.ways.push_back((sought, kept));
+        way
+    }
+}
+
 /// Triangles of the quickest way over known land and water no deeper than `wade`, with a metre of
 /// water counted as the land it takes as long to walk.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn wading_corridor(
+fn wading_corridor(
     nav: &NavMap,
     config: &ValleyConfig,
     knowledge: &Knowledge,

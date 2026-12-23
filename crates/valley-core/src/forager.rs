@@ -1532,6 +1532,7 @@ fn fish_the_near_side(
         return choice;
     }
     let mut best = Score::of_rate(choice.production_per_hour, minutes);
+    let farther = choice.place_id;
     for near in nearest_banks_scratch(
         view.nav,
         view.config,
@@ -1545,6 +1546,10 @@ fn fish_the_near_side(
         kcache,
         shared,
     ) {
+        // The walk to that one is weighed already.
+        if Some(near.bank.id) == farther {
+            continue;
+        }
         let rate = catch_rate(view, near.bank.body_id);
         if rate <= person.nature.rates.effort_kcal_per_hour()
             || !in_range(person, near.bank.point)
