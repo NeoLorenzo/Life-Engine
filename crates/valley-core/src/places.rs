@@ -10,7 +10,7 @@ use std::ops::Range;
 use crate::calendar::{daily_share, day_of_year, window_day_index, year_of, years_to_days};
 use crate::config::ValleyConfig;
 use crate::gathering::Picking;
-use crate::geometry::distance_sq_xy;
+use crate::geometry::{distance_sq, distance_sq_xy};
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
@@ -33,6 +33,8 @@ pub struct Harvest {
 
 /// Side of the square patches people know the land by.
 pub const PATCH_CM: i32 = 5_000;
+/// How near someone stands to a plant to work at it, trunk and all.
+const BESIDE_CM: u64 = 160;
 
 const KINDS: [PlaceKind; 4] = [
     PlaceKind::BerryThicket,
@@ -72,8 +74,10 @@ pub struct PlaceTable {
     plant_start: Vec<u32>,
     pub plant_x: Vec<i32>,
     pub plant_y: Vec<i32>,
+    /// First tree of each patch, and the end of the last one's. Trees are in order of patch.
+    tree_start: Vec<u32>,
     /// The first plant that is a tree, and the sort of each tree from there on.
-    first_tree: usize,
+    pub(crate) first_tree: usize,
     tree_kinds: Vec<TreeKind>,
     /// Broad-leaved trees in each place.
     broadleaves: Vec<i32>,
@@ -107,6 +111,12 @@ impl PlaceTable {
                     .count() as i32
             })
             .collect();
+    }
+
+    /// Every tree in a patch, those nobody can walk to among them.
+    #[inline]
+    pub fn trees_in(&self, patch: usize) -> Range<usize> {
+        self.tree_start[patch] as usize..self.tree_start[patch + 1] as usize
     }
 
     /// The plants of one place.
@@ -169,12 +179,14 @@ impl PlaceTable {
     }
 
     /// Whether someone at `point` can start work at a place: anywhere in its patch, since they work
-    /// from plant to plant, unless water divides the patch. Then they must be at one of its plants.
+    /// from plant to plant, unless water divides the patch. Then they must be beside one of its plants.
     pub fn is_at(&self, point: PointCm, id: usize) -> bool {
         let patch = self.patch[id] as usize;
         self.patch_at(point.x.0, point.y.0) == patch
             && (!self.split.get(patch).is_some_and(|&split| split)
-                || self.plants(id).any(|p| self.plant_point(p) == point))
+                || self
+                    .plants(id)
+                    .any(|p| distance_sq(self.plant_point(p), point) <= BESIDE_CM * BESIDE_CM))
     }
 
     /// Visits the patches whose middle lies within `radius_cm` of `(x, y)`, and the one holding it.
@@ -564,6 +576,7 @@ pub fn build_places(
         patch_start: Vec::with_capacity(patches * patches + 1),
         patch_places: Vec::new(),
         plant_start: vec![0],
+        tree_start: Vec::new(),
         plant_x: Vec::new(),
         plant_y: Vec::new(),
         first_tree: plants[0].len() + plants[1].len(),
@@ -609,6 +622,24 @@ pub fn build_places(
         table.patch_places.extend(ids);
     }
     table.patch_start.push(table.patch_places.len() as u32);
+    let trees = &table.plant_x[table.first_tree..][..table.tree_kinds.len()];
+    let mut in_order = trees
+        .iter()
+        .zip(&table.plant_y[table.first_tree..])
+        .peekable();
+    let mut next = table.first_tree as u32;
+    let mut tree_start = Vec::with_capacity(patches * patches + 1);
+    for patch in 0..patches * patches {
+        tree_start.push(next);
+        while in_order
+            .next_if(|&(&x, &y)| table.patch_at(x, y) == patch)
+            .is_some()
+        {
+            next += 1;
+        }
+    }
+    tree_start.push(next);
+    table.tree_start = tree_start;
     table.set_tree_kinds(|_| TreeKind::Broadleaf);
     table
 }

@@ -29,8 +29,8 @@ use crate::food::{
     spoil,
 };
 use crate::forager::{
-    TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, next_hungry, nut_room_kcal,
-    route_for_scratch, walk_speed,
+    TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, forager_load_kg, next_hungry,
+    nut_room_kcal, route_for_scratch, walk_speed,
 };
 use crate::gathering::{from_water, landings, settle_on_fruit, settle_picked};
 use crate::geometry::distance_sq;
@@ -66,8 +66,10 @@ use crate::trade::{next_short_of_wood, swap};
 use crate::traps::{
     TrapEvent, TrapNews, look_at_traps, notice_signs, show_catch, work_left, work_on_trap,
 };
+use crate::trunks::{beside_tree, round_trunks};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
+use crate::wading::{in_water, nearest_shore, wades};
 use crate::ways::{WalkFound, remember_walk};
 use crate::work::{tend_fire, warmth_at};
 
@@ -206,6 +208,24 @@ fn light_left(config: &ValleyConfig, person: &Forager, minute: Minute) -> i64 {
     }
 }
 
+/// Least length of a stretch of a walk, in the search for the hares and signs along it.
+const STRETCH_CM: u64 = 300;
+
+/// The walk to the bank for someone stopped halfway through a ford, or `None` on land.
+fn ashore(state: &ValleyState, id: usize) -> Option<TaskChoice> {
+    let person = &state.foragers[id];
+    if !can_walk(&state.config, person) || !in_water(&state.nav, person.position) {
+        return None;
+    }
+    let shore = nearest_shore(
+        &state.nav,
+        &person.memory.knowledge,
+        wades(&person.nature),
+        person.position,
+    )?;
+    Some(TaskChoice::walk_to(shore, ActionReason::WadingAshore))
+}
+
 fn schedule_task(
     state: &mut ValleyState,
     id: usize,
@@ -223,6 +243,11 @@ fn schedule_task(
         let view = state.local_view_of(id, minute);
         decide_task_with_workspace(&view, &mut workspace.persons[id], &mut workspace.nav)
     };
+    if choice.kind != TaskKind::Walk
+        && let Some(out) = ashore(state, id)
+    {
+        choice = out;
+    }
     if choice.promote_spare_axe
         && state.foragers[id].axe.is_none()
         && let Some(spare) = state.foragers[id].spare_axe.take()
@@ -264,6 +289,7 @@ fn schedule_task(
             && let Some(frontier) = nearest_frontier_scratch(
                 &state.nav,
                 &state.foragers[id].memory.knowledge,
+                wades(&state.foragers[id].nature),
                 state.foragers[id].position,
                 &mut workspace.persons[id],
                 &mut workspace.nav,
@@ -282,9 +308,39 @@ fn schedule_task(
             choice.target = Some(frontier);
             choice.place_id = None;
         }
-        if let Some(w) = walk
+        if walk.is_none()
+            && let Some(out) = ashore(state, id)
+        {
+            choice = out;
+            walk = choice.target.and_then(|shore| {
+                route_for_scratch(
+                    &state.config,
+                    &state.nav,
+                    &state.foragers[id],
+                    minute,
+                    shore,
+                    false,
+                    &mut workspace.persons[id],
+                    &mut workspace.nav,
+                )
+            });
+        }
+        if let Some(mut w) = walk
             && !w.route.segments.is_empty()
         {
+            let person = &state.foragers[id];
+            if let Some(bent) = round_trunks(
+                &state.nav,
+                &state.config,
+                &state.layout.places,
+                &state.stocks,
+                &person.nature,
+                &person.memory.knowledge,
+                forager_load_kg(&state.config, person),
+                &w.route,
+            ) {
+                w.route = bent;
+            }
             let rev = state.foragers[id].memory.knowledge.revision;
             remember_walk(&state.config, rev, &mut state.foragers[id].ways, &w, minute);
             if choice.reason == ActionReason::OutForAWalk {
@@ -304,11 +360,16 @@ fn schedule_task(
             state.route_paths.insert(rid, w.route.to_route_path());
             state.routes.insert(rid, w.route.clone());
             let mut way = vec![(state.foragers[id].position, 0)];
-            for s in &w.route.segments {
-                way.push((
-                    PointCm::new(Cm(s.x1), Cm(s.y1)),
-                    way[way.len() - 1].1 + s.time_units,
-                ));
+            // What someone passes is found by the stretch, and the short steps round a tree make none.
+            let mut spent = 0;
+            for (i, s) in w.route.segments.iter().enumerate() {
+                spent += s.time_units;
+                let at = PointCm::new(Cm(s.x1), Cm(s.y1));
+                if i + 1 == w.route.segments.len()
+                    || distance_sq(way[way.len() - 1].0, at) >= STRETCH_CM * STRETCH_CM
+                {
+                    way.push((at, spent));
+                }
             }
             pass_through(state, minute, &way);
             if notice_signs(state, id, minute, &way) {
@@ -1052,17 +1113,19 @@ fn stand_at(state: &mut ValleyState, id: usize, plant: Option<usize>, minute: Mi
     let Some(plant) = plant else {
         return;
     };
-    let point = state.layout.places.plant_point(plant);
-    if route_triangle(
-        &state.nav,
-        &state.foragers[id].memory.knowledge,
-        point,
-        None,
-    )
-    .is_none()
-    {
+    let places = &state.layout.places;
+    let person = &state.foragers[id];
+    let knowledge = &person.memory.knowledge;
+    let point = if plant >= places.first_tree {
+        let from = person.position;
+        beside_tree(&state.nav, &state.config, places, knowledge, plant, from)
+    } else {
+        let point = places.plant_point(plant);
+        route_triangle(&state.nav, knowledge, point, None).map(|_| point)
+    };
+    let Some(point) = point else {
         return;
-    }
+    };
     for child in carried_by(state, id, minute) {
         state.foragers[child].position = point;
     }

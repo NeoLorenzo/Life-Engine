@@ -46,6 +46,10 @@ const DIRECTIONS: [(i32, i32); 16] = [
 pub const GRASS: u8 = 0;
 pub const DIRT: u8 = 1;
 pub const STONE: u8 = 2;
+/// Water to the knee, as a step through it is timed.
+pub const SHALLOWS: u8 = 3;
+/// Water to the hip.
+pub const DEEPER: u8 = 4;
 
 /// Typed ground surface classification.
 #[repr(u8)]
@@ -1043,6 +1047,8 @@ pub const fn terrain_percent_of(config: &ValleyConfig, ground: u8) -> i32 {
     match ground {
         DIRT => config.dirt_terrain_percent,
         STONE => config.stone_terrain_percent,
+        SHALLOWS => config.wade_shallow_percent,
+        DEEPER => config.wade_deep_percent,
         _ => config.grass_terrain_percent,
     }
 }

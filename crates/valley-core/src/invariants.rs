@@ -22,6 +22,7 @@ use crate::tasks::TaskKind;
 use crate::ties::tie_violations;
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
+use crate::wading::{in_water, wades};
 use crate::ways::way_violations;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -454,6 +455,20 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
                 ),
             ));
         }
+        // A walk's place is worked out on the way, so `position` is where it began.
+        if let Some(task) = &person.task
+            && person.alive
+            && !matches!(task.kind, TaskKind::Walk | TaskKind::Carried)
+            && in_water(&state.nav, person.position)
+        {
+            violations.push(InvariantViolation::new(
+                InvariantKind::StructuralBounds,
+                format!(
+                    "person {} is at {:?} in the water at {:?}",
+                    person.id, task.kind, person.position
+                ),
+            ));
+        }
         if person.water_deficit_ml < Ml::ZERO {
             violations.push(InvariantViolation::new(
                 InvariantKind::StructuralBounds,
@@ -532,6 +547,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             &state.nav,
             config,
             &person.memory.knowledge,
+            wades(&person.nature),
             &person.ways.ways,
             None,
         ) {

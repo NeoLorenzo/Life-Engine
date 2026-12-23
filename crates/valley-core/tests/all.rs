@@ -21,3 +21,5 @@ mod shared_land;
 mod task_takes;
 mod tidy;
 mod traps;
+mod trunks;
+mod wading;

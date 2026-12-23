@@ -350,7 +350,7 @@ const fn task_icon(reason: ActionReason) -> Icon {
             Icon::Wood
         }
         R::SeekingCompany | R::WaitingForCompany | R::Visiting => Icon::People,
-        R::Exploring | R::Searching | R::OutForAWalk => Icon::Walk,
+        R::Exploring | R::Searching | R::OutForAWalk | R::WadingAshore => Icon::Walk,
         R::MakingAnAxe | R::GoingHomeToMakeAnAxe | R::Practising | R::GoingHomeToPractise => {
             Icon::Axe
         }
