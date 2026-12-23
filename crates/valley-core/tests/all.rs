@@ -33,4 +33,5 @@ mod tidy;
 mod traps;
 mod trunks;
 mod wading;
+mod wear;
 mod wounds;

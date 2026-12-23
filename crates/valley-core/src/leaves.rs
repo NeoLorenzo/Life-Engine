@@ -13,6 +13,7 @@ use crate::places::{PlaceStocks, PlaceTable, Taken};
 use crate::tasks::{ActionReason, TaskKind, Warmth, night_cost_of};
 use crate::trade::NIGHT_HOURS;
 use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
+use crate::wear::kept_out;
 use crate::work::warmth_at;
 
 /// A pile of leaves someone sleeps on.
@@ -400,14 +401,16 @@ const fn cover_kg_days(config: &ValleyConfig, full: i32) -> i32 {
     if days < 1 { 1 } else { days }
 }
 
-/// How much of the cover over the places a shelter has is there.
+/// How much of the wind a shelter keeps out: as much as its leaves or bark do, and no more than the
+/// poles and ties that hold them.
 #[inline]
 pub fn cover_of(config: &ValleyConfig, hut: &Hut) -> PerMille {
+    let frame = kept_out(config, hut);
     if hut.tier.closed() {
-        return PerMille(1_000);
+        return frame;
     }
     let full = hut.full_cover(config).0.max(1);
-    PerMille(hut.leaves.0.min(full) * 1_000 / full)
+    PerMille(hut.leaves.0.min(full) * 1_000 / full).min(frame)
 }
 
 /// Leaves someone was carrying are dropped where they are.

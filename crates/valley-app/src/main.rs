@@ -23,6 +23,7 @@ mod metrics;
 mod people;
 mod plants;
 mod renderer;
+mod ruin;
 mod season;
 mod settings;
 mod shelter;

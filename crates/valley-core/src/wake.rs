@@ -89,6 +89,7 @@ use crate::weapons::{
     Craft, edge_lasts, make_weapon, making_left, pass_on_weapons, pick_up, show_weapons, skin_hare,
     throw,
 };
+use crate::wear::take_old_poles;
 use crate::work::{tend_fire, warmth_at};
 
 #[inline]
@@ -666,9 +667,12 @@ fn schedule_task(
     let mut frame = None;
     if matches!(
         choice.reason,
-        ActionReason::Building(Structure::Hut) | ActionReason::ImprovingAShelter(_)
+        ActionReason::Building(Structure::Hut)
+            | ActionReason::ImprovingAShelter(_)
+            | ActionReason::MendingAShelter(_)
     ) {
-        let work = begin_work(state, id, minute);
+        let mends = matches!(choice.reason, ActionReason::MendingAShelter(_));
+        let work = begin_work(state, id, minute, mends);
         end = minute.0 + work.map_or(1, |(_, minutes)| minutes);
         frame = work.map(|(hut, _)| hut);
     } else if let ActionReason::Building(what) = choice.reason {
@@ -1282,6 +1286,22 @@ fn credit_task(
         state.foragers[id].seconds_worked.gather += elapsed * 60;
     }
 
+    if task.kind == TaskKind::Gather && task.place_id.is_none() {
+        // Poles out of a shelter nobody uses.
+        let rate = i64::from(task.production_per_hour);
+        let room =
+            stick_load(&state.config, &state.foragers[id]).0 - state.foragers[id].trip_wood.0;
+        let wanted = (rate * elapsed / 60).min(i64::from(room.max(0))) as i32;
+        let taken = take_old_poles(state, state.foragers[id].position, wanted);
+        produced.wood = taken;
+        let person = &mut state.foragers[id];
+        settle_stack(person);
+        person.wood.0 += taken;
+        person.trip_wood.0 += taken;
+        person.seconds_today.gather += elapsed * 60;
+        person.seconds_worked.gather += elapsed * 60;
+    }
+
     stand_at(state, id, worked_at, minute);
     produced
 }
@@ -1893,7 +1913,7 @@ fn wake_up(
         }
         if state.foragers[id].bark.0 > 0 || state.foragers[id].log > 0 {
             // They leave it by the shelter it is for, whatever they do next.
-            if let Some(hut) = hut_over(state, id).filter(|&hut| state.huts[hut].improving()) {
+            if let Some(hut) = hut_over(state, id).filter(|&hut| state.huts[hut].unfinished()) {
                 lay_parts(state, id, hut);
             }
             drop_parts(state, id);

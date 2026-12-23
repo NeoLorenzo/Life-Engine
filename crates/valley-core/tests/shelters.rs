@@ -1,8 +1,8 @@
 //! Starter shelters: who fits under one, who builds one, who shares one, and who helps.
 
 use crate::common::{
-    HOUR, books_balance, forget, give_shelter, idea, one_hearth, people, rebalance, run, spring,
-    walk_past,
+    HOUR, books_balance, forget, give_shelter, grow_old, idea, one_hearth, people, rebalance, run,
+    spring, walk_past,
 };
 use crate::shared_land::create_valley;
 use valley_core::calendar::run_day_of;
@@ -21,7 +21,7 @@ use valley_core::lore::{How, Skill};
 use valley_core::nature::Personality;
 use valley_core::social::{HUT_FIRE_CLEARANCE_CM, HUT_MIN_SPACING_FALLBACK_CM};
 use valley_core::ties::{NO_TIE, Tie, tie_of};
-use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
+use valley_core::units::{Cm, Kcal, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 
 fn friends(s: &mut ValleyState, a: usize, b: usize) {
     let tie = Tie {
@@ -383,10 +383,12 @@ fn someone_who_is_owed_already_helps_for_food() {
 fn a_shelter_falls_down_in_the_end() {
     let mut s = people(1, spring(), false);
     let hut = give_shelter(&mut s, 0, 1);
-    s.huts[hut].begun_minute =
-        Minute(s.minute.0 - i64::from(s.config.hut_days) * MINUTES_PER_DAY + HOUR);
+    let last = i64::from(s.config.hut_days) - 1;
+    grow_old(&mut s, hut, last);
+    // Nobody mends it.
+    s.foragers[0].nature.work_per_mille = PerMille(0);
     run(&mut s, 18 * HOUR);
-    assert_eq!((s.huts[hut].sleeps, s.huts[hut].wood), (0, Kg(0)));
+    assert!(!s.huts[hut].stands() && s.huts[hut].ruined());
     assert_eq!(hut_over(&s, 0), None);
     books_balance(&s);
 }
