@@ -17,7 +17,7 @@ use valley_core::view::PlaceKind;
 /// One person well fed at their hearth at six in the morning, `per_mille` through a year, who knows
 /// the whole valley and has `nuts` kcal in store and plenty of wood.
 fn someone(per_mille: i64, nuts: i32) -> ValleyState {
-    someone_in(ValleyConfig::flat_land(), per_mille, nuts)
+    someone_in(ValleyConfig::flat_land().skilled(), per_mille, nuts)
 }
 
 fn someone_in(mut cfg: ValleyConfig, per_mille: i64, nuts: i32) -> ValleyState {
@@ -42,7 +42,6 @@ fn someone_in(mut cfg: ValleyConfig, per_mille: i64, nuts: i32) -> ValleyState {
     p.position = p.hearth;
     p.energy_kcal = p.nature.reserve_max_kcal;
     p.wood = Kg(40);
-    p.storing.floor = true;
     p.store = vec![FoodLot::new(FoodKind::Nuts, Kcal(nuts), start)];
     s.queue
         .schedule(WakeEntry::new(start, WakePhase::Person, 0, WakeKind::End));
@@ -234,7 +233,7 @@ fn nobody_carries_more_food_than_their_hands_or_their_tray_hold() {
 fn a_tray_and_a_strap_are_only_made_where_they_save_more_walking_than_they_take() {
     for slower in [1, 12] {
         // As if all they need were that many times as far away.
-        let mut cfg = ValleyConfig::flat_land();
+        let mut cfg = ValleyConfig::flat_land().skilled();
         cfg.walk_cm_per_second.0 /= slower;
         let (end, done) = after(someone_in(cfg, 300, 20_000), 48);
         let made = |what: Structure| {

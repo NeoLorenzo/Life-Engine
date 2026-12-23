@@ -14,7 +14,7 @@ use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 
 /// Dry flat land 2 km across, with one couple of founders.
 fn meadow() -> ValleyState {
-    let mut cfg = ValleyConfig::flat_land().sized(Cm(200_000));
+    let mut cfg = ValleyConfig::flat_land().skilled().sized(Cm(200_000));
     cfg.founders = 2;
     create_valley(cfg).expect("create valley")
 }
@@ -42,7 +42,7 @@ fn the_land_holds_as_many_hares_as_it_can_feed() {
     let s = meadow();
     // 25 per km² on 4 km².
     assert_eq!(s.hares.list.len(), 100);
-    let whole = create_valley(ValleyConfig::default()).expect("create valley");
+    let whole = create_valley(ValleyConfig::default().skilled()).expect("create valley");
     let hares = whole.hares.list.len();
     assert!((600..=1_225).contains(&hares), "{hares} hares in 49 km²");
 }
@@ -79,7 +79,7 @@ fn hares_rest_by_day_and_go_round_at_night() {
 
 #[test]
 fn hares_keep_to_dry_ground_and_never_jump() {
-    let mut cfg = ValleyConfig::default().sized(Cm(300_000));
+    let mut cfg = ValleyConfig::default().skilled().sized(Cm(300_000));
     cfg.founders = 2;
     let s = create_valley(cfg).expect("create valley");
     assert!(s.hares.list.len() > 50);

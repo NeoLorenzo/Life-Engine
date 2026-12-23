@@ -1,5 +1,6 @@
-//! Cooking at the fire. Raw fish and hare are no food: someone has to cook them over burning wood, a
-//! few at a time on a stick in the hand or many at once on a spit. Hare is richer than fish but in
+//! Cooking at the fire. People eat fish and hare raw only when that costs them less. Otherwise
+//! someone cooks them over burning wood, a few at a time on a stick in the hand or many at once on a
+//! spit. Hare is richer than fish but in
 //! thicker pieces, so a kcal of either takes as long.
 
 use crate::config::ValleyConfig;
@@ -8,13 +9,15 @@ use crate::drying::take_down;
 use crate::engine::{FireTendEvent, Forager, ValleyEvent, ValleyState};
 use crate::fire::{FireEvent, campfire_burn};
 use crate::food::{FoodLot, add_lots, raw_kcal, take_raw};
-use crate::forager::at_hearth;
+use crate::forager::{at_hearth, next_hungry, walk_speed};
 use crate::kin::{can_walk, parents_at_hearth};
+use crate::lore::Skill;
 use crate::nature::{PersonNature, Personality, trait_factor};
+use crate::routes::estimate_minutes;
 use crate::store_tiers::StoreTier;
 use crate::tasks::TaskKind;
 use crate::trade::wood_matters;
-use crate::units::{Kg, Minute, PointCm};
+use crate::units::{Kcal, Kg, Minute, PointCm};
 use crate::work::tend_fire;
 
 /// Longest someone sits cooking before they look at what else there is to do.
@@ -40,6 +43,8 @@ pub enum Structure {
     Tray,
     /// Cord knotted into a sling to carry sticks on the back.
     Strap,
+    /// A pole charred in the fire and scraped to a point.
+    Spear,
 }
 
 impl Structure {
@@ -51,6 +56,7 @@ impl Structure {
             Self::Rack => config.rack_wood,
             Self::Floor => config.floor_wood,
             Self::Crib => config.crib_wood,
+            Self::Spear => config.spear_wood,
             Self::Hut | Self::Tray | Self::Strap => Kg::ZERO,
         }
     }
@@ -66,6 +72,7 @@ impl Structure {
             Self::Hut => config.hut_tie_minutes.0,
             Self::Tray => config.tray_build_minutes.0,
             Self::Strap => config.strap_build_minutes.0,
+            Self::Spear => config.spear_make_minutes.0,
         }
     }
 }
@@ -155,6 +162,51 @@ pub fn spent_before_eating(
         + cook * i64::from(rates.make_kcal_per_hour.0))
     .div_euclid(60)
         + 1
+}
+
+/// How much of the raw food they have with them `id` would eat there and then. The hungry do, up to
+/// what stills their hunger, where that loses them less than what cooking it costs in effort, or
+/// where they would not live to eat it cooked.
+pub fn eats_raw(state: &ValleyState, id: usize, minute: Minute) -> i64 {
+    let (config, person) = (&state.config, &state.foragers[id]);
+    let raw = raw_kcal(&person.carried);
+    if raw == 0 || !next_hungry(&person.nature, person.energy_kcal, person.hungry) {
+        return 0;
+    }
+    let short = i64::from(person.nature.satiation_kcal.0 - person.energy_kcal.0).max(0);
+    let share = i64::from(config.raw_yield_per_mille.0);
+    let eaten = raw.min((short * 1_000 + share - 1).div_euclid(share));
+    let fire = home_fire(state, id, minute);
+    // Going for wood first costs about as much as raw food loses.
+    if !fire.ready {
+        return eaten;
+    }
+    let walk = if at_hearth(person) {
+        0
+    } else {
+        let speed = walk_speed(config, person) * 60;
+        estimate_minutes(config, person.position, person.hearth, speed, 0).0
+    };
+    let per_hour = if fire.spits > 0 && person.knows(Skill::Spit) {
+        on_spit_per_hour(config)
+    } else {
+        by_hand_per_hour(config)
+    };
+    let cook = eaten * 60 / i64::from(per_hour.max(1));
+    // With more than they eat they take the rest home in any case.
+    let extra_walk = if eaten < raw { 0 } else { walk };
+    let rates = &person.nature.rates;
+    let effort = |rate: Kcal| i64::from(rate.0 - rates.rest_kcal_per_hour.0);
+    let cost = (cook * effort(rates.make_kcal_per_hour)
+        + extra_walk * effort(rates.walk_kcal_per_hour))
+        / 60;
+    let too_weak =
+        i64::from(person.energy_kcal.0) <= spent_before_eating(config, &person.nature, eaten, walk);
+    if too_weak || eaten * (1_000 - share) / 1_000 < cost {
+        eaten
+    } else {
+        0
+    }
 }
 
 /// Whether cooking `raw` kcal on a new spit is done sooner than by hand, counting the time to
@@ -512,6 +564,7 @@ pub(crate) fn work_on_building(
                 lose_ties(state, Structure::Strap);
             }
         }
+        (Structure::Spear, _) => crate::spear::finish(state, id, minute),
     }
     Some(BuiltEvent {
         minute,
@@ -536,7 +589,8 @@ pub fn built_wood(state: &ValleyState) -> i64 {
         })
         .sum();
     let traps = state.traps.list.len() as i64 * i64::from(state.config.trap_wood.0);
-    camps + people + traps
+    let spears = crate::spear::spear_wood(&state.config, &state.foragers);
+    camps + people + traps + spears
 }
 
 #[cfg(test)]

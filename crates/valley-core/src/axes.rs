@@ -223,6 +223,8 @@ pub struct AxeActor {
     pub hut_id: Option<usize>,
     pub parent_huts: Vec<(Option<usize>, PointCm)>,
     pub nature: PersonNature,
+    /// Whether they know how to build a hut, and so have a use for logs.
+    pub builds: bool,
     pub known: u32,
     pub ideas: u32,
     pub experience: Vec<i64>,
@@ -339,18 +341,26 @@ pub fn offer_of(config: &ValleyConfig, actor: &AxeActor) -> (i64, i32) {
 
 /// What an axe cutting `logs` logs is worth to `actor` at their own making cost per log.
 pub fn worth_to(config: &ValleyConfig, actor: &AxeActor, logs: i32) -> i64 {
-    let technique = best_technique(config, actor.known, &actor.proficiency, 0);
-    let ask = i128::from(ask_for(
-        config,
-        &actor.nature,
-        &actor.proficiency,
-        technique,
-    ));
-    let expected = i128::from(expected_logs(
-        config,
-        technique,
-        actor.proficiency[technique],
-    ));
+    worth_of(config, &actor.nature, actor.known, &actor.proficiency, logs)
+}
+
+/// The same for someone of `nature`. Whoever has never made an axe takes it that they would be as
+/// slow at it as any beginner.
+fn worth_of(
+    config: &ValleyConfig,
+    nature: &PersonNature,
+    known: u32,
+    proficiency: &[i32],
+    logs: i32,
+) -> i64 {
+    let technique = best_technique(config, known, proficiency, 0);
+    let skill = if known == 0 {
+        proficiency[technique].max(config.skill_floor_percent)
+    } else {
+        proficiency[technique]
+    };
+    let ask = i128::from(ask_of(&person_config(config, nature), technique, skill));
+    let expected = i128::from(expected_logs(config, technique, skill));
     ((ask * i128::from(logs)).div_euclid(expected)) as i64
 }
 
@@ -360,17 +370,24 @@ pub const fn log_cut(config: &ValleyConfig) -> i64 {
     6_000 * config.log_chop_minutes.0
 }
 
+/// Whether someone who knows how to build a hut still has none.
+fn needs_logs(config: &ValleyConfig, huts: &[Hut], actor: &AxeActor) -> bool {
+    actor.builds
+        && wants_logs(
+            config,
+            huts,
+            actor.group_id,
+            actor.hut_id,
+            actor.hearth,
+            &actor.parent_huts,
+        )
+}
+
 /// Whether a member wants logs and holds no axe, spare axe, or axe in progress.
 #[inline]
 pub fn needs_axe(config: &ValleyConfig, huts: &[Hut], actor: &AxeActor) -> bool {
-    wants_logs(
-        config,
-        huts,
-        actor.group_id,
-        actor.hut_id,
-        actor.hearth,
-        &actor.parent_huts,
-    ) && actor.axe.is_none()
+    needs_logs(config, huts, actor)
+        && actor.axe.is_none()
         && actor.spare_axe.is_none()
         && actor.making.is_none()
 }
@@ -398,6 +415,8 @@ pub struct AxeActorRef<'a> {
     pub hut_id: Option<usize>,
     pub parent_huts: &'a [(Option<usize>, PointCm)],
     pub nature: &'a PersonNature,
+    /// Whether they know how to build a hut, and so have a use for logs.
+    pub builds: bool,
     pub known: u32,
     pub proficiency: &'a [i32],
     pub stone: i32,
@@ -420,14 +439,15 @@ pub fn plan_hut_ref(
     minute: Minute,
     walk_speed_cm_s: i32,
 ) -> Option<HutPlan> {
-    let need_logs = wants_logs(
-        config,
-        huts,
-        actor.group_id,
-        actor.hut_id,
-        actor.hearth,
-        actor.parent_huts,
-    );
+    let need_logs = actor.builds
+        && wants_logs(
+            config,
+            huts,
+            actor.group_id,
+            actor.hut_id,
+            actor.hearth,
+            actor.parent_huts,
+        );
     if let Some(making) = actor.making {
         return if !making.practice || (need_logs && actor.axe.is_none()) {
             Some(HutPlan::Make)
@@ -482,14 +502,13 @@ pub fn plan_hut_ref(
         && config.axe_trade
         && minute.0 - heard.minute.0 <= 60 * i64::from(config.terms_memory_hours)
     {
-        let technique = best_technique(config, actor.known, actor.proficiency, 0);
-        let ask = i128::from(ask_for(config, actor.nature, actor.proficiency, technique));
-        let expected = i128::from(expected_logs(
+        let worth = worth_of(
             config,
-            technique,
-            actor.proficiency[technique],
-        ));
-        let worth = ((ask * i128::from(heard.logs)).div_euclid(expected)) as i64;
+            actor.nature,
+            actor.known,
+            actor.proficiency,
+            heard.logs,
+        );
         if worth > heard.price {
             if !heard.ready {
                 return Some(HutPlan::AwaitAxe);
@@ -503,7 +522,7 @@ pub fn plan_hut_ref(
         }
     }
 
-    if !lacks_axe && !actor.promised {
+    if actor.known == 0 || (!lacks_axe && !actor.promised) {
         return None;
     }
     if actor.stone < 1 {
@@ -575,6 +594,7 @@ pub fn stone_fetch_seconds(actor: &AxeActor) -> i64 {
 }
 
 /// Technique to practice: first untried idea, otherwise the best known technique including stone walk.
+/// Only someone with an idea of an axe practises.
 pub fn practice_technique(config: &ValleyConfig, actor: &AxeActor) -> usize {
     for t in 0..config.axe_techniques.len() {
         if has_idea(actor.ideas, t) && !knows(actor.known, t) {
@@ -655,14 +675,7 @@ pub fn begin_axe(
     book.world.axe_wood += i64::from(config.axe_wood.0);
     book.day.attempts_by_technique[technique] += 1;
     let attempt = attempt_of(config, actor.id, technique, proficiency, minute);
-    let need_own = wants_logs(
-        config,
-        huts,
-        actor.group_id,
-        actor.hut_id,
-        actor.hearth,
-        &actor.parent_huts,
-    ) && actor.axe.is_none();
+    let need_own = needs_logs(config, huts, actor) && actor.axe.is_none();
     actor.making = Some(AxeMaking {
         technique,
         worked: 0,
@@ -1085,14 +1098,9 @@ pub fn exchange_axes(
             .copied()
             .filter(|&idx| {
                 let other = &actors[idx];
-                !wants_logs(
-                    config,
-                    huts,
-                    other.group_id,
-                    other.hut_id,
-                    other.hearth,
-                    &other.parent_huts,
-                ) && other.making.is_none()
+                other.known != 0
+                    && !needs_logs(config, huts, other)
+                    && other.making.is_none()
                     && !other.promised
                     && other.spare_axe.is_none()
             })
@@ -1192,6 +1200,7 @@ mod tests {
             hut_id: None,
             parent_huts: Vec::new(),
             nature,
+            builds: true,
             known,
             ideas: known,
             experience: vec![0; 5],

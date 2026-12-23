@@ -18,7 +18,7 @@ fn fish_left(person: &Forager, body: i32) -> i64 {
 /// nearest place they knew that was as good was, in metres. For drinking all are, for fishing those
 /// with as big a share of their fish left.
 fn walks(reasons: &[ActionReason], until: i64) -> Vec<(i32, i32)> {
-    let mut state = create_valley(ValleyConfig::default()).expect("valley");
+    let mut state = create_valley(ValleyConfig::default().skilled()).expect("valley");
     state.record_events = true;
     let mut workspace = ValleyWorkspace::for_valley(&state);
     let mut out = Vec::new();

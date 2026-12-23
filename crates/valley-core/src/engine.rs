@@ -33,6 +33,7 @@ use crate::layout::{
 };
 use crate::leaves::{Bed, bedding_of, leaf_load, leaves_of_a_tree};
 use crate::lifecycle::{BornEvent, ConceivedEvent, NewPersonParams, new_person, person_skills};
+use crate::lore::{AXES, Lore, Skill};
 use crate::nature::{PersonNature, SexMetrics, founder_metrics, trait_factor};
 use crate::nursing::{FedEvent, milk_only};
 use crate::perception::{ObservationEvent, PeopleIndex, PersonMemory, PersonPresence};
@@ -41,10 +42,10 @@ use crate::routes::{
     KnowledgeCache, NavMap, Route, SharedNavScratch, chunk_of, nav_from_layout_take,
 };
 use crate::skills::{
-    DerivedSkills, IdeaEvent, SkillState, SkillsEvent, TaskSeconds, founder_skills,
+    DerivedSkills, IdeaEvent, SkillState, SkillsEvent, TaskSeconds, founder_experience, learn_of,
 };
 use crate::social::{DissolveEvent, FoundEvent, Group, JoinEvent, SocialMember, starting_groups};
-use crate::store_tiers::Storing;
+use crate::spear::Spear;
 use crate::stores::{StoredEvent, store_kcal};
 use crate::tasks::{ActionReason, RoutePath, TaskActor, TaskKind, TaskRecord, Warmth};
 use crate::terrain::Terrain;
@@ -283,6 +284,7 @@ pub enum ValleyEvent {
     Dismantled(DismantledEvent),
     Learnt(LearntEvent),
     Idea(IdeaEvent),
+    Skill(crate::lore::SkillEvent),
     Skills(SkillsEvent),
     Promise(PromiseEvent),
     AxeRequest(AxeRequestEvent),
@@ -339,6 +341,7 @@ impl ValleyEvent {
             Self::Dismantled(e) => Some(e.forager_id),
             Self::Learnt(e) => Some(e.forager_id),
             Self::Idea(e) => Some(e.forager_id),
+            Self::Skill(e) => Some(e.forager_id),
             Self::Skills(e) => Some(e.forager_id),
             Self::AxeRequest(e) => Some(e.forager_id),
             Self::Delivery(e) => Some(e.forager_id),
@@ -382,6 +385,8 @@ pub struct ValleyTotals {
     pub metabolized_kcal: i64,
     pub gathered_kcal: i64,
     pub spoiled_kcal: i64,
+    /// Energy in fish and meat eaten raw that did nobody any good.
+    pub undigested_kcal: i64,
     pub initial_wood: i64,
     pub regrown_wood: i64,
     pub gathered_wood: i64,
@@ -412,6 +417,7 @@ pub struct ValleyTotals {
     pub rotted_leaves: i64,
     /// Flakes, bark, strips, nettles and cord.
     pub cord: crate::cord::CordTotals,
+    pub spears: crate::spear::SpearTotals,
 }
 
 /// Per-day summary counters matching TypeScript `DaySummary`.
@@ -659,8 +665,8 @@ pub struct Forager {
     pub experience: Vec<i64>,
     pub fade_remainder: Vec<i64>,
     pub gain_remainder: Vec<i64>,
-    pub ideas: u32,
-    pub known: u32,
+    /// What they know how to do, and how they came by it.
+    pub lore: Lore,
     pub practiced_today: i64,
     pub craft_today: Vec<i64>,
     pub skills: DerivedSkills,
@@ -696,8 +702,7 @@ pub struct Forager {
     /// Their racks, and the floor under their store.
     pub larder: Larder,
     pub trapping: Trapping,
-    /// What they know of building stores.
-    pub storing: Storing,
+    pub spear: Option<Spear>,
     pub skins: Skins,
     /// Leaves they are carrying.
     pub leaves: Kg,
@@ -788,8 +793,9 @@ impl Forager {
             experience: self.experience.clone(),
             fade_remainder: self.fade_remainder.clone(),
             gain_remainder: self.gain_remainder.clone(),
-            ideas: self.ideas,
-            known: self.known,
+            ideas: self.ideas(),
+            known: self.known(),
+            spears_fish: self.spears_fish(),
             practiced_today: self.practiced_today,
             craft_today: self.craft_today.clone(),
             seconds_today: self.seconds_today,
@@ -804,8 +810,6 @@ impl Forager {
         self.experience = ss.experience;
         self.fade_remainder = ss.fade_remainder;
         self.gain_remainder = ss.gain_remainder;
-        self.ideas = ss.ideas;
-        self.known = ss.known;
         self.practiced_today = ss.practiced_today;
         self.craft_today = ss.craft_today;
         self.seconds_today = ss.seconds_today;
@@ -822,9 +826,10 @@ impl Forager {
             hut_id: self.hut_id,
             parent_huts,
             nature: self.nature,
+            builds: self.knows(Skill::Hut),
             experience: self.experience.clone(),
-            ideas: self.ideas,
-            known: self.known,
+            ideas: self.ideas(),
+            known: self.known(),
             proficiency: self.skills.proficiency.clone(),
             stone: self.stone,
             wood: self.wood,
@@ -845,10 +850,9 @@ impl Forager {
         }
     }
 
+    /// Takes back what work on an axe changed. What they learned goes through [`crate::lore`].
     pub fn apply_axe_actor(&mut self, actor: AxeActor) {
         self.experience = actor.experience;
-        self.ideas = actor.ideas;
-        self.known = actor.known;
         self.skills.proficiency = actor.proficiency;
         self.stone = actor.stone;
         self.wood = actor.wood;
@@ -1365,7 +1369,8 @@ impl ValleyState {
                         hut_id: person.hut_id,
                         parent_huts: &parent_huts,
                         nature: &person.nature,
-                        known: person.known,
+                        builds: person.knows(Skill::Hut),
+                        known: person.known(),
                         proficiency: &person.skills.proficiency,
                         stone: person.stone,
                         wood: person.wood,
@@ -1714,8 +1719,8 @@ fn empty_day(
         axes_sold_by_id: vec![0; n],
         axes_bought_by_id: vec![0; n],
         craft_by_id: foragers.iter().map(|p| p.skills.craft_skill).collect(),
-        ideas_by_id: foragers.iter().map(|p| p.ideas).collect(),
-        known_by_id: foragers.iter().map(|p| p.known).collect(),
+        ideas_by_id: foragers.iter().map(|p| p.ideas()).collect(),
+        known_by_id: foragers.iter().map(|p| p.known()).collect(),
         practiced_by_id: vec![0; n],
         attempts_by_technique: vec![0; config.axe_techniques.len()],
         breaks_by_technique: vec![0; config.axe_techniques.len()],
@@ -1899,6 +1904,8 @@ impl Land {
             days_per_year: usual.days_per_year,
             talent_rule: usual.talent_rule,
             invent_per_million_per_hour: usual.invent_per_million_per_hour,
+            founder_skills: usual.founder_skills,
+            skill_rules: usual.skill_rules,
             ..config.clone()
         }
     }
@@ -1967,17 +1974,19 @@ fn settle_valley(
     let mut foragers = Vec::with_capacity(founder_count);
     for id in 0..founder_count {
         let hearth = layout.hearths[id];
-        let fs = founder_skills(
-            &config,
-            talents[id].talents,
-            u32::from(talents[id].known),
-            natures[id].work_per_mille,
-        );
+        let learn = learn_of(&config, talents[id].talents);
+        let start = founder_experience(&config, learn, u32::from(talents[id].known));
+        let axes = AXES
+            .into_iter()
+            .enumerate()
+            .filter(|(t, _)| talents[id].known >> t & 1 == 1);
+        let known = axes.fold(config.founder_skills, |set, (_, axe)| set.with(axe));
         let skills = person_skills(
             &config,
             talents[id].talents,
-            fs.state,
-            u32::from(talents[id].known),
+            start,
+            known,
+            Minute::ZERO,
             natures[id].work_per_mille,
         );
         let initial_energy = natures[id].initial_reserve_kcal;
@@ -2057,7 +2066,9 @@ fn settle_valley(
             .iter()
             .map(|p| i64::from(p.energy_kcal.0))
             .sum::<i64>();
-    let initial_wood = sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len());
+    let spears = crate::spear::held(&foragers);
+    let initial_wood = sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len())
+        + crate::spear::spear_wood(&config, &foragers);
     let initial_logs = sum_slice(&stocks.log_stock, 0, stocks.log_stock.len());
     let initial_stones = sum_slice(&stocks.stone_stock, 0, stocks.stone_stock.len());
 
@@ -2092,6 +2103,10 @@ fn settle_valley(
             initial_wood,
             initial_logs,
             initial_stones,
+            spears: crate::spear::SpearTotals {
+                made: spears,
+                gone: 0,
+            },
             ..ValleyTotals::default()
         },
         harvest,
@@ -2330,8 +2345,8 @@ fn finish_day(state: &mut ValleyState, minute: Minute) {
         .iter()
         .map(|p| p.skills.craft_skill)
         .collect();
-    day.ideas_by_id = state.foragers.iter().map(|p| p.ideas).collect();
-    day.known_by_id = state.foragers.iter().map(|p| p.known).collect();
+    day.ideas_by_id = state.foragers.iter().map(|p| p.ideas()).collect();
+    day.known_by_id = state.foragers.iter().map(|p| p.known()).collect();
     day.practiced_by_id = state.foragers.iter().map(|p| p.practiced_today).collect();
     day.sites_known_by_id = seen.clone();
     day.places_seen_by_id = seen;
@@ -2821,6 +2836,7 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     h.write_i64(t.metabolized_kcal);
     h.write_i64(t.gathered_kcal);
     h.write_i64(t.spoiled_kcal);
+    h.write_i64(t.undigested_kcal);
     h.write_i64(t.initial_wood);
     h.write_i64(t.regrown_wood);
     h.write_i64(t.gathered_wood);
@@ -2882,8 +2898,6 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(p.larder.racks);
         combined_h.write_i64(p.larder.hanging_kcal());
         combined_h.write_i32(p.larder.tier as i32);
-        combined_h.write_bool(p.storing.floor);
-        combined_h.write_bool(p.storing.crib);
         combined_h.write_i32(p.leaves.0);
         combined_h.write_i32(p.bed.leaves.0);
         combined_h.write_i32(p.stacked.0);
@@ -2905,6 +2919,8 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     state.traps.digest(&mut |v| combined_h.write_i64(v));
     for person in &state.foragers {
         person.skins.digest(&mut |v| combined_h.write_i64(v));
+        person.lore.digest(&mut |v| combined_h.write_i64(v));
+        combined_h.write_opt_i64(person.spear.map(|s| s.used));
     }
     ValleyDigest {
         days,

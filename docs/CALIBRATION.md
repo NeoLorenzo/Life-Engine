@@ -665,7 +665,7 @@ The difference is nearly all in seed 1. One run a valley is too few to tell chan
 | `floor_litres` | 100, about 45 kg | The same nuts heaped on the floor of 0.9 by 1.3 m | Estimate |
 | `crib_litres` | 250, about 112 kg | That floor with walls about 20 cm high | Estimate |
 | `crib_wood`, `crib_build_minutes`, `crib_ties_cm` | 25 kg, 40 minutes and 8 m of strip on top of the floor | Sticks laid on each other round the edge between stakes, as log pens and corn cribs are [92] | Estimate |
-| `store_idea_per_mille` | 20 a night of need, times openness | Nobody can measure it | Estimate |
+| `SKILL_RULES`, floor and crib | An idea 20 in a thousand nights of need, times openness | Nobody can measure it | Estimate |
 
 A heap loses 5‰ a day. A floor and a crib lose 1‰, as the floor did; a crib is open and mice climb it, so it is not better. No source was found for an open stick-walled store of nuts as such.
 
@@ -698,3 +698,105 @@ The first 90 days take 8 to 18% longer on the clock. A wake-up costs no more tha
 90. FAO, stowage rates of fish products. https://www.fao.org/4/x5898e/x5898e01.htm
 91. Physical properties of pinyon nuts, table 1. https://pmc.ncbi.nlm.nih.gov/articles/PMC6400730/table/Tab1
 92. National Park Service, Preservation Brief 26: log buildings. https://www.nps.gov/orgs/1739/upload/preservation-brief-26-log-buildings.pdf; corn cribs: https://en.wikipedia.org/wiki/Corn_crib
+
+## Step 19.10: discoveries, 2026-12-22
+
+From birth people do what a bare body can: gather and crack nuts, pick berries, catch fish by hand, eat raw, heap up leaves to sleep on. Fire is assumed, with roasting on a stick in the hand. What the other 15 skills take to find and to pass on is not in any source as a number: archaeology shows what was made, not how often somebody thought of it. The rates below are therefore judgements, set once by how plain each thing is and not adjusted to what the runs showed.
+
+**The chance that something occurs to someone** is the skill's ease, times how open the person is, times how much of the situation there was. The situation is a real one: an hour of fishing by hand, a night in the open, a load of sticks, food of theirs that went bad. **The chance to pick it up** is for one hour beside someone who is doing it, or one hour awake by the same fire as someone who can.
+
+| Skill | Idea, per million | From | Seen, per mille an hour | Shown, per mille an hour |
+|---|---|---|---|---|
+| Fishing spear | 20,000 | An hour of fishing by hand | 300 | 200 |
+| Cooking spit | 50,000 | An hour of roasting on a stick in the hand | 600 | 400 |
+| Stone flakes | 2,000 | Each outcrop passed; each day's nuts cracked | 200 | 100 |
+| Bark strips | 5,000 | A load of sticks | 300 | 200 |
+| Cord | 2,000 | A load of sticks; each peeling | 200 | 100 |
+| Bark tray | 10,000 | Each time their hands were full of food | 200 | 100 |
+| Carrying strap | 10,000 | Each time their arms were full of wood | 300 | 200 |
+| Drying rack | 20,000 | Each time fish of theirs went bad; ten hours at a spit | 300 | 200 |
+| Store floor | 20,000 | Each time their stored food went bad | 600 | 300 |
+| Flaked axe | 1,000 | A load of sticks, then attempts | 100 | 50 |
+| Tranchet axe, ground axe | 0 | Work on axes, as before | 100 | 50 |
+| Hut | 10,000 | A night in the open, with an axe or the making of one | 100 | 50 |
+| Traps | 0 | The runs of hares, as before | 300 | 100 |
+| Soft skins | 20,000 | Each raw skin brought home | 200 | 100 |
+
+What the sources do support:
+
+- **From parents.** Aka foragers put about 80% of what they know of 50 skills down to their parents [93]. Here it follows from children spending their time beside them; no bonus is given for it. `learns_from_age_milli` (4 years) is a judgement.
+- **Flakes from nuts.** Macaques that crack nuts on stones break off sharp flakes without meaning to [94], so nut cracking is one of the two ways to the idea. Few of the flakes would be useful, which is why the chance is small.
+
+| Setting | Value | Reason | Quality |
+|---|---|---|---|
+| `hand_fish_kcal_per_hour` | 300 | No source found gives a catch per hour by bare hand. Hand fishers in Texas report about 8 catfish a day [95]. At an assumed 5 hours and 300 g a fish that is about 0.5 kg an hour, half the rate with a spear. The same reports would allow anything from 135 to 3,000 kcal | Judgement; run at half as well, below |
+| `raw_yield_per_mille` | 850 | Cooked meat gives mice more energy than raw [98]. In pythons, grinding beef cut the cost of digesting it by about 12% and cooking and grinding together by about 23% [99]. For fish the findings go both ways [100][101]. No figure for people was found, so 15% lost is a judgement. The illness and parasites raw fish can bring are not modelled | Judgement; direction sourced |
+| `fish_kcal_per_hour` | 600 | As before, now with a spear. 1 kg an hour is low against 1.9 to 2.1 kg for hand spears on a Madagascan reef [96] | Partly sourced |
+| `spear_wood` | 2 kg | A pole of about 2 m and what is burned and scraped off it | Judgement |
+| `spear_make_minutes` | 90 | Cut to length, char the end, scrape it to a point. Charring makes the tip slightly harder but takes about a third off its strength; it may mostly have helped shape it [97] | Judgement |
+| `spear_lasts_minutes` | 2,400 | 40 hours of fishing before the point is gone | Judgement |
+
+**What work is worth doing.** Food used to be worth getting only if it brought more than the whole 200 kcal an hour that working burns. But someone who sits still burns 90 of those anyway. The right cost is the 110 kcal that working adds to resting (`effort_kcal_per_hour`). Before this was put right, people with nothing else to eat sat beside a stream they knew how to fish and starved, because their catch was below 200. The correction holds for all food, not for fishing alone.
+
+**A spear before more fishing by hand.** People made spears only by the evening fire or with time to spare. The hungry have neither, so on days 60 to 95 those who knew the spear still did about half of their fishing by hand (seeds 20260813 and 1), and they were the weakest. Now someone about to fish by hand weighs what they and their children lack today: with the walk home and 90 minutes of work first, would twice the catch bring it sooner? If so they make the spear. One could also not be begun without a whole night's firewood at home, which is more than some people can carry without a strap; an hour's fire is now enough. No rate was changed.
+
+**Eating raw.** Someone hungry with raw fish or meat in hand eats it raw if they know of no fire they can use, if the 15% it loses is less than the effort of cooking it and of a walk home made for that alone, or if they are too weak to wait. It comes to 1 to 2% of the fish and hare eaten in the first 100 days and 2 to 5% over ten years.
+
+What the runs showed, 40 founders for 100 days (a year is 90), one run each:
+
+| | Seed 20260813 | Seed 1 | Seed 3 |
+|---|---|---|---|
+| Founders alive | 40 | 40 | 39 |
+| Everyone alive | 46 | 46 | 43 |
+| Deaths | None | 2 babies, illness | 1 adult, illness |
+| Fish and hare eaten raw | 2.3% | 0.9% | 2.4% |
+
+Nobody starved. The day each skill was first found, and the day half the adults had it:
+
+| Skill | Seed 20260813 | Seed 1 | Seed 3 |
+|---|---|---|---|
+| Fishing spear | 0 / 5 | 0 / 2 | 0 / 2 |
+| Cooking spit | 0 / 3 | 0 / 3 | 0 / 3 |
+| Stone flakes | 0 / 12 | 0 / 8 | 3 / 14 |
+| Bark strips | 17 / 27 | 3 / 26 | 12 / – |
+| Traps | 17 / 27 | 6 / 32 | 30 / 75 |
+| Store floor | 19 / 27 | 17 / 30 | 26 / – |
+| Soft skins | 27 / 32 | 9 / 38 | 33 / 77 |
+| Cord | 45 / 93 | 7 / – | 26 / – |
+| Flaked axe | 68 / – | – | – |
+| Hut | 69 / – | – | – |
+| Drying rack | 80 / 83 | 12 / – | – |
+| Carrying strap | 83 / 94 | 11 / – | – |
+| Bark tray | 93 / 96 | 32 / – | 92 / – |
+| Tranchet axe, ground axe | – | – | – |
+
+Two "what if" runs of the same 100 days, not used to set anything:
+
+- **The idea of a spear ten times rarer** (2,000): the first spear comes on day 3, 3 and 0, and half the adults can make one by day 10, 9 and after day 100. 46, 46 and 44 are alive and nobody starves.
+- **Hands half as good at fishing** (150 kcal an hour): 43, 44 and 42 are alive, and 3, 2 and 1 founders starve, between days 71 and 99. So early survival rests on the hand rate, which no source settles.
+
+Ten years (900 days), one run each. "Before" is the code this step started from; "skilled" is today's code with founders who arrive knowing their crafts.
+
+| Alive after ten years (deaths by hunger / illness / thirst) | Seed 20260813 | Seed 1 | Seed 3 |
+|---|---|---|---|
+| Before | 17 (39 / 22 / 4) | 31 (34 / 13 / 2) | 52 (11 / 29 / 1) |
+| Skilled founders | 8 (47 / 14 / 8) | 35 (28 / 17 / 2) | 50 (11 / 30 / 0) |
+| Founders with fire and their hands | 11 (44 / 17 / 7) | 13 (49 / 14 / 8) | 42 (16 / 26 / 2) |
+
+Hunger comes in famines, in all three rows. With founders who know only fire they fell in years 5, 6 and 10 (seed 20260813), year 9 (seed 1) and year 3 (seed 3). Every death by thirst is of a child of two or under, nearly all in those years; the likely reason is a mother who died or went dry, but no single case was traced. Single runs differ too much to say how many of the deaths come from having to find the skills.
+
+One famine was followed hour by hour (seed 1, days 313 to 316, before people made spears when hungry). The stores were empty after a poor nut autumn. With about 7 hours of light, adults fished for 4.3 to 4.7 of them and caught 1,900 to 2,100 kcal a day, against about 2,700 burnt and children to feed. The water still held about two thirds of its fish. What decides it is the catch per hour, no fishing after dark and little fish dried in summer. None of these is part of this step, and none was adjusted.
+
+In ten years the drying rack was found on day 80, 12 and 274, the flaked axe on day 68, 441 and 536, the hut on day 69, 510 and 583, the tranchet axe on day 157 and 524 and in seed 3 not at all, and the ground axe only in seed 1, on day 708.
+
+93. Review of how foragers learn, citing Hewlett and Cavalli-Sforza on the Aka. https://pmc.ncbi.nlm.nih.gov/articles/PMC3049106
+94. Wild macaques make flakes by accident, Science Advances (2023). https://pure.mpg.de/pubman/item/item_3497363_2/component/file_3499058/Proffitt_Wild-macaques_SciAdv_2023.pdf
+95. Texas survey of hand fishers, as reported by Oklahoma State University. https://news.okstate.edu/articles/agriculture/2018/_noodling_Oklahoma.html
+96. Catch rates of small-scale fishers in Madagascar, Frontiers. https://quantmarineecolab.github.io/pdfs/2026_FortunatoJackson_etal_Frontiers.pdf
+97. Ennos and Chan (2016), fire hardening spear wood. https://pmc.ncbi.nlm.nih.gov/articles/PMC4892246
+98. Carmody, Weintraub and Wrangham (2011), energy from cooked and raw food in mice. https://pubmed.ncbi.nlm.nih.gov/22065771/
+99. Boback and others (2007), cost of digesting beef in pythons. https://www.sciencedirect.com/science/article/abs/pii/S1095643307015632
+100. Sardines and sprats digested in the laboratory; cooking helped. https://pmc.ncbi.nlm.nih.gov/articles/PMC12191957/
+101. Review (2021), how cooking changes the digestion of fish and meat protein, either way. https://pubmed.ncbi.nlm.nih.gov/34350699/
+
+Sources 93 to 101 were found by search and read as search extracts, not in full.

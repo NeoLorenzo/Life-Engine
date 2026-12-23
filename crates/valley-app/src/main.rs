@@ -3,6 +3,7 @@
 // No console window beside the valley when it is opened from the desktop.
 #![cfg_attr(feature = "desktop", windows_subsystem = "windows")]
 
+mod badges;
 mod camera;
 mod camp;
 mod charts;
@@ -25,6 +26,7 @@ mod settings;
 mod sim_thread;
 mod snapshot;
 mod traps;
+mod tree;
 mod ui;
 mod work;
 
@@ -67,7 +69,7 @@ struct Cli {
     /// Optional hour of day (0..=23) to advance to for `--screenshot` (defaults to 12:00 daylight when omitted).
     #[arg(long)]
     hour: Option<u32>,
-    /// Optional panel to open at startup (`macro`, `food`, `people`, `work`, `skills` or `person`).
+    /// Optional panel to open at startup (`macro`, `food`, `people`, `work`, `skills`, `inventions` or `person`).
     #[arg(long)]
     open_panel: Option<String>,
     /// Analytics pane height for `--screenshot`.
@@ -129,6 +131,7 @@ fn main() -> eframe::Result<()> {
         Some("people") => InitialPanel::Analytics(AnalyticsTab::Demographics),
         Some("work") => InitialPanel::Analytics(AnalyticsTab::WorkTime),
         Some("skills") => InitialPanel::Analytics(AnalyticsTab::SkillsRelations),
+        Some("inventions") => InitialPanel::Analytics(AnalyticsTab::Inventions),
         Some("person") => InitialPanel::Person,
         _ => InitialPanel::None,
     };

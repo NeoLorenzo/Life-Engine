@@ -21,7 +21,7 @@ const MORNING: i64 = 200 * 1_440 + 600;
 /// A camp of well-fed grown-ups at home in the morning, each at a hearth of their own, who all know
 /// the land. Everyone wakes at once, in order.
 fn camp(people: i32) -> ValleyState {
-    let mut cfg = ValleyConfig::flat_land();
+    let mut cfg = ValleyConfig::flat_land().skilled();
     cfg.founders = people;
     cfg.scattered = false;
     cfg.death_per_million_by_age = [0; 111];
@@ -36,7 +36,6 @@ fn camp(people: i32) -> ValleyState {
         p.last_wake_minute = Minute(MORNING);
         p.position = p.hearth;
         p.energy_kcal = p.nature.reserve_max_kcal;
-        p.storing.floor = true;
         s.queue.schedule(WakeEntry::new(
             Minute(MORNING),
             WakePhase::Person,

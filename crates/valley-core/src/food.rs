@@ -183,16 +183,6 @@ pub fn capacity_of(config: &ValleyConfig, food: FoodKind) -> Kcal {
     }
 }
 
-/// A person's hourly harvest rate at a full source for `food`.
-#[inline]
-pub const fn full_rate_of(forage_rate: i32, nut_rate: i32, fish_rate: i32, food: FoodKind) -> i32 {
-    match food {
-        FoodKind::Berries => forage_rate,
-        FoodKind::Nuts => nut_rate,
-        _ => fish_rate,
-    }
-}
-
 /// Hourly harvest rate at a thicket holding `stock`, rounded down against its full capacity.
 #[inline]
 pub fn rate_at_stock(config: &ValleyConfig, full: i32, food: FoodKind, stock: i32) -> i32 {
@@ -204,10 +194,10 @@ pub fn rate_at_stock(config: &ValleyConfig, full: i32, food: FoodKind, stock: i3
     }
 }
 
-/// A source is worth working while an hour there yields more than the hour costs.
+/// A source is worth working while an hour there yields more than it costs on top of an hour's rest.
 #[inline]
 pub const fn worth_working(config: &ValleyConfig, rate: i32) -> bool {
-    rate > config.pick_kcal_per_hour.0
+    rate > config.pick_kcal_per_hour.0 - config.rest_kcal_per_hour.0
 }
 
 /// Total kilocalories across `lots`.
@@ -480,8 +470,8 @@ mod tests {
         );
         assert_eq!(rate_at_stock(&config, 3_500, FoodKind::Nuts, nuts), 3_500);
         assert_eq!(fish_rate(600, 900_000, 1_800_000), 300);
-        assert!(!worth_working(&config, config.pick_kcal_per_hour.0));
-        assert!(worth_working(&config, config.pick_kcal_per_hour.0 + 1));
+        assert!(!worth_working(&config, 110));
+        assert!(worth_working(&config, 111));
     }
 
     #[test]
@@ -513,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn raw_fish_is_never_eaten() {
+    fn ready_food_goes_before_raw_fish() {
         let lots = [
             FoodLot::new(FoodKind::Fish, Kcal(900), Minute(0)),
             FoodLot::new(FoodKind::CookedFish, Kcal(300), Minute(5)),

@@ -11,6 +11,7 @@ use valley_core::food::{FoodKind, FoodLot};
 use valley_core::geometry::distance;
 use valley_core::hares::{Doing, HEARTH_CLEARANCE_CM};
 use valley_core::invariants::check_valley_invariants;
+use valley_core::lore::{How, Skill, learn};
 use valley_core::tasks::ActionReason;
 use valley_core::traps::{Caught, Sign, Trap, notice_signs};
 use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
@@ -18,7 +19,7 @@ use valley_core::view::PlaceKind;
 
 /// Dry flat land 2 km across.
 fn meadow(founders: i32) -> ValleyState {
-    let mut cfg = ValleyConfig::flat_land().sized(Cm(200_000));
+    let mut cfg = ValleyConfig::flat_land().skilled().sized(Cm(200_000));
     cfg.founders = founders;
     create_valley(cfg).expect("create valley")
 }
@@ -36,7 +37,7 @@ fn empty_meadow() -> ValleyState {
 /// land has water to drink.
 fn camp(founders: i32, day: i64, hour: i64) -> ValleyState {
     let start = Minute(day * MINUTES_PER_DAY + hour * 60);
-    let mut cfg = ValleyConfig::default().sized(Cm(300_000));
+    let mut cfg = ValleyConfig::default().skilled().sized(Cm(300_000));
     cfg.founders = founders;
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = start;
@@ -220,28 +221,63 @@ fn walkers_notice_the_runs_they_cross() {
     let to = PointCm::new(Cm(middle.x.0 + dx), Cm(middle.y.0 + dy));
     s.foragers[0].hearth = from;
     s.config.trap_idea_per_mille = PerMille(0);
-    notice_signs(&mut s, 0, Minute(600), &[(from, 0), (to, 300_000)]);
+    let mut found = Vec::new();
+    notice_signs(
+        &mut s,
+        0,
+        Minute(600),
+        &[(from, 0), (to, 300_000)],
+        &mut found,
+    );
     let trapping = &s.foragers[0].trapping;
     assert!(trapping.signs.iter().any(|g| g.run == runs[0]));
-    assert!(!trapping.knows);
+    assert!(!s.foragers[0].knows(Skill::Traps) && found.is_empty());
     s.config.trap_idea_per_mille = PerMille(1_000);
     s.foragers[0].trapping.signs.clear();
-    notice_signs(&mut s, 0, Minute(600), &[(from, 0), (to, 300_000)]);
-    assert!(s.foragers[0].trapping.knows);
+    notice_signs(
+        &mut s,
+        0,
+        Minute(600),
+        &[(from, 0), (to, 300_000)],
+        &mut found,
+    );
+    let how = |s: &ValleyState, id: usize| {
+        s.foragers[id]
+            .lore
+            .learned(Skill::Traps)
+            .map(|l| (l.how, l.from))
+    };
+    assert_eq!(how(&s, 0), Some((How::Invented, None)));
+    assert_eq!(found.len(), 1);
 
     // Whoever passes a trap sees how it works, and that this run is taken.
     s.config.trap_idea_per_mille = PerMille(0);
     put_trap(&mut s, 0, runs[0], true);
     s.foragers[1].hearth = from;
-    notice_signs(&mut s, 1, Minute(700), &[(from, 0), (to, 300_000)]);
+    notice_signs(
+        &mut s,
+        1,
+        Minute(700),
+        &[(from, 0), (to, 300_000)],
+        &mut found,
+    );
+    assert_eq!(how(&s, 1), Some((How::Seen, Some(0))));
     let trapping = &s.foragers[1].trapping;
-    assert!(trapping.knows);
     assert!(trapping.signs.iter().all(|g| g.run != runs[0]));
 }
 
 /// Somebody who knows of traps and of a run near home with wood by it.
 fn trapper() -> (ValleyState, Sign) {
     let mut s = camp(2, 12, 8);
+    learn(
+        &mut s,
+        0,
+        Skill::Traps,
+        How::Invented,
+        None,
+        Minute(0),
+        &mut Vec::new(),
+    );
     let hearth = s.foragers[0].hearth;
     let places = &s.layout.places;
     let wood_by = |p: PointCm| {
@@ -264,7 +300,6 @@ fn trapper() -> (ValleyState, Sign) {
         .filter(|g| distance(g.at, hearth).0 > HEARTH_CLEARANCE_CM && wood_by(g.at))
         .min_by_key(|g| distance(g.at, hearth))
         .expect("a run by some wood");
-    s.foragers[0].trapping.knows = true;
     s.foragers[0].trapping.signs = vec![sign];
     // Enough food that there are hours with nothing to do.
     // Whatever they have fits, on the ground as well.

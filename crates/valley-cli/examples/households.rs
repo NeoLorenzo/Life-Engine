@@ -10,7 +10,8 @@ use valley_core::engine::{
     Forager, ValleyEvent, ValleyWorkspace, advance_valley_with_cache, create_valley,
 };
 use valley_core::invariants::check_valley_invariants;
-use valley_core::store_tiers::{StoreTier, is_full, knows_crib, knows_floor};
+use valley_core::lore::Skill;
+use valley_core::store_tiers::{StoreTier, is_full};
 use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::units::Minute;
@@ -131,8 +132,8 @@ fn main() {
     println!(
         "  of {} grown-ups {} know floors and {} cribs; {} stores are full",
         grown.len(),
-        grown.iter().filter(|p| knows_floor(p)).count(),
-        grown.iter().filter(|p| knows_crib(p)).count(),
+        grown.iter().filter(|p| p.knows(Skill::Floor)).count(),
+        grown.iter().filter(|p| p.knows(Skill::Crib)).count(),
         living.iter().filter(full).count(),
     );
     let t = &state.totals;

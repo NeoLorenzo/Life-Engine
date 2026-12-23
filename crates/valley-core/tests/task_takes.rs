@@ -8,7 +8,7 @@ use valley_core::units::Minute;
 
 #[test]
 fn a_task_takes_what_was_foretold() {
-    let mut state = create_valley(ValleyConfig::default()).expect("valley");
+    let mut state = create_valley(ValleyConfig::default().skilled()).expect("valley");
     let mut workspace = ValleyWorkspace::for_valley(&state);
     let mut checked = [0; 3];
     for minute in 1..=1_440 {

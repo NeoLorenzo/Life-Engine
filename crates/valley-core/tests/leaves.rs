@@ -13,7 +13,7 @@ use valley_core::units::{Kg, MINUTES_PER_DAY, Minute};
 /// Founders with full stomachs at their hearths on `day`, with plenty of wood.
 fn camp(founders: i32, day: i64, hour: i64) -> ValleyState {
     let start = Minute(day * MINUTES_PER_DAY + hour * 60);
-    let mut cfg = ValleyConfig::flat_land();
+    let mut cfg = ValleyConfig::flat_land().skilled();
     cfg.founders = founders;
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = start;
@@ -51,7 +51,7 @@ fn camp(founders: i32, day: i64, hour: i64) -> ValleyState {
 
 /// A day before the trees come into leaf, when nobody can mend a bed.
 fn early_spring() -> i64 {
-    run_day_of(&ValleyConfig::flat_land(), 1, 2)
+    run_day_of(&ValleyConfig::flat_land().skilled(), 1, 2)
 }
 
 fn give_bed(s: &mut ValleyState, id: usize) {

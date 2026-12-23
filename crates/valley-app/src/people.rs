@@ -20,10 +20,11 @@ use crate::fibre::push_nettle;
 use crate::geometry::ModelMeshData;
 use crate::goods::{FUR, coil_turn, fish_mesh, meat_mesh, push_leaf, skin_mesh};
 use crate::season::{
-    BERRY_RED, HAIR_DARK, HUT_LOG, NUT_BROWN, ROCK_GREY, SHELTER_MAT, SKIN_TONE, TRUNK_BROWN,
-    visual_hash01,
+    BERRY_RED, HAIR_DARK, HUT_LOG, NUT_BROWN, ROCK_GREY, SKIN_TONE, TRUNK_BROWN, visual_hash01,
 };
 
+/// Wood hardened in the fire.
+const CHARRED: [f32; 3] = [0.10, 0.085, 0.075];
 const THIGH: f32 = 0.43;
 const SHIN: f32 = 0.45;
 const UPPER_ARM: f32 = 0.29;
@@ -263,6 +264,7 @@ pub struct Carrying {
     /// The leaves they take have fallen.
     pub fallen: bool,
     pub axe: bool,
+    pub spear: bool,
     pub strap: bool,
     pub tray: bool,
     /// Metres of strip and cord wound round the waist.
@@ -701,6 +703,37 @@ fn spear_fishing(c: f32, thrust: Option<f32>) -> Pose {
     }
 }
 
+/// Bent low in the water with both hands under it, feeling slowly along the bank and the stones.
+/// They grab only when there is a fish, and both hands come up with it.
+fn fishing_by_hand(c: f32, thrust: Option<f32>) -> Pose {
+    let a = c * TAU;
+    let c = thrust.unwrap_or(0.0);
+    let grab = ease(c / 0.15) * ease((0.45 - c) / 0.15);
+    let lift = ease((c - 0.25) / 0.25) * ease((1.0 - c) / 0.40);
+    let feel = (a * 9.0).sin();
+    let step = (a * 2.0).sin();
+    let reach = 1.34 + 0.10 * grab - 0.35 * lift;
+    Pose {
+        lean: 1.32 + 0.05 * grab - 0.70 * lift,
+        twist: 0.16 * step * (1.0 - lift),
+        head_pitch: -0.25 + 0.30 * lift,
+        head_yaw: 0.25 * step,
+        hip: [
+            0.95 + 0.05 * step - 0.35 * lift,
+            0.85 - 0.05 * step - 0.35 * lift,
+        ],
+        hip_out: [0.20, 0.20],
+        knee: [1.35 - 0.50 * lift, 1.25 - 0.50 * lift],
+        shoulder: [reach + 0.18 * feel, reach - 0.18 * feel],
+        arm_out: [0.22 - 0.24 * grab, 0.22 - 0.24 * grab],
+        elbow: [
+            0.22 + 0.12 * feel + 1.05 * lift,
+            0.22 - 0.12 * feel + 1.05 * lift,
+        ],
+        ..STANDING
+    }
+}
+
 /// Kneeling at the edge and lifting water in cupped hands.
 fn drinking(c: f32) -> Pose {
     let c = c.fract();
@@ -959,7 +992,8 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -
         Some(TaskKind::Rest) => resting(c, id),
         Some(TaskKind::Pick) => picking(c, id, with.fruit_up),
         Some(TaskKind::Nuts | TaskKind::Store) => nutting(c, with.fruit_up),
-        Some(TaskKind::Fish) => spear_fishing(c, with.thrust),
+        Some(TaskKind::Fish) if with.spear => spear_fishing(c, with.thrust),
+        Some(TaskKind::Fish) => fishing_by_hand(c, with.thrust),
         Some(TaskKind::Drink) => drinking(c),
         Some(TaskKind::Gather) => gathering(c),
         Some(TaskKind::Cut) => chopping(c),
@@ -993,7 +1027,7 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
     let working = !m.moving;
     match task {
         Some(TaskKind::Cut) => out.push(Held::RightHand(Part::Axe)),
-        Some(TaskKind::Fish) => out.push(Held::RightHand(Part::Spear)),
+        Some(TaskKind::Fish) if with.spear => out.push(Held::RightHand(Part::Spear)),
         Some(TaskKind::Strip) if working && with.peeled_m > 0.0 => {}
         Some(TaskKind::Strip) if working => {
             out.push(Held::Below(0, Part::Nettle, 1.0));
@@ -1034,6 +1068,9 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
             }
             if with.axe && !with.log && !with.armful() && with.strung.is_empty() {
                 out.push(Held::RightHand(Part::Axe));
+            }
+            if with.spear && !with.log && !with.armful() {
+                out.push(Held::LeftHand(Part::Spear));
             }
         }
         _ => {}
@@ -1228,12 +1265,19 @@ fn loads(
     if !with.strung.is_empty() && task != Some(TaskKind::Cook) {
         // From the left hand while they fish or hang them up, and with the arms full too.
         let hand = match task {
+            Some(TaskKind::Fish) if !with.spear => None,
             Some(TaskKind::Fish | TaskKind::Hang) => Some(left),
             _ if m.moving => Some(right),
             _ => None,
         };
-        let lying = hand.is_none() || (task == Some(TaskKind::Hang) && m.pause);
+        // Someone who fishes with both hands has them at their hip.
+        let at_hip = task == Some(TaskKind::Fish) && hand.is_none();
+        let lying = (hand.is_none() && !at_hip) || (task == Some(TaskKind::Hang) && m.pause);
         let string = match hand {
+            _ if at_hip => {
+                let hip = torso * at(0.19, 0.0, -0.04);
+                Mat4::from_translation(hip.w_axis.truncate())
+            }
             Some(hand) if !lying => root * Mat4::from_translation(hand.w_axis.truncate()),
             _ => root * at(0.62, 0.05, -0.25) * Mat4::from_rotation_x(-PI * 0.5),
         };
@@ -1985,23 +2029,22 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
             m.push_pole(
                 v(0.0, 0.0, 0.75),
                 v(0.0, -0.02, -1.15),
-                0.014,
-                0.012,
+                0.015,
+                0.013,
                 5,
                 TRUNK_BROWN,
                 0.0,
             );
-            for x in [-0.03, 0.03] {
-                m.push_pole(
-                    v(0.0, -0.02, -1.10),
-                    v(x, -0.02, -1.36),
-                    0.009,
-                    0.002,
-                    4,
-                    SHELTER_MAT,
-                    0.0,
-                );
-            }
+            // The end charred in the fire and scraped to a point.
+            m.push_pole(
+                v(0.0, -0.02, -1.15),
+                v(0.0, -0.02, -1.38),
+                0.013,
+                0.002,
+                5,
+                CHARRED,
+                0.0,
+            );
         }
         Part::Stick => {
             let bend = v(-0.05, 0.004, 0.010);
@@ -2565,6 +2608,7 @@ mod tests {
         let task = Some(TaskKind::Fish);
         let arm = |t: f32, thrust| {
             let with = Carrying {
+                spear: true,
                 thrust,
                 ..Carrying::default()
             };
@@ -2601,6 +2645,15 @@ mod tests {
             let at = palms(&nutting(0.0, Some(up)))[1];
             let off = (at.z - NUT_M).hypot(at.y - up);
             assert!(off < 0.05 && at.x.abs() < 0.25, "{up}: {at}");
+        }
+    }
+
+    #[test]
+    fn hands_stay_down_in_the_water_until_something_is_caught() {
+        for n in 0..1_000 {
+            let c = n as f32 / 1_000.0;
+            assert!(fishing_by_hand(c, None).lean > 1.2, "{c}");
+            assert!(fishing_by_hand(c, Some(LANDS_AT)).lean < 1.0, "{c}");
         }
     }
 

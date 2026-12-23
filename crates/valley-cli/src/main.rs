@@ -181,7 +181,7 @@ fn trapping_figures(state: &ValleyState) -> TrappingFigures {
         trappers: state
             .foragers
             .iter()
-            .filter(|p| p.alive && p.trapping.knows)
+            .filter(|p| p.alive && p.knows(valley_core::lore::Skill::Traps))
             .count(),
         nights: state.traps.nights,
         trapped: state.traps.trapped,

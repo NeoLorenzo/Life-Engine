@@ -62,7 +62,7 @@ fn config_for(kind: ScenarioKind, seed: u32, days_per_year: i32) -> ValleyConfig
         ScenarioKind::Spread => ValleyConfig {
             founders: 8,
             invent_per_million_per_hour: 50_000,
-            ..ValleyConfig::default()
+            ..ValleyConfig::default().skilled()
         },
         ScenarioKind::Talent => ValleyConfig {
             founders: 8,
@@ -72,7 +72,7 @@ fn config_for(kind: ScenarioKind, seed: u32, days_per_year: i32) -> ValleyConfig
                 low: 250,
                 high: 1_750,
             },
-            ..ValleyConfig::default()
+            ..ValleyConfig::default().skilled()
         },
         ScenarioKind::Twelve => ValleyConfig {
             founders: 12,
@@ -86,7 +86,7 @@ fn config_for(kind: ScenarioKind, seed: u32, days_per_year: i32) -> ValleyConfig
                 low: 1_000,
                 high: 1_000,
             },
-            ..ValleyConfig::default()
+            ..ValleyConfig::default().skilled()
         },
         ScenarioKind::Flat => ValleyConfig::flat_land(),
         ScenarioKind::Forty => ValleyConfig::default(),
@@ -226,10 +226,16 @@ fn verify_recorded(rec: RecordedScenario, check_every_day: bool) {
             rec.seed,
             rec.days_per_year
         );
-        // Axes are made to build huts with, and huts are built in camps.
-        assert!(
+        // Those who arrive with every skill make axes to build huts with. Those who arrive with
+        // fire and their hands have not come to an axe in this time.
+        let skilled = matches!(
+            rec.kind,
+            ScenarioKind::Spread | ScenarioKind::Talent | ScenarioKind::Alike
+        );
+        assert_eq!(
             axes > 0,
-            "no axes made in {:?} seed={} dpy={}",
+            skilled,
+            "{axes} axes made in {:?} seed={} dpy={}",
             rec.kind,
             rec.seed,
             rec.days_per_year

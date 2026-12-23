@@ -6,13 +6,13 @@
 use crate::config::ValleyConfig;
 use crate::cooking::Structure;
 use crate::cord::food_room_kcal;
-use crate::engine::{Forager, ValleyState};
+use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::food::{FoodKind, FoodLot, add_lots, kcal_per_kg_of};
 use crate::forager::at_hearth;
 use crate::geometry::distance;
 use crate::household::members;
-use crate::rng::{RngStream, StreamKind};
-use crate::units::{Kcal, PerMille};
+use crate::lore::{How, ONE, Skill, learn, wonder};
+use crate::units::{Kcal, Minute, PerMille};
 
 /// What a store lies in, the smallest first. Each is built onto the one before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -83,37 +83,8 @@ impl StoreTier {
     }
 }
 
-/// What a person knows of building stores.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Storing {
-    pub floor: bool,
-    pub crib: bool,
-}
-
-/// Whether `person` knows that food keeps better on a floor of sticks.
-pub fn knows_floor(person: &Forager) -> bool {
-    person.storing.floor
-}
-
-/// Whether `person` knows how to wall a floor in to pile more on it.
-pub fn knows_crib(person: &Forager) -> bool {
-    person.storing.crib
-}
-
 fn knows(person: &Forager, tier: StoreTier) -> bool {
-    match tier {
-        StoreTier::Heap => true,
-        StoreTier::Floor => knows_floor(person),
-        StoreTier::Crib => knows_crib(person),
-    }
-}
-
-fn learn(person: &mut Forager, tier: StoreTier) {
-    match tier {
-        StoreTier::Heap => {}
-        StoreTier::Floor => person.storing.floor = true,
-        StoreTier::Crib => person.storing.crib = true,
-    }
+    tier.step().is_none_or(|what| person.knows(Skill::of(what)))
 }
 
 /// The tier `person` could build their household's store up to next.
@@ -237,22 +208,48 @@ pub(crate) fn leave_stores_behind(state: &mut ValleyState) {
 /// A store this close does not escape anybody.
 const SEEN_CM: i32 = 1_500;
 
-/// A grown-up sees how the stores near them are built.
-pub(crate) fn look_at_stores(state: &mut ValleyState, id: usize) {
+/// A grown-up sees how the stores near them are built, and has it from someone who lives by one.
+pub(crate) fn look_at_stores(
+    state: &mut ValleyState,
+    id: usize,
+    minute: Minute,
+    events: &mut Vec<ValleyEvent>,
+) {
     let person = &state.foragers[id];
-    if person.nature.work_per_mille.0 < 1_000 || person.storing.floor && person.storing.crib {
+    if person.nature.work_per_mille.0 < 1_000 || knows(person, StoreTier::Crib) {
         return;
     }
     let near = |p: &&Forager| distance(p.larder.at, person.position).0 <= SEEN_CM;
-    let seen = state.foragers.iter().filter(near).map(|p| p.larder.tier);
-    for tier in seen.max().unwrap_or_default().up_to() {
-        learn(&mut state.foragers[id], tier);
+    let mut seen = Vec::new();
+    for tier in [StoreTier::Floor, StoreTier::Crib] {
+        if knows(person, tier) {
+            continue;
+        }
+        let stands = |p: &&Forager| p.larder.tier >= tier;
+        let from = state
+            .foragers
+            .iter()
+            .filter(near)
+            .filter(stands)
+            .flat_map(|p| members(state, p.id))
+            .find(|p| p.id != id && knows(p, tier));
+        seen.extend(tier.step().zip(from.map(|p| p.id)));
+    }
+    for (what, from) in seen {
+        let skill = Skill::of(what);
+        learn(state, id, skill, How::Seen, Some(from), minute, events);
     }
 }
 
 /// On a night when the household of `id` loses food to the damp, or has a store as full as it gets,
 /// each grown-up at home may hit on how to build a better one.
-pub(crate) fn think_of_stores(state: &mut ValleyState, id: usize, lost: i64, day: i64) {
+pub(crate) fn think_of_stores(
+    state: &mut ValleyState,
+    id: usize,
+    lost: i64,
+    minute: Minute,
+    events: &mut Vec<ValleyEvent>,
+) {
     let holder = &state.foragers[id];
     if !holder.alive || holder.household != id || holder.store.is_empty() {
         return;
@@ -263,23 +260,12 @@ pub(crate) fn think_of_stores(state: &mut ValleyState, id: usize, lost: i64, day
     if !(better && lost > 0 || is_full(&state.config, tier, &holder.store)) {
         return;
     }
-    let grown = |p: &&Forager| p.nature.work_per_mille.0 >= 1_000 && at_hearth(p);
-    let wonder: Vec<usize> = members(state, id)
-        .filter(grown)
-        .filter(|p| !knows(p, next))
+    let Some(what) = next.step() else { return };
+    let home: Vec<usize> = members(state, id)
+        .filter(|p| at_hearth(p))
         .map(|p| p.id)
         .collect();
-    for by in wonder {
-        let person = &mut state.foragers[by];
-        let chance = i64::from(state.config.store_idea_per_mille.0)
-            * i64::from(person.nature.openness_invent.0);
-        let kind = StreamKind::StoreIdea {
-            day: day as u32,
-            forager_id: by as u32,
-        };
-        let mut rng = RngStream::for_substream(state.config.seed, kind);
-        if rng.chance_in(chance.max(0) as u64, 1_000_000) {
-            learn(person, next);
-        }
+    for by in home {
+        wonder(state, by, Skill::of(what), ONE, minute, events);
     }
 }

@@ -10,6 +10,7 @@ use crate::engine::{Forager, Pregnancy, ValleyEvent, ValleyState};
 use crate::geometry::distance_sq;
 use crate::growth::{age_milli, age_years, death_hazard, growing};
 use crate::layout::{Talents, ValleyLayout};
+use crate::lore::{ASSUMED, Lore, Skill, SkillSet};
 use crate::nature::{
     NatureDraws, PersonNature, Sex, body_factor, derive_nature, draw_nature_shared,
     personality_factor,
@@ -20,6 +21,7 @@ use crate::routes::{NavMap, chunk_of};
 use crate::skills::{
     DerivedSkills, ExperienceState, TECHNIQUE, learn_of, no_task_seconds, skills_of,
 };
+use crate::spear::Spear;
 use crate::tasks::{TaskKind, position_at_map};
 use crate::trade::wood_matters;
 use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
@@ -56,8 +58,7 @@ pub struct InitialSkills {
     pub experience: Vec<i64>,
     pub fade_remainder: Vec<i64>,
     pub gain_remainder: Vec<i64>,
-    pub ideas: u32,
-    pub known: u32,
+    pub lore: Lore,
     pub practiced_today: i64,
     pub skills: DerivedSkills,
     pub craft_today: Vec<i64>,
@@ -81,24 +82,32 @@ pub struct NewPersonParams {
     pub minute: Minute,
 }
 
-/// Builds an [`InitialSkills`] bundle from talents, starting experience, known bitmask, and work factor.
+/// Builds an [`InitialSkills`] bundle from talents, starting experience, what they know, and work factor.
 pub fn person_skills(
     config: &ValleyConfig,
     talents: Talents,
     start: ExperienceState,
-    known: u32,
+    known: SkillSet,
+    minute: Minute,
     work: crate::units::PerMille,
 ) -> InitialSkills {
     let craft_today = vec![0i64; config.axe_techniques.len()];
-    let skills = skills_of(config, &start.experience, known, work);
+    let lore = Lore::arriving_with(known, minute);
+    let spears_fish = known.has(Skill::FishSpear);
+    let skills = skills_of(
+        config,
+        &start.experience,
+        lore.known_axes(),
+        spears_fish,
+        work,
+    );
     InitialSkills {
         talents,
         learn: learn_of(config, talents),
         experience: start.experience,
         fade_remainder: start.fade_remainder,
         gain_remainder: start.gain_remainder,
-        ideas: known,
-        known,
+        lore,
         practiced_today: 0,
         skills,
         craft_today,
@@ -174,8 +183,12 @@ pub fn new_person(
         experience: p.skills.experience,
         fade_remainder: p.skills.fade_remainder,
         gain_remainder: p.skills.gain_remainder,
-        ideas: p.skills.ideas,
-        known: p.skills.known,
+        // Whoever arrives knowing how to fish with a spear has one.
+        spear: p.skills.lore.knows(Skill::FishSpear).then_some(Spear {
+            made: p.minute,
+            used: 0,
+        }),
+        lore: p.skills.lore,
         practiced_today: p.skills.practiced_today,
         craft_today: p.skills.craft_today,
         skills: p.skills.skills,
@@ -210,7 +223,6 @@ pub fn new_person(
         job: None,
         larder: crate::drying::Larder::none(p.hearth),
         trapping: crate::traps::Trapping::default(),
-        storing: crate::store_tiers::Storing::default(),
         skins: crate::hides::Skins::default(),
         fire_given: 0,
         warm_by_fire_minutes: 0,
@@ -390,7 +402,14 @@ pub fn newborn(
         fade_remainder: vec![0; slots],
         gain_remainder: vec![0; slots],
     };
-    let skills = person_skills(config, talents, start, 1, nature.work_per_mille);
+    let skills = person_skills(
+        config,
+        talents,
+        start,
+        ASSUMED,
+        born.minute,
+        nature.work_per_mille,
+    );
     let mut child = new_person(
         config,
         layout,

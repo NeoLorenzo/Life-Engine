@@ -47,7 +47,7 @@ fn knows_bare_bushes(p: &mut Forager, places: &PlaceTable, minute: i64) {
 }
 
 fn flat_at(minute: i64, founders: i32, scattered: bool) -> ValleyState {
-    let mut cfg = ValleyConfig::flat_land();
+    let mut cfg = ValleyConfig::flat_land().skilled();
     cfg.founders = founders;
     cfg.scattered = scattered;
     let mut s = create_valley(cfg).expect("create flat valley");
@@ -145,7 +145,7 @@ fn midnight_regrowth_leaves_person_queue_entries_unchanged() {
 
 #[test]
 fn interval_partitioning_matches_single_minute_steps_and_preserves_input() {
-    let mut cfg = ValleyConfig::flat_land();
+    let mut cfg = ValleyConfig::flat_land().skilled();
     cfg.founders = 2;
     cfg.scattered = false;
     let mut state = create_valley(cfg).expect("create valley");
@@ -181,7 +181,7 @@ fn interval_partitioning_matches_single_minute_steps_and_preserves_input() {
 
 #[test]
 fn advance_valley_in_place_equals_step_valley_and_frees_old_routes() {
-    let mut cfg = ValleyConfig::flat_land();
+    let mut cfg = ValleyConfig::flat_land().skilled();
     let mut owned = create_valley(cfg).expect("create valley");
     let mut stepped = clone_valley(&owned);
     for minute in [1, 60, 61, 600, 1_440, 2_000, 2_880] {
@@ -217,7 +217,7 @@ fn advance_valley_in_place_equals_step_valley_and_frees_old_routes() {
 
 #[test]
 fn two_pickers_cannot_overdraw_a_thicket_and_full_wood_load_heads_home() {
-    let mut cfg = ValleyConfig::flat_land();
+    let mut cfg = ValleyConfig::flat_land().skilled();
     cfg.founders = 2;
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = Minute(600);
@@ -284,7 +284,7 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
             dried_fish_shelf_life_per_mille: PerMille(1),
             // A year of 8 days starts on a slightly different date, with a slightly longer day.
             daylight_swing_per_mille: PerMille::ZERO,
-            ..ValleyConfig::default()
+            ..ValleyConfig::default().skilled()
         };
         step_valley(&create_valley(cfg).expect("create valley"), Minute(1_440))
     };
@@ -306,7 +306,7 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
 fn eight_canonical_founders_survive_thirty_days_with_conservation_invariants() {
     let cfg = ValleyConfig {
         founders: 8,
-        ..ValleyConfig::default()
+        ..ValleyConfig::default().skilled()
     };
     let init = create_valley(cfg).expect("create canonical valley");
     assert_eq!(check_valley_invariants(&init), Ok(()));
@@ -553,7 +553,7 @@ fn hungry_person_eats_their_own_store_before_trading_wood_for_food() {
 fn hungry_cautious_person_tries_untried_water_when_it_could_feed_them() {
     let config = ValleyConfig {
         founders: 1,
-        ..ValleyConfig::default()
+        ..ValleyConfig::default().skilled()
     };
     let mut s = create_valley(config).expect("create valley");
     let p = &mut s.foragers[0];
@@ -577,7 +577,7 @@ fn hungry_cautious_person_tries_untried_water_when_it_could_feed_them() {
 fn hungry_person_does_not_fish_in_puddles() {
     let config = ValleyConfig {
         founders: 1,
-        ..ValleyConfig::default()
+        ..ValleyConfig::default().skilled()
     };
     let mut s = create_valley(config).expect("create valley");
     let puddles: Vec<i32> = s

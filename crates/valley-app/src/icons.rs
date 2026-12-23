@@ -27,10 +27,9 @@ pub enum Icon {
     Ill,
     // The land.
     Leaf,
-    // Things made, traded and learnt.
+    // Things made and traded.
     Axe,
     Swap,
-    Idea,
     Food,
     Wood,
     Refused,
@@ -51,6 +50,17 @@ pub enum Icon {
     Trap,
     Hare,
     Skin,
+    // What people know how to do.
+    Spear,
+    Flake,
+    Bark,
+    Cord,
+    Tray,
+    Strap,
+    Platform,
+    FlakedAxe,
+    TranchetAxe,
+    GroundAxe,
 }
 
 /// Draws on a 16 by 16 grid laid over a square of the screen.
@@ -119,6 +129,24 @@ impl Pen<'_> {
             (x + w * 0.5, y - h * 0.42),
             (x + w * 0.66, y),
         ]);
+    }
+
+    /// A handle from the bottom left, for an axe head at the top.
+    fn haft(&self) {
+        self.line(&[(3.0, 15.0), (10.0, 2.0)]);
+    }
+
+    /// A small solid fish in the middle of `(x, y)`, its nose to the left.
+    fn small_fish(&self, x: f32, y: f32) {
+        self.solid(&[
+            (x - 4.4, y),
+            (x - 2.0, y - 2.0),
+            (x + 0.8, y - 1.8),
+            (x + 2.6, y),
+            (x + 0.8, y + 1.8),
+            (x - 2.0, y + 2.0),
+        ]);
+        self.solid(&[(x + 2.0, y), (x + 4.8, y - 2.3), (x + 4.8, y + 2.3)]);
     }
 
     /// An open bowl with its rim at `y`.
@@ -259,11 +287,6 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             pen.arrow((1.5, 5.0), (14.0, 5.0), 3.4);
             pen.arrow((14.5, 11.0), (2.0, 11.0), 3.4);
         }
-        Icon::Idea => {
-            pen.line(&arc(8.0, 6.2, 4.6, 0.75 * PI - 0.2, 2.25 * PI + 0.2));
-            pen.line(&[(5.6, 10.2), (6.0, 11.8), (10.0, 11.8), (10.4, 10.2)]);
-            pen.line(&[(6.6, 14.2), (9.4, 14.2)]);
-        }
         Icon::Food => {
             pen.bowl(8.0);
             pen.solid(&arc(8.0, 6.8, 4.4, PI, TAU));
@@ -334,13 +357,7 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
                 (6.2, 7.2),
             ]);
             pen.solid(&[(10.6, 5.0), (13.4, 2.8), (13.4, 7.2)]);
-            pen.outline(&[
-                (8.0, 9.0),
-                (11.0, 12.4),
-                (9.6, 15.0),
-                (6.4, 15.0),
-                (5.0, 12.4),
-            ]);
+            pen.drop(8.0, 8.4, 2.5);
         }
         Icon::Rack => {
             pen.line(&[(1.0, 14.8), (3.0, 1.6), (5.0, 14.8)]);
@@ -392,10 +409,111 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
                 (5.4, 4.4),
             ]);
         }
+        Icon::Spear => {
+            // Coming down on a fish.
+            pen.line(&[(1.6, 0.6), (6.8, 7.0)]);
+            pen.solid(&[(5.4, 7.0), (7.4, 5.4), (8.8, 9.6)]);
+            pen.small_fish(8.4, 12.6);
+        }
+        Icon::Flake => {
+            pen.outline(&[
+                (6.0, 1.4),
+                (10.4, 2.2),
+                (12.8, 7.4),
+                (8.6, 15.0),
+                (3.6, 8.2),
+            ]);
+            pen.line(&[(6.0, 1.4), (7.6, 7.0), (8.6, 15.0)]);
+            pen.line(&[(7.6, 7.0), (12.8, 7.4)]);
+        }
+        Icon::Bark => {
+            // A strip coming off a trunk and curling over.
+            pen.line(&[(2.0, 1.0), (2.0, 15.0)]);
+            pen.line(&[(7.6, 1.0), (7.6, 15.0)]);
+            pen.line(&[(4.8, 3.6), (4.8, 6.4)]);
+            pen.line(&[(4.8, 9.2), (4.8, 12.4)]);
+            let mut strip = vec![(7.6, 3.0), (10.4, 4.6), (12.0, 7.6)];
+            strip.extend(arc(11.0, 10.8, 2.9, -0.9, 1.35 * PI));
+            pen.line(&strip);
+        }
+        Icon::Cord => {
+            // Two strands round each other.
+            for turn in [0.0, PI] {
+                let strand: Vec<(f32, f32)> = (0..=24)
+                    .map(|i| {
+                        let t = i as f32 / 24.0;
+                        let off = 2.5 * (t * 2.5 * TAU + turn).sin();
+                        let along = 1.6 + 12.8 * t;
+                        (along + off * 0.7, 16.0 - along + off * 0.7)
+                    })
+                    .collect();
+                pen.line(&strand);
+            }
+        }
+        Icon::Tray => {
+            pen.outline(&[(1.2, 7.4), (14.8, 7.4), (12.4, 13.6), (3.6, 13.6)]);
+            pen.line(&[(4.6, 7.4), (5.6, 13.6)]);
+            pen.line(&[(11.4, 7.4), (10.4, 13.6)]);
+            pen.dot(5.4, 5.0, 1.5);
+            pen.dot(8.4, 4.0, 1.5);
+            pen.dot(11.0, 5.2, 1.5);
+        }
+        Icon::Strap => {
+            // A bundle of sticks with a loop round it.
+            for y in [9.6, 11.8, 14.0] {
+                pen.line(&[(0.8, y), (15.2, y)]);
+            }
+            for x in [4.8, 11.2] {
+                pen.line(&[(x, 14.6), (x, 8.6)]);
+            }
+            let mut loop_ = arc(8.0, 8.0, 3.2, PI, TAU);
+            for p in &mut loop_ {
+                p.1 = 8.6 + (p.1 - 8.0) * 2.1;
+            }
+            pen.line(&loop_);
+        }
+        Icon::Platform => {
+            pen.solid(&arc(8.0, 9.0, 4.8, PI, TAU));
+            pen.line(&[(1.0, 10.8), (15.0, 10.8)]);
+            for x in [3.0, 13.0] {
+                pen.line(&[(x, 10.8), (x, 14.8)]);
+            }
+        }
+        Icon::FlakedAxe => {
+            pen.haft();
+            pen.solid(&[(7.4, 3.4), (9.6, 1.6), (12.8, 3.6), (14.8, 7.0), (9.4, 7.6)]);
+        }
+        Icon::TranchetAxe => {
+            pen.haft();
+            pen.solid(&[
+                (7.8, 3.0),
+                (10.4, 2.0),
+                (15.2, 3.4),
+                (12.6, 10.0),
+                (7.4, 5.6),
+            ]);
+        }
+        Icon::GroundAxe => {
+            pen.haft();
+            // A smooth head, over the stone it was ground on.
+            pen.solid(&[
+                (7.4, 4.6),
+                (9.4, 1.6),
+                (12.2, 1.8),
+                (14.6, 3.6),
+                (15.4, 6.2),
+                (14.4, 8.6),
+                (12.6, 9.4),
+                (9.6, 7.4),
+            ]);
+            pen.line(&[(8.4, 14.6), (15.2, 14.6)]);
+        }
         Icon::Berries => {
-            pen.dot(4.6, 11.0, 2.8);
-            pen.dot(11.4, 11.0, 2.8);
-            pen.line(&[(4.6, 9.0), (8.6, 2.0), (11.4, 9.0)]);
+            pen.dot(4.4, 8.8, 2.7);
+            pen.dot(11.6, 8.8, 2.7);
+            pen.dot(8.0, 12.9, 2.7);
+            pen.solid(&[(8.0, 6.6), (4.6, 4.4), (2.6, 1.6), (6.4, 2.4)]);
+            pen.solid(&[(8.0, 6.6), (9.6, 2.4), (13.4, 1.6), (11.4, 4.4)]);
         }
         Icon::Nut => {
             let mut shell = arc(8.0, 7.4, 5.2, 0.0, PI);

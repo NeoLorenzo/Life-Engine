@@ -8,7 +8,8 @@ use valley_core::cord::tied_cm;
 use valley_core::engine::{Forager, ValleyState, step_valley};
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::invariants::check_valley_invariants;
-use valley_core::store_tiers::{StoreTier, knows_crib, knows_floor, room_kcal, store_ml};
+use valley_core::lore::{Lore, Skill, SkillSet};
+use valley_core::store_tiers::{StoreTier, room_kcal, store_ml};
 use valley_core::stores::store_kcal;
 use valley_core::units::{Cm, Kcal, Kg, Minute, PerMille, PointCm};
 
@@ -24,7 +25,14 @@ fn settled(people: i32, idea: i32, scattered: bool) -> ValleyState {
     cfg.founders = people;
     cfg.scattered = scattered;
     cfg.death_per_million_by_age = [0; 111];
-    cfg.store_idea_per_mille = PerMille(idea);
+    // They have what a floor is made with, and the floor still to think of.
+    cfg.founder_skills = SkillSet::of(&[Skill::Fire, Skill::Flakes, Skill::Bark, Skill::Cord]);
+    for rule in &mut cfg.skill_rules {
+        rule.idea_per_million = 0;
+    }
+    for skill in [Skill::Floor, Skill::Crib] {
+        cfg.skill_rules[skill as usize].idea_per_million = idea * 1_000;
+    }
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = Minute(MORNING);
     s.queue = WakeQueue::new();
@@ -50,6 +58,16 @@ fn settled(people: i32, idea: i32, scattered: bool) -> ValleyState {
         WakeKind::World,
     ));
     s
+}
+
+fn knows(p: &Forager) -> (bool, bool) {
+    (p.knows(Skill::Floor), p.knows(Skill::Crib))
+}
+
+fn teach(p: &mut Forager, skills: &[Skill]) {
+    let known = p.lore.known_set();
+    let known = skills.iter().fold(known, |set, &skill| set.with(skill));
+    p.lore = Lore::arriving_with(known, Minute(MORNING));
 }
 
 fn nuts(kcal: i32) -> Vec<FoodLot> {
@@ -187,7 +205,11 @@ fn two_days_with_a_full(tier: StoreTier, floor: bool, crib: bool) -> ValleyState
     p.store = nuts(fits);
     p.wood = Kg(80);
     p.stacked = Kg(80);
-    (p.storing.floor, p.storing.crib) = (floor, crib);
+    for (skill, known) in [(Skill::Floor, floor), (Skill::Crib, crib)] {
+        if known {
+            teach(p, &[skill]);
+        }
+    }
     open_the_books(&mut s);
     after(&s, 2 * 1_440)
 }
@@ -216,7 +238,7 @@ fn nobody_builds_walls_round_a_floor_with_room_on_it() {
     p.store = nuts(20_000);
     p.wood = Kg(80);
     p.stacked = Kg(80);
-    (p.storing.floor, p.storing.crib) = (true, true);
+    teach(p, &[Skill::Floor, Skill::Crib]);
     open_the_books(&mut s);
     let next = after(&s, 600);
     assert_eq!(next.foragers[0].larder.tier, StoreTier::Floor);
@@ -226,7 +248,7 @@ fn nobody_builds_walls_round_a_floor_with_room_on_it() {
 #[test]
 fn nobody_knows_at_first_and_need_gives_the_idea() {
     let s = create_valley(ValleyConfig::default()).expect("valley");
-    assert!(s.foragers.iter().all(|p| !knows_floor(p) && !knows_crib(p)));
+    assert!(s.foragers.iter().all(|p| knows(p) == (false, false)));
 
     // Sure to think of it, once there is a reason to.
     let night = |tier: Option<StoreTier>| {
@@ -236,12 +258,13 @@ fn nobody_knows_at_first_and_need_gives_the_idea() {
             stands(&mut s, 0, tier);
             let fits = room_kcal(&s.config, tier, &[], FoodKind::Nuts) as i32;
             s.foragers[0].store = nuts(fits);
-            s.foragers[0].storing.floor = tier == StoreTier::Floor;
+            if tier == StoreTier::Floor {
+                teach(&mut s.foragers[0], &[Skill::Floor]);
+            }
         }
         open_the_books(&mut s);
         let next = after(&s, 1_440 - 600 + 1);
-        let p = &next.foragers[0];
-        (knows_floor(p), knows_crib(p))
+        knows(&next.foragers[0])
     };
     assert_eq!(night(None), (false, false));
     assert_eq!(night(Some(StoreTier::Heap)), (true, false));
@@ -252,6 +275,7 @@ fn nobody_knows_at_first_and_need_gives_the_idea() {
 fn whoever_comes_to_a_hearth_with_a_floor_knows_floors() {
     let mut s = camp(3, 0);
     stands(&mut s, 0, StoreTier::Crib);
+    teach(&mut s.foragers[0], &[Skill::Floor, Skill::Crib]);
     let hearth = s.foragers[0].hearth;
     s.foragers[1].hearth = hearth;
     s.foragers[1].position = hearth;
@@ -260,12 +284,10 @@ fn whoever_comes_to_a_hearth_with_a_floor_knows_floors() {
     s.foragers[2].position = away;
     open_the_books(&mut s);
     let next = after(&s, 1);
-    let knows = |id: usize| {
-        let p = &next.foragers[id];
-        (knows_floor(p), knows_crib(p))
-    };
-    assert_eq!(knows(1), (true, true));
-    assert_eq!(knows(2), (false, false));
+    assert_eq!(knows(&next.foragers[1]), (true, true));
+    assert_eq!(knows(&next.foragers[2]), (false, false));
+    let from = next.foragers[1].lore.learned(Skill::Crib).unwrap().from;
+    assert_eq!(from, Some(0));
 }
 
 #[test]

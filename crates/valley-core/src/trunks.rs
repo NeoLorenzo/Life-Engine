@@ -186,7 +186,7 @@ fn past(
 }
 
 /// `route` with a bend round each standing tree it would brush, or `None` when it brushes none. A
-/// walk to a tree stops beside it.
+/// walk to a tree stops beside it, and so does one to a spot under a tree if they go there only `to_look`.
 ///
 /// The bend starts a few steps before the tree and costs the time its extra length takes. Where
 /// water or unknown ground leaves no room on either side, the walk squeezes past.
@@ -199,6 +199,7 @@ pub fn round_trunks(
     nature: &PersonNature,
     knowledge: &Knowledge,
     load_kg: Kg,
+    to_look: bool,
     route: &Route,
 ) -> Option<Route> {
     let clear = i64::from(config.trunk_clearance_cm.0);
@@ -277,7 +278,8 @@ pub fn round_trunks(
                         }
                     };
                     let mut room = within(start);
-                    if at == end && distance_sq(start, at) as i64 >= (clear + 1) * (clear + 1) {
+                    let beside = at == end || (to_look && within(end) < clear);
+                    if beside && distance_sq(start, at) as i64 >= (clear + 1) * (clear + 1) {
                         // Where the walk last comes within reach of the tree.
                         let far = |p: PointCm| distance_sq(p, at) as i64 >= clear * clear;
                         let i = old.iter().rposition(|s| far(ends(s).0)).unwrap_or(0);
@@ -290,12 +292,12 @@ pub fn round_trunks(
                                 within = middle;
                             }
                         }
-                        stop = out;
+                        stop = stop.min(out);
                     } else {
                         room = room.min(within(end));
                     }
                     let trunk = Trunk { at, room };
-                    if touches(a, b, &trunk) && at != end {
+                    if touches(a, b, &trunk) && !beside {
                         let along = begin + distance_sq(a, near).isqrt() as i64;
                         bends.push((along - run, along + run));
                     }

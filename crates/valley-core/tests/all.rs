@@ -5,6 +5,7 @@ mod architecture_rules;
 mod company;
 mod cooking;
 mod cord;
+mod discoveries;
 mod drying;
 mod engine;
 mod fingerprints;

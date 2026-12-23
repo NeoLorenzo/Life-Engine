@@ -1,4 +1,4 @@
-//! Raw fish has to be cooked over a wood fire before anyone eats it.
+//! People cook their catch over a wood fire, and eat it raw where that costs a hungry person less.
 
 use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
@@ -8,14 +8,18 @@ use valley_core::engine::{ValleyEvent, ValleyState, step_valley};
 use valley_core::food::{FoodKind, FoodLot, carried_by_food, carried_kcal};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::tasks::TaskKind;
-use valley_core::units::{Kcal, Kg, Minute};
+use valley_core::units::{Cm, Kcal, Kg, Minute, PointCm};
 
 const NOON: i64 = 1_440 + 720;
 
 /// One person at home at noon with `raw` kcal of fresh fish and `wood` kg of firewood, in a valley
 /// with nothing else to eat.
 fn cook_at_home(raw: i32, wood: i32) -> ValleyState {
-    let mut cfg = ValleyConfig::flat_land();
+    cook_in(ValleyConfig::flat_land(), raw, wood)
+}
+
+fn cook_in(land: ValleyConfig, raw: i32, wood: i32) -> ValleyState {
+    let mut cfg = land.skilled();
     cfg.founders = 1;
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = Minute(NOON);
@@ -69,6 +73,7 @@ fn a_hungry_person_cooks_their_catch_over_burning_wood_and_then_eats_it() {
     assert_eq!(carried_by_food(&p.carried).fish, 0, "all of it is cooked");
     assert!(p.energy_kcal > s.foragers[0].energy_kcal, "and eaten");
     assert!(p.wood.0 < 10, "the fire burned wood");
+    assert_eq!(end.totals.undigested_kcal, 0, "none of it raw");
     assert!(
         end.last_interval
             .iter()
@@ -78,13 +83,48 @@ fn a_hungry_person_cooks_their_catch_over_burning_wood_and_then_eats_it() {
 }
 
 #[test]
-fn nobody_eats_raw_fish_however_hungry() {
-    let mut s = cook_at_home(600, 0);
-    s.stocks.wood_stock.fill(0);
-    let end = step_valley(&s, Minute(NOON + 120));
+fn the_hungry_eat_raw_fish_where_there_is_no_fire_and_get_less_from_it() {
+    let s = cook_at_home(600, 0);
+    let end = step_valley(&s, Minute(NOON + 1));
     let p = &end.foragers[0];
-    assert!(p.energy_kcal < s.foragers[0].energy_kcal);
-    assert_eq!(carried_by_food(&p.carried).fish, 600);
+    assert_eq!(carried_by_food(&p.carried).fish, 0);
+    let gained = p.energy_kcal.0 - s.foragers[0].energy_kcal.0;
+    assert!((490..=510).contains(&gained), "{gained}");
+    assert_eq!(end.totals.undigested_kcal, 90);
+    books_balance(&end);
+}
+
+#[test]
+fn whoever_is_not_hungry_keeps_raw_fish_for_the_fire() {
+    let mut s = cook_at_home(600, 0);
+    let full = s.foragers[0].nature.satiation_kcal;
+    s.totals.initial_kcal += i64::from(full.0 - s.foragers[0].energy_kcal.0);
+    s.foragers[0].energy_kcal = full;
+    let end = step_valley(&s, Minute(NOON + 1));
+    assert_eq!(carried_by_food(&end.foragers[0].carried).fish, 600);
+}
+
+/// A small catch is not worth a long way home to the fire, and a large one is taken there.
+#[test]
+fn the_way_to_the_fire_decides_whether_a_catch_is_eaten_raw() {
+    let raw_eaten = |raw: i32, away: i32| {
+        let land = ValleyConfig::flat_land().sized(Cm(600_000));
+        let mut s = cook_in(land, raw, 10);
+        let p = &mut s.foragers[0];
+        let to_middle = if p.hearth.x.0 > s.config.valley_size_cm.0 / 2 {
+            -away
+        } else {
+            away
+        };
+        p.position = PointCm::new(Cm(p.hearth.x.0 + to_middle), p.hearth.y);
+        p.fire_seen = Kg(10);
+        let end = step_valley(&s, Minute(NOON + 1));
+        books_balance(&end);
+        end.totals.undigested_kcal > 0
+    };
+    assert!(raw_eaten(600, 250_000));
+    assert!(!raw_eaten(600, 20_000));
+    assert!(!raw_eaten(6_000, 250_000));
 }
 
 #[test]

@@ -15,9 +15,11 @@ use crate::growth::death_hazard;
 use crate::household::holds_stock;
 use crate::kin::are_kin_foragers;
 use crate::lifecycle::{age_of, body_age, fate_draws};
+use crate::lore::lore_violations;
 use crate::nature::{derive_nature, nature_violations};
 use crate::nursing::milk_only;
 use crate::skills::{MakingCheck, skill_violations};
+use crate::spear::held;
 use crate::store_tiers::overfull;
 use crate::stores::store_kcal;
 use crate::tasks::TaskKind;
@@ -332,7 +334,8 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         - (end_energy_total
             + state.totals.metabolized_kcal
             + state.totals.lost_kcal
-            + state.totals.spoiled_kcal);
+            + state.totals.spoiled_kcal
+            + state.totals.undigested_kcal);
     if energy_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::EnergyConservation,
@@ -373,6 +376,20 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         violations.push(InvariantViolation::new(
             InvariantKind::WoodStockConservation,
             format!("valley wood conservation discrepancy: {wood_diff} kg"),
+        ));
+    }
+
+    let spears = state.totals.spears;
+    if spears.made != held(&state.foragers) + spears.gone {
+        violations.push(InvariantViolation::new(
+            InvariantKind::StructuralBounds,
+            format!("valley spears do not add up: {spears:?}"),
+        ));
+    }
+    for err in lore_violations(state) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::StructuralBounds,
+            err,
         ));
     }
 

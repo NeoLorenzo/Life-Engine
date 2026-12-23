@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::config::ValleyConfig;
 use crate::geometry::{distance_sq, distance_sq_xy};
+use crate::lore::Skill;
 use crate::mesh::{
     ChunkLinks, GROUND_AREA, GroundMesh, MeshSettings, build_chunk_links, build_mesh,
     circle_walkable, footprint_slope_and_spread, on_walkable_ground, walkable_triangle,
@@ -98,7 +99,8 @@ pub fn draw_talents(config: &ValleyConfig) -> Vec<FounderTalent> {
         };
         let tranchet = draws.int(1_000) < config.founder_tranchet_per_mille.0;
         let ground = draws.int(1_000) < config.founder_ground_per_mille.0;
-        let known = 1u8 | if tranchet { 2 } else { 0 } | if ground { 4 } else { 0 };
+        let flaked = config.founder_skills.has(Skill::FlakedAxe);
+        let known = u8::from(flaked) | if tranchet { 2 } else { 0 } | if ground { 4 } else { 0 };
         out.push(FounderTalent { talents, known });
     }
     out
@@ -813,7 +815,7 @@ mod tests {
 
     #[test]
     fn birth_minutes_are_negative_and_deterministic() {
-        let cfg = ValleyConfig::flat_land();
+        let cfg = ValleyConfig::flat_land().skilled();
         let b1 = draw_birth_minutes(&cfg);
         let b2 = draw_birth_minutes(&cfg);
         assert_eq!(b1, b2);
@@ -823,7 +825,7 @@ mod tests {
 
     #[test]
     fn draw_natures_and_talents_are_repeatable_prefix_stable_and_match_life13_vectors() {
-        let cfg = ValleyConfig::default();
+        let cfg = ValleyConfig::default().skilled();
         let n1 = draw_natures(&cfg, &[]).expect("natures");
         let n2 = draw_natures(&cfg, &[]).expect("natures repeat");
         assert_eq!(n1, n2);

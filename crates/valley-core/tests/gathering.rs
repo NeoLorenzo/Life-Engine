@@ -23,11 +23,12 @@ fn valley() -> ValleyConfig {
     }
 }
 
-/// Runs `days` minute by minute and shows each minute's state to `see`.
-fn watch(days: i64, see: impl FnMut(&ValleyState)) {
-    watch_in(valley(), days, see);
+/// The same people, who fish with spears and cook on spits.
+fn skilled() -> ValleyConfig {
+    valley().skilled()
 }
 
+/// Runs `days` minute by minute and shows each minute's state to `see`.
 fn watch_in(config: ValleyConfig, days: i64, mut see: impl FnMut(&ValleyState)) {
     let mut state = create_valley(config).expect("valley");
     let mut workspace = ValleyWorkspace::for_valley(&state);
@@ -80,7 +81,7 @@ fn fish_there_are(config: &ValleyConfig) -> std::ops::RangeInclusive<i32> {
 fn every_fish_landed_is_in_the_hand_at_its_own_weight() {
     let (mut trips, mut weights) = (0, BTreeSet::new());
     let mut fishing: BTreeMap<usize, Vec<Landed>> = BTreeMap::new();
-    watch(6, |state| {
+    watch_in(skilled(), 6, |state| {
         for end in ended(state).filter(|e| e.task.kind == TaskKind::Fish) {
             // They may have been called away before the last ones.
             let mut caught = fishing.remove(&end.forager_id).unwrap_or_default();
@@ -111,7 +112,7 @@ fn every_fish_landed_is_in_the_hand_at_its_own_weight() {
 fn a_fisher_called_away_keeps_what_they_had_landed_by_then() {
     let mut tried = 0;
     let mut some_way = 0;
-    watch(4, |state| {
+    watch_in(skilled(), 4, |state| {
         if tried >= 5 {
             return;
         }
@@ -197,7 +198,7 @@ fn small_fish_are_common_and_big_ones_rare() {
 fn a_fish_stays_one_fish_until_it_is_eaten() {
     let mut landed = BTreeSet::new();
     let mut kept: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
-    watch(24, |state| {
+    watch_in(skilled(), 24, |state| {
         let most = *fish_there_are(&state.config).end();
         for end in ended(state).filter(|e| e.task.kind == TaskKind::Fish) {
             let (task, id) = (&end.task, end.forager_id);

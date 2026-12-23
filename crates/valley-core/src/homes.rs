@@ -241,7 +241,7 @@ fn toil(
         let full = s.rate * i64::from(skill.0) / i64::from(skill.1.max(1));
         let left = s.stock_kcal - (eaten / 2).min(s.stock_kcal);
         let rate = full * left / s.stock_kcal.max(1);
-        if rate <= i64::from(who.nature.rates.pick_kcal_per_hour.0) {
+        if rate <= i64::from(who.nature.rates.effort_kcal_per_hour()) {
             continue;
         }
         let work = need * 60 / rate;

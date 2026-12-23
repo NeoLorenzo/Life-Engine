@@ -5,6 +5,7 @@
 //! across `days_per_year = 8, 90, 365`.
 
 use crate::geometry::{isqrt_u64, ring_of};
+use crate::lore::{ASSUMED, SKILL_RULES, Skill, SkillRule, SkillSet};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PerMille};
 
 /// Exact !Kung Siler mean yearly mortality hazards per million for ages `0..=110`
@@ -417,6 +418,20 @@ pub struct ValleyConfig {
     /// Soft skins that do the work of a full bed of leaves.
     pub bed_skins: i32,
 
+    // What people know
+    /// What people know how to do when they arrive.
+    pub founder_skills: SkillSet,
+    /// How readily each skill is found and passed on, in the order of `Skill::ALL`.
+    pub skill_rules: [SkillRule; Skill::COUNT],
+    /// The age from which children pick up what they see others do.
+    pub learns_from_age_milli: i32,
+    /// Wood in a fishing spear: a pole and what is burned and scraped off it.
+    pub spear_wood: Kg,
+    /// Work to cut a pole to length, char its end in the fire and scrape it to a point.
+    pub spear_make_minutes: Minute,
+    /// Fishing a spear lasts before its point is gone.
+    pub spear_lasts_minutes: Minute,
+
     // Places, wood, huts & axes
     /// Plants and stones per hectare of valley, lakes included. About a third of the default valley
     /// is water, so the dry land holds half as many again: 250 trees, 30 hazels.
@@ -443,6 +458,8 @@ pub struct ValleyConfig {
     pub fish_kcal_per_kg: Kcal,
     /// How heavy the fish are that people land, the lightest first.
     pub fish_sizes: [FishSize; 8],
+    /// Share of the energy in cooked fish or meat that someone gets from it raw.
+    pub raw_yield_per_mille: PerMille,
     /// Fish one person cooks at a time on a stick in the hand.
     pub cook_hand_kg: Kg,
     /// Fish one person cooks at a time on a spit.
@@ -468,8 +485,6 @@ pub struct ValleyConfig {
     /// Weight of a heap of nuts in their shells, and of dried fish or meat thrown together.
     pub nut_kg_per_m3: i32,
     pub dried_kg_per_m3: i32,
-    /// How often somebody whose store is too damp or too small hits on a better one, each night.
-    pub store_idea_per_mille: PerMille,
     /// Leaves in a full bed.
     pub bed_leaves: Kg,
     /// Leaves over a whole hut.
@@ -680,7 +695,9 @@ pub struct ValleyConfig {
     pub make_kcal_per_hour: Kcal,
     pub berry_kcal_per_hour: Kcal,
     pub nut_kcal_per_hour: Kcal,
+    /// Raw fish an hour with a spear, and with bare hands.
     pub fish_kcal_per_hour: Kcal,
+    pub hand_fish_kcal_per_hour: Kcal,
     pub store_kcal_per_hour: Kcal,
     pub store_kcal_per_day: Kcal,
     pub pregnancy_kcal_per_day: Kcal,
@@ -848,6 +865,13 @@ impl Default for ValleyConfig {
             soften_minutes: Minute(60),
             bed_skins: 10,
 
+            founder_skills: ASSUMED,
+            skill_rules: SKILL_RULES,
+            learns_from_age_milli: 4_000,
+            spear_wood: Kg(2),
+            spear_make_minutes: Minute(90),
+            spear_lasts_minutes: Minute(2_400),
+
             trees_per_hectare: 170,
             hazels_per_hectare: 20,
             berries_per_hectare: 6,
@@ -867,6 +891,7 @@ impl Default for ValleyConfig {
             nut_kcal_per_kg: Kcal(2_500),
             fish_kcal_per_kg: Kcal(600),
             fish_sizes: DEFAULT_FISH_SIZES,
+            raw_yield_per_mille: PerMille(850),
             cook_hand_kg: Kg(1),
             cook_spit_kg: Kg(5),
             spit_wood: Kg(3),
@@ -881,7 +906,6 @@ impl Default for ValleyConfig {
             crib_litres: 250,
             nut_kg_per_m3: 450,
             dried_kg_per_m3: 300,
-            store_idea_per_mille: PerMille(20),
             bed_leaves: Kg(10),
             hut_leaves: Kg(40),
             leaf_load: Kg(5),
@@ -992,8 +1016,8 @@ impl Default for ValleyConfig {
             founder_forage_hours: 16_425,
             founder_wood_hours: 5_475,
             founder_craft_hours: 150,
-            founder_tranchet_per_mille: PerMille(250),
-            founder_ground_per_mille: PerMille(100),
+            founder_tranchet_per_mille: PerMille(0),
+            founder_ground_per_mille: PerMille(0),
             axe_techniques: [
                 AxeTechnique {
                     name: "flaked",
@@ -1169,6 +1193,7 @@ impl Default for ValleyConfig {
             berry_kcal_per_hour: Kcal(1_200),
             nut_kcal_per_hour: Kcal(3_500),
             fish_kcal_per_hour: Kcal(600),
+            hand_fish_kcal_per_hour: Kcal(300),
             store_kcal_per_hour: Kcal(6_000),
             store_kcal_per_day: Kcal(2_500),
             pregnancy_kcal_per_day: Kcal(300),
@@ -1922,6 +1947,24 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| c.tray_build_minutes.0,
     },
     TimingSpec {
+        name: "spear_make_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 15,
+        max: 600,
+        default: 90,
+        get: |c| c.spear_make_minutes.0,
+    },
+    TimingSpec {
+        name: "spear_lasts_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 60,
+        max: 60_000,
+        default: 2_400,
+        get: |c| c.spear_lasts_minutes.0,
+    },
+    TimingSpec {
         name: "strap_build_minutes",
         anchor: Anchor::Day,
         scale: TimingScale::FixedMinutes,
@@ -2199,6 +2242,25 @@ impl ValleyConfig {
         }
     }
 
+    /// The same land, with founders who arrive as practised people: they know every craft but
+    /// trapping, and some know the better axes. For trying the crafts themselves.
+    #[must_use]
+    pub fn skilled(mut self) -> Self {
+        let left_to_find = [
+            Skill::Crib,
+            Skill::TranchetAxe,
+            Skill::GroundAxe,
+            Skill::Traps,
+        ];
+        self.founder_skills = Skill::ALL
+            .into_iter()
+            .filter(|s| !left_to_find.contains(s))
+            .fold(SkillSet::default(), SkillSet::with);
+        self.founder_tranchet_per_mille = PerMille(250);
+        self.founder_ground_per_mille = PerMille(100);
+        self
+    }
+
     /// The same land on a valley of another size: as many hills and lakes per km², and founders
     /// starting no further out than its edge.
     #[must_use]
@@ -2271,11 +2333,56 @@ impl ValleyConfig {
         self.validate_bodies_and_skills(&mut errors);
         self.validate_hares(&mut errors);
         self.validate_stores(&mut errors);
+        self.validate_lore(&mut errors);
 
         if errors.is_empty() {
             Ok(())
         } else {
             Err(errors)
+        }
+    }
+
+    fn validate_lore(&self, errors: &mut Vec<String>) {
+        for skill in ASSUMED.iter() {
+            if !self.founder_skills.has(skill) {
+                errors.push(format!("founders must know {}", skill.name()));
+            }
+        }
+        for skill in self.founder_skills.iter() {
+            if !self.founder_skills.allows(skill) {
+                errors.push(format!(
+                    "founders who know {} must know what it needs",
+                    skill.name()
+                ));
+            }
+        }
+        for (skill, rule) in Skill::ALL.into_iter().zip(&self.skill_rules) {
+            if !(0..=1_000_000).contains(&rule.idea_per_million)
+                || !(0..=1_000).contains(&rule.seen_per_mille.0)
+                || !(0..=1_000).contains(&rule.shown_per_mille.0)
+            {
+                errors.push(format!("the rule for {} is out of range", skill.name()));
+            }
+        }
+        for (name, value, min, max) in [
+            (
+                "learns_from_age_milli",
+                self.learns_from_age_milli,
+                0,
+                20_000,
+            ),
+            ("spear_wood", self.spear_wood.0, 1, 10),
+            // A spear is made because it catches more.
+            (
+                "hand_fish_kcal_per_hour",
+                self.hand_fish_kcal_per_hour.0,
+                100,
+                self.fish_kcal_per_hour.0,
+            ),
+        ] {
+            if value < min || value > max {
+                errors.push(format!("{name} ({value}) out of range [{min}..={max}]"));
+            }
         }
     }
 
@@ -2312,12 +2419,6 @@ impl ValleyConfig {
             ("crib_litres", self.crib_litres, 1, 1_000_000),
             ("nut_kg_per_m3", self.nut_kg_per_m3, 100, 1_000),
             ("dried_kg_per_m3", self.dried_kg_per_m3, 50, 1_000),
-            (
-                "store_idea_per_mille",
-                self.store_idea_per_mille.0,
-                0,
-                1_000,
-            ),
         ] {
             if value < min || value > max {
                 errors.push(format!("{name} ({value}) out of range [{min}..={max}]"));
@@ -2693,6 +2794,7 @@ impl ValleyConfig {
                 .fish_sizes
                 .windows(2)
                 .any(|s| s[0].to_grams > s[1].from_grams)
+            || !(1..=1_000).contains(&self.raw_yield_per_mille.0)
             || self.cook_hand_kg <= Kg(0)
             || self.cook_spit_kg <= self.cook_hand_kg
             || self.spit_wood <= Kg(0)
@@ -3172,6 +3274,13 @@ mod tests {
             .validate()
             .is_err()
         );
+        for by_hand in [99, 601] {
+            let config = ValleyConfig {
+                hand_fish_kcal_per_hour: Kcal(by_hand),
+                ..ValleyConfig::default()
+            };
+            assert!(config.validate().is_err(), "{by_hand}");
+        }
         assert!(
             ValleyConfig {
                 log_kg: Kg(10_000),
