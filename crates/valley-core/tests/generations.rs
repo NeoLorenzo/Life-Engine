@@ -1,5 +1,6 @@
 //! Stage F generation tests ported from `archive/ts-browser-life19:src/valley/generations.test.ts`.
 
+use crate::common::{give_shelter, teach};
 use crate::shared_land::create_valley;
 use valley_core::calendar::{day_of, run_day_of};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
@@ -10,13 +11,14 @@ use valley_core::engine::{
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::forager::{decide_task, family_food_need, in_range};
 use valley_core::growth::{age_milli, age_years, day_need};
-use valley_core::huts::Hut;
+use valley_core::huts::{hut_over, hut_ties};
 use valley_core::invariants::{check_interval_invariants, check_valley_invariants};
 use valley_core::kin::{are_kin_foragers, can_walk, carrier_of, fire_warms, relatedness_of};
 use valley_core::layout::draw_birth_minutes;
 use valley_core::lifecycle::{
     birth_due, can_conceive, deliver, nature_at, pregnancy_days, set_nature,
 };
+use valley_core::lore::Skill;
 use valley_core::nature::Sex;
 use valley_core::nursing::{feed_children, milk_only, wants_feed};
 use valley_core::stores::DependentChild;
@@ -498,96 +500,43 @@ fn hungry_child_eats_from_a_parents_store_in_the_same_camp() {
 }
 
 #[test]
-fn partners_in_one_camp_share_a_hearth_and_build_one_hut() {
-    let mut s = family(2, 10 * MINUTES_PER_DAY + 600);
-    s.foragers[1].hearth.x.0 += 700;
-    s.foragers[1].position = s.foragers[1].hearth;
-    let next = step_valley(&s, Minute(s.minute.0 + 1));
-    assert_eq!(next.foragers[0].hearth, next.foragers[1].hearth);
-
-    let mut s = family(2, 10 * MINUTES_PER_DAY + 600);
-    for person in &mut s.foragers {
-        person.log = 1;
-    }
-    s.totals.initial_logs += 2;
-    let next = step_valley(&s, Minute(s.minute.0 + 1));
-    assert_eq!(next.huts.len(), 1);
-    assert_eq!(next.huts[0].logs, 2);
-}
-
-#[test]
-fn partners_tie_their_hut_together_before_it_is_whole() {
+fn partners_in_one_camp_share_a_hearth_and_build_one_shelter() {
     let mut config = no_deaths_config(2);
     // There is no water on this land, so nobody gets thirsty for a day.
     config.thirst_body_per_mille = PerMille(80);
     config.urgent_thirst_body_per_mille = PerMille(90);
     let spring = run_day_of(&config, 1, i64::from(config.days_per_year) / 4);
     let mut s = family_in(config, spring * MINUTES_PER_DAY + 420);
-    let home = s.foragers[0].hearth;
-    s.huts.push(Hut {
-        id: 0,
-        builder_id: 1,
-        position: home,
-        logs: s.config.hut_logs,
-        tied: false,
-        leaves: s.config.hut_leaves,
-        begun_minute: Minute(0),
-        abandoned_minute: None,
-    });
-    s.totals.initial_logs += i64::from(s.config.hut_logs);
-    s.totals.gathered_leaves = i64::from(s.config.hut_leaves.0);
-    s.totals.regrown_leaves = s.totals.gathered_leaves;
+    s.foragers[1].hearth.x.0 += 700;
+    s.foragers[1].position = s.foragers[1].hearth;
     for person in &mut s.foragers {
-        person.hut_id = Some(0);
         person.wood = Kg(40);
+        teach(person, Skill::LeanTo);
     }
     s.totals.initial_wood += 80;
-    s.record_events = true;
-    let mut peeled = false;
-    for _ in 0..11 * 60 {
-        s = step_valley(&s, Minute(s.minute.0 + 1));
-        if s.huts[0].tied {
-            break;
-        }
-        peeled |= s.totals.cord.bark_cut >= i64::from(s.config.hut_ties_cm.0);
-        assert_eq!(
-            s.totals.cord.strips_tied == 0,
-            s.foragers.iter().all(|p| p.building.is_none())
-        );
+    let mut next = step_valley(&s, Minute(s.minute.0 + 1));
+    assert_eq!(next.foragers[0].hearth, next.foragers[1].hearth);
+    for _ in 0..12 {
+        next = step_valley(&next, Minute(next.minute.0 + 60));
     }
-    assert!(peeled && s.huts[0].tied);
-    // One of them does it, once.
-    let ties = i64::from(s.config.hut_ties_cm.0);
-    assert_eq!(s.totals.cord.strips_tied + s.totals.cord.cord_tied, ties);
+    assert_eq!(next.huts.len(), 1);
+    let hut = &next.huts[0];
+    assert_eq!((hut.sleeps, hut.ties), (2, hut_ties(&next.config, 2)));
+    assert_eq!([0, 1].map(|id| hut_over(&next, id)), [Some(0); 2]);
+    assert_eq!(check_valley_invariants(&next), Ok(()));
 }
 
 #[test]
-fn family_keeps_the_hut_and_store_of_someone_who_dies() {
+fn family_keeps_the_shelter_and_store_of_someone_who_dies() {
     let mut s = family(2, 10 * MINUTES_PER_DAY + 600);
-    let home = s.foragers[0].hearth;
-    s.huts.push(Hut {
-        id: 0,
-        builder_id: 1,
-        position: home,
-        logs: s.config.hut_logs,
-        tied: true,
-        leaves: s.config.hut_leaves,
-        begun_minute: Minute(0),
-        abandoned_minute: None,
-    });
-    s.totals.initial_logs += i64::from(s.config.hut_logs);
-    s.totals.gathered_leaves = i64::from(s.config.hut_leaves.0);
-    s.totals.regrown_leaves = s.totals.gathered_leaves;
-    s.totals.cord.bark_cut = i64::from(s.config.hut_ties_cm.0);
-    s.totals.cord.bark_regrown = s.totals.cord.bark_cut;
-    s.totals.cord.strips_tied = s.totals.cord.bark_cut;
-    s.foragers[1].hut_id = Some(0);
+    give_shelter(&mut s, 1, 2);
     s.foragers[1].store = nuts(9_000);
     s.foragers[1].energy_kcal = Kcal(0);
     rebalance(&mut s);
     let next = step_valley(&s, Minute(s.minute.0 + 1));
     assert!(!next.foragers[1].alive);
-    assert_eq!(next.foragers[0].hut_id, Some(0));
+    assert_eq!(hut_over(&next, 0), Some(0));
+    assert_eq!(next.huts[0].abandoned_minute, None);
     assert_eq!(carried_kcal(&next.foragers[0].store), 9_000);
     assert_eq!(check_valley_invariants(&next), Ok(()));
 }

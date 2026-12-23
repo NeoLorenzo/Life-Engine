@@ -96,13 +96,7 @@ fn config_for(kind: ScenarioKind, seed: u32, days_per_year: i32) -> ValleyConfig
     cfg
 }
 
-fn run_scenario(
-    kind: ScenarioKind,
-    seed: u32,
-    days_per_year: i32,
-    days: i64,
-    check_every_day: bool,
-) -> (
+type Run = (
     ValleyDigest,
     usize,
     i64,
@@ -114,14 +108,27 @@ fn run_scenario(
     usize,
     i64,
     usize,
-) {
+);
+
+fn run_scenario(
+    kind: ScenarioKind,
+    seed: u32,
+    days_per_year: i32,
+    days: i64,
+    check_every_day: bool,
+) -> Run {
     let cfg = config_for(kind, seed, days_per_year);
+    run_valley(cfg, &format!("{kind:?}"), days, check_every_day)
+}
+
+fn run_valley(cfg: ValleyConfig, kind: &str, days: i64, check_every_day: bool) -> Run {
+    let (seed, days_per_year) = (cfg.seed, cfg.days_per_year);
     assert_eq!(cfg.validate(), Ok(()), "invalid scenario config");
     let mut state = create_valley(cfg).expect("create_valley should succeed");
     assert_eq!(
         check_valley_invariants(&state),
         Ok(()),
-        "initial invariants failed for {kind:?} seed={seed} dpy={days_per_year}"
+        "initial invariants failed for {kind} seed={seed} dpy={days_per_year}"
     );
 
     let mut workspace = ValleyWorkspace::for_valley(&state);
@@ -133,7 +140,7 @@ fn run_scenario(
             assert_eq!(
                 check_interval_invariants(&before, &state),
                 Ok(()),
-                "interval invariants failed on day {day} for {kind:?} seed={seed} dpy={days_per_year}"
+                "interval invariants failed on day {day} for {kind} seed={seed} dpy={days_per_year}"
             );
         } else {
             advance_valley_with_cache(&mut state, target, &mut workspace);
@@ -143,7 +150,7 @@ fn run_scenario(
         assert_eq!(
             check_valley_invariants(&state),
             Ok(()),
-            "final invariants failed for {kind:?} seed={seed} dpy={days_per_year}"
+            "final invariants failed for {kind} seed={seed} dpy={days_per_year}"
         );
     }
 
@@ -665,6 +672,49 @@ fingerprint_test!(
     ),
     true
 );
+fingerprint_test!(
+    ignored forty_3,
+    s(
+        ScenarioKind::Forty,
+        3,
+        90,
+        0xbcc1bf4f45bbdccb,
+        0x8e972e407e276a1c,
+        true,
+        true,
+        false,
+        false,
+    ),
+    true
+);
+
+/// Forty people spread over 7 km trade now and then: in one valley within 40 days, in another not
+/// within 90. Over a season and three valleys it does not hang on a chance meeting. The same goes
+/// for the first axe. They know how to make one: to think of it takes most people longer.
+#[test]
+#[ignore = "four valleys of 90 days; run in release with --include-ignored"]
+fn people_make_axes_and_trade_wood_within_a_season() {
+    let season = |kind: ScenarioKind, seed: u32| {
+        let cfg = config_for(kind, seed, 90).skilled();
+        let run = run_valley(cfg, &format!("{kind:?}"), 90, false);
+        (run.8, run.9)
+    };
+    // Two at a time.
+    let two = |kinds: [(ScenarioKind, u32); 2]| {
+        std::thread::scope(|scope| {
+            let runs = kinds.map(|(kind, seed)| scope.spawn(move || season(kind, seed)));
+            runs.map(|run| run.join().expect("a season"))
+        })
+    };
+    let [camp, first] = two([(ScenarioKind::Together, 1), (ScenarioKind::Forty, 1)]);
+    let [second, third] = two([(ScenarioKind::Forty, 2), (ScenarioKind::Forty, 3)]);
+    let valleys = [first, second, third];
+    assert!(camp.0 > 0, "nobody in the camp made an axe");
+    assert!(valleys.iter().all(|v| v.0 > 0), "axes, wood: {valleys:?}");
+    let traded: Vec<i64> = valleys.iter().map(|v| v.1).collect();
+    let valleys = traded.iter().filter(|&&wood| wood > 0).count();
+    assert!(valleys >= 2, "wood that changed hands: {traded:?}");
+}
 fingerprint_test!(
     ignored canonical_dpy8,
     s(

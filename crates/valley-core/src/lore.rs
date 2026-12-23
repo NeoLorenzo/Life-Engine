@@ -18,6 +18,7 @@ use crate::growth::age_milli;
 use crate::hares::away_from_line;
 use crate::hides::skin_work_of;
 use crate::rng::{RngStream, StreamKind};
+use crate::shelter_ideas::skill_of;
 use crate::skills::skills_of;
 use crate::tasks::{ActionReason, TaskKind, TaskRecord};
 use crate::units::{Cm, Minute, PerMille, PointCm};
@@ -46,7 +47,10 @@ pub enum Skill {
     FlakedAxe,
     TranchetAxe,
     GroundAxe,
-    Hut,
+    /// The kinds of shelter, each built on the one before.
+    LeanTo,
+    BarkHut,
+    PostHouse,
     Traps,
     SoftSkins,
 }
@@ -55,7 +59,7 @@ pub enum Skill {
 pub const AXES: [Skill; 3] = [Skill::FlakedAxe, Skill::TranchetAxe, Skill::GroundAxe];
 
 impl Skill {
-    pub const COUNT: usize = 17;
+    pub const COUNT: usize = 19;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Fire,
         Self::FishSpear,
@@ -71,7 +75,9 @@ impl Skill {
         Self::FlakedAxe,
         Self::TranchetAxe,
         Self::GroundAxe,
-        Self::Hut,
+        Self::LeanTo,
+        Self::BarkHut,
+        Self::PostHouse,
         Self::Traps,
         Self::SoftSkins,
     ];
@@ -89,8 +95,11 @@ impl Skill {
             Self::FlakedAxe | Self::TranchetAxe | Self::GroundAxe => {
                 &[Self::Flakes, Self::Bark, Self::Cord]
             }
+            // Strips of bark tie the poles together.
+            Self::LeanTo => &[Self::Flakes, Self::Bark],
+            Self::BarkHut => &[Self::Flakes, Self::Bark, Self::LeanTo],
             // It takes logs too, but not everybody makes their own axe.
-            Self::Hut => &[Self::Flakes, Self::Bark],
+            Self::PostHouse => &[Self::Flakes, Self::Bark, Self::LeanTo, Self::BarkHut],
         }
     }
 
@@ -110,7 +119,9 @@ impl Skill {
             Self::FlakedAxe => "making a flaked axe",
             Self::TranchetAxe => "making a tranchet axe",
             Self::GroundAxe => "grinding a stone axe",
-            Self::Hut => "building a hut",
+            Self::LeanTo => "building a lean-to",
+            Self::BarkHut => "building a bark hut",
+            Self::PostHouse => "building a house on posts",
             Self::Traps => "trapping hares",
             Self::SoftSkins => "softening skins",
         }
@@ -123,7 +134,7 @@ impl Skill {
             Structure::Rack => Self::Rack,
             Structure::Floor => Self::Floor,
             Structure::Crib => Self::Crib,
-            Structure::Hut => Self::Hut,
+            Structure::Hut => Self::LeanTo,
             Structure::Tray => Self::Tray,
             Structure::Strap => Self::Strap,
             Structure::Spear => Self::FishSpear,
@@ -195,21 +206,23 @@ const fn rule(idea_per_million: i32, seen: i32, shown: i32) -> SkillRule {
 
 /// One rule for each skill, in the order of [`Skill::ALL`]. See `docs/CALIBRATION.md`, step 19.10.
 pub const SKILL_RULES: [SkillRule; Skill::COUNT] = [
-    rule(0, 0, 0),          // Fire: everybody has it from the start
-    rule(20_000, 300, 200), // FishSpear: for each hour of fishing by hand
-    rule(50_000, 600, 400), // Spit: for each hour of roasting by hand
-    rule(2_000, 200, 100),  // Flakes: for each outcrop passed, and each day's nuts cracked
-    rule(5_000, 300, 200),  // Bark: for each load of sticks
-    rule(2_000, 200, 100),  // Cord: for each load of sticks, and each time they peel bark
-    rule(10_000, 200, 100), // Tray: for each time their hands were full of food
-    rule(10_000, 300, 200), // Strap: for each time their arms were full of wood
-    rule(20_000, 300, 200), // Rack: for each time fish of theirs went bad, and ten hours at a spit
+    rule(0, 0, 0),           // Fire: everybody has it from the start
+    rule(20_000, 300, 200),  // FishSpear: for each hour of fishing by hand
+    rule(50_000, 600, 400),  // Spit: for each hour of roasting by hand
+    rule(2_000, 200, 100),   // Flakes: for each outcrop passed, and each day's nuts cracked
+    rule(5_000, 300, 200),   // Bark: for each load of sticks
+    rule(2_000, 200, 100),   // Cord: for each load of sticks, and each time they peel bark
+    rule(10_000, 200, 100),  // Tray: for each time their hands were full of food
+    rule(10_000, 300, 200),  // Strap: for each time their arms were full of wood
+    rule(20_000, 300, 200),  // Rack: for each time fish of theirs went bad, and ten hours at a spit
     rule(20_000, 600, 300), // Floor: for each night the damp took stored food, or the heap was full
     rule(20_000, 600, 300), // Crib: for each night the floor was full
     rule(1_000, 100, 50),   // FlakedAxe: for each load of sticks
     rule(0, 100, 50),       // TranchetAxe: comes from work on axes
     rule(0, 100, 50),       // GroundAxe: comes from work on axes
-    rule(10_000, 100, 50),  // Hut: for each night in the open, with an axe or the making of one
+    rule(200_000, 600, 400), // LeanTo: for each night in the open
+    rule(50_000, 200, 100), // BarkHut: for each time they peel bark, and each bad night under a lean-to
+    rule(100_000, 100, 50), // PostHouse: for each stretch of work on an axe or with one
     rule(0, 300, 100),      // Traps: comes from the runs of hares
     rule(20_000, 200, 100), // SoftSkins: for each time they brought home a raw skin
 ];
@@ -438,6 +451,19 @@ pub(crate) fn wonder(
     minute: Minute,
     events: &mut Vec<ValleyEvent>,
 ) {
+    if occurs_to(state, id, skill, amount, minute) {
+        learn(state, id, skill, How::Invented, None, minute, events);
+    }
+}
+
+/// Whether what [`wonder`] weighs occurs to `id`, by the draw of `minute`.
+pub(crate) fn occurs_to(
+    state: &ValleyState,
+    id: usize,
+    skill: Skill,
+    amount: i64,
+    minute: Minute,
+) -> bool {
     let person = &state.foragers[id];
     let ease = state.config.skill_rules[skill as usize].idea_per_million;
     if amount <= 0
@@ -446,7 +472,7 @@ pub(crate) fn wonder(
         || person.lore.has_idea(skill)
         || !person.lore.known_set().allows(skill)
     {
-        return;
+        return false;
     }
     let chance = i64::from(ease) * i64::from(person.nature.openness_invent.0.max(0)) * amount;
     let mut rng = RngStream::for_substream(
@@ -457,9 +483,7 @@ pub(crate) fn wonder(
             skill: skill as u32,
         },
     );
-    if rng.chance_in(chance as u64, 1_000_000_000_000) {
-        learn(state, id, skill, How::Invented, None, minute, events);
-    }
+    rng.chance_in(chance as u64, 1_000_000_000_000)
 }
 
 /// How near someone walks by a bush or a stone and still sees what is on or under it.
@@ -563,14 +587,6 @@ pub(crate) fn after_task(
                 wonder(state, id, Skill::SoftSkins, ONE, minute, events);
             }
         }
-        TaskKind::Sleep => {
-            let night = elapsed * ONE / 480;
-            let axe = person.axe.is_some() || person.known() != 0;
-            let open = axe && state.untied_hut(id).is_none() && !state.hut_whole(id);
-            if open {
-                wonder(state, id, Skill::Hut, night, minute, events);
-            }
-        }
         _ => {}
     }
 }
@@ -604,10 +620,10 @@ pub(crate) fn after_eating(
 }
 
 /// What there is to learn from watching `person` at `task`.
-fn shown_by(config: &ValleyConfig, person: &Forager, task: &TaskRecord) -> Option<Skill> {
+fn shown_by(state: &ValleyState, person: &Forager, task: &TaskRecord) -> Option<Skill> {
     let skill = match task.kind {
         TaskKind::Fish if person.spears_fish() => Skill::FishSpear,
-        TaskKind::Cook if task.production_per_hour > by_hand_per_hour(config) => Skill::Spit,
+        TaskKind::Cook if task.production_per_hour > by_hand_per_hour(&state.config) => Skill::Spit,
         TaskKind::Knap => Skill::Flakes,
         TaskKind::Strip => Skill::Bark,
         TaskKind::Twist => Skill::Cord,
@@ -615,6 +631,7 @@ fn shown_by(config: &ValleyConfig, person: &Forager, task: &TaskRecord) -> Optio
         TaskKind::Make => AXES[task.technique?],
         TaskKind::Trap => Skill::Traps,
         TaskKind::Skins => skin_work_of(task.reason).map(|_| Skill::SoftSkins)?,
+        TaskKind::Build if task.hut.is_some() => skill_of(state.huts[task.hut?].becomes),
         TaskKind::Build => match task.reason {
             ActionReason::Building(what) => Skill::of(what),
             _ => return None,
@@ -694,7 +711,7 @@ fn lesson(
             teacher_id: teacher as u32,
         },
     );
-    let (skill, per_mille, how) = match shown_by(config, from, task) {
+    let (skill, per_mille, how) = match shown_by(state, from, task) {
         Some(skill) if open(skill) => {
             let rule = &config.skill_rules[skill as usize];
             (skill, rule.seen_per_mille, How::Seen)

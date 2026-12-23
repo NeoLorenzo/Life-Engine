@@ -61,6 +61,8 @@ pub enum Icon {
     FlakedAxe,
     TranchetAxe,
     GroundAxe,
+    LeanTo,
+    BarkHut,
 }
 
 /// Draws on a 16 by 16 grid laid over a square of the screen.
@@ -212,6 +214,23 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             pen.line(&[(3.2, 7.5), (3.2, 13.8), (12.8, 13.8), (12.8, 7.5)]);
             pen.line(&[(1.0, 8.8), (8.0, 2.2), (15.0, 8.8)]);
             pen.solid(&[(6.6, 9.4), (9.4, 9.4), (9.4, 13.8), (6.6, 13.8)]);
+        }
+        Icon::LeanTo => {
+            pen.line(&[(1.0, 13.8), (12.2, 3.0), (12.2, 13.8)]);
+            pen.line(&[(5.0, 10.0), (7.4, 13.8)]);
+            pen.line(&[(8.6, 6.5), (11.0, 10.3)]);
+            pen.line(&[(1.0, 13.8), (15.0, 13.8)]);
+        }
+        Icon::BarkHut => {
+            pen.outline(&[
+                (1.6, 13.8),
+                (3.6, 6.2),
+                (8.0, 2.6),
+                (12.4, 6.2),
+                (14.4, 13.8),
+            ]);
+            pen.line(&[(3.6, 6.2), (12.4, 6.2)]);
+            pen.solid(&[(6.4, 9.2), (9.6, 9.2), (9.9, 13.8), (6.1, 13.8)]);
         }
         Icon::Heart => {
             let heart: Vec<(f32, f32)> = (0..28)

@@ -1,6 +1,7 @@
 //! Stage F wake/world/engine loop and Stage E integration tests ported from
 //! `archive/ts-browser-life19:src/valley/{engine,food,stores,huts,fire,ties,social}.test.ts`.
 
+use crate::common::{forget, give_shelter};
 use crate::shared_land::create_valley;
 use valley_core::calendar::{last_window_start_minute, minute_of_day};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
@@ -13,6 +14,7 @@ use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::forager::{Good, Work, choose_work, decide_task};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;
+use valley_core::lore::{SKILL_RULES, Skill, SkillRule};
 use valley_core::perception::Checked;
 use valley_core::places::{PlaceStocks, PlaceTable};
 use valley_core::stores::store_kcal;
@@ -284,9 +286,19 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
             dried_fish_shelf_life_per_mille: PerMille(1),
             // A year of 8 days starts on a slightly different date, with a slightly longer day.
             daylight_swing_per_mille: PerMille::ZERO,
+            skill_rules: SKILL_RULES.map(|rule| SkillRule {
+                idea_per_million: 0,
+                ..rule
+            }),
             ..ValleyConfig::default().skilled()
         };
-        step_valley(&create_valley(cfg).expect("create valley"), Minute(1_440))
+        let mut start = create_valley(cfg).expect("create valley");
+        for p in &mut start.foragers {
+            // Bark for a closed shelter peels only in its season.
+            forget(p, Skill::BarkHut);
+            forget(p, Skill::PostHouse);
+        }
+        step_valley(&start, Minute(1_440))
     };
     let r8 = run(8);
     let r365 = run(365);
@@ -367,6 +379,8 @@ fn stores_gather_eat_and_spoil_in_full_engine_loop() {
     };
     p.memory
         .learn_patch(&places, places.patch[hazel_id] as usize);
+    // So would a roof.
+    give_shelter(&mut s, 0, 1);
 
     let gathered = step_valley(&s, Minute(s.minute.0 + 1));
     assert_eq!(

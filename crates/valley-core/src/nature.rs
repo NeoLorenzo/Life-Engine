@@ -79,6 +79,7 @@ pub struct EnergyRates {
     pub sleep_kcal_per_hour: Kcal,
     pub fire_sleep_kcal_per_hour: Kcal,
     pub hut_sleep_kcal_per_hour: Kcal,
+    pub closed_sleep_kcal_per_hour: Kcal,
     pub cold_sleep_kcal_per_hour: Kcal,
 }
 
@@ -327,6 +328,7 @@ pub fn derive_nature(c: &ValleyConfig, body: &BodyDraw) -> PersonNature {
         sleep_kcal_per_hour: rate_of(c.sleep_kcal_per_hour),
         fire_sleep_kcal_per_hour: rate_of(c.fire_sleep_kcal_per_hour),
         hut_sleep_kcal_per_hour: rate_of(c.hut_sleep_kcal_per_hour),
+        closed_sleep_kcal_per_hour: rate_of(c.closed_sleep_kcal_per_hour),
         cold_sleep_kcal_per_hour: rate_of(c.cold_sleep_kcal_per_hour),
     };
 
@@ -488,6 +490,7 @@ pub fn person_config(c: &ValleyConfig, p: &PersonNature) -> ValleyConfig {
     out.sleep_kcal_per_hour = p.rates.sleep_kcal_per_hour;
     out.fire_sleep_kcal_per_hour = p.rates.fire_sleep_kcal_per_hour;
     out.hut_sleep_kcal_per_hour = p.rates.hut_sleep_kcal_per_hour;
+    out.closed_sleep_kcal_per_hour = p.rates.closed_sleep_kcal_per_hour;
     out.cold_sleep_kcal_per_hour = p.rates.cold_sleep_kcal_per_hour;
     out.reference_body_kg = p.weight_kg;
     out.wood_load = p.load_capacity_kg;

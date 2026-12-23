@@ -1092,6 +1092,7 @@ mod tests {
             hare_kcal: Kcal(0),
             dried_hare_kcal: Kcal(0),
             log: 0,
+            bark: Cm(0),
             leaves: Kg::ZERO,
             child_kg: Kg(0),
         };

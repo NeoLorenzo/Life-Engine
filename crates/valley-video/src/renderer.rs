@@ -637,7 +637,7 @@ impl ValleyRenderer {
                 let mut pb = PathBuilder::new();
                 pb.push_rect(rect);
                 if let Some(path) = pb.finish() {
-                    if h.logs >= state.config.hut_logs && h.tied {
+                    if h.sleeps > 0 {
                         huts_whole += 1;
                         pixmap.fill_path(
                             &path,
@@ -879,7 +879,7 @@ fn draw_static_legend(pixmap: &mut Pixmap, layout: &MapLayout) {
         ([58, 92, 54], "WOODLAND", false),
         ([116, 114, 110], "STONE", true),
         ([238, 108, 28], "LIT FIRE", false),
-        ([136, 88, 52], "HUT", true),
+        ([136, 88, 52], "SHELTER", true),
         ([212, 168, 46], "NUT STORE", false),
         (GROUP_PALETTE[0], "GROUP MEMBER", false),
         ([36, 32, 28], "LONER", false),
@@ -923,7 +923,7 @@ fn draw_right_panel(
     y += row_step;
     draw_text(pixmap, x, y, scale, &format!("GROUPS {groups}"), ink);
     y += row_step;
-    draw_text(pixmap, x, y, scale, &format!("HUTS {huts_whole}"), ink);
+    draw_text(pixmap, x, y, scale, &format!("SHELTERS {huts_whole}"), ink);
     y += row_step;
     if huts_building > 0 {
         draw_text(pixmap, x, y, scale, &format!("BUILD {huts_building}"), ink);

@@ -7,21 +7,25 @@
 //! where they do not, and moves when enough of them would rather be elsewhere.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter::successors;
 
 use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
+use crate::comfort::of_leaving;
 use crate::cooking::{abandon_building, inherit_spits};
-use crate::cord::{Gear, Job, food_load, gear_minutes};
+use crate::cord::{Gear, Job, bark_peels, food_load, gear_minutes};
 use crate::engine::{Forager, ValleyEvent, ValleyState, ValleyWorkspace};
 use crate::food::kcal_per_kg_of;
 use crate::forager::{FoodSource, at_hearth, food_sources, route_for_scratch};
 use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, day_need};
 use crate::household;
+use crate::huts::{Tier, hut_over, whole_minutes, wind_kcal_per_hour};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
-use crate::leaves::{cover_of, drop_leaves, hut_over};
+use crate::leaves::{cover_of, drop_leaves, leaves_of_a_tree};
 use crate::nature::trait_factor;
 use crate::routes::learn_triangle;
-use crate::social::{choose_camp_flag, choose_hut_site, dissolve_if_alone, new_group};
+use crate::shelter_ideas::knows;
+use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
 use crate::store_tiers::spill;
 use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::TaskKind;
@@ -356,22 +360,39 @@ impl Evening<'_> {
             })
             .sum();
         let left = (stored - load * i64::from(config.nut_kcal_per_kg.0)).max(0);
-        // Until they have built again they sleep colder, and eat more for it.
-        let in_camp = head.group_id.is_some();
-        let colder = if in_camp {
-            config.fire_sleep_kcal_per_hour.0 - config.sleep_kcal_per_hour.0
-        } else {
-            config.cold_sleep_kcal_per_hour.0 - config.hut_sleep_kcal_per_hour.0
-        };
-        let cover = hut_over(state, head.id)
+        // Without a roof they sleep colder and eat more for it, and less comfortably: for one night
+        // if they can build again, or every night when they do not know how, there is nothing to
+        // build it of or it takes longer. Under a plainer roof than they had they miss the rest.
+        let colder = wind_kcal_per_hour(config, head).0;
+        let hut = hut_over(state, head.id)
             .filter(|_| !has_hut_there)
-            .map_or(0, |hut| cover_of(config, state.huts[hut].leaves).0);
+            .map(|hut| &state.huts[hut]);
+        let cover = hut.map_or(0, |hut| cover_of(config, hut).0);
+        let people = || home.people().map(|id| &state.foragers[id]);
+        let missed = |next: Option<Tier>| -> i64 {
+            hut.map_or(0, |hut| {
+                let each = people().map(|p| of_leaving(config, p, hut, next));
+                each.sum::<i64>() / 1_000
+            })
+        };
         let chill = i64::from(colder)
             * i64::from(NIGHT_HOURS)
             * home.people().count() as i64
             * i64::from(cover)
             / 1_000;
-        let cold = chill * 60 / i64::from(head.skills.fish_rate.max(1));
+        let days = i64::from(config.home_outlook_days);
+        let bare = chill * 60 / i64::from(head.skills.fish_rate.max(1)) + missed(None);
+        let places = people().filter(|p| can_walk(config, p)).count() as i32;
+        let can_build = |tier: &Tier| {
+            leaves_of_a_tree(config, state.minute) > Kg::ZERO
+                && (!tier.closed() || bark_peels(config, state.minute))
+                && people().any(|p| knows(p, *tier))
+        };
+        let had = hut.map_or(Tier::LeanTo, |hut| hut.tier);
+        let cold = successors(Some(had), |tier| tier.plainer())
+            .filter(can_build)
+            .map(|tier| (bare + whole_minutes(config, tier, places)) / days + missed(Some(tier)))
+            .fold(bare, i64::min);
         let speed = i64::from(head.nature.walk_cm_per_second.0.max(1)) * 60;
         let walk = i64::from(distance(head.hearth, place).0) / speed;
         let refill = left * 60 / i64::from(head.skills.nut_rate.max(1));
@@ -388,7 +409,7 @@ impl Evening<'_> {
                 part(work, stock)
             })
             .sum();
-        cold + (refill + lost + rebuild) / i64::from(config.home_outlook_days)
+        cold + (refill + lost + rebuild) / days
     }
 }
 
@@ -670,7 +691,10 @@ fn camp_site(state: &ValleyState, id: usize, near: PointCm) -> Option<PointCm> {
         .map(|g| g.flag)
         .collect();
     let known = &state.foragers[id].memory.knowledge;
-    let walkable = |p: PointCm| crate::routes::route_triangle(&state.nav, known, p, None).is_some();
+    let walkable = |p: PointCm| {
+        clear_of_huts(&state.huts, p)
+            && crate::routes::route_triangle(&state.nav, known, p, None).is_some()
+    };
     choose_camp_flag(
         &state.config,
         &state.nav.mesh,
@@ -755,12 +779,19 @@ pub(crate) fn set_off(
     } else {
         None
     };
-    pack(state, &homes, from);
-    for (home, &hearth) in homes.iter().zip(&hearths) {
+    // Those whose shelter is near the new fire stay in it, with all they have.
+    let stays: Vec<bool> = (homes.iter().zip(&hearths))
+        .map(|(home, &hearth)| state.foragers[home.heads[0]].hearth == hearth)
+        .collect();
+    let going: Vec<&Household> = (homes.iter().zip(&stays))
+        .filter_map(|(home, stay)| (!stay).then_some(home))
+        .collect();
+    pack(state, &going, from);
+    for ((home, &hearth), &stay) in homes.iter().zip(&hearths).zip(&stays) {
         for p in home.people() {
             let person = &mut state.foragers[p];
             person.hearth = hearth;
-            person.on_the_move = true;
+            person.on_the_move = !stay;
             person.settled = to.is_none();
             person.visiting = None;
             person.trip = None;
@@ -820,10 +851,11 @@ fn new_hearths(
 ) -> Option<Vec<PointCm>> {
     let lead = plan.proposer;
     workspace.ensure_people(state.foragers.len());
+    let moving: Vec<usize> = homes.iter().flat_map(Household::people).collect();
     let mut taken: Vec<PointCm> = state
         .foragers
         .iter()
-        .filter(|p| p.alive && p.group_id.is_some())
+        .filter(|p| p.alive && !moving.contains(&p.id))
         .map(|p| p.hearth)
         .collect();
     let group_seed = plan.group_id.unwrap_or(state.groups.len());
@@ -856,14 +888,25 @@ fn new_hearths(
             )
             .is_some()
         };
-        let hearth = choose_hut_site(
+        // Nobody takes a shelter whose people come along but have yet to choose.
+        let mut lived_in = taken.clone();
+        lived_in.extend(homes[i..].iter().map(old).filter(|&h| h != old(home)));
+        let need = homes[i..].iter().filter(|h| old(h) == old(home));
+        let need = need
+            .flat_map(Household::people)
+            .filter(|&p| can_walk(&state.config, &state.foragers[p]))
+            .count();
+        let hearth = choose_home(
             &state.config,
             &state.nav.mesh,
             &state.layout.places,
+            &state.huts,
             plan.flag,
             group_seed,
             first + i,
-            &taken,
+            old(home),
+            need as i32,
+            &lived_in,
             &can_route,
         )?;
         taken.push(hearth);
@@ -923,10 +966,10 @@ fn tell_of_water(state: &mut ValleyState, teller: usize, listener: usize, flag: 
 /// Has the party take up what it can carry of its stores. Those of a household who stay behind keep
 /// the rest, with its firewood, racks and floor; else the food rots and the wood stays at the old
 /// fire, or lies where it is if nobody lives there any more.
-fn pack(state: &mut ValleyState, homes: &[Household], from: Option<usize>) {
+fn pack(state: &mut ValleyState, homes: &[&Household], from: Option<usize>) {
     let mut left: BTreeSet<usize> = homes
         .iter()
-        .flat_map(Household::people)
+        .flat_map(|home| home.people())
         .map(|id| state.foragers[id].household)
         .collect();
     while let Some(&stock) = left.first() {

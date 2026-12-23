@@ -18,7 +18,7 @@ use valley_core::tasks::TaskKind;
 use crate::camp::Piece;
 use crate::fibre::push_nettle;
 use crate::geometry::ModelMeshData;
-use crate::goods::{FUR, coil_turn, fish_mesh, meat_mesh, push_leaf, skin_mesh};
+use crate::goods::{FUR, SHEET_BARK, coil_turn, fish_mesh, meat_mesh, push_leaf, skin_mesh};
 use crate::season::{
     BERRY_RED, HAIR_DARK, HUT_LOG, NUT_BROWN, ROCK_GREY, SKIN_TONE, TRUNK_BROWN, visual_hash01,
 };
@@ -49,6 +49,8 @@ pub enum Part {
     Berries,
     Nuts,
     Log,
+    /// Sheets of bark rolled into each other.
+    BarkRoll,
     Cobble,
     /// A stick to hold over the fire.
     Skewer,
@@ -79,7 +81,7 @@ pub enum Part {
     /// The two loops of a strap for the back, round the shoulders.
     Strap,
 }
-pub const PARTS: [Part; 29] = [
+pub const PARTS: [Part; 30] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -92,6 +94,7 @@ pub const PARTS: [Part; 29] = [
     Part::Berries,
     Part::Nuts,
     Part::Log,
+    Part::BarkRoll,
     Part::Cobble,
     Part::Skewer,
     Part::Twig,
@@ -239,6 +242,8 @@ pub struct Carrying {
     /// Those of them slung on the back.
     pub on_back: usize,
     pub log: bool,
+    /// Sheets of bark, rolled up.
+    pub bark: bool,
     pub berries_kg: f32,
     pub nuts_kg: f32,
     /// Fish and halves of hare, each by itself.
@@ -359,7 +364,7 @@ fn walking(m: Motion, carrying: &Carrying) -> Pose {
         elbow: [0.35 - 0.15 * s, 0.35 + 0.15 * s],
         ..STANDING
     };
-    if carrying.log {
+    if carrying.log || carrying.bark {
         p.lean = 0.12;
         p.shoulder[1] = 1.15;
         p.elbow[1] = 2.1;
@@ -921,9 +926,10 @@ fn sleeping(c: f32) -> Pose {
         // On the left side, with the upper leg and arm let down on the lower ones.
         hip_out: [0.0, -0.26],
         knee: [1.15, 0.95],
-        shoulder: [0.9, 0.8],
-        arm_out: [0.0, -0.75],
-        elbow: [1.5, 1.2],
+        // Hands under the chin.
+        shoulder: [0.55, 0.50],
+        arm_out: [0.0, -0.45],
+        elbow: [2.05, 1.85],
         ..STANDING
     }
 }
@@ -1316,6 +1322,13 @@ fn loads(
             put(Part::Log, torso * at(-0.20, SPINE + 0.09, 0.0));
         } else if task != Some(TaskKind::Cut) {
             put(Part::Log, root * at(-0.75, 0.07, 0.0));
+        }
+    }
+    if with.bark && !with.log {
+        if m.moving {
+            put(Part::BarkRoll, torso * at(-0.21, SPINE + 0.13, 0.0));
+        } else {
+            put(Part::BarkRoll, root * at(-0.80, 0.11, 0.0));
         }
     }
 }
@@ -1798,6 +1811,15 @@ pub fn lie_down(ground: Quat) -> Quat {
     ground * Quat::from_rotation_x(-PI * 0.5) * Quat::from_rotation_y(PI * 0.5)
 }
 
+/// How far in front of its spine the middle of someone asleep is, with their knees drawn up.
+const ASLEEP_MID_M: f32 = 0.10;
+
+/// Where the feet of a figure that lies asleep at `at` go, on something `soft` thick. `up` is out of
+/// the ground, and `wide` and `tall` how large they are.
+pub fn asleep_at(at: Vec3, up: Vec3, lying: Quat, [wide, tall]: [f32; 2], soft: f32) -> Vec3 {
+    at + up * (0.21 * wide + soft) - lying * (Vec3::new(0.0, 0.95, ASLEEP_MID_M) * tall)
+}
+
 const FRESH: [f32; 3] = [0.60, 0.66, 0.66];
 const FRESH_HARE: [f32; 3] = [0.60, 0.25, 0.20];
 /// The inside of bark, and what is made of it.
@@ -2080,6 +2102,32 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 HUT_LOG,
                 0.0,
             );
+        }
+        Part::BarkRoll => {
+            // Wound round and round, the outside of the bark outwards.
+            const ROUND: usize = 14;
+            for turn in 0..3 {
+                let r = 0.105 - 0.026 * turn as f32;
+                for i in 0..ROUND {
+                    let at = |i: usize, z: f32| {
+                        let a = i as f32 / ROUND as f32 * TAU;
+                        let r = r - 0.006 * i as f32 / ROUND as f32;
+                        v(a.cos() * r, a.sin() * r, z)
+                    };
+                    let shade = 0.80 + 0.30 * visual_hash01((turn * 31 + i) as u32 * 7_919);
+                    let (z, w) = (-0.42 + 0.02 * turn as f32, 0.58 - 0.03 * turn as f32);
+                    let c = SHEET_BARK.map(|c| c * shade);
+                    m.push_quad(at(i, z), at(i, w), at(i + 1, w), at(i + 1, z), c, 0.0);
+                    m.push_quad(
+                        at(i, z),
+                        at(i + 1, z),
+                        at(i + 1, w),
+                        at(i, w),
+                        [0.62, 0.45, 0.29],
+                        0.0,
+                    );
+                }
+            }
         }
         Part::Cobble => {
             m.push_blob(v(0.0, -0.02, 0.03), 0.05, 0.04, 0.055, 6, 4, ROCK_GREY, 0.0);

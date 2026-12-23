@@ -401,9 +401,9 @@ pub fn draw_demographics_tab(ui: &mut Ui, snap: &LiveSnapshot) {
         _ => {
             let lines: [Series; 2] = [
                 ("Camps", BLUE, |m| m.groups),
-                ("Whole huts", ORANGE, |m| m.huts_whole),
+                ("Shelters", ORANGE, |m| m.huts_whole),
             ];
-            level_chart(ui, size, "Camps and huts", "count", h, &lines);
+            level_chart(ui, size, "Camps and shelters", "count", h, &lines);
         }
     });
 }

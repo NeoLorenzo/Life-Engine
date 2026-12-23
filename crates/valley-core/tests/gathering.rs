@@ -89,6 +89,10 @@ fn every_fish_landed_is_in_the_hand_at_its_own_weight() {
             let whole: i64 = caught.iter().map(|fish| i64::from(fish.kcal.0)).sum();
             assert_eq!(end.produced.kcal, whole);
             let carried = &state.foragers[end.forager_id].carried;
+            // What they ate at once is gone again.
+            if end.ate_kcal.is_some_and(|ate| ate > 0) {
+                continue;
+            }
             for kcal in caught {
                 let kcal = kcal.kcal.0;
                 assert!(fish_there_are(&state.config).contains(&kcal), "{kcal}");

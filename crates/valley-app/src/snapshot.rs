@@ -14,7 +14,8 @@ use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
 use valley_core::hares::Hares;
 use valley_core::household::{day_need_kcal, members, share_kcal};
-use valley_core::leaves::leaves_of_a_tree;
+use valley_core::huts::{Hut, Tier, hut_over, parts};
+use valley_core::leaves::{bed_parts, leaves_of_a_tree};
 use valley_core::lore::{Learned, Lore, Skill, first_found};
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
@@ -25,18 +26,20 @@ use valley_core::sleep;
 use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, RoutePath, TaskKind, load_kg, load_of, position_at_map};
 use valley_core::terrain::{DIRT, STONE, Terrain};
-use valley_core::units::PointCm;
+use valley_core::units::{Cm, PointCm};
 use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
-use crate::fibre::Fibre;
+use crate::fibre::{Fibre, STRIP_WIDE_M};
 use crate::ground::Ground;
+use crate::inspect::bed_name;
 use crate::landscape::{Land, build_land};
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
 use crate::people::Carrying;
 use crate::plants::{PlantScene, PlantState, PlantsSeen, drawn_plants};
 use crate::season::SkyParams;
+use crate::shelter::Shape;
 use crate::traps::{TrapSnap, traps_of};
 use crate::work::{Work, carrying_of};
 
@@ -49,8 +52,6 @@ pub struct StaticWorld {
     pub valley_size_m: f32,
     pub half_cm: f32,
     pub mean_height_m: f32,
-    pub hut_logs_max: i32,
-    pub hut_leaves_max: i32,
     pub bed_leaves_max: i32,
     pub sky: SkyParams,
     pub config: ValleyConfig,
@@ -135,6 +136,9 @@ pub struct PersonSnap {
     pub goods: Goods,
     /// Who keeps the stock of their household.
     pub household: usize,
+    /// The shelter they have a place in, and the one they are building.
+    pub roof: Option<usize>,
+    pub frame: Option<usize>,
     pub sex: Sex,
     pub age_years: f32,
 }
@@ -155,12 +159,60 @@ pub struct HutSnap {
     pub world_pos: [f32; 3],
     pub normal: [f32; 3],
     pub door_dir: [f32; 3],
-    pub logs: i32,
-    /// Its ridge and rafters are tied together.
-    pub tied: bool,
-    /// How much of it is covered with leaves, 0 to 1.
+    /// Sleepers it covers, and those it will cover once the frame going up is done.
+    pub sleeps: usize,
+    pub planned: usize,
+    /// What it is, and what it will be.
+    pub tier: Tier,
+    pub becomes: Tier,
+    /// Poles in it or lying by it, and those of its frame as it is and as it will be.
+    pub wood_kg: i32,
+    pub frame_kg: [i32; 2],
+    /// Ties in the frame as it is and as it will be.
+    pub frame_ties_m: [f32; 2],
+    /// Bark and logs in it or lying by it, and what the whole of it takes of each.
+    pub bark_m2: f32,
+    pub logs: usize,
+    pub whole: [f32; 2],
+    /// How much of the frame going up is done, 0 to 1.
+    pub up: f32,
+    /// How much of it is covered with leaves, 0 to 1, and what a whole cover weighs.
     pub covered: f32,
+    pub cover_kg: i32,
+    /// Nobody lives there any more.
     pub abandoned: bool,
+}
+
+impl HutSnap {
+    /// What stands, once the first frame is up.
+    pub fn now(&self) -> Option<Shape> {
+        (self.sleeps > 0).then(|| Shape::new(self.tier, self.sleeps))
+    }
+
+    /// What it will be when the work on it is done.
+    pub fn will(&self) -> Shape {
+        Shape::new(self.becomes, self.sleeps.max(self.planned))
+    }
+}
+
+/// How much of the frame going up is done, with what those at it have done by now.
+fn frame_up(state: &ValleyState, h: &Hut) -> f32 {
+    let config = &state.config;
+    if !h.unfinished() {
+        return 0.0;
+    }
+    // Nobody ties what has not been brought.
+    let brought = h.worked_minutes + h.workable(config);
+    let now: i64 = state
+        .foragers
+        .iter()
+        .filter(|p| p.alive)
+        .filter_map(|p| p.task.as_ref())
+        .filter(|t| t.kind == TaskKind::Build && t.hut == Some(h.id))
+        .map(|t| (state.minute.0 - t.start_minute.0).max(0))
+        .sum();
+    let done = (h.worked_minutes + now).min(brought) as f32;
+    (done / h.frame_minutes(config).max(1) as f32).clamp(0.0, 1.0)
 }
 
 #[derive(Debug, Clone)]
@@ -192,6 +244,10 @@ pub struct FollowedDetail {
     /// Sleep pressure, and melatonin as a share of its nightly height.
     pub sleep_pressure_pct: i64,
     pub melatonin_pct: i64,
+    /// How comfortable their last nights were, once they have slept.
+    pub comfort_pct: Option<i64>,
+    /// What they lie on at home.
+    pub bed: &'static str,
     pub load_kg: i32,
     pub load_cap_kg: i32,
     pub carried_food_kcal: i64,
@@ -402,8 +458,6 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState, bed: Terrain) -> S
         valley_size_m,
         half_cm,
         mean_height_m,
-        hut_logs_max: state.config.hut_logs.max(1),
-        hut_leaves_max: state.config.hut_leaves.0,
         bed_leaves_max: state.config.bed_leaves.0,
         sky: SkyParams::from_config(&state.config),
         config: state.config.clone(),
@@ -673,7 +727,7 @@ fn live_day(state: &ValleyState, before: &MacroDay) -> MacroDay {
     let whole_huts = state
         .huts
         .iter()
-        .filter(|h| h.abandoned_minute.is_none() && h.logs >= state.config.hut_logs && h.tied)
+        .filter(|h| h.abandoned_minute.is_none() && h.sleeps > 0)
         .count();
     MacroDay {
         day: state.minute.0 as f64 / valley_core::units::MINUTES_PER_DAY as f64,
@@ -888,6 +942,12 @@ pub fn extract_live_snapshot(
             store_kcal: share_kcal(state, p.id),
             goods,
             household: p.household,
+            roof: hut_over(state, p.id),
+            frame: p
+                .task
+                .as_ref()
+                .filter(|t| t.kind == TaskKind::Build)
+                .and_then(|t| t.hut),
             sex: p.nature.sex,
             age_years: am as f32 / 1_000.0,
         });
@@ -956,30 +1016,48 @@ pub fn extract_live_snapshot(
     let mut whole_huts = 0usize;
     for h in &state.huts {
         let abandoned = h.abandoned_minute.is_some();
-        if !abandoned && h.logs >= state.config.hut_logs && h.tied {
+        if !abandoned && h.sleeps > 0 {
             whole_huts += 1;
         }
         let y_cm = mesh_height(mesh, h.position.x.0, h.position.y.0);
         let world_pos = Camera::cm_to_world(h.position.x.0, y_cm, h.position.y.0, half_cm);
         let n_vec = ground.normal(world_pos.x, world_pos.z, 1.2);
-        // The doorway is towards the builder's fire.
+        // It is open towards the fire of those who live there.
         let flag = state
             .foragers
-            .get(h.builder_id)
-            .and_then(|b| group_flag_by_id.get(&b.group_id?))
+            .iter()
+            .find(|p| p.alive && p.hearth == h.hearth)
+            .or_else(|| state.foragers.get(h.builder_id))
+            .and_then(|p| group_flag_by_id.get(&p.group_id?))
             .map(|&f| plan(Vec3::from_array(f)));
-        let (way, _) = home_way(plan(world_pos), flag);
+        let hearth = Camera::cm_to_world(h.hearth.x.0, y_cm, h.hearth.y.0, half_cm);
+        let (way, _) = home_way(plan(hearth), flag);
         let raw_dir = Vec3::new(way.x, 0.0, way.y);
         let proj = raw_dir - n_vec * raw_dir.dot(n_vec);
         let door_dir = proj.normalize_or(Vec3::Z).to_array();
+        let frames = [
+            parts(&state.config, h.tier, h.sleeps),
+            parts(&state.config, h.becomes, h.planned.max(h.sleeps)),
+        ];
+        let sheets = |bark: Cm| bark.0 as f32 * 0.01 * STRIP_WIDE_M;
         huts.push(HutSnap {
             builder_id: h.builder_id,
             world_pos: world_pos.to_array(),
             normal: n_vec.to_array(),
             door_dir,
-            logs: h.logs,
-            tied: h.tied,
-            covered: h.leaves.0 as f32 / state.config.hut_leaves.0.max(1) as f32,
+            sleeps: h.sleeps.max(0) as usize,
+            planned: h.planned.max(0) as usize,
+            wood_kg: h.wood.0,
+            tier: h.tier,
+            becomes: h.becomes,
+            frame_kg: frames.map(|f| f.wood.0),
+            frame_ties_m: frames.map(|f| f.ties.0 as f32 * 0.01),
+            bark_m2: sheets(h.bark),
+            logs: h.logs.max(0) as usize,
+            whole: [sheets(frames[1].bark), frames[1].logs as f32],
+            up: frame_up(state, h),
+            covered: h.leaves.0 as f32 / h.full_cover(&state.config).0.max(1) as f32,
+            cover_kg: h.full_cover(&state.config).0,
             abandoned,
         });
     }
@@ -1036,7 +1114,7 @@ pub fn extract_live_snapshot(
         deaths_total,
         active_groups: groups.len(),
         whole_huts,
-        total_huts: huts.iter().filter(|h| !h.abandoned).count(),
+        total_huts: (huts.iter().filter(|h| !h.abandoned && h.wood_kg > 0)).count(),
         actual_days_per_sec,
         persons,
         groups,
@@ -1184,6 +1262,11 @@ fn extract_followed_detail(
         thirst_fatal_ml: p.nature.thirst_thresholds.fatal.0.max(1),
         sleep_pressure_pct: sleep::pressure_now(&state.config, p, state.minute) * 100 / sleep::FULL,
         melatonin_pct: sleep::melatonin_per_mille(&state.config, p, state.minute) / 10,
+        comfort_pct: p.comfort().map(|felt| felt / 10),
+        bed: {
+            let (leaves, skins) = bed_parts(state, p.id);
+            bed_name(leaves.0 > 0, skins.0 > 0)
+        },
         load_kg: cur_load_kg,
         load_cap_kg: p.nature.load_capacity_kg.0.max(1),
         carried_food_kcal: carried_total,
@@ -1328,20 +1411,29 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Building(Structure::Rack)) => "Building a drying rack",
         Some(ActionReason::Building(Structure::Floor)) => "Laying a floor for the store",
         Some(ActionReason::Building(Structure::Crib)) => "Putting walls round the store",
-        Some(ActionReason::Building(Structure::Hut)) => "Tying the hut together",
+        Some(ActionReason::Building(Structure::Hut)) => "Building a shelter",
         Some(ActionReason::Building(Structure::Tray)) => "Folding a bark tray",
         Some(ActionReason::Building(Structure::Strap)) => "Knotting a carrying strap",
         Some(ActionReason::Building(Structure::Spear)) => "Scraping a fishing spear to a point",
-        Some(ActionReason::GoingHomeToBuild(Structure::Hut)) => "Going home to tie the hut",
+        Some(ActionReason::GoingHomeToBuild(Structure::Hut)) => "Going to build a shelter",
         Some(ActionReason::GoingHomeToBuild(Structure::Tray)) => "Going home to fold a tray",
         Some(ActionReason::GoingHomeToBuild(Structure::Strap)) => "Going home to knot a strap",
         Some(ActionReason::GoingHomeToBuild(Structure::Spear)) => "Going home to make a spear",
         Some(ActionReason::FetchingWoodToBuild(Structure::Spear)) => "Fetching wood for a spear",
-        Some(ActionReason::FetchingWoodToBuild(
-            Structure::Hut | Structure::Tray | Structure::Strap,
-        )) => "Fetching wood to build with",
+        Some(ActionReason::FetchingWoodToBuild(Structure::Hut)) => "Fetching poles for a shelter",
+        Some(ActionReason::FetchingWoodToBuild(Structure::Tray | Structure::Strap)) => {
+            "Fetching wood to build with"
+        }
         Some(ActionReason::StrikingAFlake) => "Striking a stone flake to cut with",
         Some(ActionReason::FetchingAStoneForFlakes) => "Fetching stone for flakes",
+        Some(ActionReason::PeelingSheets) => "Peeling sheets of bark for a hut",
+        Some(ActionReason::TakingBarkHome) => "Taking bark home",
+        Some(ActionReason::ImprovingAShelter(Tier::PostHouse)) => "Building a house on posts",
+        Some(ActionReason::ImprovingAShelter(_)) => "Closing their shelter with bark",
+        Some(ActionReason::GoingHomeToImprove(Tier::PostHouse)) => "Going to build a house",
+        Some(ActionReason::GoingHomeToImprove(_)) => "Going to close their shelter",
+        Some(ActionReason::FetchingPolesToImprove(Tier::PostHouse)) => "Fetching poles for a house",
+        Some(ActionReason::FetchingPolesToImprove(_)) => "Fetching poles for a bark hut",
         Some(ActionReason::PeelingBark) => "Peeling bark to tie with",
         Some(ActionReason::CuttingNettles) => "Cutting nettles for cord",
         Some(ActionReason::TwistingCord) => "Twisting cord",
@@ -1365,12 +1457,12 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::SkinningAHare) => "Skinning a hare",
         Some(ActionReason::ScrapingASkin) => "Scraping a skin clean",
         Some(ActionReason::SofteningASkin) => "Rubbing a skin soft",
-        Some(ActionReason::GatheringLeaves) => "Picking leaves for a bed or the hut",
+        Some(ActionReason::GatheringLeaves) => "Picking leaves for a bed or a shelter",
         Some(ActionReason::TakingLeavesHome) => "Taking leaves home",
         Some(ActionReason::StackingWood) => "Stacking the wood lying about",
         Some(ActionReason::GoingToStackWood) => "Going to stack wood lying about",
         Some(ActionReason::MakingABed) => "Making a bed of leaves",
-        Some(ActionReason::CoveringTheHut) => "Covering the hut with leaves",
+        Some(ActionReason::CoveringTheHut) => "Covering the shelter with leaves",
         None => "—",
     }
 }

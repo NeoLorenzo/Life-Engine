@@ -2,6 +2,7 @@
 
 use glam::{Vec2, Vec3};
 use valley_core::food::FoodKind;
+use valley_core::huts::Tier;
 use valley_core::store_tiers::StoreTier;
 
 use crate::camera::Camera;
@@ -10,6 +11,7 @@ use crate::flora;
 use crate::goods::food_hanging;
 use crate::ground::Ground;
 use crate::plants::{PlantKind, PlantState};
+use crate::shelter;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 use crate::traps::TrapSnap;
 use crate::work::Works;
@@ -19,6 +21,14 @@ use crate::work::Works;
 const LEAVES_IN_A_KG: f32 = 1_000.0;
 /// Things further from the camera are too small to point at.
 const REACH_M: f32 = 160.0;
+
+fn kind_name(tier: Tier) -> &'static str {
+    match tier {
+        Tier::LeanTo => "Lean-to",
+        Tier::BarkHut => "Bark hut",
+        Tier::PostHouse => "Post house",
+    }
+}
 
 /// Something that can be pointed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,16 +164,17 @@ impl Scene<'_> {
             }
             Found::Rack(id, i) => (*self.camps.place(Item::Rack(id, i))?, 1.5),
             Found::Bed(id) => {
-                (self.goods(id)?.bed_kg > 0).then_some(())?;
-                (self.camps.bed(self.person(id)?)?, 0.25)
+                let g = self.goods(id)?;
+                (g.bed_kg > 0 || g.skins.soft > 0).then_some(())?;
+                let high = if g.bed_kg > 0 { 0.25 } else { 0.08 };
+                (self.camps.bed(self.person(id)?)?, high)
             }
             Found::Hut(i) => {
                 let hut = self.snap.huts.get(i)?;
-                (hut.logs > 0 && !hut.abandoned).then_some(())?;
+                (hut.wood_kg > 0).then_some(())?;
                 let way = plan(Vec3::from_array(hut.door_dir)).normalize_or(Vec2::Y);
                 let mid = plan(Vec3::from_array(hut.world_pos));
-                let half = Vec2::new(1.6, 1.7);
-                (Plot { mid, way, half }, 2.0)
+                (hut.will().floor(mid, way), hut.will().high())
             }
             Found::CampWood(id) => (*self.camps.place(Item::CampWood(id))?, 0.5),
             Found::Fire(x, z) => {
@@ -263,9 +274,19 @@ impl Scene<'_> {
             let Some(at) = enters(eye, way, &plot, [foot - 0.4, foot + high]) else {
                 continue;
             };
-            // Beds are found inside their hut, and anything else among fallen sticks.
+            // Beds are found through the open front of their shelter, not through its roof, and
+            // anything else among fallen sticks.
             let at = match thing {
-                Found::Hut(_) => at + 3.0,
+                Found::Hut(i) => {
+                    let hut = &self.snap.huts[i];
+                    let covered = hut.covered > 0.5;
+                    let roof = shelter::roof_hit(eye - Vec3::Y * foot, way, &plot);
+                    if hut.now().is_some_and(|s| s.tier.closed()) {
+                        at
+                    } else {
+                        roof.filter(|_| covered).unwrap_or(at + 3.0)
+                    }
+                }
                 Found::Pile(_) => at + 1_000.0,
                 _ => at,
             };
@@ -437,29 +458,60 @@ impl Scene<'_> {
                 let full = self.world.bed_leaves_max as f32;
                 let kg = g.bed_share * full;
                 line("Leaves", leaves(kg));
-                line("A full bed", kilos(full));
+                line("Leaves in a full bed", kilos(full));
+                let hides = count(g.skins.soft, "hide", "hides");
+                line("Soft hides", hides.clone());
                 line("Belongs to", of(id));
-                ("Leaf bed", leaves(kg))
+                let short = match (kg > 0.0, g.skins.soft > 0) {
+                    (true, true) => format!("{} under {hides}", leaves(kg)),
+                    (false, true) => hides,
+                    _ => leaves(kg),
+                };
+                (bed_name(kg > 0.0, g.skins.soft > 0), short)
             }
             Found::Hut(i) => {
                 let hut = self.snap.huts.get(i)?;
                 let share = self.works.covers.get(&i).copied().unwrap_or(hut.covered);
-                let kg = share * self.world.hut_leaves_max as f32;
-                let logs = format!("{} of {} logs", hut.logs, self.world.hut_logs_max);
-                line("Frame", logs.clone());
-                let tied = if hut.tied { "yes" } else { "not yet" };
-                line("Tied together", tied.to_string());
-                line("Cover", leaves(kg));
-                line("Covered", format!("{:.0}%", share * 100.0));
+                let sleepers = |n: usize| count(n, "sleeper", "sleepers");
+                let under = (self.snap.persons.iter())
+                    .filter(|p| p.roof == Some(i))
+                    .count();
+                if hut.sleeps > 0 {
+                    line("Room for", sleepers(hut.sleeps));
+                    line("Sleep here", count(under, "person", "people"));
+                    line("Cover", leaves(share * hut.cover_kg as f32));
+                    line("Covered", format!("{:.0}%", share * 100.0));
+                }
+                let (now, will) = (hut.now(), hut.will());
+                if hut.becomes != hut.tier {
+                    line("Becomes", kind_name(will.tier).to_string());
+                }
+                if now != Some(will) {
+                    line("Going up, for", sleepers(will.places));
+                    line("Work done", format!("{:.0}%", hut.up * 100.0));
+                }
+                let poles = kilos(hut.wood_kg as f32);
+                let all = kilos(hut.frame_kg[1] as f32);
+                line("Poles", format!("{poles} of {all}"));
+                let [bark, logs] = hut.whole;
+                if bark > 0.0 {
+                    line("Bark", format!("{:.0} of {bark:.0} m²", hut.bark_m2));
+                }
+                if logs > 0.0 {
+                    line("Logs", format!("{} of {logs:.0}", hut.logs));
+                }
                 line("Built by", of(hut.builder_id));
-                let at = plan(Vec3::from_array(hut.world_pos));
-                let live =
-                    |p: &&PersonSnap| plan(Vec3::from_array(p.hearth_pos)).distance(at) < 1.0;
-                line("Home of", {
-                    let n = self.snap.persons.iter().filter(live).count();
-                    count(n, "person", "people")
-                });
-                ("Hut", format!("{logs}, {} of leaves", kilos(kg)))
+                if hut.abandoned {
+                    line("Left behind", "nobody lives here".to_string());
+                }
+                let short = if now.is_some_and(|s| s.tier.closed()) {
+                    format!("for {}", hut.sleeps)
+                } else if hut.sleeps > 0 {
+                    format!("for {}, {:.0}% covered", hut.sleeps, share * 100.0)
+                } else {
+                    format!("for {}, frame {:.0}% done", hut.planned, hut.up * 100.0)
+                };
+                (kind_name(now.unwrap_or(will).tier), short)
             }
             Found::Fire(x, z) => {
                 let fire = self.camps.fires.iter().find(|f| key_of(f.at) == (x, z))?;
@@ -482,6 +534,16 @@ impl Scene<'_> {
             short,
             lines,
         })
+    }
+}
+
+/// What someone lies on.
+pub fn bed_name(leaves: bool, hides: bool) -> &'static str {
+    match (leaves, hides) {
+        (false, false) => "Bare ground",
+        (true, false) => "Bed of leaves",
+        (false, true) => "Hides on the ground",
+        (true, true) => "Hides over leaves",
     }
 }
 
@@ -616,11 +678,25 @@ mod tests {
             let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
             camera.target = Vec3::new(plot.mid.x, foot + high * 0.5, plot.mid.y);
             (camera.distance, camera.pitch) = (8.0, 1.3);
+            // Shelters from behind, and beds from their feet.
+            let from = match thing {
+                Found::Hut(_) => -plot.way,
+                Found::Bed(_) => {
+                    camera.pitch = 0.6;
+                    plot.way
+                }
+                _ => Vec2::from_angle(1.19),
+            };
+            camera.yaw = from.x.atan2(from.y);
             let (px, _) = camera
                 .project_to_screen(camera.target, size)
                 .expect("in view");
             all += 1;
-            found += usize::from(scene.under(&camera, px, size) == Some(thing));
+            let under = scene.under(&camera, px, size);
+            // A closed shelter hides the bed in it.
+            let hidden = matches!((thing, under), (Found::Bed(_), Some(Found::Hut(i)))
+                if snap.huts[i].now().is_some_and(|s| s.tier.closed()));
+            found += usize::from(under == Some(thing) || hidden);
             let facts = scene.facts(thing).expect("facts");
             assert!(
                 !facts.short.is_empty() && !facts.lines.is_empty(),
@@ -646,11 +722,15 @@ mod tests {
             match thing {
                 Found::Stack(id) => assert!(sticks(state.foragers[id].stacked.0), "{facts:?}"),
                 Found::Bed(id) => {
-                    let kg = state.foragers[id].bed.leaves.0;
-                    assert!(
-                        facts.short.starts_with(&format!("{kg} kg of leaves")),
-                        "{facts:?}"
-                    );
+                    let p = &state.foragers[id];
+                    let kg = p.bed.leaves.0;
+                    let starts = if kg > 0 {
+                        format!("{kg} kg of leaves")
+                    } else {
+                        count(p.skins.soft as usize, "hide", "hides")
+                    };
+                    assert!(facts.short.starts_with(&starts), "{facts:?}");
+                    assert_eq!(facts.title, bed_name(kg > 0, p.skins.soft > 0));
                 }
                 _ => {}
             }

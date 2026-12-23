@@ -24,7 +24,7 @@ use crate::skills::{
 use crate::spear::Spear;
 use crate::tasks::{TaskKind, position_at_map};
 use crate::trade::wood_matters;
-use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
+use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
 use crate::ways::WayMemory;
 
 /// Event emitted when a woman conceives at midnight.
@@ -193,6 +193,7 @@ pub fn new_person(
         craft_today: p.skills.craft_today,
         skills: p.skills.skills,
         log: 0,
+        bark: Cm(0),
         leaves: Kg::ZERO,
         bed: crate::leaves::Bed {
             at: p.hearth,
@@ -200,6 +201,7 @@ pub fn new_person(
         },
         stone: 0,
         hut_id: None,
+        helps: None,
         axe: None,
         spare_axe: None,
         making: None,
@@ -223,6 +225,7 @@ pub fn new_person(
         job: None,
         larder: crate::drying::Larder::none(p.hearth),
         trapping: crate::traps::Trapping::default(),
+        comfort: None,
         skins: crate::hides::Skins::default(),
         fire_given: 0,
         warm_by_fire_minutes: 0,

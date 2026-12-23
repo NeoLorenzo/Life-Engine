@@ -1,5 +1,6 @@
 //! What people tie and cut with: nobody puts up anything that needs ties without making them first.
 
+use crate::common::forget;
 use crate::shared_land::create_valley;
 use valley_core::calendar::run_day_of;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
@@ -8,6 +9,7 @@ use valley_core::cooking::Structure;
 use valley_core::engine::{TaskEndEvent, ValleyEvent, ValleyState, step_valley};
 use valley_core::food::{FoodKind, FoodLot, carried_by_food, carried_kcal};
 use valley_core::invariants::check_valley_invariants;
+use valley_core::lore::Skill;
 use valley_core::places::TreeKind;
 use valley_core::store_tiers::StoreTier;
 use valley_core::tasks::{ActionReason, TaskKind};
@@ -37,6 +39,10 @@ fn someone_in(mut cfg: ValleyConfig, per_mille: i64, nuts: i32) -> ValleyState {
     p.memory.own_knowledge().fill_all();
     for patch in 0..places.patches.pow(2) {
         p.memory.learn_patch(places, patch);
+    }
+    // A shelter would take bark and time as well.
+    for shelter in [Skill::LeanTo, Skill::BarkHut, Skill::PostHouse] {
+        forget(p, shelter);
     }
     p.last_wake_minute = start;
     p.position = p.hearth;

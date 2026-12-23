@@ -45,7 +45,9 @@ pub const fn skill_icon(skill: Skill) -> Icon {
         Skill::FlakedAxe => Icon::FlakedAxe,
         Skill::TranchetAxe => Icon::TranchetAxe,
         Skill::GroundAxe => Icon::GroundAxe,
-        Skill::Hut => Icon::Hut,
+        Skill::LeanTo => Icon::LeanTo,
+        Skill::BarkHut => Icon::BarkHut,
+        Skill::PostHouse => Icon::Hut,
         Skill::Traps => Icon::Trap,
         Skill::SoftSkins => Icon::Skin,
     }
@@ -57,7 +59,12 @@ const fn cloth(skill: Skill) -> Color32 {
         Skill::Fire | Skill::Spit | Skill::Rack => FIRE,
         Skill::Flakes | Skill::FlakedAxe | Skill::TranchetAxe | Skill::GroundAxe => STONE,
         Skill::Bark | Skill::Cord | Skill::Tray | Skill::Strap => FIBRE,
-        Skill::Floor | Skill::Crib | Skill::Hut | Skill::SoftSkins => HOME,
+        Skill::Floor
+        | Skill::Crib
+        | Skill::LeanTo
+        | Skill::BarkHut
+        | Skill::PostHouse
+        | Skill::SoftSkins => HOME,
     }
 }
 

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::cooking::built_wood;
-use crate::engine::{DeathCause, ValleyEvent, ValleyState};
+use crate::engine::{DeathCause, Forager, ValleyEvent, ValleyState};
 use crate::food::carried_kcal;
 use crate::gathering::Picking;
 use crate::geometry::distance;
@@ -648,6 +648,27 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             InvariantKind::StructuralBounds,
             "people pick fruit that is not there, or that someone else picks".to_string(),
         ));
+    }
+    for hut in &state.huts {
+        let under = |p: &&Forager| p.alive && p.hut_id == Some(hut.id);
+        let sleepers = state.foragers.iter().filter(under).count() as i32;
+        if sleepers > hut.sleeps {
+            violations.push(InvariantViolation::new(
+                InvariantKind::StructuralBounds,
+                format!("shelter {} for {} has {sleepers}", hut.id, hut.sleeps),
+            ));
+        }
+        if state
+            .foragers
+            .iter()
+            .filter(under)
+            .any(|p| p.hearth != hut.hearth)
+        {
+            violations.push(InvariantViolation::new(
+                InvariantKind::StructuralBounds,
+                format!("shelter {} has someone from another hearth", hut.id),
+            ));
+        }
     }
 
     for id in state.stocks.mismatches(config, &state.layout.places) {

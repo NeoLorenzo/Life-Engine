@@ -1,11 +1,11 @@
-//! People pick leaves for the beds and huts that keep them warm at night.
+//! People pick leaves for the beds and shelters that keep them warm at night.
 
+use crate::common::give_shelter;
 use crate::shared_land::create_valley;
 use valley_core::calendar::run_day_of;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyState, step_valley};
-use valley_core::huts::Hut;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;
 use valley_core::units::{Kg, MINUTES_PER_DAY, Minute};
@@ -108,26 +108,17 @@ fn a_bed_saves_food_at_night() {
 }
 
 #[test]
-fn a_hut_keeps_nobody_warm_until_it_is_covered() {
+fn a_shelter_keeps_nobody_warm_until_it_is_covered() {
     let hut = |leaves: i32| {
         left_in_the_morning(|s| {
             give_bed(s, 0);
-            s.huts.push(Hut {
-                id: 0,
-                builder_id: 0,
-                position: s.foragers[0].hearth,
-                logs: s.config.hut_logs,
-                tied: true,
-                leaves: Kg(leaves),
-                begun_minute: Minute(0),
-                abandoned_minute: None,
-            });
-            s.foragers[0].hut_id = Some(0);
-            // No fire, so that all the warmth is the hut's.
+            let hut = give_shelter(s, 0, 1);
+            s.huts[hut].leaves = Kg(leaves);
+            // No fire, so that all the warmth is the shelter's.
             s.foragers[0].wood = Kg(0);
         })
     };
-    let (bare, half, whole) = (hut(0), hut(20), hut(40));
+    let (bare, half, whole) = (hut(0), hut(12), hut(24));
     assert!(bare < half && half < whole, "{bare} {half} {whole}");
     assert_eq!(
         bare,

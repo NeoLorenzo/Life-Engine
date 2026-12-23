@@ -37,7 +37,7 @@ pub enum Structure {
     Floor,
     /// Low walls of stacked sticks round such a floor, to pile more on it.
     Crib,
-    /// The ridge and rafters of a hut whose logs are all there, tied together.
+    /// The frame of a shelter. Its poles go in as they come: see `huts.rs`.
     Hut,
     /// A sheet of bark folded and tied at the corners to carry food in.
     Tray,
@@ -69,7 +69,7 @@ impl Structure {
             Self::Rack => config.rack_build_minutes.0,
             Self::Floor => config.floor_build_minutes.0,
             Self::Crib => config.crib_build_minutes.0,
-            Self::Hut => config.hut_tie_minutes.0,
+            Self::Hut => 0,
             Self::Tray => config.tray_build_minutes.0,
             Self::Strap => config.strap_build_minutes.0,
             Self::Spear => config.spear_make_minutes.0,
@@ -120,7 +120,7 @@ pub struct HomeFire {
 /// Share of the usual liking for company from which people wait for others to eat with.
 const OUTGOING: i32 = 1_500;
 /// Share of it below which they keep away from a busy fire.
-const QUIET: i32 = 500;
+pub(crate) const QUIET: i32 = 500;
 /// Others at a fire that make it busy.
 const CROWD: i32 = 3;
 
@@ -550,10 +550,8 @@ pub(crate) fn work_on_building(
         (Structure::Rack, _) => person.larder.racks += 1,
         (Structure::Floor, _) => person.larder.tier = StoreTier::Floor,
         (Structure::Crib, _) => person.larder.tier = StoreTier::Crib,
-        (Structure::Hut, _) => match state.untied_hut(id) {
-            Some(hut) => state.huts[hut].tied = true,
-            None => lose_ties(state, Structure::Hut),
-        },
+        // Nobody works on one here: many hands put up a shelter.
+        (Structure::Hut, _) => {}
         (Structure::Tray, _) => {
             if person.gear.tray.replace(minute).is_some() {
                 lose_ties(state, Structure::Tray);
@@ -590,7 +588,8 @@ pub fn built_wood(state: &ValleyState) -> i64 {
         .sum();
     let traps = state.traps.list.len() as i64 * i64::from(state.config.trap_wood.0);
     let spears = crate::spear::spear_wood(&state.config, &state.foragers);
-    camps + people + traps + spears
+    let huts: i64 = state.huts.iter().map(|h| i64::from(h.wood.0)).sum();
+    camps + people + traps + spears + huts
 }
 
 #[cfg(test)]

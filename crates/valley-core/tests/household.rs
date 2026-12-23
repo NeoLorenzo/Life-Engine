@@ -9,6 +9,7 @@ use valley_core::engine::{Forager, ValleyState, step_valley};
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::forager::decide_task;
 use valley_core::homes::MovePlan;
+use valley_core::huts::{Hut, Tier};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::kin::children_at_home;
 use valley_core::store_tiers::StoreTier;
@@ -322,19 +323,26 @@ fn a_grown_child_who_leaves_takes_their_share() {
     family(&mut s, 0, 1, 2);
     // The child moves in with their partner, who has begun a hut.
     pair(&mut s, 2, 3);
-    let hut = valley_core::huts::Hut {
+    let hut = Hut {
         id: 0,
         builder_id: 3,
+        hearth: s.foragers[3].hearth,
         position: s.foragers[3].hearth,
-        logs: 4,
-        tied: false,
+        tier: Tier::LeanTo,
+        becomes: Tier::LeanTo,
+        sleeps: 0,
+        planned: 2,
+        wood: Kg(4),
+        ties: Cm(0),
+        bark: Cm(0),
+        logs: 0,
+        worked_minutes: 0,
         leaves: Kg::ZERO,
         begun_minute: Minute(0),
         abandoned_minute: None,
     };
     s.huts.push(hut);
-    s.totals.initial_logs += 4;
-    s.foragers[3].hut_id = Some(0);
+    s.totals.initial_wood += 4;
     s.foragers[2].partner_id = None;
     s.foragers[3].partner_id = None;
     give(&mut s, 0, 90_000, 0, 0);

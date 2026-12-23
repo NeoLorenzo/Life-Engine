@@ -93,16 +93,7 @@ pub(crate) fn world_wake_with_workspace(
             state.apply_tie_people(tie_people);
         }
 
-        // Daily hut weathering.
-        for ev in weather_huts(
-            &state.config,
-            &mut state.huts,
-            &mut state.totals.rotted_logs,
-            minute,
-        ) {
-            events.push(ValleyEvent::Weather(ev));
-        }
-
+        weather_huts(state, minute, &mut events);
         crush_beds_and_covers(state, minute);
         lose_damp_wood(state);
         wear_gear(state, minute);

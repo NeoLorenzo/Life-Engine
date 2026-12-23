@@ -1,10 +1,12 @@
 //! Firewood lies where it was dropped, and those it bothers stack it.
 
+use crate::common::{forget, give_shelter};
 use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyState, step_valley};
 use valley_core::invariants::check_valley_invariants;
+use valley_core::lore::Skill;
 use valley_core::nature::derive_nature;
 use valley_core::tidy::loose_wood;
 use valley_core::units::{Kg, Minute};
@@ -66,7 +68,14 @@ fn books_balance(s: &ValleyState) {
 #[test]
 fn a_tidy_person_stacks_their_wood_and_a_careless_one_leaves_it() {
     let loose = |z: i32| {
-        let end = step_valley(&hearth_of(&[z]), Minute(NOON + 90));
+        let mut home = hearth_of(&[z]);
+        // Someone without a roof would build with it, or make a better one if they knew how.
+        give_shelter(&mut home, 0, 1);
+        for better in [Skill::BarkHut, Skill::PostHouse] {
+            forget(&mut home.foragers[0], better);
+            home.config.skill_rules[better as usize].idea_per_million = 0;
+        }
+        let end = step_valley(&home, Minute(NOON + 90));
         books_balance(&end);
         loose_wood(&end.foragers[0]).0
     };

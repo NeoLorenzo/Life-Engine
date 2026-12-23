@@ -353,7 +353,7 @@ impl ValleyApp {
                                     .iter()
                                     .filter(|h| {
                                         !h.abandoned
-                                            && h.logs > 0
+                                            && h.wood_kg > 0
                                             && Vec3::from_array(h.world_pos).distance_squared(gp)
                                                 < 40.0 * 40.0
                                     })
@@ -385,7 +385,7 @@ impl ValleyApp {
                             let hut_positions: Vec<Vec3> = snapshot
                                 .huts
                                 .iter()
-                                .filter(|h| !h.abandoned && h.logs > 0)
+                                .filter(|h| !h.abandoned && h.wood_kg > 0)
                                 .map(|h| Vec3::from_array(h.world_pos))
                                 .collect();
                             let target_person = snapshot
@@ -777,7 +777,7 @@ impl ValleyApp {
                         ui.separator();
                         ui.label(
                             RichText::new(format!(
-                                "Alive {} ({} u15) · B {} · D {} · Grps {} · Huts {}/{}",
+                                "Alive {} ({} u15) · B {} · D {} · Grps {} · Shelters {}/{}",
                                 snap.living,
                                 snap.under_15,
                                 snap.births_total,
@@ -937,6 +937,16 @@ impl ValleyApp {
                 d.melatonin_pct as f32 / 100.0,
                 format!("{}% of its nightly peak", d.melatonin_pct),
                 ACCENT_COBALT,
+            );
+            bar_row(
+                ui,
+                "Comfort",
+                d.comfort_pct.unwrap_or(0) as f32 / 100.0,
+                d.comfort_pct.map_or_else(
+                    || "not slept yet".to_owned(),
+                    |pct| format!("{pct}%, on {}", d.bed.to_lowercase()),
+                ),
+                ACCENT_MOSS,
             );
             bar_row(
                 ui,

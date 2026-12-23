@@ -4,6 +4,7 @@
 use crate::body::TIME_UNITS_PER_MINUTE;
 use crate::config::ValleyConfig;
 use crate::cooking::Structure;
+use crate::huts::Tier;
 use crate::nature::{PersonNature, person_config};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 
@@ -53,6 +54,8 @@ pub enum Warmth {
     FireAndHut,
     Fire,
     Hut,
+    /// In a hut that is closed all round.
+    ClosedHut,
     Cold,
 }
 
@@ -138,6 +141,12 @@ pub enum ActionReason {
     StrikingAFlake,
     FetchingAStoneForFlakes,
     PeelingBark,
+    PeelingSheets,
+    TakingBarkHome,
+    /// Making the shelter they have a better one.
+    ImprovingAShelter(Tier),
+    GoingHomeToImprove(Tier),
+    FetchingPolesToImprove(Tier),
     CuttingNettles,
     TwistingCord,
     GoingHomeToTwistCord,
@@ -162,6 +171,8 @@ pub struct Load {
     pub hare_kcal: Kcal,
     pub dried_hare_kcal: Kcal,
     pub log: i32,
+    /// Sheets of bark, as the length of strip they would have made.
+    pub bark: Cm,
     pub leaves: Kg,
     pub child_kg: Kg,
 }
@@ -203,7 +214,10 @@ pub struct TaskRecord {
     pub reason: ActionReason,
     pub production_per_hour: i32,
     pub group_id: Option<usize>,
+    /// Whether they are under a roof.
     pub whole_hut: Option<bool>,
+    /// The shelter they are building.
+    pub hut: Option<usize>,
     pub warmth: Warmth,
     pub rate_changes: Vec<RateChange>,
     pub technique: Option<usize>,
@@ -244,6 +258,7 @@ pub struct TaskActor<'a> {
     pub hare_kcal: Kcal,
     pub dried_hare_kcal: Kcal,
     pub log: i32,
+    pub bark: Cm,
     pub leaves: Kg,
     pub child_kg: Kg,
 }
@@ -280,6 +295,7 @@ pub const fn sleep_cost_of(config: &ValleyConfig, warmth: Option<Warmth>) -> Kca
     match warmth {
         Some(Warmth::Fire) => config.fire_sleep_kcal_per_hour,
         Some(Warmth::Hut) => config.hut_sleep_kcal_per_hour,
+        Some(Warmth::ClosedHut) => config.closed_sleep_kcal_per_hour,
         Some(Warmth::Cold) => config.cold_sleep_kcal_per_hour,
         Some(Warmth::FireAndHut) | None => config.sleep_kcal_per_hour,
     }
@@ -309,6 +325,7 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
         hare_kcal: actor.hare_kcal,
         dried_hare_kcal: actor.dried_hare_kcal,
         log: actor.log,
+        bark: actor.bark,
         leaves: actor.leaves,
         child_kg: actor.child_kg,
     }
@@ -327,6 +344,7 @@ pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
     Kg(load.wood.0
         + food_kg(config, load.berries_kcal, load.nuts_kcal, fish).0
         + load.log * config.log_kg.0
+        + (load.bark.0 + config.bark_cm_per_kg.0 - 1) / config.bark_cm_per_kg.0
         + load.leaves.0
         + load.child_kg.0)
 }
@@ -447,6 +465,7 @@ pub fn start_task(
         production_per_hour: 0,
         group_id: None,
         whole_hut: None,
+        hut: None,
         warmth: params.warmth,
         rate_changes: Vec::new(),
         technique: None,
@@ -563,6 +582,7 @@ mod tests {
             hare_kcal: Kcal(0),
             dried_hare_kcal: Kcal(0),
             log: 0,
+            bark: Cm(0),
             leaves: Kg::ZERO,
             child_kg: Kg(0),
         }

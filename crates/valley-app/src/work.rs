@@ -14,13 +14,14 @@ use valley_core::gathering::catches;
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
 use valley_core::places::capacity_of;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
+use valley_core::units::Cm;
 use valley_core::units::Kcal;
 use valley_core::view::PlaceKind;
 
 use crate::camp::{Camps, Goods, Hung, Item, Piece, plan, skins_carried, tied_m};
 use crate::fibre::{STRIP_CM, cut_spot, peel_spot};
 use crate::flora;
-use crate::goods::{hung_at, hut_tie_at, loose_at};
+use crate::goods::{hung_at, loose_at};
 use crate::people::{BERRY_M, Carrying, NUT_M, PICK_M, thrust_at};
 use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
@@ -40,7 +41,6 @@ pub struct Work {
     /// Leaves laid, where they go.
     pub lays: Vec<(LeafPlace, i32)>,
     pub full_bed: i32,
-    pub full_cover: i32,
     /// Kcal picked in an hour, and what they had of the next one when they began.
     pub per_hour: f32,
     pub ahead: f32,
@@ -97,7 +97,6 @@ impl Work {
                     .map(|(at, kg)| (at, kg.0))
                     .collect(),
                 full_bed: config.bed_leaves.0,
-                full_cover: config.hut_leaves.0,
                 ..work
             },
             kind => {
@@ -153,6 +152,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
             0
         },
         log: load.log > 0,
+        bark: load.bark > Cm(0),
         berries_kg: kg(FoodKind::Berries, load.berries_kcal.0),
         nuts_kg: kg(FoodKind::Nuts, load.nuts_kcal.0),
         strung: pieces(true).chain(pieces(false)).collect(),
@@ -343,8 +343,9 @@ impl Works {
             }
             Some(TaskKind::Strip) => self.cut_fibre(world, snap, work, share, &mut doing),
             Some(TaskKind::Build) => {
-                if let Some((Structure::Hut, share)) = p.goods.building {
-                    doing.with.high = hut_tie_at(share).2;
+                if let Some((at, face, high)) = camps.frame_spot(p) {
+                    doing.with.high = high;
+                    doing.stand = Some((at, face));
                 }
             }
             Some(TaskKind::Twist) => {
@@ -365,7 +366,7 @@ impl Works {
                 doing.with.thrust =
                     thrusts.find_map(|(at, _)| thrust_at(minute - *at as f64, pace));
             }
-            Some(TaskKind::Lay) => self.lay(snap, camps, work, share as f32, &mut doing),
+            Some(TaskKind::Lay) => self.lay(snap, camps, p, work, share as f32, &mut doing),
             Some(TaskKind::Hang) => self.hang(snap, camps, p, work, share as f32, &mut doing),
             _ => {}
         }
@@ -712,6 +713,7 @@ impl Works {
         &mut self,
         snap: &LiveSnapshot,
         camps: &Camps,
+        p: &PersonSnap,
         work: &Work,
         share: f32,
         doing: &mut Doing,
@@ -736,10 +738,10 @@ impl Works {
                 }
                 LeafPlace::Hut(hut) => {
                     if let Some(h) = snap.huts.get(hut) {
-                        let more = done / work.full_cover.max(1) as f32;
+                        let more = done / h.cover_kg.max(1) as f32;
                         self.covers.insert(hut, h.covered + more);
                     }
-                    doing.stand = None;
+                    doing.stand = camps.cover_spot(hut, p.id);
                 }
             }
             if left < 0.0 {
@@ -901,7 +903,25 @@ mod tests {
                         assert_eq!(shown.sticks, settled.carrying.sticks, "{what}");
                         assert_eq!(shown.stone, settled.carrying.stone, "{what}");
                     }
-                    TaskKind::Leaves | TaskKind::Lay => {
+                    TaskKind::Lay => {
+                        // What lies there more than before. What then finds no room is let go.
+                        let cover = |s: &LiveSnapshot, hut: usize| {
+                            s.huts[hut].covered * s.huts[hut].cover_kg as f32
+                        };
+                        let bed = |s: &LiveSnapshot, id: usize| {
+                            let who = s.persons.iter().find(|o| o.id == id);
+                            who.map_or(0.0, |o| o.goods.bed_kg as f32)
+                        };
+                        let laid: f32 = (work.lays.iter())
+                            .map(|&(at, _)| match at {
+                                LeafPlace::Bed(id) => bed(after, id) - bed(before, id),
+                                LeafPlace::Hut(hut) => cover(after, hut) - cover(before, hut),
+                            })
+                            .sum();
+                        let off = p.carrying.leaves_kg - laid - shown.leaves_kg;
+                        assert!(laid > 0.0 && off.abs() < 0.3, "{what}: {off} kg");
+                    }
+                    TaskKind::Leaves => {
                         let off = shown.leaves_kg - settled.carrying.leaves_kg;
                         assert!(off.abs() < 0.3, "{what}: {off} kg");
                     }
@@ -939,9 +959,16 @@ mod tests {
                             .any(|t| t.plant == *i || world.plants.pile_of(t.plant) == *i)
                     })
                 };
+                // What one leaves of a tree before this one, the other takes of this one.
+                let shares = |a: &PersonSnap, b: &PersonSnap| {
+                    let of = |p: &PersonSnap| p.work.iter().flat_map(|w| w.takes.clone()).collect();
+                    let (a, b): (Vec<PlantShare>, Vec<PlantShare>) = (of(a), of(b));
+                    a.iter().any(|t| b.iter().any(|u| u.plant == t.plant))
+                };
                 let mut there = before.persons.iter().filter(at_it);
                 if let (Some(p), None) = (there.next(), there.next())
                     && ending(p)
+                    && !(before.persons.iter()).any(|o| o.id != p.id && shares(o, p))
                 {
                     let now = after.plant_changes.iter().find(|c| c.0 as usize == *i);
                     let (PlantState::Stock(shown) | PlantState::Picked(shown)) = *state else {

@@ -400,6 +400,8 @@ pub struct ValleyConfig {
     pub trap_stands_days: i32,
     /// How often somebody who finds the run of a hare hits on the idea of a trap.
     pub trap_idea_per_mille: PerMille,
+    /// How often someone who walks past a closed shelter sees how it is made.
+    pub shelter_seen_per_mille: PerMille,
     /// How often a hare that comes along the run of a set trap goes under it and trips it.
     pub trap_catch_per_mille: PerMille,
     /// Share of trapped hares killed at once. The others are only pinned.
@@ -450,7 +452,42 @@ pub struct ValleyConfig {
     pub wood_armful: Kg,
     pub logs_per_tree: i32,
     pub log_kg: Kg,
-    pub hut_logs: i32,
+    /// Ground under a shelter besides what its sleepers lie on, in dm².
+    pub hut_base_dm2: i32,
+    /// Ground under a shelter for each sleeper, in dm².
+    pub hut_place_dm2: i32,
+    /// Poles in the frame of a shelter for every 10 m² of ground.
+    pub hut_wood_per_10_m2: Kg,
+    /// Ties that hold the frame together, for every m².
+    pub hut_ties_per_m2: Cm,
+    /// Work of setting up and tying the frame, for every m².
+    pub hut_minutes_per_m2: Minute,
+    /// Strip of bark that weighs as much as a kilogram of it in sheets.
+    pub bark_cm_per_kg: Cm,
+    /// Poles in a bark hut for every 10 m² of ground.
+    pub bark_hut_wood_per_10_m2: Kg,
+    /// Strips or cord in a bark hut for each square metre of ground.
+    pub bark_hut_ties_per_m2: Cm,
+    /// Bark over both ends of a bark hut, as the length of strip it would have made.
+    pub bark_hut_ends_cm: Cm,
+    /// Bark over its slopes for each square metre of ground, as that length too.
+    pub bark_hut_bark_cm_per_m2: Cm,
+    /// Work in a bark hut, from the bare ground up, for each square metre.
+    pub bark_hut_minutes_per_m2: Minute,
+    /// Ground in a post house for each sleeper, in dm².
+    pub post_house_place_dm2: i32,
+    /// Logs in the posts and beams of any post house.
+    pub post_house_logs: i32,
+    /// Logs more for each sleeper.
+    pub post_house_place_logs: i32,
+    /// Poles in its walls and rafters for every 10 m² of ground.
+    pub post_house_wood_per_10_m2: Kg,
+    /// Strips or cord in it for each square metre of ground.
+    pub post_house_ties_per_m2: Cm,
+    /// Work in it for each square metre: digging in the posts, raising the beams, walls and roof.
+    pub post_house_minutes_per_m2: Minute,
+    /// Leaves that cover it whole, for every m².
+    pub hut_leaves_per_m2: Kg,
     pub axe_wood: Kg,
     pub axe_trade: bool,
     pub berry_kcal_per_kg: Kcal,
@@ -487,8 +524,6 @@ pub struct ValleyConfig {
     pub dried_kg_per_m3: i32,
     /// Leaves in a full bed.
     pub bed_leaves: Kg,
-    /// Leaves over a whole hut.
-    pub hut_leaves: Kg,
     /// Leafy twigs someone can hold in their arms.
     pub leaf_load: Kg,
 
@@ -599,8 +634,6 @@ pub struct ValleyConfig {
     pub tray_build_minutes: Minute,
     /// Time to knot cord into a strap for carrying.
     pub strap_build_minutes: Minute,
-    /// Time to tie the logs of a hut together once they are all there.
-    pub hut_tie_minutes: Minute,
     /// Days until strips of bark are too dry to tie.
     pub strip_days: i32,
     /// Days a bark tray lasts.
@@ -624,8 +657,6 @@ pub struct ValleyConfig {
     pub crib_ties_cm: Cm,
     /// Strip that ties a drying rack together.
     pub rack_ties_cm: Cm,
-    /// Strip that ties the ridge and rafters of a hut.
-    pub hut_ties_cm: Cm,
     /// Cord that binds the head of an axe.
     pub axe_cord_cm: Cm,
     /// Cord that ties the corners of a bark tray.
@@ -650,9 +681,14 @@ pub struct ValleyConfig {
     pub damp_loss_per_mille: PerMille,
     pub floor_loss_per_mille: PerMille,
     pub terms_memory_hours: i32,
-    pub hut_log_days: i32,
-    /// Days in which a hut's cover loses one kg of leaves to rot.
-    pub hut_leaf_days: i32,
+    /// Days until the frame of a shelter falls in.
+    pub hut_days: i32,
+    /// Days until the same poles rot through under a whole skin of bark.
+    pub bark_hut_days: i32,
+    /// Days until the posts of a house rot through where they stand in the ground.
+    pub post_house_days: i32,
+    /// Days in which the whole cover of a shelter rots away.
+    pub hut_cover_days: i32,
     /// Days in which a sleeper crushes one kg of their bed.
     pub bed_kg_days: i32,
     pub leisure_walk_days: i32,
@@ -684,6 +720,8 @@ pub struct ValleyConfig {
     pub sleep_kcal_per_hour: Kcal,
     pub fire_sleep_kcal_per_hour: Kcal,
     pub hut_sleep_kcal_per_hour: Kcal,
+    /// Asleep without a fire in a shelter that is closed all round.
+    pub closed_sleep_kcal_per_hour: Kcal,
     pub cold_sleep_kcal_per_hour: Kcal,
     /// What the bare ground draws from a sleeper, on top of the cold of the night.
     pub bare_ground_kcal_per_hour: Kcal,
@@ -855,6 +893,7 @@ impl Default for ValleyConfig {
             trap_reset_minutes: Minute(5),
             trap_stands_days: 30,
             trap_idea_per_mille: PerMille(20),
+            shelter_seen_per_mille: PerMille(100),
             trap_catch_per_mille: PerMille(30),
             trap_kill_per_mille: PerMille(750),
             skin_hare_minutes: Minute(15),
@@ -884,7 +923,24 @@ impl Default for ValleyConfig {
             wood_armful: Kg(12),
             logs_per_tree: 3,
             log_kg: Kg(35),
-            hut_logs: 23,
+            hut_base_dm2: 120,
+            hut_place_dm2: 120,
+            hut_wood_per_10_m2: Kg(60),
+            hut_ties_per_m2: Cm(200),
+            hut_minutes_per_m2: Minute(20),
+            bark_cm_per_kg: Cm(1_000),
+            bark_hut_wood_per_10_m2: Kg(100),
+            bark_hut_ties_per_m2: Cm(400),
+            bark_hut_ends_cm: Cm(12_000),
+            bark_hut_bark_cm_per_m2: Cm(7_000),
+            bark_hut_minutes_per_m2: Minute(80),
+            post_house_place_dm2: 180,
+            post_house_logs: 7,
+            post_house_place_logs: 1,
+            post_house_wood_per_10_m2: Kg(250),
+            post_house_ties_per_m2: Cm(600),
+            post_house_minutes_per_m2: Minute(300),
+            hut_leaves_per_m2: Kg(10),
             axe_wood: Kg(1),
             axe_trade: true,
             berry_kcal_per_kg: Kcal(600),
@@ -907,7 +963,6 @@ impl Default for ValleyConfig {
             nut_kg_per_m3: 450,
             dried_kg_per_m3: 300,
             bed_leaves: Kg(10),
-            hut_leaves: Kg(40),
             leaf_load: Kg(5),
 
             woman_height_cm: Cm(154),
@@ -1129,7 +1184,6 @@ impl Default for ValleyConfig {
             nettle_minutes: Minute(4),
             tray_build_minutes: Minute(30),
             strap_build_minutes: Minute(30),
-            hut_tie_minutes: Minute(30),
             strip_days: 20,
             tray_days: 60,
             strap_days: 90,
@@ -1142,7 +1196,6 @@ impl Default for ValleyConfig {
             floor_ties_cm: Cm(400),
             crib_ties_cm: Cm(800),
             rack_ties_cm: Cm(1_200),
-            hut_ties_cm: Cm(2_000),
             axe_cord_cm: Cm(200),
             tray_cord_cm: Cm(100),
             tray_bark_cm: Cm(400),
@@ -1157,8 +1210,10 @@ impl Default for ValleyConfig {
             damp_loss_per_mille: PerMille(50),
             floor_loss_per_mille: PerMille(1),
             terms_memory_hours: 24,
-            hut_log_days: 60,
-            hut_leaf_days: 5,
+            hut_days: 180,
+            bark_hut_days: 360,
+            post_house_days: 900,
+            hut_cover_days: 200,
             bed_kg_days: 3,
             leisure_walk_days: 7,
             visit_days: 10,
@@ -1182,6 +1237,7 @@ impl Default for ValleyConfig {
             sleep_kcal_per_hour: Kcal(60),
             fire_sleep_kcal_per_hour: Kcal(70),
             hut_sleep_kcal_per_hour: Kcal(75),
+            closed_sleep_kcal_per_hour: Kcal(65),
             cold_sleep_kcal_per_hour: Kcal(90),
             bare_ground_kcal_per_hour: Kcal(10),
             rest_kcal_per_hour: Kcal(90),
@@ -1524,13 +1580,58 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.craft_half_hours),
     },
     TimingSpec {
-        name: "hut_log_days",
+        name: "hut_days",
         anchor: Anchor::Day,
         scale: TimingScale::FixedDays,
         min: 1,
         max: 3_650,
-        default: 60,
-        get: |c| i64::from(c.hut_log_days),
+        default: 180,
+        get: |c| i64::from(c.hut_days),
+    },
+    TimingSpec {
+        name: "bark_hut_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 3650,
+        default: 360,
+        get: |c| i64::from(c.bark_hut_days),
+    },
+    TimingSpec {
+        name: "post_house_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 3650,
+        default: 900,
+        get: |c| i64::from(c.post_house_days),
+    },
+    TimingSpec {
+        name: "closed_sleep_kcal_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 10,
+        max: 500,
+        default: 65,
+        get: |c| i64::from(c.closed_sleep_kcal_per_hour.0),
+    },
+    TimingSpec {
+        name: "bark_hut_minutes_per_m2",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1440,
+        default: 80,
+        get: |c| c.bark_hut_minutes_per_m2.0,
+    },
+    TimingSpec {
+        name: "post_house_minutes_per_m2",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 2_880,
+        default: 300,
+        get: |c| c.post_house_minutes_per_m2.0,
     },
     TimingSpec {
         name: "leisure_walk_days",
@@ -1974,13 +2075,13 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| c.strap_build_minutes.0,
     },
     TimingSpec {
-        name: "hut_tie_minutes",
+        name: "hut_minutes_per_m2",
         anchor: Anchor::Day,
         scale: TimingScale::FixedMinutes,
         min: 1,
         max: 1_440,
-        default: 30,
-        get: |c| c.hut_tie_minutes.0,
+        default: 20,
+        get: |c| c.hut_minutes_per_m2.0,
     },
     TimingSpec {
         name: "strip_days",
@@ -2046,13 +2147,13 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.bed_kg_days),
     },
     TimingSpec {
-        name: "hut_leaf_days",
+        name: "hut_cover_days",
         anchor: Anchor::Day,
         scale: TimingScale::FixedDays,
         min: 1,
         max: 1000,
-        default: 5,
-        get: |c| i64::from(c.hut_leaf_days),
+        default: 200,
+        get: |c| i64::from(c.hut_cover_days),
     },
     TimingSpec {
         name: "bare_ground_kcal_per_hour",
@@ -2395,6 +2496,12 @@ impl ValleyConfig {
             ("hare_kcal_per_kg", self.hare_kcal_per_kg.0, 500, 5_000),
             ("trap_wood", self.trap_wood.0, 5, 60),
             ("trap_idea_per_mille", self.trap_idea_per_mille.0, 0, 1_000),
+            (
+                "shelter_seen_per_mille",
+                self.shelter_seen_per_mille.0,
+                0,
+                1_000,
+            ),
             (
                 "trap_catch_per_mille",
                 self.trap_catch_per_mille.0,
@@ -2779,7 +2886,22 @@ impl ValleyConfig {
             || self.logs_per_tree <= 0
             || !(100..=20_000).contains(&self.bark_cm_per_tree.0)
             || self.log_kg <= Kg(0)
-            || self.hut_logs <= 0
+            || self.hut_base_dm2 < 0
+            || self.hut_place_dm2 <= 0
+            || self.hut_wood_per_10_m2 <= Kg(0)
+            || self.hut_ties_per_m2 <= Cm(0)
+            || self.hut_leaves_per_m2 <= Kg(0)
+            || self.bark_cm_per_kg <= Cm(0)
+            || self.bark_hut_wood_per_10_m2 < self.hut_wood_per_10_m2
+            || self.bark_hut_ties_per_m2 < self.hut_ties_per_m2
+            || self.bark_hut_minutes_per_m2 < self.hut_minutes_per_m2
+            || self.bark_hut_ends_cm < Cm(0)
+            || self.bark_hut_bark_cm_per_m2 <= Cm(0)
+            || self.post_house_place_dm2 < self.hut_place_dm2
+            || self.post_house_logs < 0
+            || self.post_house_place_logs <= 0
+            || self.post_house_wood_per_10_m2 < self.bark_hut_wood_per_10_m2
+            || self.post_house_ties_per_m2 < self.bark_hut_ties_per_m2
             || self.berry_kcal_per_kg <= Kcal(0)
             || self.nut_kcal_per_kg <= Kcal(0)
             || self.fish_kcal_per_kg <= Kcal(0)
@@ -2803,7 +2925,6 @@ impl ValleyConfig {
             || self.floor_wood <= Kg(0)
             || self.crib_wood <= Kg(0)
             || self.bed_leaves <= Kg(0)
-            || self.hut_leaves <= Kg(0)
             || self.leaf_load <= Kg(0)
             || self.wood_armful <= Kg(0)
             || self.flakes_per_stone <= 0
@@ -2812,7 +2933,6 @@ impl ValleyConfig {
             || self.floor_ties_cm <= Cm(0)
             || self.crib_ties_cm <= Cm(0)
             || self.rack_ties_cm <= Cm(0)
-            || self.hut_ties_cm <= Cm(0)
             || self.axe_cord_cm <= Cm(0)
             || self.tray_cord_cm <= Cm(0)
             || self.tray_bark_cm <= Cm(0)
@@ -2878,6 +2998,8 @@ impl ValleyConfig {
         if self.fire_sleep_kcal_per_hour < self.sleep_kcal_per_hour
             || self.hut_sleep_kcal_per_hour < self.fire_sleep_kcal_per_hour
             || self.cold_sleep_kcal_per_hour < self.hut_sleep_kcal_per_hour
+            || self.closed_sleep_kcal_per_hour > self.hut_sleep_kcal_per_hour
+            || self.closed_sleep_kcal_per_hour < self.sleep_kcal_per_hour
         {
             errors.push(
                 "sleep costs must satisfy sleep <= fire_sleep <= hut_sleep <= cold_sleep"
