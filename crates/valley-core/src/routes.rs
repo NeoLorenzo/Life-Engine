@@ -21,7 +21,7 @@ use crate::tasks::{RoutePath, RoutePathSegment, speed_for_load};
 use crate::terrain::{DEEPER, SHALLOWS, Terrain, terrain_percent_of};
 use crate::units::{Cm, Kcal, Kg, Minute, PointCm};
 use crate::wading::{LAND, SHALLOW, wade_classes};
-use crate::water::CellHeap;
+use crate::water::{CellHeap, FastHeap};
 
 /// Integer fixed-point multiplier used inside A* Euclidean distance steps (`1/2048 cm` precision
 /// when applied to half-centimetre coordinates).
@@ -321,6 +321,7 @@ const UNSEEN: SearchNode = SearchNode {
 pub struct SearchBuffers {
     pub(crate) nodes: Vec<SearchNode>,
     pub(crate) heap: CellHeap,
+    pub(crate) fast_heap: FastHeap,
     stamp: u32,
 }
 
@@ -333,6 +334,7 @@ impl SearchBuffers {
         }
         self.stamp += 1;
         self.heap.clear();
+        self.fast_heap.clear();
         self.stamp
     }
 }
@@ -520,9 +522,14 @@ fn isqrt_ceil_u64(n: u64) -> u64 {
 
 #[inline]
 pub(crate) fn scaled_dist_floor(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
-    let dx = (bx2 - ax2).wrapping_mul(ASTAR_SCALE as i64);
-    let dy = (by2 - ay2).wrapping_mul(ASTAR_SCALE as i64);
-    if (bx2 - ax2).unsigned_abs() < 2_900_000 && (by2 - ay2).unsigned_abs() < 2_900_000 {
+    let raw_dx = bx2 - ax2;
+    let raw_dy = by2 - ay2;
+    if raw_dx == 0 && raw_dy == 0 {
+        return 0;
+    }
+    let dx = raw_dx.wrapping_mul(ASTAR_SCALE as i64);
+    let dy = raw_dy.wrapping_mul(ASTAR_SCALE as i64);
+    if raw_dx.unsigned_abs() < 2_900_000 && raw_dy.unsigned_abs() < 2_900_000 {
         let sq = (dx as u64).wrapping_mul(dx as u64) + (dy as u64).wrapping_mul(dy as u64);
         isqrt_u64(sq) as i64
     } else {
@@ -532,9 +539,14 @@ pub(crate) fn scaled_dist_floor(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
 
 #[inline]
 pub(crate) fn scaled_dist_ceil(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
-    let dx = (bx2 - ax2).wrapping_mul(ASTAR_SCALE as i64);
-    let dy = (by2 - ay2).wrapping_mul(ASTAR_SCALE as i64);
-    if (bx2 - ax2).unsigned_abs() < 2_900_000 && (by2 - ay2).unsigned_abs() < 2_900_000 {
+    let raw_dx = bx2 - ax2;
+    let raw_dy = by2 - ay2;
+    if raw_dx == 0 && raw_dy == 0 {
+        return 0;
+    }
+    let dx = raw_dx.wrapping_mul(ASTAR_SCALE as i64);
+    let dy = raw_dy.wrapping_mul(ASTAR_SCALE as i64);
+    if raw_dx.unsigned_abs() < 2_900_000 && raw_dy.unsigned_abs() < 2_900_000 {
         let sq = (dx as u64).wrapping_mul(dx as u64) + (dy as u64).wrapping_mul(dy as u64);
         isqrt_ceil_u64(sq) as i64
     } else {
@@ -2633,7 +2645,23 @@ pub fn corridor_route_with_rates_scratch(
     to: PointCm,
     shared: &mut SharedNavScratch,
 ) -> Route {
-    corridor_route_with_rates_inner(nav, config, rates, load_kg, corridor, from, to, shared)
+    let speed = loaded_speed(config, load_kg);
+    corridor_route_with_speed_inner(nav, config, rates, speed, corridor, from, to, shared)
+}
+
+/// Funnel-smoothed, slope-timed route along `corridor` with a precomputed walking `speed` (cm/s).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn corridor_route_with_speed_scratch(
+    nav: &NavMap,
+    config: &ValleyConfig,
+    rates: WalkEnergyRates,
+    speed: i32,
+    corridor: &[usize],
+    from: PointCm,
+    to: PointCm,
+    shared: &mut SharedNavScratch,
+) -> Route {
+    corridor_route_with_speed_inner(nav, config, rates, speed, corridor, from, to, shared)
 }
 
 /// Funnel-smoothed, slope-timed route along `corridor` using explicit walking energy rates.
@@ -2660,11 +2688,11 @@ pub fn corridor_route_with_rates(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn corridor_route_with_rates_inner(
+fn corridor_route_with_speed_inner(
     nav: &NavMap,
     config: &ValleyConfig,
     rates: WalkEnergyRates,
-    load_kg: Kg,
+    speed: i32,
     corridor: &[usize],
     from: PointCm,
     to: PointCm,
@@ -2691,7 +2719,6 @@ fn corridor_route_with_rates_inner(
         &shared.funnel_path,
         &mut shared.cut_pieces,
     );
-    let speed = loaded_speed(config, load_kg);
     Route::of(
         shared
             .cut_pieces

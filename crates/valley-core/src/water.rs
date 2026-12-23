@@ -134,7 +134,7 @@ impl CellHeap {
         let mut i = self.items.len();
         self.items.push(item);
         while i > 0 {
-            let p = (i - 1) >> 1;
+            let p = (i - 1) >> 2;
             let parent = self.items[p];
             if item >= parent {
                 break;
@@ -161,12 +161,115 @@ impl CellHeap {
         let count = items.len();
         if count > 0 {
             let mut i = 0usize;
-            while 2 * i + 1 < count {
-                let mut child = 2 * i + 1;
-                if child + 1 < count {
-                    child += usize::from(items[child + 1] < items[child]);
+            loop {
+                let c0 = (i << 2) + 1;
+                if c0 >= count {
+                    break;
                 }
-                let best = items[child];
+                let mut child = c0;
+                let mut best = items[c0];
+                let end = (c0 + 4).min(count);
+                let mut c = c0 + 1;
+                while c < end {
+                    let v = items[c];
+                    if v < best {
+                        best = v;
+                        child = c;
+                    }
+                    c += 1;
+                }
+                if best >= last {
+                    break;
+                }
+                items[i] = best;
+                i = child;
+            }
+            items[i] = last;
+        }
+        first
+    }
+}
+
+/// Compact 4-ary min-heap packing non-negative 43-bit `priority` and 21-bit `id` into one `u64`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FastHeap {
+    items: Vec<u64>,
+}
+
+impl FastHeap {
+    pub(crate) const ID_BITS: u32 = 21;
+    pub(crate) const MAX_ID: usize = (1usize << Self::ID_BITS) - 1;
+    pub(crate) const ID_MASK: u64 = Self::MAX_ID as u64;
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, id: u32, priority: i64) {
+        let item = ((priority as u64) << Self::ID_BITS) | u64::from(id);
+        let mut i = self.items.len();
+        self.items.push(item);
+        while i > 0 {
+            let p = (i - 1) >> 2;
+            let parent = self.items[p];
+            if item >= parent {
+                break;
+            }
+            self.items[i] = parent;
+            i = p;
+        }
+        self.items[i] = item;
+    }
+
+    #[inline]
+    pub(crate) fn pop_id(&mut self) -> u32 {
+        let first = (self.items[0] & Self::ID_MASK) as u32;
+        let last = self.items.pop().expect("non-empty fast heap");
+        let items = self.items.as_mut_slice();
+        let count = items.len();
+        if count > 0 {
+            let mut i = 0usize;
+            loop {
+                let c0 = (i << 2) + 1;
+                if c0 >= count {
+                    break;
+                }
+                let mut child = c0;
+                let mut best = items[c0];
+                if c0 + 3 < count {
+                    let v1 = items[c0 + 1];
+                    let v2 = items[c0 + 2];
+                    let v3 = items[c0 + 3];
+                    if v1 < best {
+                        best = v1;
+                        child = c0 + 1;
+                    }
+                    if v2 < best {
+                        best = v2;
+                        child = c0 + 2;
+                    }
+                    if v3 < best {
+                        best = v3;
+                        child = c0 + 3;
+                    }
+                } else {
+                    let mut c = c0 + 1;
+                    while c < count {
+                        let v = items[c];
+                        if v < best {
+                            best = v;
+                            child = c;
+                        }
+                        c += 1;
+                    }
+                }
                 if best >= last {
                     break;
                 }

@@ -2,12 +2,13 @@
 
 use crate::config::ValleyConfig;
 use crate::geometry::{distance_sq, isqrt_u64};
-use crate::nature::{PersonNature, person_config};
+use crate::nature::PersonNature;
 use crate::places::{PATCH_CM, PlaceStocks, PlaceTable};
 use crate::routes::{
     CutPiece, Knowledge, NavMap, Route, RouteSegment, WalkEnergyRates, cut_path, knows,
-    line_triangles, loaded_speed, portals_of, route_triangle, segment_on, triangle_distance_zero,
+    line_triangles, portals_of, route_triangle, segment_on, triangle_distance_zero,
 };
+use crate::tasks::loaded_speed;
 use crate::units::{Cm, Kg, PointCm};
 
 /// How near a line may come to a trunk below the clearance, for the rounding to whole centimetres.
@@ -25,6 +26,7 @@ struct Trunk {
 }
 
 /// The nearest point to `c` on the line from `a` to `b`.
+#[inline]
 fn nearest_on(a: PointCm, b: PointCm, c: PointCm) -> PointCm {
     let (dx, dy) = (i64::from(b.x.0 - a.x.0), i64::from(b.y.0 - a.y.0));
     let square = dx * dx + dy * dy;
@@ -32,8 +34,14 @@ fn nearest_on(a: PointCm, b: PointCm, c: PointCm) -> PointCm {
         return a;
     }
     let along = i64::from(c.x.0 - a.x.0) * dx + i64::from(c.y.0 - a.y.0) * dy;
-    let along = along.clamp(0, square);
-    let part = |d: i64| ((2 * along * d + square).div_euclid(2 * square)) as i32;
+    if along <= 0 {
+        return a;
+    }
+    if along >= square {
+        return b;
+    }
+    let two_sq = 2 * square;
+    let part = |d: i64| ((2 * along * d + square).div_euclid(two_sq)) as i32;
     PointCm::new(Cm(a.x.0 + part(dx)), Cm(a.y.0 + part(dy)))
 }
 
@@ -149,7 +157,8 @@ fn past(
     side: i64,
     open: &impl Fn(usize) -> bool,
 ) -> Option<Vec<CutPiece>> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(within.len() + 4);
+    let mut points = Vec::with_capacity(8);
     let mut here = PointCm::new(Cm(within[0].x0), Cm(within[0].y0));
     let mut triangle = within[0].triangle;
     let mut first_hit = None;
@@ -166,7 +175,8 @@ fn past(
         if i + 1 < within.len() && (!turns || trunks.iter().any(|t| touches(end, end, t))) {
             continue;
         }
-        let mut points = vec![here];
+        points.clear();
+        points.push(here);
         let round = first_hit.take().filter(|_| side != 0).map(|t: &Trunk| {
             let (dx, dy) = (end.x.0 - here.x.0, end.y.0 - here.y.0);
             let (dx, dy) = (i64::from(dx) * side, i64::from(dy) * side);
@@ -214,16 +224,20 @@ pub fn round_trunks(
         )
     };
 
-    // How far along the walk each piece begins, and the walk's length.
-    let mut begins = Vec::with_capacity(old.len() + 1);
-    let mut length = 0i64;
-    for s in old {
-        begins.push(length);
-        length += i64::from(s.length_cm.0);
-    }
-    begins.push(length);
-
-    let point_at = |along: i64| {
+    // Lazily populated cumulative segment lengths (avoids heap allocation when no trunk is hit).
+    let mut begins: Vec<i64> = Vec::new();
+    let ensure_begins = |begins: &mut Vec<i64>| {
+        if begins.is_empty() {
+            begins.reserve_exact(old.len() + 1);
+            let mut acc = 0i64;
+            for s in old {
+                begins.push(acc);
+                acc += i64::from(s.length_cm.0);
+            }
+            begins.push(acc);
+        }
+    };
+    let point_at_with = |begins: &[i64], along: i64| {
         let i = begins.partition_point(|&b| b <= along).clamp(1, old.len()) - 1;
         let s = &old[i];
         let part = along - begins[i];
@@ -234,36 +248,57 @@ pub fn round_trunks(
         let step = |d: i32| ((2 * part * i64::from(d) + whole).div_euclid(2 * whole)) as i32;
         PointCm::new(Cm(s.x0 + step(s.x1 - s.x0)), Cm(s.y0 + step(s.y1 - s.y0)))
     };
+
     let run = 3 * clear;
+    let run_sq = run * run;
+    let safe_run_sq = i128::from((run + 2) * (run + 2));
     let mut trunks: Vec<Trunk> = Vec::new();
     let mut bends: Vec<(i64, i64)> = Vec::new();
-    let mut stop = length;
-    for (s, &begin) in old.iter().zip(&begins) {
+    let mut stop = i64::MAX;
+    let mut begin = 0i64;
+    let reach = run as i32;
+    let last_patch = places.patches as i32 - 1;
+    for s in old {
         let (a, b) = ends(s);
-        let reach = run as i32;
-        let span = |a: i32, b: i32| {
-            let last = places.patches as i32 - 1;
-            let patch = |v: i32| v.div_euclid(PATCH_CM).clamp(0, last);
-            patch(a.min(b) - reach)..=patch(a.max(b) + reach)
-        };
+        let sdx = i64::from(s.x1 - s.x0);
+        let sdy = i64::from(s.y1 - s.y0);
+        let s_sq = sdx * sdx + sdy * sdy;
+        let cross_lim = safe_run_sq * i128::from(s_sq);
+        let min_x = s.x0.min(s.x1);
+        let max_x = s.x0.max(s.x1);
+        let min_y = s.y0.min(s.y1);
+        let max_y = s.y0.max(s.y1);
+        let row0 = (min_y - reach).div_euclid(PATCH_CM).clamp(0, last_patch);
+        let row1 = (max_y + reach).div_euclid(PATCH_CM).clamp(0, last_patch);
+        let col0 = (min_x - reach).div_euclid(PATCH_CM).clamp(0, last_patch);
+        let col1 = (max_x + reach).div_euclid(PATCH_CM).clamp(0, last_patch);
         // Below the low edge wraps round to a large number, so one comparison tests both.
-        let low = (s.x0.min(s.x1) - reach, s.y0.min(s.y1) - reach);
-        let wide = (
-            s.x0.abs_diff(s.x1) + 2 * reach as u32,
-            s.y0.abs_diff(s.y1) + 2 * reach as u32,
-        );
-        for row in span(s.y0, s.y1) {
-            for col in span(s.x0, s.x1) {
-                let trees = places.trees_in(row as usize * places.patches + col as usize);
+        let low_x = min_x - reach;
+        let low_y = min_y - reach;
+        let wide_x = (max_x - min_x) as u32 + 2 * reach as u32;
+        let wide_y = (max_y - min_y) as u32 + 2 * reach as u32;
+        for row in row0..=row1 {
+            let row_base = row as usize * places.patches;
+            for col in col0..=col1 {
+                let trees = places.trees_in(row_base + col as usize);
+                if trees.is_empty() {
+                    continue;
+                }
                 let xs = &places.plant_x[trees.clone()];
                 let ys = &places.plant_y[trees.clone()];
                 for ((tree, &x), &y) in trees.zip(xs).zip(ys) {
-                    if (x - low.0) as u32 > wide.0 || (y - low.1) as u32 > wide.1 {
+                    if (x - low_x) as u32 > wide_x || (y - low_y) as u32 > wide_y {
                         continue;
+                    }
+                    if s_sq > 0 {
+                        let cross = i128::from(i64::from(x - s.x0) * sdy - i64::from(y - s.y0) * sdx);
+                        if cross * cross > cross_lim {
+                            continue;
+                        }
                     }
                     let at = PointCm::new(Cm(x), Cm(y));
                     let near = nearest_on(a, b, at);
-                    if distance_sq(near, at) as i64 > run * run
+                    if distance_sq(near, at) as i64 > run_sq
                         || stocks.tree(config, tree).felled.is_some()
                     {
                         continue;
@@ -280,13 +315,14 @@ pub fn round_trunks(
                     let mut room = within(start);
                     let beside = at == end || (to_look && within(end) < clear);
                     if beside && distance_sq(start, at) as i64 >= (clear + 1) * (clear + 1) {
+                        ensure_begins(&mut begins);
                         // Where the walk last comes within reach of the tree.
                         let far = |p: PointCm| distance_sq(p, at) as i64 >= clear * clear;
                         let i = old.iter().rposition(|s| far(ends(s).0)).unwrap_or(0);
                         let (mut out, mut within) = (begins[i], begins[i + 1]);
                         while within - out > 1 {
                             let middle = i64::midpoint(out, within);
-                            if far(point_at(middle)) {
+                            if far(point_at_with(&begins, middle)) {
                                 out = middle;
                             } else {
                                 within = middle;
@@ -307,10 +343,15 @@ pub fn round_trunks(
                 }
             }
         }
+        begin += i64::from(s.length_cm.0);
     }
+    let length = begin;
+    stop = stop.min(length);
     if bends.is_empty() && stop == length {
         return None;
     }
+    ensure_begins(&mut begins);
+    let point_at = |along: i64| point_at_with(&begins, along);
     bends.sort_unstable();
     let mut joined: Vec<(i64, i64)> = Vec::new();
     for (from, to) in bends {
@@ -342,18 +383,27 @@ pub fn round_trunks(
             .collect()
     };
 
-    let personal = person_config(config, nature);
     let rates = WalkEnergyRates::from_nature(nature);
-    let speed = loaded_speed(&personal, load_kg);
-    let timed = |piece: CutPiece| segment_on(nav, &personal, rates, speed, piece);
+    let speed = loaded_speed(config, nature.weight_kg, nature.walk_cm_per_second, load_kg).0;
+    let timed = |piece: CutPiece| segment_on(nav, config, rates, speed, piece);
     let mut segments: Vec<RouteSegment> = Vec::with_capacity(old.len() + 6 * joined.len());
     let keep = |segments: &mut Vec<RouteSegment>, from: i64, to: i64| {
         let begin = begins[1..].partition_point(|&over| over <= from);
         let end = begins[..old.len()].partition_point(|&begin| begin < to);
-        for (i, piece) in (begin..end).zip(pieces_of(from, to)) {
+        for i in begin..end {
             if begins[i] >= from && begins[i + 1] <= to {
                 segments.push(old[i]);
             } else {
+                let (a, b) = ends(&old[i]);
+                let a = if begins[i] < from { point_at(from) } else { a };
+                let b = if begins[i + 1] > to { point_at(to) } else { b };
+                let piece = CutPiece {
+                    x0: a.x.0,
+                    y0: a.y.0,
+                    x1: b.x.0,
+                    y1: b.y.0,
+                    triangle: old[i].triangle,
+                };
                 segments.extend(timed(piece));
             }
         }

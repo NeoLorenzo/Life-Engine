@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 
 use crate::config::ValleyConfig;
-use crate::nature::{PersonNature, person_config};
+use crate::nature::PersonNature;
 use crate::routes::{
     Knowledge, KnowledgeCache, NavMap, Route, SharedNavScratch, WalkEnergyRates,
-    corridor_route_with_rates_scratch, dry_corridor_scratch, known_components_ref, knows,
+    corridor_route_with_speed_scratch, dry_corridor_scratch, known_components_ref, knows,
     line_corridor, route_triangle_scratch, standing_triangle_scratch,
 };
 use crate::terrain::{DEEPER, GRASS, SHALLOWS, terrain_percent_of};
@@ -116,7 +116,8 @@ pub fn find_walk_scratch(
     let wade = wades(nature);
     let first = standing_triangle_scratch(nav, knowledge, wade, from, shared)?;
     let last = route_triangle_scratch(nav, knowledge, target, None, shared)?;
-    let personal = person_config(config, nature);
+    let speed =
+        crate::tasks::loaded_speed(config, nature.weight_kg, nature.walk_cm_per_second, load_kg).0;
     let rates = WalkEnergyRates::from_nature(nature);
 
     let make = |corridor: Option<Vec<usize>>,
@@ -128,8 +129,8 @@ pub fn find_walk_scratch(
         route: corridor
             .as_deref()
             .map(|c| {
-                corridor_route_with_rates_scratch(
-                    nav, &personal, rates, load_kg, c, from, target, shared,
+                corridor_route_with_speed_scratch(
+                    nav, config, rates, speed, c, from, target, shared,
                 )
             })
             .unwrap_or_else(Route::empty),

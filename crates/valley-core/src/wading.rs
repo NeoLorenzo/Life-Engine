@@ -162,6 +162,8 @@ pub(crate) struct FordTriangle {
     /// Neighbour across each edge, or `-1`.
     next: [i32; 3],
     wade: u8,
+    /// Wade class of each neighbour (or `CLOSED` when there is none), fitting in the struct's padding.
+    next_wade: [u8; 3],
 }
 
 pub(crate) fn ford_triangles(mesh: &GroundMesh, wade: &[u8]) -> Vec<FordTriangle> {
@@ -170,10 +172,15 @@ pub(crate) fn ford_triangles(mesh: &GroundMesh, wade: &[u8]) -> Vec<FordTriangle
         (mesh.vx[v] * 2, mesh.vy[v] * 2)
     };
     (0..mesh.triangles)
-        .map(|t| FordTriangle {
-            corners: [0, 1, 2].map(|e| corner(3 * t + e)),
-            next: [0, 1, 2].map(|e| mesh.tn[3 * t + e]),
-            wade: wade[t],
+        .map(|t| {
+            let next = [0, 1, 2].map(|e| mesh.tn[3 * t + e]);
+            let next_wade = next.map(|n| usize::try_from(n).map_or(CLOSED, |n| wade[n]));
+            FordTriangle {
+                corners: [0, 1, 2].map(|e| corner(3 * t + e)),
+                next,
+                wade: wade[t],
+                next_wade,
+            }
         })
         .collect()
 }
@@ -182,19 +189,41 @@ pub(crate) fn ford_triangles(mesh: &GroundMesh, wade: &[u8]) -> Vec<FordTriangle
 ///
 /// Water is cut into long thin triangles, a whole stream into a few, so the middle of an edge says
 /// little about where it is crossed.
+#[inline]
 fn crossing(a: (i64, i64), b: (i64, i64), p: (i64, i64), goal: (i64, i64)) -> (i64, i64) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let square = (dx * dx + dy * dy).max(1);
-    // How far along the edge a point lies, and how far off it, both times the edge's length.
-    let along = |q: (i64, i64)| (q.0 - a.0) * dx + (q.1 - a.1) * dy;
-    let off = |q: (i64, i64)| ((q.1 - a.1) * dx - (q.0 - a.0) * dy).abs();
-    let (off_p, off_goal) = (off(p), off(goal));
-    // Shares of a thousandth are fine enough to find the crossing by.
-    let share = off_p * 1_000 / (off_p + off_goal).max(1);
-    let (along_p, along_goal) = (along(p), along(goal));
-    let at = (along_p + (along_goal - along_p) / 1_000 * share).clamp(0, square);
-    let part = |d: i64| d * (at * 1_000 / square) / 1_000;
-    (a.0 + part(dx), a.1 + part(dy))
+    let (px, py) = (p.0 - a.0, p.1 - a.1);
+    let (gx, gy) = (goal.0 - a.0, goal.1 - a.1);
+    let off_p = (py * dx - px * dy).abs();
+    let off_goal = (gy * dx - gx * dy).abs();
+    let along_p = px * dx + py * dy;
+    let at = if off_p == 0 {
+        along_p
+    } else {
+        let along_goal = gx * dx + gy * dy;
+        let denom = off_p + off_goal;
+        let share = if off_goal == 0 {
+            1_000
+        } else if (off_p as u64) <= (u32::MAX as u64 / 1_000) && (denom as u64) <= u32::MAX as u64 {
+            ((off_p as u32 * 1_000) / denom as u32) as i64
+        } else {
+            ((off_p as u64 * 1_000) / denom as u64) as i64
+        };
+        along_p + (along_goal - along_p) / 1_000 * share
+    };
+    if at <= 0 {
+        return a;
+    }
+    if at >= square {
+        return b;
+    }
+    let frac = if (at as u64) <= (u32::MAX as u64 / 1_000) && (square as u64) <= u32::MAX as u64 {
+        ((at as u32 * 1_000) / square as u32) as i64
+    } else {
+        ((at as u64 * 1_000) / square as u64) as i64
+    };
+    (a.0 + dx * frac / 1_000, a.1 + dy * frac / 1_000)
 }
 
 /// What somebody looked for a way between: the triangles, the points and how deep they wade.
@@ -272,7 +301,11 @@ fn wading_corridor(
     let ((from_x2, from_y2), (to_x2, to_y2)) = (half(from), half(to));
     let stamp = buffers.prepare(mesh.triangles);
     let nodes = buffers.nodes.as_mut_slice();
-    let heap = &mut buffers.heap;
+    let know_bytes = knowledge.triangles.as_slice();
+    let fords = nav.fords.as_slice();
+    let use_fast = mesh.triangles <= crate::water::FastHeap::MAX_ID
+        && config.valley_size_cm.0 <= 2_000_000
+        && weight[usize::from(DEEP)] <= 10_000;
     // Half centimetres of any valley fit.
     let short = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
     let start = &mut nodes[first];
@@ -280,47 +313,135 @@ fn wading_corridor(
     start.seen = stamp;
     start.cost = 0;
     start.parent = -1;
-    heap.push(
-        first as u32,
-        scaled_dist_floor(from_x2, from_y2, to_x2, to_y2),
-    );
-    while !heap.is_empty() {
-        let t = heap.pop_id() as usize;
-        let here = &mut nodes[t];
-        if here.closed == stamp {
-            continue;
-        }
-        here.closed = stamp;
-        if t == last {
-            break;
-        }
-        let so_far = here.cost;
-        let (px, py) = (i64::from(here.point.0), i64::from(here.point.1));
-        let triangle = &nav.fords[t];
-        let slow = weight[usize::from(triangle.wade)];
-        let corner = |e: usize| {
-            let (x, y) = triangle.corners[e];
-            (i64::from(x), i64::from(y))
-        };
-        for (e, &next) in triangle.next.iter().enumerate() {
-            let Ok(next) = usize::try_from(next) else {
-                continue;
-            };
-            if !knows(knowledge, next) || nav.wade[next] > wade || nodes[next].closed == stamp {
+    let start_h = scaled_dist_floor(from_x2, from_y2, to_x2, to_y2);
+    if use_fast {
+        let heap = &mut buffers.fast_heap;
+        heap.push(first as u32, start_h);
+        while !heap.is_empty() {
+            let t = heap.pop_id() as usize;
+            let here = &mut nodes[t];
+            if here.closed == stamp {
                 continue;
             }
-            let there = &mut nodes[next];
-            let seen = there.seen == stamp;
-            let (x2, y2) = crossing(corner(e), corner((e + 1) % 3), (px, py), (to_x2, to_y2));
-            let step = scaled_dist_ceil(px, py, x2, y2);
-            let cost = so_far + step * slow / 1_000;
-            if !seen || cost < there.cost || (cost == there.cost && (t as i32) < there.parent) {
-                there.seen = stamp;
-                there.cost = cost;
-                there.parent = t as i32;
-                there.point = short((x2, y2));
-                let least = cost + scaled_dist_floor(x2, y2, to_x2, to_y2);
-                heap.push(next as u32, least);
+            here.closed = stamp;
+            if t == last {
+                break;
+            }
+            let so_far = here.cost;
+            let parent = here.parent;
+            let (px, py) = (i64::from(here.point.0), i64::from(here.point.1));
+            let triangle = &fords[t];
+            let tri_wade = triangle.wade;
+            let slow = weight[usize::from(tri_wade)];
+            let t_i32 = t as i32;
+            for e in 0..3 {
+                if triangle.next_wade[e] > wade {
+                    continue;
+                }
+                let next_i32 = triangle.next[e];
+                if next_i32 == parent {
+                    continue;
+                }
+                let next = next_i32 as usize;
+                if ((know_bytes[next >> 3] >> (next & 7)) & 1) == 0 {
+                    continue;
+                }
+                let there = &mut nodes[next];
+                if there.closed == stamp {
+                    continue;
+                }
+                let seen = there.seen == stamp;
+                if seen && (so_far > there.cost || (so_far == there.cost && t_i32 >= there.parent))
+                {
+                    continue;
+                }
+                let c0 = triangle.corners[e];
+                let c1 = triangle.corners[if e == 2 { 0 } else { e + 1 }];
+                let (x2, y2) = crossing(
+                    (i64::from(c0.0), i64::from(c0.1)),
+                    (i64::from(c1.0), i64::from(c1.1)),
+                    (px, py),
+                    (to_x2, to_y2),
+                );
+                let step = scaled_dist_ceil(px, py, x2, y2);
+                let cost = if tri_wade == LAND {
+                    so_far + step
+                } else {
+                    so_far + step * slow / 1_000
+                };
+                if !seen || cost < there.cost || (cost == there.cost && t_i32 < there.parent) {
+                    there.seen = stamp;
+                    there.cost = cost;
+                    there.parent = t_i32;
+                    there.point = short((x2, y2));
+                    let least = cost + scaled_dist_floor(x2, y2, to_x2, to_y2);
+                    heap.push(next as u32, least);
+                }
+            }
+        }
+    } else {
+        let heap = &mut buffers.heap;
+        heap.push(first as u32, start_h);
+        while !heap.is_empty() {
+            let t = heap.pop_id() as usize;
+            let here = &mut nodes[t];
+            if here.closed == stamp {
+                continue;
+            }
+            here.closed = stamp;
+            if t == last {
+                break;
+            }
+            let so_far = here.cost;
+            let parent = here.parent;
+            let (px, py) = (i64::from(here.point.0), i64::from(here.point.1));
+            let triangle = &fords[t];
+            let tri_wade = triangle.wade;
+            let slow = weight[usize::from(tri_wade)];
+            let t_i32 = t as i32;
+            for e in 0..3 {
+                if triangle.next_wade[e] > wade {
+                    continue;
+                }
+                let next_i32 = triangle.next[e];
+                if next_i32 == parent {
+                    continue;
+                }
+                let next = next_i32 as usize;
+                if ((know_bytes[next >> 3] >> (next & 7)) & 1) == 0 {
+                    continue;
+                }
+                let there = &mut nodes[next];
+                if there.closed == stamp {
+                    continue;
+                }
+                let seen = there.seen == stamp;
+                if seen && (so_far > there.cost || (so_far == there.cost && t_i32 >= there.parent))
+                {
+                    continue;
+                }
+                let c0 = triangle.corners[e];
+                let c1 = triangle.corners[if e == 2 { 0 } else { e + 1 }];
+                let (x2, y2) = crossing(
+                    (i64::from(c0.0), i64::from(c0.1)),
+                    (i64::from(c1.0), i64::from(c1.1)),
+                    (px, py),
+                    (to_x2, to_y2),
+                );
+                let step = scaled_dist_ceil(px, py, x2, y2);
+                let cost = if tri_wade == LAND {
+                    so_far + step
+                } else {
+                    so_far + step * slow / 1_000
+                };
+                if !seen || cost < there.cost || (cost == there.cost && t_i32 < there.parent) {
+                    there.seen = stamp;
+                    there.cost = cost;
+                    there.parent = t_i32;
+                    there.point = short((x2, y2));
+                    let least = cost + scaled_dist_floor(x2, y2, to_x2, to_y2);
+                    heap.push(next as u32, least);
+                }
             }
         }
     }

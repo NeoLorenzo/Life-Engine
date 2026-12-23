@@ -76,7 +76,7 @@ pub const fn is_far(a: PointCm, b: PointCm, reach: i64) -> bool {
 #[inline]
 pub const fn distance_up(a: PointCm, b: PointCm) -> Cm {
     let sq = distance_sq(a, b);
-    let root = sq.isqrt();
+    let root = isqrt_u64(sq);
     if root * root == sq {
         Cm(root as i32)
     } else {
