@@ -22,6 +22,8 @@ fn main() {
         ..ValleyConfig::default()
     })
     .expect("valley");
+    // Nothing here reads them, and ten years of events fill a gigabyte.
+    state.record_events = false;
     let mut workspace = ValleyWorkspace::for_valley(&state);
     let mut spent: BTreeMap<String, i64> = BTreeMap::new();
     let (mut grown_seen, mut dead_grown, mut dead_young) = (0, 0, 0);

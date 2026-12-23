@@ -22,7 +22,7 @@ The owner asked for this on 22 December 2026: three tiers of shelter that people
 
 - Three flags on each person, all false at the start, each behind one small function (`knows_lean_to`, `knows_bark_hut`, `knows_post_house`).
 - **Lean-to:** an easy idea. It comes after a night in the open, more often to open minds.
-- **Bark hut:** the idea comes to someone who knows the lean-to while they peel bark.
+- **Bark hut:** the idea comes to someone who knows the lean-to while they peel bark, or after an uncomfortable night under one, more often the worse it was.
 - **Post house:** the idea comes to someone who knows the bark hut while they work with an axe or on one.
 - **Seeing:** who walks past one, or lives by one, may see how it is made. **Showing:** who works on one together with someone, or shares their fire, is shown.
 - Children learn nothing of this until they can do a grown person's work.
@@ -36,23 +36,23 @@ A feeling from 0 to 1,000 for each person, from where they slept.
 | --- | --- | --- |
 | Shelter | 350 | A third for each tier: rain off, closed to the wind, room to stand |
 | Warmth | 300 | The food they burnt against the cold, as the engine already counts it |
-| Bed | 250 | Bare ground 0, hide 400, leaves 600, hide over leaves 1,000 per mille |
-| Room | 100 | Floor for each sleeper |
+| Bed | 250 | Leaves 150, soft hides 100, each by how much of a whole bed there is |
+| Room | 100 | Floor for each sleeper, up to 2.5 m² |
 
 - Clothes will add to the warmth part. They are not built: there is one named place for them, and it is 0.
-- The feeling is an average over recent nights, so one bad night does not turn it over.
-- **What it does:** a better shelter or bed is worth the food it saves plus the comfort it brings. The second part grows with how uncomfortable someone is now. It is weighed in minutes of work, like company in a camp.
+- The feeling is an average over the last three nights, so one bad night does not turn it over.
+- **What it does:** a better shelter or bed is worth the food it saves plus the comfort it brings. The second part grows with how uncomfortable someone is now. It is weighed in minutes of work: someone without any comfort would work 60 minutes a day to have all of it. Leaving a shelter costs the comfort it gave, for one night if they can build the same again, or else only what a plainer one lacks.
 - **Personality:** people high in neuroticism feel discomfort more strongly. No other trait is used.
 - **No effect on the body.** Studies agree that cold sleepers wake more, but none gives a size for sleepers like these, so sleep is left alone. The food burnt in the cold is already counted.
 - **The weights and the worth in minutes are judgments,** marked as such in `CALIBRATION.md`.
 
 ## Beds
 
-Bare ground, leaves, a hide, and a hide over leaves. Leaves are heaped as now. Hides are the soft hare skins people really have: ten make a bed. A hide under a sleeper keeps out the cold of the ground as it does now. Each of the four is drawn.
+Bare ground, leaves, a hide, and a hide over leaves. Leaves are heaped as now. Hides are the soft hare skins people really have: ten make a bed. A hide under a sleeper keeps out the cold of the ground as it does now, so leaves under hides are fetched for comfort alone. Leaves go to cold beds first, then over the roof, and last under hides. Each of the four is drawn, and the person panel names it.
 
 - **Agent Boundary (`LocalView`):** what stands at one's own hearth, what one knows, what one's own nights were like.
-- **Config & Anchoring:** new settings begin with `bark_hut_`, `post_house_`, `comfort_` and `idea_`. All are `Anchor::Day`: wood rots, bark peels and people work in real days.
+- **Config & Anchoring:** new settings begin with `bark_hut_`, `post_house_` and `idea_`. The weights of comfort are named constants at the top of `comfort.rs`, because they are judgments that nothing else uses. All are `Anchor::Day`: wood rots, bark peels and people work in real days.
 - **Clock & Streams:** no new wake-ups. One new named stream, `ShelterIdea { minute, forager_id }`.
 - **Conservation & Invariants:** bark and logs in a shelter are counted; when it falls they go to what is lost. Nobody builds a tier they do not know.
-- **Pattern Checks:** founders have no roof on the first night; most have one within days; bark huts appear in or after the first spring; post houses come last and stay few. More tiers go with more comfort.
+- **Pattern Checks:** founders have no roof on the first night; most have one within days; bark huts appear in or after the first spring; post houses come last. More tiers go with more comfort. (Expected before building: post houses stay few. They do not: see [what was measured](CALIBRATION.md#step-199-three-tiers-of-shelter-comfort-and-beds-2026-12-22).)
 - **Explicitly Left Out:** clothes, a hearth inside, dug-in floors, turf, thatch, rain as such, big hides, mending piece by piece.
