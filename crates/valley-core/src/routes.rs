@@ -867,6 +867,16 @@ fn compute_slots(mesh: &GroundMesh) -> Vec<i32> {
     slots
 }
 
+/// Where people stand to drink or fish: the points of [`NavMap::access_banks`].
+pub(crate) fn bank_points(
+    config: &ValleyConfig,
+    terrain: &Terrain,
+    mesh: &GroundMesh,
+) -> Vec<PointCm> {
+    let (banks, ..) = build_access_banks(config, terrain, mesh, config.valley_size_cm, 1);
+    banks.into_iter().map(|b| b.point).collect()
+}
+
 fn build_access_banks(
     config: &ValleyConfig,
     terrain: &Terrain,

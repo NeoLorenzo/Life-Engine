@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::config::ValleyConfig;
-use crate::geometry::distance_sq_xy;
+use crate::geometry::{distance_sq, distance_sq_xy};
 use crate::mesh::{
     ChunkLinks, GROUND_AREA, GroundMesh, MeshSettings, build_chunk_links, build_mesh,
     circle_walkable, footprint_slope_and_spread, on_walkable_ground, walkable_triangle,
@@ -12,6 +12,7 @@ use crate::mesh::{
 use crate::nature::{NatureDraws, PersonNature, body_factor, draw_nature, personality_factor};
 use crate::places::{PATCH_CM, PlaceTable, TreeKind, build_places, patches_across};
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
+use crate::routes::bank_points;
 use crate::terrain::{DIRT, GRASS, STONE, Terrain, cell_of, generate_terrain};
 use crate::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 
@@ -283,7 +284,8 @@ fn patchy_ground(draws: &mut Draws, cells: usize, wavelength: usize) -> Vec<i32>
 /// follows its ground, slope and wetness and how patchy that kind is: trees stand nearly everywhere
 /// and thin out in glades, hazels and berries gather in patches, berries mostly where trees are
 /// thin, and stones lie on steep and stony ground and along shores. The floor of a dried-up pool
-/// stays a clearing: nothing grows or lies there.
+/// stays a clearing: nothing grows or lies there. Nor does a tree grow where it would leave nobody
+/// room to stand and drink or fish.
 fn grow_plants(
     config: &ValleyConfig,
     terrain: &Terrain,
@@ -390,6 +392,23 @@ fn grow_plants(
             plants[kind].push(point);
         }
     }
+    let clear = config.trunk_clearance_cm.0;
+    let cell = |p: PointCm| {
+        let [x, y] = [p.x.0, p.y.0].map(|v| v.div_euclid(clear.max(1)));
+        (x, y)
+    };
+    let mut stands: BTreeMap<(i32, i32), Vec<PointCm>> = BTreeMap::new();
+    for p in bank_points(config, terrain, mesh) {
+        stands.entry(cell(p)).or_default().push(p);
+    }
+    plants[2].retain(|&tree| {
+        let (x, y) = cell(tree);
+        let mut near = (x - 1..=x + 1)
+            .flat_map(|x| (y - 1..=y + 1).map(move |y| (x, y)))
+            .filter_map(|c| stands.get(&c))
+            .flatten();
+        !near.any(|&p| distance_sq(p, tree) < u64::from(clear.unsigned_abs()).pow(2))
+    });
     let (split, banks) = patch_banks(mesh, config.valley_size_cm);
     let mut places = build_places(
         config.valley_size_cm,

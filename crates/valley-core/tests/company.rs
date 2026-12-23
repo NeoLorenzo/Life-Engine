@@ -14,6 +14,8 @@ fn neighbours() -> ValleyState {
     let start = Minute(MINUTES_PER_DAY + 9 * 60);
     let mut cfg = ValleyConfig::flat_land().sized(Cm(200_000));
     cfg.founders = 2;
+    // Whatever they have fits, on the ground as well.
+    (cfg.heap_litres, cfg.floor_litres, cfg.crib_litres) = (1_000, 1_000, 1_000);
     // No leaves, bark or nettles, so no beds to make and nothing to tie a floor with.
     let window = |start, end| SeasonWindow {
         start_per_mille: PerMille(start),

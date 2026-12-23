@@ -1,0 +1,425 @@
+//! One stock for each household: the food, firewood, racks and floor of a couple and the children
+//! at their hearth.
+//!
+//! The stock lies in the fields of one person, whom [`Forager::household`] names for everybody of
+//! the household. Whoever wakes up takes it in hand and it goes back when they are done, so everyone
+//! has the use of it wherever the others are.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::cooking::{Structure, drop_building};
+use crate::drying::{Larder, add_larder};
+use crate::engine::{Forager, ValleyState};
+use crate::food::FoodLot;
+use crate::forager::at_hearth;
+use crate::growth::{age_milli, day_need};
+use crate::store_tiers::{StoreTier, spill, take_excess};
+use crate::stores::{DependentChild, day_kcal, family_day_kcal, store_kcal, store_target};
+use crate::tasks::ActionReason;
+use crate::units::{Kcal, Kg, Minute, PerMille};
+
+/// What a household keeps at its hearth.
+struct Stock {
+    store: Vec<FoodLot>,
+    larder: Larder,
+    wood: Kg,
+    stacked: Kg,
+}
+
+impl Stock {
+    fn is_empty(&self) -> bool {
+        self.store.is_empty() && self.larder.is_bare() && self.wood.0 == 0
+    }
+}
+
+/// Firewood of `person` that is at home and not in their arms.
+pub fn home_wood(person: &Forager) -> Kg {
+    Kg((person.wood.0 - person.trip_wood.0).max(0))
+}
+
+/// Whether `person` holds anything that belongs to a household.
+pub(crate) fn holds_stock(person: &Forager) -> bool {
+    !person.store.is_empty() || !person.larder.is_bare() || home_wood(person).0 > 0
+}
+
+fn lift(person: &mut Forager) -> Stock {
+    let wood = home_wood(person);
+    person.wood.0 -= wood.0;
+    Stock {
+        store: std::mem::take(&mut person.store),
+        larder: std::mem::replace(&mut person.larder, Larder::none(person.hearth)),
+        wood,
+        stacked: std::mem::replace(&mut person.stacked, Kg::ZERO).min(wood),
+    }
+}
+
+/// Puts `stock` with what `id` has. What there is no room for is carried or lost.
+fn give(state: &mut ValleyState, id: usize, stock: Stock, minute: Minute) {
+    add_stock(state, id, stock, minute);
+    spill(state, id);
+}
+
+fn add_stock(state: &mut ValleyState, id: usize, stock: Stock, minute: Minute) {
+    if stock.is_empty() {
+        return;
+    }
+    let person = &mut state.foragers[id];
+    person.wood.0 += stock.wood.0;
+    person.stacked.0 += stock.stacked.0;
+    if person.store.is_empty() {
+        person.store = stock.store;
+    } else {
+        person.store.extend(stock.store);
+        person.store.sort_by_key(|lot| lot.harvest_tick);
+    }
+    add_larder(state, id, stock.larder, minute);
+}
+
+/// Everybody of the household of `id`, in ID order.
+pub fn members(state: &ValleyState, id: usize) -> impl Iterator<Item = &Forager> {
+    let home = state.foragers[id].household;
+    state
+        .foragers
+        .iter()
+        .filter(move |p| p.alive && p.household == home)
+}
+
+/// The even share `id` has of the food their household keeps.
+pub fn share_kcal(state: &ValleyState, id: usize) -> i64 {
+    let p = &state.foragers[id];
+    if !p.alive {
+        return store_kcal(&p.store);
+    }
+    let stored = store_kcal(&state.foragers[p.household].store);
+    let n = members(state, id).count().max(1) as i64;
+    // What does not divide counts for whoever keeps it.
+    stored / n + if p.household == id { stored % n } else { 0 }
+}
+
+/// Whose household `id` belongs to: their own and their partner's, else that of a parent at their
+/// hearth. Orphans at one hearth stay with the eldest, or with whoever took them in there.
+fn keeper(state: &ValleyState, id: usize) -> usize {
+    let people = &state.foragers;
+    let mut at = id;
+    // Every step leads to somebody older, or to the grown-up who looks after an orphan.
+    for _ in 0..people.len() {
+        let p = &people[at];
+        let here = |&o: &usize| people[o].alive && people[o].hearth == p.hearth;
+        if let Some(partner) = p.partner_id.filter(here) {
+            return at.min(partner);
+        }
+        let parents = [p.mother_id, p.father_id];
+        if parents == [None, None] {
+            return at;
+        }
+        let next = parents.into_iter().flatten().find(here).or_else(|| {
+            let shares = |a: Option<usize>, b: Option<usize>| a.is_some() && a == b;
+            let sibling = people
+                .iter()
+                .filter(|o| here(&o.id) && (o.birth_minute, o.id) < (p.birth_minute, p.id))
+                .filter(|o| shares(o.mother_id, p.mother_id) || shares(o.father_id, p.father_id))
+                .min_by_key(|o| (o.birth_minute, o.id));
+            sibling.map(|o| o.id).or_else(|| {
+                let orphan = p.nature.work_per_mille.0 < 1_000
+                    && !parents.into_iter().flatten().any(|o| people[o].alive);
+                orphan.then(|| state.guardian_of(p)).flatten().filter(here)
+            })
+        });
+        match next {
+            Some(next) => at = next,
+            None => return at,
+        }
+    }
+    at
+}
+
+/// Joins the stocks of people who have come to live together, divides those of people who have
+/// parted, and puts each with whoever keeps it for their household.
+pub(crate) fn settle(state: &mut ValleyState, minute: Minute) {
+    let in_place = |p: &Forager| {
+        !p.alive || p.household == keeper(state, p.id) && (p.household == p.id || !holds_stock(p))
+    };
+    if state.foragers.iter().all(in_place) {
+        return;
+    }
+    // Whatever came into somebody's hands for home belongs with the rest.
+    for id in 0..state.foragers.len() {
+        let p = &mut state.foragers[id];
+        if p.alive && p.household != id && holds_stock(p) {
+            let home = p.household;
+            let stock = lift(p);
+            give(state, home, stock, minute);
+        }
+    }
+    let wanted: Vec<usize> = (0..state.foragers.len())
+        .map(|id| keeper(state, id))
+        .collect();
+    let changed: BTreeSet<usize> = state
+        .foragers
+        .iter()
+        .filter(|p| p.alive && p.household != wanted[p.id])
+        .map(|p| p.household)
+        .collect();
+    let mut shares = Vec::new();
+    for &home in &changed {
+        let mut sides: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for p in members(state, home) {
+            sides.entry(wanted[p.id]).or_default().push(p.id);
+        }
+        let stock = lift(&mut state.foragers[home]);
+        shares.push(divide(state, stock, sides));
+    }
+    for p in state.foragers.iter_mut().filter(|p| p.alive) {
+        p.household = wanted[p.id];
+    }
+    for mut sides in shares {
+        let (stays, mut stock) = sides.pop().expect("somebody lived there");
+        for (to, share) in sides {
+            add_stock(state, to, share, minute);
+            // Nobody takes what they have no room for from those who have.
+            stock.store.extend(take_excess(state, to));
+        }
+        stock.store.sort_by_key(|lot| lot.harvest_tick);
+        give(state, stays, stock, minute);
+    }
+}
+
+/// Shares `stock` out by what each side eats in a day. Racks and floor go with the side that lives
+/// where they stand, or with the eldest. That side comes last.
+fn divide(
+    state: &ValleyState,
+    mut stock: Stock,
+    sides: BTreeMap<usize, Vec<usize>>,
+) -> Vec<(usize, Stock)> {
+    if let (1, Some((&only, _))) = (sides.len(), sides.first_key_value()) {
+        return vec![(only, stock)];
+    }
+    let stays = sides
+        .iter()
+        .min_by_key(|(_, people)| {
+            people
+                .iter()
+                .map(|&id| {
+                    let p = &state.foragers[id];
+                    (p.hearth != stock.larder.at, p.birth_minute, id)
+                })
+                .min()
+        })
+        .map(|(&side, _)| side);
+    let need = |people: &[usize]| people.iter().map(|&id| need_kcal(state, id)).sum::<i64>();
+    let all = sides
+        .values()
+        .map(|people| need(people))
+        .sum::<i64>()
+        .max(1);
+    let mut before = 0;
+    let mut out = Vec::new();
+    for (&side, people) in &sides {
+        let upto = before + need(people);
+        let part = |amount: i32| {
+            let amount = i64::from(amount);
+            (amount * upto / all - amount * before / all) as i32
+        };
+        let lots = stock.store.iter().map(|lot| FoodLot {
+            kcal: Kcal(part(lot.kcal.0)),
+            ..*lot
+        });
+        let wood = Kg(part(stock.wood.0));
+        let hearth = state.foragers[side].hearth;
+        out.push((
+            side,
+            Stock {
+                store: lots.filter(|lot| lot.kcal.0 > 0).collect(),
+                larder: if Some(side) == stays {
+                    std::mem::replace(&mut stock.larder, Larder::none(hearth))
+                } else {
+                    Larder::none(hearth)
+                },
+                wood,
+                stacked: Kg(part(stock.stacked.0)).min(wood),
+            },
+        ));
+        before = upto;
+    }
+    out.sort_by_key(|&(side, _)| Some(side) == stays);
+    out
+}
+
+/// `id` takes the stock of their household in hand.
+pub(crate) fn take_up(state: &mut ValleyState, id: usize, minute: Minute) {
+    let home = state.foragers[id].household;
+    if home == id {
+        return;
+    }
+    let stock = lift(&mut state.foragers[home]);
+    for p in &mut state.foragers {
+        if p.alive && p.household == home {
+            p.household = id;
+        }
+    }
+    give(state, id, stock, minute);
+}
+
+/// Lets one person of each other household among `near` speak for it, with its stock in hand: someone
+/// at home if they can. Returns those who leave it to another, among them everyone `id` lives with.
+pub(crate) fn speakers(
+    state: &mut ValleyState,
+    id: usize,
+    near: &[usize],
+    minute: Minute,
+) -> Vec<usize> {
+    let people = &state.foragers;
+    let mut speaker: BTreeMap<usize, (bool, bool, usize)> = BTreeMap::new();
+    for &o in near.iter().filter(|&&o| o != id && people[o].alive) {
+        let p = &people[o];
+        if p.household != people[id].household {
+            let key = (!at_hearth(p), p.household != o, o);
+            let best = speaker.entry(p.household).or_insert(key);
+            *best = key.min(*best);
+        }
+    }
+    let speak: Vec<usize> = speaker.values().map(|&(_, _, o)| o).collect();
+    for &o in &speak {
+        take_up(state, o, minute);
+    }
+    near.iter()
+        .copied()
+        .filter(|&o| o != id && state.foragers[o].alive && !speak.contains(&o))
+        .collect()
+}
+
+/// Leaves the stock of a household to those of it who do not move, less the share of `leavers`,
+/// which is returned for them to carry.
+pub(crate) fn part_with(
+    state: &mut ValleyState,
+    leavers: &[usize],
+    stayers: &[usize],
+    minute: Minute,
+) -> Vec<FoodLot> {
+    let (first, left) = (leavers[0], stayers[0]);
+    let home = state.foragers[first].household;
+    let mut stock = lift(&mut state.foragers[home]);
+    let need = |people: &[usize]| people.iter().map(|&id| need_kcal(state, id)).sum::<i64>();
+    let (theirs, others) = (need(leavers), need(stayers));
+    let mut taken = Vec::new();
+    for lot in &mut stock.store {
+        let part = Kcal((i64::from(lot.kcal.0) * theirs / (theirs + others).max(1)) as i32);
+        lot.kcal.0 -= part.0;
+        if part.0 > 0 {
+            taken.push(FoodLot { kcal: part, ..*lot });
+        }
+    }
+    stock.store.retain(|lot| lot.kcal.0 > 0);
+    for &id in leavers {
+        state.foragers[id].household = first;
+    }
+    for &id in stayers {
+        state.foragers[id].household = left;
+    }
+    give(state, left, stock, minute);
+    taken
+}
+
+/// What `id` eats in a day, with an unborn child.
+pub(crate) fn need_kcal(state: &ValleyState, id: usize) -> i64 {
+    let (config, p) = (&state.config, &state.foragers[id]);
+    if p.nature.work_per_mille.0 < 1_000 {
+        let age = age_milli(config, p.birth_minute, state.minute);
+        return i64::from(day_need(config, p.nature.weight_kg, age).0);
+    }
+    let unborn = if p.nature.pregnant {
+        i64::from(config.pregnancy_kcal_per_day.0)
+    } else {
+        0
+    };
+    day_kcal(config, p.nature.weight_kg) + unborn
+}
+
+/// What the household of `id` eats in a day.
+pub fn day_need_kcal(state: &ValleyState, id: usize) -> i64 {
+    members(state, id).map(|p| need_kcal(state, p.id)).sum()
+}
+
+/// What the children of the household and an unborn one eat in a day.
+pub(crate) fn children_day_kcal(state: &ValleyState, id: usize, minute: Minute) -> i64 {
+    let young = |p: &&Forager| p.nature.work_per_mille.0 < 1_000;
+    let children: Vec<DependentChild> = members(state, id)
+        .filter(young)
+        .map(|c| DependentChild {
+            birth_minute: c.birth_minute,
+            weight_kg: c.nature.weight_kg,
+            work_per_mille: PerMille(0),
+        })
+        .collect();
+    let unborn: i64 = members(state, id)
+        .map(|p| family_day_kcal(&state.config, p.nature.pregnant, &[], minute, true, true))
+        .sum();
+    unborn + family_day_kcal(&state.config, false, &children, minute, true, true)
+}
+
+/// The food the household of `id` means to have in store. Each grown-up plans by their own character
+/// for themselves and an equal part of what the children need.
+pub(crate) fn winter_target(state: &ValleyState, id: usize, minute: Minute) -> i64 {
+    let config = &state.config;
+    let plan = |p: &Forager, children: i64| {
+        store_target(
+            config,
+            p.nature.weight_kg,
+            &p.nature.traits,
+            minute,
+            children,
+        )
+    };
+    let grown = |p: &&Forager| p.nature.work_per_mille.0 >= 1_000;
+    let hands = members(state, id).filter(grown).count() as i64;
+    if hands == 0 {
+        return members(state, id).map(|p| plan(p, 0)).sum();
+    }
+    let share = children_day_kcal(state, id, minute) / hands;
+    members(state, id)
+        .filter(grown)
+        .map(|p| plan(p, share))
+        .sum()
+}
+
+/// The firewood the household of `id` means to have at home: enough for whoever of its grown-ups wants
+/// most, as they would go and fetch what the others think too much.
+pub(crate) fn wood_target(state: &ValleyState, id: usize) -> Kg {
+    members(state, id)
+        .map(|p| {
+            (
+                p.nature.work_per_mille.0 >= 1_000,
+                p.nature.wood_stock_target,
+            )
+        })
+        .max()
+        .map_or(Kg::ZERO, |(_, target)| target)
+}
+
+/// Whether somebody else of the household is putting up `what`, or fetching what it takes.
+pub(crate) fn others_build(state: &ValleyState, id: usize, what: Structure) -> bool {
+    members(state, id).any(|o| {
+        o.id != id
+            && (o
+                .building
+                .is_some_and(|b| b.what == what && b.at == o.hearth)
+                || o.job == Some(crate::cord::Job::Build(what))
+                || o.task.as_ref().is_some_and(|t| {
+                    [
+                        ActionReason::Building(what),
+                        ActionReason::GoingHomeToBuild(what),
+                        ActionReason::FetchingWoodToBuild(what),
+                    ]
+                    .contains(&t.reason)
+                }))
+    })
+}
+
+/// Gives up what `id` has begun of a store once it no longer goes on top of the one there is.
+pub(crate) fn drop_second_store(state: &mut ValleyState, id: usize) {
+    let p = &state.foragers[id];
+    let begun = p.building.and_then(|b| StoreTier::of(b.what));
+    if begun.is_some() && begun != p.larder.tier_at(p.hearth).next() {
+        state.totals.left_wood += drop_building(state, id);
+    }
+}

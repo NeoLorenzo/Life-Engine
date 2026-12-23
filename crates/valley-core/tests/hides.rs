@@ -16,6 +16,8 @@ fn camp(founders: i32, skins: usize) -> ValleyState {
     let start = Minute(12 * MINUTES_PER_DAY + 17 * 60);
     let mut cfg = ValleyConfig::default().sized(Cm(300_000));
     cfg.founders = founders;
+    // Whatever they have fits, on the ground as well.
+    (cfg.heap_litres, cfg.floor_litres, cfg.crib_litres) = (1_000, 1_000, 1_000);
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = start;
     s.queue = WakeQueue::new();

@@ -459,6 +459,17 @@ pub struct ValleyConfig {
     pub dried_weight_per_mille: PerMille,
     /// Sticks in the floor under a store.
     pub floor_wood: Kg,
+    /// Sticks in the walls that make a crib of a floor.
+    pub crib_wood: Kg,
+    /// Food that stays in a heap on the bare ground, on a floor, and in a crib.
+    pub heap_litres: i32,
+    pub floor_litres: i32,
+    pub crib_litres: i32,
+    /// Weight of a heap of nuts in their shells, and of dried fish or meat thrown together.
+    pub nut_kg_per_m3: i32,
+    pub dried_kg_per_m3: i32,
+    /// How often somebody whose store is too damp or too small hits on a better one, each night.
+    pub store_idea_per_mille: PerMille,
     /// Leaves in a full bed.
     pub bed_leaves: Kg,
     /// Leaves over a whole hut.
@@ -562,6 +573,7 @@ pub struct ValleyConfig {
     pub spit_build_minutes: Minute,
     pub rack_build_minutes: Minute,
     pub floor_build_minutes: Minute,
+    pub crib_build_minutes: Minute,
     /// Time to strike one flake off a stone.
     pub flake_minutes: Minute,
     /// Minutes of cutting that blunt a flake.
@@ -594,6 +606,7 @@ pub struct ValleyConfig {
     pub nettle_cord_cm: Cm,
     /// Strip that ties a store floor together.
     pub floor_ties_cm: Cm,
+    pub crib_ties_cm: Cm,
     /// Strip that ties a drying rack together.
     pub rack_ties_cm: Cm,
     /// Strip that ties the ridge and rafters of a hut.
@@ -862,6 +875,13 @@ impl Default for ValleyConfig {
             hang_kg_per_hour: Kg(20),
             dried_weight_per_mille: PerMille(250),
             floor_wood: Kg(15),
+            crib_wood: Kg(25),
+            heap_litres: 25,
+            floor_litres: 100,
+            crib_litres: 250,
+            nut_kg_per_m3: 450,
+            dried_kg_per_m3: 300,
+            store_idea_per_mille: PerMille(20),
             bed_leaves: Kg(10),
             hut_leaves: Kg(40),
             leaf_load: Kg(5),
@@ -1079,6 +1099,7 @@ impl Default for ValleyConfig {
             spit_build_minutes: Minute(10),
             rack_build_minutes: Minute(60),
             floor_build_minutes: Minute(20),
+            crib_build_minutes: Minute(40),
             flake_minutes: Minute(1),
             flake_cut_minutes: Minute(60),
             nettle_minutes: Minute(4),
@@ -1095,6 +1116,7 @@ impl Default for ValleyConfig {
             nettles_per_bush: 40,
             nettle_cord_cm: Cm(16),
             floor_ties_cm: Cm(400),
+            crib_ties_cm: Cm(800),
             rack_ties_cm: Cm(1_200),
             hut_ties_cm: Cm(2_000),
             axe_cord_cm: Cm(200),
@@ -1349,6 +1371,15 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 1_440,
         default: 20,
         get: |c| c.floor_build_minutes.0,
+    },
+    TimingSpec {
+        name: "crib_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 40,
+        get: |c| c.crib_build_minutes.0,
     },
     TimingSpec {
         name: "hang_kg_per_hour",
@@ -2239,6 +2270,7 @@ impl ValleyConfig {
         self.validate_places_and_work(&mut errors);
         self.validate_bodies_and_skills(&mut errors);
         self.validate_hares(&mut errors);
+        self.validate_stores(&mut errors);
 
         if errors.is_empty() {
             Ok(())
@@ -2264,6 +2296,28 @@ impl ValleyConfig {
             ),
             ("trap_kill_per_mille", self.trap_kill_per_mille.0, 0, 1_000),
             ("bed_skins", self.bed_skins, 1, 100),
+        ] {
+            if value < min || value > max {
+                errors.push(format!("{name} ({value}) out of range [{min}..={max}]"));
+            }
+        }
+    }
+
+    fn validate_stores(&self, errors: &mut Vec<String>) {
+        let sizes = [self.heap_litres, self.floor_litres, self.crib_litres];
+        if sizes[0] < 1 || sizes.windows(2).any(|s| s[1] < s[0]) {
+            errors.push("a store must hold more with each tier".to_string());
+        }
+        for (name, value, min, max) in [
+            ("crib_litres", self.crib_litres, 1, 1_000_000),
+            ("nut_kg_per_m3", self.nut_kg_per_m3, 100, 1_000),
+            ("dried_kg_per_m3", self.dried_kg_per_m3, 50, 1_000),
+            (
+                "store_idea_per_mille",
+                self.store_idea_per_mille.0,
+                0,
+                1_000,
+            ),
         ] {
             if value < min || value > max {
                 errors.push(format!("{name} ({value}) out of range [{min}..={max}]"));
@@ -2645,6 +2699,7 @@ impl ValleyConfig {
             || self.rack_wood <= Kg(0)
             || self.rack_kg <= Kg(0)
             || self.floor_wood <= Kg(0)
+            || self.crib_wood <= Kg(0)
             || self.bed_leaves <= Kg(0)
             || self.hut_leaves <= Kg(0)
             || self.leaf_load <= Kg(0)
@@ -2653,6 +2708,7 @@ impl ValleyConfig {
             || self.nettles_per_bush <= 0
             || self.nettle_cord_cm <= Cm(0)
             || self.floor_ties_cm <= Cm(0)
+            || self.crib_ties_cm <= Cm(0)
             || self.rack_ties_cm <= Cm(0)
             || self.hut_ties_cm <= Cm(0)
             || self.axe_cord_cm <= Cm(0)

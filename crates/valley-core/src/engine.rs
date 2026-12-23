@@ -26,9 +26,7 @@ use crate::growth::{age_milli, age_years, day_need};
 use crate::hares::{HareLand, Hares};
 use crate::hides::{SkinEvent, Skins, skin_work};
 use crate::huts::{AbandonEvent, Hut, WeatherEvent, hut_whole, sheltered_at};
-use crate::kin::{
-    Family, can_walk, carrier_of, children_at_home, parents_at_hearth, relatedness_of,
-};
+use crate::kin::{Family, can_walk, carrier_of, parents_at_hearth, relatedness_of};
 use crate::layout::{
     LayoutError, Talents, ValleyLayout, draw_birth_minutes, draw_natures, draw_talents,
     generate_land, settle_land,
@@ -46,7 +44,8 @@ use crate::skills::{
     DerivedSkills, IdeaEvent, SkillState, SkillsEvent, TaskSeconds, founder_skills,
 };
 use crate::social::{DissolveEvent, FoundEvent, Group, JoinEvent, SocialMember, starting_groups};
-use crate::stores::{StoredEvent, day_kcal, family_day_kcal, family_store_target, store_kcal};
+use crate::store_tiers::Storing;
+use crate::stores::{StoredEvent, store_kcal};
 use crate::tasks::{ActionReason, RoutePath, TaskActor, TaskKind, TaskRecord, Warmth};
 use crate::terrain::Terrain;
 use crate::tidy::mess_seen;
@@ -58,7 +57,7 @@ use crate::trade::{HeardTerms, QuoteEvent, SwapEvent, SwapTotals, TraderState};
 use crate::traps::{TrapEvent, Trapping, Traps, own_traps};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
 use crate::view::PlaceKind;
-use crate::wake::{arrival, dependent_children_of, person_wake_with_workspace};
+use crate::wake::{arrival, person_wake_with_workspace};
 use crate::ways::{WalkPlan, WayMemory};
 use crate::world::world_wake_with_workspace;
 
@@ -603,6 +602,8 @@ pub struct Forager {
     pub birth_minute: Minute,
     pub mother_id: Option<usize>,
     pub father_id: Option<usize>,
+    /// Who has the stock of their household: `store`, `larder`, `stacked` and the wood at home.
+    pub household: usize,
     pub partner_id: Option<usize>,
     pub pregnancy: Option<Pregnancy>,
     pub last_fed_minute: i64,
@@ -695,6 +696,8 @@ pub struct Forager {
     /// Their racks, and the floor under their store.
     pub larder: Larder,
     pub trapping: Trapping,
+    /// What they know of building stores.
+    pub storing: Storing,
     pub skins: Skins,
     /// Leaves they are carrying.
     pub leaves: Kg,
@@ -1029,8 +1032,9 @@ impl ValleyState {
             .collect()
     }
 
-    /// The others whose store `id` eats from: their partner and, while they are too young to
-    /// provide for themselves, their parents or whoever took them in, all in the same camp.
+    /// Who else has a store `id` eats from: that of their household, their partner's and, while
+    /// they are too young to provide for themselves, their parents' or that of whoever took them in,
+    /// all in the same camp.
     pub(crate) fn store_sharers(&self, id: usize) -> Vec<usize> {
         let p = &self.foragers[id];
         let young = p.nature.work_per_mille.0 < 1_000;
@@ -1038,6 +1042,7 @@ impl ValleyState {
         let orphan = young && !parents.clone().flatten().any(|o| self.foragers[o].alive);
         let guardian = orphan.then(|| self.guardian_of(p)).flatten();
         let mut out: Vec<usize> = Vec::new();
+        out.extend(Some(p.household).filter(|&home| home != id));
         for oid in [p.partner_id, guardian]
             .into_iter()
             .chain(parents)
@@ -1046,8 +1051,8 @@ impl ValleyState {
             let o = &self.foragers[oid];
             let same_camp =
                 o.hearth == p.hearth || (p.group_id.is_some() && o.group_id == p.group_id);
-            if o.alive && same_camp && !out.contains(&oid) {
-                out.push(oid);
+            if o.alive && same_camp && o.household != p.household && !out.contains(&o.household) {
+                out.push(o.household);
             }
         }
         out
@@ -1162,14 +1167,12 @@ impl ValleyState {
 
     /// What `id` could hand over from their store: what it holds beyond `store_keep_days` of
     /// their household's food, and only while they are at their hearth.
-    pub(crate) fn spare_store_kcal(&self, id: usize, minute: Minute) -> i64 {
+    pub(crate) fn spare_store_kcal(&self, id: usize) -> i64 {
         let p = &self.foragers[id];
         if !p.alive || p.position != p.hearth || p.store.is_empty() {
             return 0;
         }
-        let children = dependent_children_of(self, id);
-        let family = family_day_kcal(&self.config, false, &children, minute, false, false);
-        let day = day_kcal(&self.config, p.nature.weight_kg) + family;
+        let day = crate::household::day_need_kcal(self, id);
         (store_kcal(&p.store) - day * i64::from(self.config.store_keep_days)).max(0)
     }
 
@@ -1216,10 +1219,6 @@ impl ValleyState {
         let p = &self.foragers[id];
         let parents = self.parent_huts(id);
         hut_whole(&self.config, &self.huts, p.hut_id, p.hearth, &parents)
-    }
-
-    pub(crate) fn dependent_children(&self, id: usize) -> Vec<crate::stores::DependentChild> {
-        dependent_children_of(self, id)
     }
 
     pub(crate) fn axe_world_totals(&self) -> AxeWorldTotals {
@@ -1347,15 +1346,7 @@ impl ValleyState {
     /// observes at `minute`. Enforces Principle #2 so `decide_task` never touches `&ValleyState`.
     pub fn local_view_of(&self, id: usize, minute: Minute) -> ForagerView<'_> {
         let person = &self.foragers[id];
-        let children = dependent_children_of(self, id);
-        let store_target_kcal = family_store_target(
-            &self.config,
-            person.nature.weight_kg,
-            &person.nature.traits,
-            person.nature.pregnant,
-            &children,
-            minute,
-        );
+        let store_target_kcal = crate::household::winter_target(self, id, minute);
         let (family_kcal, children_first) = self.family_need(id, minute);
         let firelight = crate::kin::fire_warms(&self.foragers, &self.groups, person);
         let speed = walk_speed(&self.config, person);
@@ -1482,6 +1473,14 @@ impl ValleyState {
         )
         .with_place_triangles(&self.place_triangles)
         .with_shared_store(self.shared_store_kcal(id))
+        .with_household(
+            crate::household::day_need_kcal(self, id),
+            crate::household::wood_target(self, id),
+            [&[Structure::Floor, Structure::Crib][..], &[Structure::Rack]].map(|kinds| {
+                let theirs = |&what: &Structure| crate::household::others_build(self, id, what);
+                kinds.iter().any(theirs)
+            }),
+        )
         .with_children_first(children_first)
         .with_firelight(firelight)
         .with_child_errand(self.child_errand(id, minute))
@@ -2241,34 +2240,16 @@ fn finish_day(state: &mut ValleyState, minute: Minute) {
     let store_kcal_by_id: Vec<i64> = state
         .foragers
         .iter()
-        .map(|p| store_kcal(&p.store))
+        .map(|p| crate::household::share_kcal(state, p.id))
         .collect();
     let store_target_by_id: Vec<i64> = state
         .foragers
         .iter()
         .map(|p| {
-            if !p.alive {
+            if !p.alive || p.household != p.id {
                 return 0;
             }
-            let children = children_at_home(&state.foragers, p)
-                .into_iter()
-                .map(|cid| {
-                    let c = &state.foragers[cid];
-                    crate::stores::DependentChild {
-                        birth_minute: c.birth_minute,
-                        weight_kg: c.nature.weight_kg,
-                        work_per_mille: c.nature.work_per_mille,
-                    }
-                })
-                .collect::<Vec<_>>();
-            family_store_target(
-                &state.config,
-                p.nature.weight_kg,
-                &p.nature.traits,
-                p.nature.pregnant,
-                &children,
-                Minute(minute.0 - 1),
-            )
+            crate::household::winter_target(state, p.id, Minute(minute.0 - 1))
         })
         .collect();
 
@@ -2900,7 +2881,9 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i64(store_kcal(&p.store));
         combined_h.write_i32(p.larder.racks);
         combined_h.write_i64(p.larder.hanging_kcal());
-        combined_h.write_bool(p.larder.floor);
+        combined_h.write_i32(p.larder.tier as i32);
+        combined_h.write_bool(p.storing.floor);
+        combined_h.write_bool(p.storing.crib);
         combined_h.write_i32(p.leaves.0);
         combined_h.write_i32(p.bed.leaves.0);
         combined_h.write_i32(p.stacked.0);

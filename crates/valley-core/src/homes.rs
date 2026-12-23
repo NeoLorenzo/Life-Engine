@@ -16,11 +16,13 @@ use crate::food::kcal_per_kg_of;
 use crate::forager::{FoodSource, at_hearth, food_sources, route_for_scratch};
 use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, day_need};
+use crate::household;
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
 use crate::leaves::{cover_of, drop_leaves, hut_over};
 use crate::nature::trait_factor;
 use crate::routes::learn_triangle;
 use crate::social::{choose_camp_flag, choose_hut_site, dissolve_if_alone, new_group};
+use crate::store_tiers::spill;
 use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::TaskKind;
 use crate::trade::NIGHT_HOURS;
@@ -332,11 +334,25 @@ impl Evening<'_> {
             .iter()
             .map(|&id| i64::from(food_load(config, &state.foragers[id]).0))
             .sum();
-        let stored: i64 = home
+        // Their part of each stock they live off, by what they eat of it.
+        let part = |amount: i64, stock: usize| {
+            let eats = |id: &usize| state.foragers[*id].household == stock;
+            let theirs: i64 = home
+                .people()
+                .filter(eats)
+                .map(|id| household::need_kcal(state, id))
+                .sum();
+            amount * theirs / household::day_need_kcal(state, stock).max(1)
+        };
+        let stocks: BTreeSet<usize> = home
             .people()
-            .map(|id| {
-                let p = &state.foragers[id];
-                store_kcal(&p.store) + p.larder.hanging_kcal()
+            .map(|id| state.foragers[id].household)
+            .collect();
+        let stored: i64 = stocks
+            .iter()
+            .map(|&stock| {
+                let p = &state.foragers[stock];
+                part(store_kcal(&p.store) + p.larder.hanging_kcal(), stock)
             })
             .sum();
         let left = (stored - load * i64::from(config.nut_kcal_per_kg.0)).max(0);
@@ -361,16 +377,15 @@ impl Evening<'_> {
         let refill = left * 60 / i64::from(head.skills.nut_rate.max(1));
         // The walk, and the morning spent packing and waiting for the others.
         let lost = (walk + PACKING_MINUTES) * home.heads.len() as i64;
-        // Racks and floors stay behind, so whoever built one has it to build again.
-        let rebuild: i64 = home
-            .heads
+        // Racks and what the store lies in stay behind, so whoever has them has them to build again.
+        let rebuild: i64 = stocks
             .iter()
-            .map(|&id| &state.foragers[id])
-            .map(|p| {
-                p.larder
-                    .rebuild_minutes(config, p.skills.wood_rate, |what| {
-                        gear_minutes(config, &Gear::default(), Job::Build(what), state.minute)
-                    })
+            .map(|&stock| {
+                let larder = &state.foragers[stock].larder;
+                let work = larder.rebuild_minutes(config, head.skills.wood_rate, |what| {
+                    gear_minutes(config, &Gear::default(), Job::Build(what), state.minute)
+                });
+                part(work, stock)
             })
             .sum();
         cold + (refill + lost + rebuild) / i64::from(config.home_outlook_days)
@@ -740,8 +755,8 @@ pub(crate) fn set_off(
     } else {
         None
     };
+    pack(state, &homes, from);
     for (home, &hearth) in homes.iter().zip(&hearths) {
-        pack(state, home, from);
         for p in home.people() {
             let person = &mut state.foragers[p];
             person.hearth = hearth;
@@ -905,11 +920,56 @@ fn tell_of_water(state: &mut ValleyState, teller: usize, listener: usize, flag: 
     }
 }
 
-/// Takes up what the household can carry of its stores and leaves the rest to rot. Its firewood
-/// stays at the old fire, or lies where it is if nobody lives there any more.
-fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
+/// Has the party take up what it can carry of its stores. Those of a household who stay behind keep
+/// the rest, with its firewood, racks and floor; else the food rots and the wood stays at the old
+/// fire, or lies where it is if nobody lives there any more.
+fn pack(state: &mut ValleyState, homes: &[Household], from: Option<usize>) {
+    let mut left: BTreeSet<usize> = homes
+        .iter()
+        .flat_map(Household::people)
+        .map(|id| state.foragers[id].household)
+        .collect();
+    while let Some(&stock) = left.first() {
+        // Homes that live off one stock pack it together.
+        let mut stocks = BTreeSet::from([stock]);
+        let mut party: Vec<&Household> = Vec::new();
+        while let Some(home) = homes.iter().find(|home| {
+            let lives_off = |id: usize| stocks.contains(&state.foragers[id].household);
+            !party.contains(home) && home.people().any(lives_off)
+        }) {
+            stocks.extend(home.people().map(|id| state.foragers[id].household));
+            party.push(home);
+        }
+        left.retain(|stock| !stocks.contains(stock));
+        pack_stocks(state, &party, &stocks, from);
+    }
+}
+
+/// Packs the `stocks` that the homes of `party` live off.
+fn pack_stocks(
+    state: &mut ValleyState,
+    party: &[&Household],
+    stocks: &BTreeSet<usize>,
+    from: Option<usize>,
+) {
+    let people: BTreeSet<usize> = party.iter().flat_map(|home| home.people()).collect();
     let mut lots = Vec::new();
-    for id in home.people() {
+    let mut stays = None;
+    for &stock in stocks {
+        let (leavers, stayers): (Vec<usize>, Vec<usize>) = household::members(state, stock)
+            .map(|p| p.id)
+            .partition(|id| people.contains(id));
+        if let Some(&first) = stayers.first() {
+            stays = Some(first);
+            lots.append(&mut household::part_with(
+                state,
+                &leavers,
+                &stayers,
+                state.minute,
+            ));
+        }
+    }
+    for &id in &people {
         lots.append(&mut abandon_building(state, id, state.minute));
         drop_leaves(state, id);
         lots.append(&mut state.foragers[id].store);
@@ -927,7 +987,7 @@ fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
     }
     // The freshest keeps longest.
     lots.sort_by_key(|lot| std::cmp::Reverse(lot.harvest_tick));
-    for &id in &home.heads {
+    for &id in party.iter().flat_map(|home| &home.heads) {
         let person = &mut state.foragers[id];
         let free = Kg((person.nature.load_capacity_kg.0 - person.child_kg.0).max(0));
         let room = food_load(&state.config, person).min(free);
@@ -950,6 +1010,12 @@ fn pack(state: &mut ValleyState, home: &Household, from: Option<usize>) {
             }
         }
         person.carried.sort_by_key(|lot| lot.harvest_tick);
+    }
+    if let Some(stays) = stays {
+        let store = &mut state.foragers[stays].store;
+        store.append(&mut lots);
+        store.sort_by_key(|lot| lot.harvest_tick);
+        spill(state, stays);
     }
     let left: i64 = lots.iter().map(|lot| i64::from(lot.kcal.0)).sum();
     state.totals.spoiled_kcal += left;

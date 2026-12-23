@@ -930,9 +930,16 @@ impl ValleyApp {
             );
             bar_row(
                 ui,
-                "Nut store",
+                if d.household_size > 1 {
+                    "Household store"
+                } else {
+                    "Store"
+                },
                 (d.store_days as f32 / 30.0).clamp(0.0, 1.0),
-                format!("{} kcal (~{} d)", d.store_kcal, d.store_days),
+                match d.household_size {
+                    0 | 1 => format!("{} kcal (~{} d)", d.store_kcal, d.store_days),
+                    n => format!("{} kcal (~{} d for {n})", d.store_kcal, d.store_days),
+                },
                 ACCENT_TERRA,
             );
         });

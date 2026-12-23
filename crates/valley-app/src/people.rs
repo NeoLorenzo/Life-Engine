@@ -1351,6 +1351,8 @@ const BLEND_S: f32 = 0.10;
 /// Walking over to a spot, and hurrying after a route that has already set off, in metres a second.
 const STROLL_MPS: f32 = 1.3;
 const CATCH_UP_MPS: f32 = 1.8;
+/// How near the middle of a trunk someone walks.
+const BESIDE_M: f32 = 0.35;
 const SPEED_UP_MPS2: f32 = 1.6;
 const TURN_RAD_S: f32 = 3.2;
 /// Turns and short hops ease out over about this long on screen, however fast time runs.
@@ -1389,8 +1391,8 @@ pub struct Goal {
     /// How far through its movements the task is, when it is shown one real thing at a time, and
     /// whether that is the `pause` of [`Motion`].
     pub beat: Option<(f32, bool)>,
-    /// A trunk to walk round.
-    pub trunk: Option<Vec3>,
+    /// Trunks to walk round.
+    pub trunks: Vec<Vec3>,
 }
 
 /// Someone as shown.
@@ -1535,7 +1537,7 @@ impl Figure {
         if close_up {
             // Round a fire or a trunk, not through it.
             let fires = fires.iter().map(|f| (*f, 1.2));
-            for (fire, wide) in fires.chain(to.trunk.map(|t| (t, 0.8))) {
+            for (fire, wide) in fires.chain(to.trunks.iter().map(|t| (*t, 0.8))) {
                 let rel = flat(fire - self.pos);
                 let ahead = rel.dot(dir);
                 let aside = rel - dir * ahead;
@@ -1577,6 +1579,16 @@ impl Figure {
                 step = step.min(dist * glide + 0.01);
             }
             self.pos += dir * step;
+            if !close_up {
+                // They came round it since the picture before.
+                for trunk in &to.trunks {
+                    let rel = flat(self.pos - trunk);
+                    if rel.length() < BESIDE_M {
+                        self.pos +=
+                            rel.normalize_or(Vec3::Y.cross(dir)) * (BESIDE_M - rel.length());
+                    }
+                }
+            }
         } else {
             self.speed = 0.0;
         }
@@ -1629,6 +1641,11 @@ impl Figure {
             target
         };
     }
+}
+
+/// How far from where they are now someone is still shown on their way there after this step.
+pub fn step_m(tick: Tick) -> f32 {
+    (CATCH_UP_MPS * tick.dt * tick.pace).max(0.5)
 }
 
 /// Everyone as last shown.
@@ -2246,7 +2263,7 @@ mod tests {
             ease: 1.0,
             hut: None,
             beat: None,
-            trunk: None,
+            trunks: Vec::new(),
         }
     }
 

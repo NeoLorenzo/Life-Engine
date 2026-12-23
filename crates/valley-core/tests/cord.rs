@@ -9,6 +9,7 @@ use valley_core::engine::{TaskEndEvent, ValleyEvent, ValleyState, step_valley};
 use valley_core::food::{FoodKind, FoodLot, carried_by_food, carried_kcal};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::places::TreeKind;
+use valley_core::store_tiers::StoreTier;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::units::{Kcal, Kg, Minute, PerMille};
 use valley_core::view::PlaceKind;
@@ -21,6 +22,8 @@ fn someone(per_mille: i64, nuts: i32) -> ValleyState {
 
 fn someone_in(mut cfg: ValleyConfig, per_mille: i64, nuts: i32) -> ValleyState {
     cfg.founders = 1;
+    // Whatever they have fits, on the ground as well.
+    (cfg.heap_litres, cfg.floor_litres, cfg.crib_litres) = (1_000, 1_000, 1_000);
     // There is no water on this land, so nobody gets thirsty for a day.
     cfg.thirst_body_per_mille = PerMille(80);
     cfg.urgent_thirst_body_per_mille = PerMille(90);
@@ -39,6 +42,7 @@ fn someone_in(mut cfg: ValleyConfig, per_mille: i64, nuts: i32) -> ValleyState {
     p.position = p.hearth;
     p.energy_kcal = p.nature.reserve_max_kcal;
     p.wood = Kg(40);
+    p.storing.floor = true;
     p.store = vec![FoodLot::new(FoodKind::Nuts, Kcal(nuts), start)];
     s.queue
         .schedule(WakeEntry::new(start, WakePhase::Person, 0, WakeKind::End));
@@ -97,7 +101,7 @@ fn someone_strikes_a_flake_and_peels_bark_before_they_lay_a_floor() {
         first(&done, kind(TaskKind::Build)),
     );
     assert!(knap < strip && strip < build && build < usize::MAX);
-    assert!(end.foragers[0].larder.floor);
+    assert_eq!(end.foragers[0].larder.tier, StoreTier::Floor);
     let t = &end.totals.cord;
     assert!(t.strips_tied >= i64::from(end.config.floor_ties_cm.0));
     assert!(t.bark_cut > 0 && t.nettles_cut == 0);
@@ -127,7 +131,7 @@ fn someone_strikes_a_flake_and_peels_bark_before_they_lay_a_floor() {
 #[test]
 fn in_winter_the_ties_are_twisted_from_nettles() {
     let (end, done) = after(someone(700, FULL_STORE), 12);
-    assert!(end.foragers[0].larder.floor);
+    assert_eq!(end.foragers[0].larder.tier, StoreTier::Floor);
     let t = &end.totals.cord;
     assert_eq!(t.bark_cut, 0);
     assert!(t.nettles_cut > 0);
@@ -158,7 +162,9 @@ fn without_a_stone_nobody_builds_binds_or_dries_anything() {
     s.totals.initial_kcal += 1_000;
     let (end, done) = after(s, 12);
     let p = &end.foragers[0];
-    assert!(!p.larder.floor && p.larder.racks == 0 && p.larder.hanging_kcal() == 0);
+    assert!(
+        p.larder.tier == StoreTier::Heap && p.larder.racks == 0 && p.larder.hanging_kcal() == 0
+    );
     // They looked for one, and all they could put up was a spit.
     let needs_an_edge = |e: &TaskEndEvent| match e.task.kind {
         TaskKind::Strip | TaskKind::Hang | TaskKind::Make => true,

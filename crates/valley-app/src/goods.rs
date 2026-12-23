@@ -7,10 +7,12 @@ use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
-use valley_core::cooking::Structure;
 use valley_core::food::FoodKind;
+use valley_core::store_tiers::StoreTier;
 
-use crate::camp::{Camps, Fire, Goods, Hung, Item, Piece, Plot, SkinPiles, right_of, spit_line};
+use crate::camp::{
+    Camps, Fire, Goods, Hung, Item, Piece, Plot, SkinPiles, household_goods, right_of, spit_line,
+};
 use crate::fibre::{BUNCHES, nettles_mesh, scar_mesh};
 use crate::geometry::{ModelMeshData, terrain_basis};
 use crate::ground::Ground;
@@ -19,6 +21,8 @@ use crate::people::{Part, part_mesh};
 use crate::season::{ROCK_GREY, visual_hash01};
 use crate::snapshot::{HutSnap, LiveSnapshot};
 
+/// So many dried fish of a kilogram lie on the front half of a crib before the back is used as well.
+const HALF_A_CRIB: f32 = 100.0;
 /// Length of the drawn fish, one of a kilogram: a perch of that weight is 40 cm long. Others are as
 /// much longer and thicker as [`Piece::size`] says.
 const FISH_M: f32 = 0.40;
@@ -32,10 +36,13 @@ const NUTS_M: f32 = 45.0;
 
 /// Weights of the heaps of nuts there is a mesh for. One in between is one of these made a little
 /// larger or smaller, so the nuts themselves stay nut-sized.
-const NUT_HEAP_KG: [f32; 14] = [
-    0.4, 0.6, 0.9, 1.4, 2.1, 3.2, 4.8, 7.2, 11.0, 16.0, 24.0, 36.0, 55.0, 85.0,
+const NUT_HEAP_KG: [f32; 13] = [
+    0.4, 0.6, 0.9, 1.4, 2.1, 3.2, 4.8, 7.2, 11.0, 16.0, 24.0, 34.0, 46.0,
 ];
-const NUTS_KG_M3: f32 = 550.0;
+/// Weights of nuts poured level between the walls of a crib there is a mesh for.
+const NUT_FILL_KG: [f32; 7] = [14.0, 20.0, 28.0, 40.0, 57.0, 80.0, 110.0];
+/// As `nut_kg_per_m3` in the engine.
+const NUTS_KG_M3: f32 = 450.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Thing {
@@ -73,9 +80,11 @@ pub enum Thing {
     /// One nettle more than this, with leaves or dry.
     Nettles(usize, bool),
     Nuts(usize),
+    /// Nuts between the walls of a crib.
+    NutFill(usize),
 }
 
-pub const THINGS: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len();
+pub const THINGS: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + NUT_FILL_KG.len();
 const NETTLES: usize = 21;
 
 impl Thing {
@@ -104,6 +113,7 @@ impl Thing {
             Self::Pelt => 20,
             Self::Nettles(more, dry) => NETTLES + more + if dry { BUNCHES } else { 0 },
             Self::Nuts(size) => NETTLES + 2 * BUNCHES + size,
+            Self::NutFill(size) => NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + size,
         }
     }
 }
@@ -130,6 +140,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
         out.extend((0..BUNCHES).map(|more| nettles_mesh(more, dry)));
     }
     out.extend(NUT_HEAP_KG.map(nut_heap_mesh));
+    out.extend(NUT_FILL_KG.map(nut_fill_mesh));
     out
 }
 
@@ -588,6 +599,53 @@ fn nut_heap_mesh(kg: f32) -> ModelMeshData {
     m
 }
 
+/// How deep nuts lie between the walls of a crib.
+fn fill_depth(kg: f32) -> f32 {
+    kg / NUTS_KG_M3 / (4.0 * FILL_HALF.x * FILL_HALF.y)
+}
+
+/// Nuts lying level between the walls, with their top at a little more or less than their depth.
+fn nut_fill_mesh(kg: f32) -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let (half, deep) = (FILL_HALF, fill_depth(kg));
+    let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)];
+    let at = |k: usize, y: f32| {
+        let (x, z) = corners[k % 4];
+        Vec3::new(x * half.x, y, z * half.y)
+    };
+    let under = shade(NUT, 0.55);
+    m.push_quad(
+        at(0, deep),
+        at(1, deep),
+        at(2, deep),
+        at(3, deep),
+        under,
+        0.0,
+    );
+    for k in 0..4 {
+        m.push_quad(
+            at(k, 0.0),
+            at(k + 1, 0.0),
+            at(k + 1, deep),
+            at(k, deep),
+            under,
+            0.0,
+        );
+    }
+    const NUT_R: f32 = 0.0135;
+    let (across, along) = ((half.x / NUT_R) as usize, (half.y / NUT_R) as usize);
+    for i in 0..across * along {
+        let spot = |n: usize, of: usize, k: usize| {
+            (n as f32 + 0.5 + 0.7 * (hash(i, k) - 0.5)) / of as f32 * 2.0 - 1.0
+        };
+        let (x, z) = (spot(i % across, across, 71), spot(i / across, along, 72));
+        let up = Vec3::new(hash(i, 73) - 0.5, 1.6, hash(i, 74) - 0.5).normalize();
+        let p = Vec3::new(x * half.x, deep - 0.008 + 0.009 * hash(i, 75), z * half.y);
+        push_nut(&mut m, p, up, NUT_R * (0.86 + 0.28 * hash(i, 76)), i);
+    }
+    m
+}
+
 fn push_nut(m: &mut ModelMeshData, at: Vec3, up: Vec3, r: f32, i: usize) {
     const SIDES: usize = 6;
     let color = shade(
@@ -850,6 +908,75 @@ fn floor_ties(laid: &[Pole]) -> Vec<Pole> {
     ties.collect()
 }
 
+/// What the walls of a crib are made of, in the order it goes up: stakes in the ground round the
+/// floor, and course on course of sticks laid inside them on its edge.
+fn crib_sticks() -> Vec<Pole> {
+    let v = Vec3::new;
+    let (back, front) = (FLOOR_Z[0], FLOOR_Z[1]);
+    let r = CRIB_STICK_R;
+    let top = FLOOR_TOP + 0.05 + 2.0 * r * COURSES as f32;
+    let mut out = Vec::new();
+    for x in [-0.447, 0.447] {
+        for z in [back + 0.16, front - 0.16] {
+            out.push((v(x, -0.15, z), v(x, top + 0.05, z), 0.019));
+        }
+    }
+    for z in [back - 0.042, front + 0.042] {
+        for x in [-0.27, 0.27] {
+            out.push((v(x, -0.15, z), v(x, top + 0.05, z), 0.019));
+        }
+    }
+    for i in 0..COURSES {
+        let up = 2.0 * r * i as f32 + r;
+        // Thick and thin ends lie by turns.
+        let turn = if i % 2 == 0 { 1.0 } else { -1.0 };
+        for (k, x) in [-0.406_f32, 0.406].into_iter().enumerate() {
+            let past = 0.012 * hash(i * 4 + k, 77) * turn;
+            let y = FLOOR_TOP + 0.052 + up;
+            out.push((v(x, y, back - 0.01 + past), v(x, y, front + 0.01 + past), r));
+        }
+        for z in [back, front] {
+            let y = FLOOR_TOP + 0.032 + up;
+            out.push((v(-0.384 * turn, y, z), v(0.384 * turn, y, z), r));
+        }
+    }
+    out
+}
+
+/// The ties that hold the courses to the stakes: one for every second course that lies.
+fn crib_ties(up: &[Pole]) -> Vec<Pole> {
+    let walls = up.get(STAKES..).unwrap_or_default();
+    let mut out = Vec::new();
+    for (i, &(a, b, r)) in walls.iter().enumerate().filter(|(i, _)| i / 4 % 2 == 1) {
+        let long = i % 4 < 2;
+        for &(foot, ..) in &up[..STAKES] {
+            let beside = if long {
+                (foot.x - a.x).abs() < 0.1
+            } else {
+                (foot.z - a.z).abs() < 0.1
+            };
+            if beside {
+                let on = if long {
+                    Vec3::new(a.x, a.y, foot.z)
+                } else {
+                    Vec3::new(foot.x, a.y, a.z)
+                };
+                let half = (b - a).normalize() * 0.018;
+                out.push((on - half, on + half, r + 0.005));
+            }
+        }
+    }
+    out
+}
+
+/// How thick the sticks of a wall are, how many lie on each other, and the stakes that hold them.
+const CRIB_STICK_R: f32 = 0.02;
+const COURSES: usize = 5;
+const STAKES: usize = 8;
+/// The room between the walls, from its middle.
+const FILL_HALF: Vec2 = Vec2::new(0.386, 0.63);
+const FILL_Z: f32 = 0.40;
+
 /// The floor lies in the front part of a store, from here to here.
 const FLOOR_Z: [f32; 2] = [-0.25, 1.05];
 /// The stick between the nuts and the fish.
@@ -1082,7 +1209,7 @@ pub fn draw_camps(
         if away > DRAW_M {
             continue;
         }
-        let goods = midway.get(&p.id).unwrap_or(&p.goods);
+        let goods = &household_goods(snap, midway, p);
         if goods.bed_kg > 0
             && let Some(bed) = camps.bed(p)
         {
@@ -1301,6 +1428,14 @@ fn draw_waiting(
     }
 }
 
+/// The one of `sizes` closest to `kg`.
+fn nearest_size(sizes: &[f32], kg: f32) -> usize {
+    let off = |&i: &usize| (kg / sizes[i]).ln().abs();
+    (0..sizes.len())
+        .min_by(|a, b| off(a).total_cmp(&off(b)))
+        .unwrap_or(0)
+}
+
 fn draw_store(
     ground: &mut Ground<'_>,
     plot: &Plot,
@@ -1316,11 +1451,16 @@ fn draw_store(
     };
     let (middle, wood) = (0.5 * (FLOOR_Z[0] + FLOOR_Z[1]), seat(WOOD_Z, 0.35));
     let floor = seat(middle, 0.6) * Mat4::from_translation(Vec3::Z * -middle);
-    let built = match goods.building {
-        _ if goods.floor => 1.0,
-        Some((Structure::Floor, share)) => share,
+    let share = |tier: StoreTier| match goods.store_begun {
+        _ if goods.tier >= tier => 1.0,
+        Some((begun, share)) if begun == tier => share,
         _ => 0.0,
     };
+    let (built, walled) = (share(StoreTier::Floor), share(StoreTier::Crib));
+    let (raised, crib) = (
+        goods.tier >= StoreTier::Floor,
+        goods.tier == StoreTier::Crib,
+    );
     if built > 0.0 {
         let sticks = floor_sticks();
         let n = part_of(sticks.len(), built);
@@ -1336,21 +1476,39 @@ fn draw_store(
         let side = floor * side * Mat4::from_rotation_y(PI * 0.5);
         draw_waiting(side, &sticks[n..], Vec3::ZERO, put);
     }
+    if walled > 0.0 {
+        let sticks = crib_sticks();
+        let n = part_of(sticks.len(), walled);
+        for (i, &(a, b, r)) in sticks[..n].iter().enumerate() {
+            let c = shade(PEELED, 0.74 + 0.40 * hash(id * 41 + i, 78));
+            put(Thing::Pole, floor * pole(a, b, r), c);
+        }
+        for (a, b, r) in crib_ties(&sticks[..n]) {
+            put(Thing::Pole, floor * pole(a, b, r), TIE);
+        }
+        let side = Mat4::from_translation(Vec3::new(0.64, 0.0, middle));
+        let side = floor * side * Mat4::from_rotation_y(PI * 0.5);
+        draw_waiting(side, &sticks[n..], Vec3::ZERO, put);
+    }
+    // What lies beside the floor makes way for the stakes.
+    let out = if walled > 0.0 { 0.07 } else { 0.0 };
     // The deck grows from the back, and what lies in its way is put up on it.
     let laid = built * FLOOR_STICKS as f32;
     let top = |from: f32| if laid > from { FLOOR_TOP } else { 0.0 };
 
     // Only nuts, dried fish and dried hare keep, so nothing else is ever put by.
     let nuts = goods.food_kg[FoodKind::Nuts.index()];
-    if nuts > 0.0 {
-        let size = (0..NUT_HEAP_KG.len())
-            .min_by(|&a, &b| {
-                let off = |i: usize| (nuts / NUT_HEAP_KG[i]).ln().abs();
-                off(a).total_cmp(&off(b))
-            })
-            .unwrap_or(0);
+    // So many that they lie from wall to wall.
+    let level = crib && nuts > NUT_FILL_KG[0] * 0.8;
+    if level {
+        let size = nearest_size(&NUT_FILL_KG, nuts);
+        let at = floor * Mat4::from_translation(Vec3::new(0.0, FLOOR_TOP, FILL_Z));
+        let deep = Vec3::new(1.0, nuts / NUT_FILL_KG[size], 1.0);
+        put(Thing::NutFill(size), at * Mat4::from_scale(deep), WHITE);
+    } else if nuts > 0.0 {
+        let size = nearest_size(&NUT_HEAP_KG, nuts);
         let mut s = Vec3::splat((nuts / NUT_HEAP_KG[size]).cbrt());
-        if !goods.floor {
+        if !raised {
             // Nothing holds them together on the ground.
             s *= Vec3::new(1.12, 0.80, 1.12);
         }
@@ -1363,13 +1521,24 @@ fn draw_store(
         }
     }
     if !goods.dried.is_empty() {
-        let at = floor * Mat4::from_translation(Vec3::new(0.0, top(20.0), FISH_Z));
+        // Dried food lies on top of nuts that cover the whole crib, and over all of it once there is
+        // more than half would hold.
+        let on = top(20.0) + if level { fill_depth(nuts) } else { 0.0 };
         let sizes: Vec<f32> = goods.dried.iter().map(Piece::size).collect();
+        let room: f32 = sizes.iter().map(|s| s * s).sum();
+        let piles = 1 + usize::from(crib && room > HALF_A_CRIB && (level || nuts == 0.0));
+        let piled = sizes.chunks(sizes.len().div_ceil(piles));
+        let spots = piled.enumerate().flat_map(|(pile, part)| {
+            let z = [FISH_Z, FILL_Z * 2.0 - FISH_Z][pile];
+            let at = Mat4::from_translation(Vec3::new(0.0, on, z));
+            fish_stack(part).into_iter().map(move |m| (at, m))
+        });
         let mut up = 0.0;
-        for (i, m) in fish_stack(&sizes).into_iter().enumerate() {
+        for (i, (at, m)) in spots.enumerate() {
+            let at = floor * at;
             let h = |k: usize| hash(id * 53 + i, k);
             let size = sizes[i];
-            let m = if goods.floor {
+            let m = if raised {
                 m
             } else {
                 // Thrown down in a heap.
@@ -1397,7 +1566,7 @@ fn draw_store(
     }
     // Bark and cord wound up, a tray, and flakes, on the far side of the floor.
     if goods.tied_m > 0.0 {
-        let at = floor * Mat4::from_translation(Vec3::new(-0.62, 0.0, 0.10));
+        let at = floor * Mat4::from_translation(Vec3::new(-0.62 - out, 0.0, 0.10));
         for i in 0..goods.tied_m.ceil() as usize {
             put(
                 Thing::Coil,
@@ -1406,8 +1575,9 @@ fn draw_store(
             );
         }
     }
-    if goods.tray {
-        let at = Mat4::from_translation(Vec3::new(-0.66, 0.0, 0.55));
+    for i in 0..goods.trays.max(0) {
+        // One in another.
+        let at = Mat4::from_translation(Vec3::new(-0.66 - out, 0.03 * i as f32, 0.55));
         put(
             Thing::Tray,
             floor * at * Mat4::from_rotation_y(PI * 0.5),
@@ -1416,7 +1586,7 @@ fn draw_store(
     }
     for i in 0..goods.flakes.max(0) as usize {
         let at = Vec3::new(
-            0.56 + 0.07 * (i % 2) as f32,
+            0.56 + out + 0.07 * (i % 2) as f32,
             0.012,
             0.10 + 0.08 * (i / 2) as f32,
         );
@@ -1428,11 +1598,11 @@ fn draw_store(
         );
     }
     for i in 0..goods.stones.max(0) {
-        let at = Vec3::new(0.50, 0.0, 0.85 - 0.18 * i as f32);
+        let at = Vec3::new(0.50 + out, 0.0, 0.85 - 0.18 * i as f32);
         put(Thing::Stone, floor * Mat4::from_translation(at), WHITE);
     }
     for i in 0..goods.logs.max(0) {
-        let at = Vec3::new(-0.56, 0.07 + 0.13 * i as f32, 0.0);
+        let at = Vec3::new(-0.56 - out, 0.07 + 0.13 * i as f32, 0.0);
         let half = Vec3::Z * 1.1;
         put(
             Thing::Pole,
@@ -1455,10 +1625,10 @@ fn draw_racks(
         let Some(plot) = camps.place(Item::Rack(id, rack)) else {
             break;
         };
-        let share = match goods.building {
+        let share = match goods.rack_begun {
             _ if rack < racks => 1.0,
-            Some((Structure::Rack, share)) => share,
-            _ => break,
+            Some(share) => share,
+            None => break,
         };
         let sticks = rack_sticks(plot, |p| ground.height(p.x, p.y));
         let n = part_of(sticks.len(), share);
@@ -1609,6 +1779,8 @@ pub fn draw_hut(
 mod tests {
     use super::*;
 
+    const CRIB_STICKS: usize = STAKES + 4 * COURSES;
+
     #[test]
     fn a_stack_has_a_stick_for_every_kilogram_and_none_goes_through_another() {
         for kg in [0, 1, 7, 13, 56, 375] {
@@ -1637,6 +1809,40 @@ mod tests {
             assert!(NUTS_Z + half.z < PARTING_Z, "{kg}");
             assert!(half.x < 0.40, "{kg}");
         }
+    }
+
+    #[test]
+    fn a_crib_holds_all_its_nuts_between_its_walls() {
+        let config = valley_core::config::ValleyConfig::default();
+        assert_eq!(config.nut_kg_per_m3 as f32, NUTS_KG_M3);
+        let sticks = crib_sticks();
+        assert_eq!(sticks.len(), CRIB_STICKS);
+        let walls = &sticks[STAKES..];
+        let wall_top = walls.iter().map(|&(a, _, r)| a.y + r).fold(0.0, f32::max);
+        let holds = config.crib_litres as f32 * 0.001 * NUTS_KG_M3;
+        for kg in NUT_FILL_KG {
+            let deep = fill_depth(kg);
+            let volume = 4.0 * FILL_HALF.x * FILL_HALF.y * deep;
+            assert!((volume * NUTS_KG_M3 / kg - 1.0).abs() < 0.01, "{kg}");
+            assert!(deep < fill_depth(holds) * 1.01, "{kg}");
+        }
+        // A full one is filled to the brim and no higher.
+        assert!((FLOOR_TOP + fill_depth(holds) - wall_top).abs() < 0.03);
+        for &(a, b, r) in walls {
+            for p in [a, b] {
+                let inside = p.x.abs() + 0.001 < FILL_HALF.x + r
+                    && (p.z - FILL_Z).abs() + 0.001 < FILL_HALF.y + r;
+                assert!(!inside, "{p}");
+            }
+        }
+    }
+
+    #[test]
+    fn walls_go_up_from_the_floor_one_course_after_the_other() {
+        let sticks = crib_sticks();
+        let heights: Vec<f32> = sticks[STAKES..].iter().map(|&(a, ..)| a.y).collect();
+        assert!(heights.chunks(4).all(|c| c.iter().all(|&y| y > FLOOR_TOP)));
+        assert!(heights.windows(5).all(|w| w[4] > w[0]));
     }
 
     #[test]
@@ -1704,7 +1910,7 @@ mod tests {
     fn half_built_things_show_the_share_that_is_done() {
         assert_eq!(hut_logs().len(), 23, "one for each log of a hut");
         assert_eq!(floor_sticks().len(), FLOOR_STICKS);
-        for all in [9, 23, FLOOR_STICKS] {
+        for all in [9, 23, FLOOR_STICKS, CRIB_STICKS] {
             assert_eq!(part_of(all, 0.0), 0);
             assert_eq!(part_of(all, 0.01), 1);
             assert_eq!(part_of(all, 1.0), all);

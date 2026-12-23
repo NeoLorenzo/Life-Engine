@@ -196,7 +196,7 @@ Permanent water now follows the generated land. The former north-edge lake area 
 | `wade_child_depth_cm`, `wade_depth_cm` | 50 cm for people of 25 to 50 m·kg (height times weight), 100 cm above that, none below | Children of 25 to 50 m·kg kept their footing up to 0.5 m and adults up to 1.2 m under good conditions; smaller children should stay out [83]. Troops on foot, who carry loads, ford up to 1.0 m [84]. Streams here have no current, which would lower both. | Sourced limits; the lower adult figure is a choice |
 | `wade_shallow_percent`, `wade_deep_percent` | 200 to 50 cm, 230 to 100 cm: 0.62 and 0.54 m/s for an unloaded adult | People chose about 0.62 m/s at the knee and 0.54 m/s at the hip [85]; walking speed halved at 0.5 m in a flood study [86]. All read as summaries, not in full. | Rough, two sources agree |
 | Energy of wading | The flat walking rate per hour, so about twice as much per metre | Slow wading costs about the same as walking on land [87]. Held to 4 km/h in thigh-deep water, oxygen use doubled, 9.84 to 20.16 ml/min/kg [88]; people here slow down instead. | Rough |
-| `trunk_clearance_cm` | 60 cm between the middle of a walker and of a tree | Estimate, no source: trunks here are 16 cm from middle to bark in a birch, 23 cm in a pine and up to 36 cm at the foot, and half a walking person is about 25 cm |
+| `trunk_clearance_cm` | 60 cm between the middle of a walker and of a tree | Estimate, no source: trunks here are 16 cm from middle to bark in a birch, 23 cm in a pine and up to 36 cm at the foot, and half a walking person is about 25 cm. No tree grows nearer than this to a spot where people drink or fish |
 | `waterExtraMlPerKcal` | 1 ml per kcal above resting expenditure | Food moisture and metabolic water are absorbed into the net requirement; heat and humidity are not modelled. Four hours picking instead of resting add 440 ml. | Estimate and exact model consequence |
 | Thirst, urgent thirst, fatal deficit | 10, 30, 100 per mille of body mass: 600, 1,800, 6,000 ml for 60 kg | Coarse behavioural/death thresholds, not clinically validated boundaries or guaranteed survival times. | Model choices |
 | `drinkMlPerSecond`, `drinkStopMl`, `drinkBankHeightCm` | 10 ml/s; stop at 100 ml deficit; bank at most 100 cm above water | Drinking takes action time and records an external withdrawal without lowering fixed levels. | Estimates and hysteresis choice |
@@ -627,3 +627,74 @@ Ties do not run short. Over ten years in the twelve valleys people peeled 36,322
 86. Lee et al. 2019, older people walking in 10 to 50 cm of water, as cited in later flood studies, read as a summary only. https://iwaponline.com/jh/article/22/5/1078/75432/Agent-based-modelling-of-pedestrian-responses
 87. The energy costs of wading in water (2014), read as a summary only. https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4154292/
 88. Pohl and McNaughton 2003, Table 1. https://www.ewacmedical.com/wp-content/uploads/2017/08/Pohl-2003-The-physiological-responses-to-running-and-walking-in-water-at-different-dephts-1.pdf
+
+## Step 19.8: one stock for each household, 2026-12-22
+
+[Specification](DELTA_SPEC_HOUSEHOLD_STOCK.md). No new number: a household's winter target is the sum of what its grown-ups each want, and its firewood target the most any of them wants. A family is a couple at one hearth and their children. Measured with `cargo run --release -p valley-cli --example households -- <seed> 90`, before → after, on day 90:
+
+| Valley | Food stored a family, kcal | Firewood a family, kg | Floors a family | Racks a family | Hours gathering nuts | Hours fishing to dry | Food spoiled, kcal |
+|---|---|---|---|---|---|---|---|
+| Default (20260813) | 82,051 → 89,588 | 37 → 21 | 1.85 → 1.00 | 1.77 → 1.07 | 7,150 → 7,243 | 13,026 → 13,649 | 1,363,901 → 1,693,442 |
+| Seed 1 | 91,692 → 96,429 | 37 → 22 | 1.67 → 0.82 | 1.92 → 1.00 | 7,103 → 7,408 | 15,494 → 14,674 | 1,699,970 → 1,540,173 |
+| Seed 3 | 138,447 → 135,096 | 34 → 19 | 1.93 → 1.00 | 1.27 → 0.85 | 7,132 → 7,688 | 9,978 → 8,720 | 1,122,046 → 1,326,641 |
+
+Families keep half the floors, racks and firewood they did. The food and the hours spent storing it stay about the same, because two people still eat for two. Each had planned only for themselves; it was the children who were counted twice. All were alive after 90 days but for one who died of illness in seed 3, before and after.
+
+Ten 90-day years, one run each, as alive / born / died, with deaths by hunger in brackets:
+
+| Valley | A stock each | One a household |
+|---|---|---|
+| Default (20260813) | 17 / 42 / 65 (39) | 15 / 44 / 69 (42) |
+| Seed 1 | 31 / 40 / 49 (34) | 11 / 36 / 65 (47) |
+| Seed 2 | 25 / 36 / 51 (33) | 22 / 39 / 57 (37) |
+| Seed 3 | 52 / 53 / 41 (11) | 57 / 51 / 34 (5) |
+| Seed 4 | 8 / 29 / 61 (49) | 12 / 32 / 60 (45) |
+| All five | 133 / 200 / 267 (166) | 117 / 202 / 285 (176) |
+
+The difference is nearly all in seed 1. One run a valley is too few to tell chance from a real cost, and there may be one: families no longer put by for their children twice, which was an accidental reserve. Nothing was tuned in answer.
+
+## Step 19.9: a store that people build bigger, 2026-12-22
+
+[Specification](DELTA_SPEC_STORE_TIERS.md).
+
+| Value | Setting | Why | Kind |
+|---|---|---|---|
+| `nut_kg_per_m3` | 450 | Hazelnuts in the shell: 410 to 491 in one study, 305 to 383 in another [89] | Measured, upper study |
+| `dried_kg_per_m3` | 300 | Pressed dried cod is given as about 600 [90], a lead not checked at its source; loose split pieces lie more open | Estimate |
+| `heap_litres` | 25, about 11 kg of nuts | A cone 72 cm across. Pinyon nuts lie at 27 to 28° [91]; none found for hazelnuts | Estimate |
+| `floor_litres` | 100, about 45 kg | The same nuts heaped on the floor of 0.9 by 1.3 m | Estimate |
+| `crib_litres` | 250, about 112 kg | That floor with walls about 20 cm high | Estimate |
+| `crib_wood`, `crib_build_minutes`, `crib_ties_cm` | 25 kg, 40 minutes and 8 m of strip on top of the floor | Sticks laid on each other round the edge between stakes, as log pens and corn cribs are [92] | Estimate |
+| `store_idea_per_mille` | 20 a night of need, times openness | Nobody can measure it | Estimate |
+
+A heap loses 5‰ a day. A floor and a crib lose 1‰, as the floor did; a crib is open and mice climb it, so it is not better. No source was found for an open stick-walled store of nuts as such.
+
+Measured with `cargo run --release -p valley-cli --example households -- <seed> 90`, before → after, on day 90:
+
+| Valley | Food stored a family, kcal | Floors / cribs a family | Hours gathering nuts | Hours fishing to dry | Food spoiled, kcal | Alive |
+|---|---|---|---|---|---|---|
+| Default (20260813) | 89,588 → 84,054 | 1.00 / 0 → 0.21 / 0.79 | 7,243 → 4,968 | 13,649 → 16,394 | 1,693,442 → 1,115,531 | 41 of 41 → 41 of 41 |
+| Seed 1 | 96,429 → 85,768 | 0.82 / 0 → 0.45 / 0.55 | 7,408 → 3,707 | 14,674 → 18,892 | 1,540,173 → 1,240,346 | 40 of 40 → 43 of 44 |
+| Seed 3 | 135,096 → 84,795 | 1.00 / 0 → 0.08 / 0.83 | 7,688 → 5,515 | 8,720 → 14,749 | 1,326,641 → 1,748,469 | 39 of 40 → 41 of 42 |
+
+By day 90, 34 to 39 of about 40 grown-ups know floors and 28 to 32 know cribs. People gather fewer nuts, because there is not always room for them, and fish more instead.
+
+Ten 90-day years, one run each, as alive / born / died, with deaths by hunger in brackets:
+
+| Valley | A store without a size | A store that is built bigger |
+|---|---|---|
+| Default (20260813) | 15 / 44 / 69 (42) | 9 / 40 / 71 (48) |
+| Seed 1 | 11 / 36 / 65 (47) | 25 / 41 / 56 (35) |
+| Seed 2 | 22 / 39 / 57 (37) | 20 / 36 / 56 (38) |
+| Seed 3 | 57 / 51 / 34 (5) | 50 / 48 / 38 (8) |
+| Seed 4 | 12 / 32 / 60 (45) | 8 / 32 / 64 (49) |
+| All five | 117 / 202 / 285 (176) | 112 / 197 / 285 (178) |
+
+Four of the five valleys end with fewer people and one with more; one run each is too few to tell a small cost from chance. Nothing was tuned in answer.
+
+The first 90 days take 8 to 18% longer on the clock. A wake-up costs no more than before, but there are 16 to 37% more of them, as people fish side by side more and whoever wakes wakes those beside them.
+
+89. Physical properties of hazelnuts: https://distantreader.org/stacks/journals/ijfs/ijfs-1666.pdf and https://www.degruyterbrill.com/document/doi/10.1515/ijfe-2012-0162/pdf
+90. FAO, stowage rates of fish products. https://www.fao.org/4/x5898e/x5898e01.htm
+91. Physical properties of pinyon nuts, table 1. https://pmc.ncbi.nlm.nih.gov/articles/PMC6400730/table/Tab1
+92. National Park Service, Preservation Brief 26: log buildings. https://www.nps.gov/orgs/1739/upload/preservation-brief-26-log-buildings.pdf; corn cribs: https://en.wikipedia.org/wiki/Corn_crib

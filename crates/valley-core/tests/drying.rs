@@ -8,6 +8,7 @@ use valley_core::cord::tied_cm;
 use valley_core::engine::{ValleyEvent, ValleyState, step_valley};
 use valley_core::food::{FoodKind, FoodLot, carried_by_food, carried_kcal};
 use valley_core::invariants::check_valley_invariants;
+use valley_core::store_tiers::StoreTier;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::units::{Kcal, Kg, Minute};
 
@@ -113,6 +114,8 @@ fn dry_fish_goes_into_the_store() {
 /// A hungry person at home with a catch of 6,000 kcal and 20,000 kcal of dried fish `age_days` old.
 fn hungry_with_dried_fish(age_days: i64) -> ValleyState {
     let mut s = at_home(raw_fish(6_000));
+    // The fish fits on the ground.
+    s.config.heap_litres = 100;
     let hunger = 4_000;
     let p = &mut s.foragers[0];
     p.energy_kcal = Kcal(p.nature.reserve_max_kcal.0 - hunger);
@@ -153,7 +156,7 @@ fn a_store_loses_less_on_a_floor() {
             Minute(NOON),
         )]);
         s.config.floor_build_minutes = Minute(1_440);
-        s.foragers[0].larder.floor = floor;
+        s.foragers[0].larder.tier = [StoreTier::Heap, StoreTier::Floor][usize::from(floor)];
         if floor {
             s.totals.initial_wood += i64::from(s.config.floor_wood.0);
             count_ties(&mut s);

@@ -33,9 +33,11 @@ use crate::hares::{HareView, coat, draw_hares};
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
     Animator, Goal, PARTS, Tick, chop_reach_m, ease, lie_down, part_mesh, place_parts, roast_turn,
-    spell, work_spot,
+    spell, step_m, work_spot,
 };
-use crate::plants::{PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, plant_meshes};
+use crate::plants::{
+    PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, is_felled, plant_meshes,
+};
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01, year_fraction};
 use crate::snapshot::{HutSnap, LiveSnapshot, PersonSnap, StaticWorld};
 use crate::traps::{self, draw_traps};
@@ -213,7 +215,15 @@ impl FrameScratch {
             .collect();
         let tick = self.animator.begin(tick);
         for person in &snap.persons {
-            let goal = self.goal(world, snap, person, display_minute, allow_smooth);
+            let mut goal = self.goal(world, snap, person, display_minute, allow_smooth);
+            if let (Some(tick), Some(shown)) = (tick, self.animator.get(person.id)) {
+                let (from, to) = (plan(shown.pos), plan(goal.pos));
+                // Nobody has worked out the way from where they worked to where their path starts.
+                if !tick.place && from.distance(to) > step_m(tick) {
+                    let next = from + (to - from).clamp_length_max(8.0);
+                    goal.trunks.extend(trunks_between(world, from, next));
+                }
+            }
             self.animator.step(person.id, &goal, tick, &fires);
         }
         for person in &snap.persons {
@@ -296,7 +306,9 @@ impl FrameScratch {
             ease: 1.0 - (wet / height * 1.6).min(0.6),
             hut: None,
             beat: doing.beat,
-            trunk: doing.trunk.map(|t| Vec3::new(t.x, 0.0, t.y)),
+            trunks: (doing.trunk.iter())
+                .map(|t| Vec3::new(t.x, 0.0, t.y))
+                .collect(),
         };
         if person.carried_by.is_some() {
             return goal;
@@ -398,6 +410,18 @@ impl FrameScratch {
         goal.pos = base + across(facing) * side * 0.95;
         goal
     }
+}
+
+/// The standing trees whose trunks are in the way from `a` to `b`.
+fn trunks_between(world: &StaticWorld, a: Vec2, b: Vec2) -> impl Iterator<Item = Vec3> {
+    let (mid, way) = (a.midpoint(b), b - a);
+    let near = world.plants.near(mid, way.length() * 0.5 + 1.0);
+    near.filter(move |p| {
+        let at = plan(p.pos);
+        let along = ((at - a).dot(way) / way.length_squared().max(1e-6)).clamp(0.0, 1.0);
+        p.kind == PlantKind::Tree && !is_felled(p.state) && at.distance(a + way * along) < 1.0
+    })
+    .map(|p| p.pos)
 }
 
 /// A place shared by the people at it, to half a metre.
@@ -2177,6 +2201,7 @@ mod tests {
     use valley_core::food::FoodKind;
     use valley_core::hares::Doing;
     use valley_core::mesh::{GROUND_AREA, triangle_at};
+    use valley_core::store_tiers::StoreTier;
     use valley_core::units::{Minute, PointCm};
     use valley_core::view::PlaceKind;
     use valley_core::wading::DEEP;
@@ -2632,7 +2657,7 @@ mod tests {
     #[ignore = "pictures to look at; needs a graphics card"]
     fn camp_pictures() {
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 51] = [
+        let wishes: [(&str, i64, Wish); 54] = [
             ("pick-berries", 10, |c, s| {
                 let v = at_plant(c, s, TaskKind::Pick)?;
                 Some(View {
@@ -2672,6 +2697,7 @@ mod tests {
                 let who = Some(p.id);
                 view(at, 0.7, Vec2::new(1.0, 0.4), 5.0, 0.3).map(|v| View { who, ..v })
             }),
+            ("couple", 60, |c, s| by_day(s).then(|| a_couple(c, s))?),
             ("hare-home", 3, |_, s| {
                 walking(s, |p| {
                     p.carrying.strung.iter().any(|f| f.hare) && p.carrying.skins
@@ -2747,7 +2773,9 @@ mod tests {
             }),
             ("heap", 2, |c, s| {
                 let p = s.persons.iter().find(|p| {
-                    by_day(s) && !p.goods.floor && p.goods.food_kg.iter().any(|&kg| kg > 1.0)
+                    by_day(s)
+                        && p.goods.tier == StoreTier::Heap
+                        && p.goods.food_kg.iter().any(|&kg| kg > 1.0)
                 })?;
                 a_store(c, p.id)
             }),
@@ -2762,7 +2790,7 @@ mod tests {
             ("store", 20, |c, s| {
                 let full = |p: &&PersonSnap| {
                     let g = &p.goods;
-                    by_day(s) && g.floor && g.food_kg.iter().filter(|&&kg| kg > 3.0).count() > 1
+                    by_day(s) && g.tier == StoreTier::Floor && g.food_kg.iter().any(|&kg| kg > 10.0)
                 };
                 let p = s
                     .persons
@@ -2836,6 +2864,19 @@ mod tests {
             ("build-floor", 5, |c, s| {
                 at_work(c, s, |p| {
                     matches!(p.goods.building, Some((Structure::Floor, 0.3..0.8)))
+                        && p.task == Some(TaskKind::Build)
+                })
+            }),
+            ("crib", 20, |c, s| {
+                let full = |p: &&PersonSnap| {
+                    let g = &p.goods;
+                    by_day(s) && g.tier == StoreTier::Crib && g.taken > 0.5
+                };
+                a_store(c, s.persons.iter().find(full)?.id)
+            }),
+            ("build-crib", 5, |c, s| {
+                at_work(c, s, |p| {
+                    matches!(p.goods.building, Some((Structure::Crib, 0.3..0.8)))
                         && p.task == Some(TaskKind::Build)
                 })
             }),
@@ -2922,7 +2963,7 @@ mod tests {
             ("strap", 1, |_, s| walking(s, |p| p.carrying.on_back > 8)),
             ("cord-at-home", 1, |c, s| {
                 let p = s.persons.iter().find(|p| {
-                    by_day(s) && p.goods.tied_m > 1.0 && p.goods.flakes > 0 && p.goods.tray
+                    by_day(s) && p.goods.tied_m > 1.0 && p.goods.flakes > 0 && p.goods.trays > 0
                 })?;
                 a_store(c, p.id)
             }),
@@ -2940,6 +2981,21 @@ mod tests {
             let way = Vec2::from_array(p.facing_xz);
             let from = right_of(way) - way * 0.6;
             view(at, 0.9, from, 3.8, 0.2).map(|v| View { who, ..v })
+        }
+        /// All a couple keeps at their hearth, from above.
+        fn a_couple(c: &Camps, s: &LiveSnapshot) -> Option<View> {
+            s.persons.iter().find_map(|p| {
+                let home = c.home(p.id)?;
+                let same = |o: &&PersonSnap| {
+                    o.id != p.id && o.household == p.id && c.home(o.id) == Some(home)
+                };
+                let other = s.persons.iter().find(same)?.id;
+                let of = |id| [Item::Store(id), Item::Rack(id, 0), Item::Rack(id, 1)];
+                let all = of(p.id).into_iter().chain(of(other));
+                let at: Vec<Vec2> = all.filter_map(|i| Some(c.place(i)?.mid)).collect();
+                let mid = at.iter().sum::<Vec2>() / at.len().max(1) as f32;
+                (!at.is_empty()).then(|| view(mid, 0.2, Vec2::new(0.3, 1.0), 9.0, 0.75))?
+            })
         }
         fn a_hut(s: &LiveSnapshot, covered: std::ops::Range<f32>) -> Option<View> {
             let fits = |h: &&crate::snapshot::HutSnap| {
@@ -2983,7 +3039,7 @@ mod tests {
             )
         }
         /// Pictures in the strip, and frames of a fortieth of a second between them.
-        const STRIPS: [(&str, usize, usize); 30] = [
+        const STRIPS: [(&str, usize, usize); 31] = [
             ("pick-berries", 8, 30),
             ("strip-berries", 8, 1_200),
             ("strip-hazel", 8, 3_000),
@@ -3005,6 +3061,7 @@ mod tests {
             ("lay", 5, 380),
             ("build-rack", 4, 30),
             ("build-floor", 4, 30),
+            ("build-crib", 4, 30),
             ("build-spit", 4, 30),
             ("leaves", 4, 30),
             ("fish", 4, 30),
@@ -3583,7 +3640,7 @@ mod tests {
                 hare: false,
             };
             p.goods = Goods {
-                floor: true,
+                tier: StoreTier::Crib,
                 stacked_kg: 20,
                 loose_kg: 6,
                 racks: 1,

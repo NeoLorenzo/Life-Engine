@@ -12,11 +12,13 @@ use crate::food::carried_kcal;
 use crate::gathering::Picking;
 use crate::geometry::distance;
 use crate::growth::death_hazard;
+use crate::household::holds_stock;
 use crate::kin::are_kin_foragers;
 use crate::lifecycle::{age_of, body_age, fate_draws};
 use crate::nature::{derive_nature, nature_violations};
 use crate::nursing::milk_only;
 use crate::skills::{MakingCheck, skill_violations};
+use crate::store_tiers::overfull;
 use crate::stores::store_kcal;
 use crate::tasks::TaskKind;
 use crate::ties::tie_violations;
@@ -483,6 +485,23 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             violations.push(InvariantViolation::new(
                 InvariantKind::StructuralBounds,
                 format!("person {} negative carried material", person.id),
+            ));
+        }
+        let home = &state.foragers[person.household];
+        if person.alive
+            && home.id != person.id
+            && (holds_stock(person) || home.household != home.id || home.hearth != person.hearth)
+        {
+            violations.push(InvariantViolation::new(
+                InvariantKind::StructuralBounds,
+                format!("person {} lives apart from their household", person.id),
+            ));
+        }
+        let tier = person.larder.tier_at(person.hearth);
+        if person.alive && overfull(&state.config, tier, &person.store) {
+            violations.push(InvariantViolation::new(
+                InvariantKind::StructuralBounds,
+                format!("person {} stores more than their {tier:?} holds", person.id),
             ));
         }
         if person.alive {
