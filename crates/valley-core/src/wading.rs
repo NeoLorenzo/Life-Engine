@@ -302,8 +302,8 @@ fn wading_corridor(
             let (x, y) = triangle.corners[e];
             (i64::from(x), i64::from(y))
         };
-        for e in 0..3 {
-            let Ok(next) = usize::try_from(triangle.next[e]) else {
+        for (e, &next) in triangle.next.iter().enumerate() {
+            let Ok(next) = usize::try_from(next) else {
                 continue;
             };
             if !knows(knowledge, next) || nav.wade[next] > wade || nodes[next].closed == stamp {
