@@ -1136,8 +1136,10 @@ pub fn food_sources(
     // One spot to fish from for each water in each chunk of land.
     let mut taken = vec![0u64; nav.access_banks.len().div_ceil(64)];
     let mut out = Vec::new();
-    memory.known_banks.for_each_in(nav, |bank| {
-        let spot = nav.bank_spots[nav.bank_slot_by_halfedge[bank.id] as usize];
+    // The water asked about last, as many spots in a row are at the same.
+    let mut last: Option<(i32, (i64, i64))> = None;
+    memory.known_banks.for_each_slot_in(nav, |slot, bank| {
+        let spot = nav.bank_spots[slot];
         if spot == u32::MAX {
             return;
         }
@@ -1146,7 +1148,7 @@ pub fn food_sources(
             return;
         }
         taken[word] |= bit;
-        let (rate, stock_kcal) = match person.fish_memory.get(&bank.body_id) {
+        let fish = || match person.fish_memory.get(&bank.body_id) {
             Some(mem) => (
                 crate::fish::fish_rate(
                     i64::from(person.skills.fish_rate),
@@ -1176,6 +1178,11 @@ pub fn food_sources(
                 (rate, full * i64::from(share.0) / 1_000)
             }
         };
+        let (rate, stock_kcal) = match last {
+            Some((body, found)) if body == bank.body_id => found,
+            _ => fish(),
+        };
+        last = Some((bank.body_id, (rate, stock_kcal)));
         if rate > 0 {
             out.push(FoodSource {
                 at: bank.point,

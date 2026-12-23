@@ -242,6 +242,12 @@ fn toil(
         mouths * i64::from(config.store_kcal_per_day.0) * i64::from(config.home_outlook_days);
     let mut best = MINUTES_PER_DAY;
     for s in sources {
+        let way = distance_sq(at, s.at);
+        // Too far to beat the best so far, however little work it is there.
+        let farthest = best.max(0) * speed / 2;
+        if way >= (farthest * farthest) as u64 {
+            continue;
+        }
         let full = s.rate * i64::from(skill.0) / i64::from(skill.1.max(1));
         let left = s.stock_kcal - (eaten / 2).min(s.stock_kcal);
         let rate = full * left / s.stock_kcal.max(1);
@@ -251,7 +257,7 @@ fn toil(
         let work = need * 60 / rate;
         // Nearer than this it beats the best so far.
         let within = (best - work) * speed / 2;
-        if within > 0 && distance_sq(at, s.at) < (within * within) as u64 {
+        if within > 0 && way < (within * within) as u64 {
             best = work + 2 * i64::from(distance(at, s.at).0) / speed;
         }
     }
