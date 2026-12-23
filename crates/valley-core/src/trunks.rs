@@ -1,7 +1,7 @@
 //! The bends a walk makes round the trees that stand in its way.
 
 use crate::config::ValleyConfig;
-use crate::geometry::distance_sq;
+use crate::geometry::{distance_sq, isqrt_u64};
 use crate::nature::{PersonNature, person_config};
 use crate::places::{PATCH_CM, PlaceStocks, PlaceTable};
 use crate::routes::{
@@ -49,7 +49,7 @@ fn touches(a: PointCm, b: PointCm, trunk: &Trunk) -> bool {
 
 /// The point `far` cm from `c` in the direction `(dx, dy)`.
 fn beside(c: PointCm, dx: i64, dy: i64, far: i64) -> PointCm {
-    let length = ((dx * dx + dy * dy) as u64).isqrt().max(1) as i64;
+    let length = isqrt_u64((dx * dx + dy * dy) as u64).max(1) as i64;
     let part = |d: i64| ((2 * d * far + length).div_euclid(2 * length)) as i32;
     PointCm::new(Cm(c.x.0 + part(dx)), Cm(c.y.0 + part(dy)))
 }
@@ -274,7 +274,7 @@ pub fn round_trunks(
                         if square >= clear * clear {
                             clear
                         } else {
-                            (square as u64).isqrt() as i64
+                            isqrt_u64(square as u64) as i64
                         }
                     };
                     let mut room = within(start);
@@ -298,7 +298,7 @@ pub fn round_trunks(
                     }
                     let trunk = Trunk { at, room };
                     if touches(a, b, &trunk) && !beside {
-                        let along = begin + distance_sq(a, near).isqrt() as i64;
+                        let along = begin + isqrt_u64(distance_sq(a, near)) as i64;
                         bends.push((along - run, along + run));
                     }
                     if !trunks.iter().any(|t| t.at == at) {

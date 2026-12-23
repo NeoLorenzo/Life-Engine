@@ -9,7 +9,7 @@ use crate::banks::{cross_xy, point_segment_dist_sq_le};
 pub use crate::body::TIME_UNITS_PER_MINUTE;
 use crate::body::{BodyRoute, BodyRouteSegment};
 use crate::config::ValleyConfig;
-use crate::geometry::{distance, distance_sq};
+use crate::geometry::{distance, distance_sq, isqrt_u64};
 use crate::layout::ValleyLayout;
 use crate::mesh::{
     ChunkLinks, GROUND_AREA, GroundMesh, MeshSettings, NEAR_CM, build_chunk_links, build_mesh,
@@ -513,7 +513,7 @@ fn scaled_dist_sq(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> u128 {
 
 #[inline]
 fn isqrt_ceil_u64(n: u64) -> u64 {
-    let root = n.isqrt();
+    let root = isqrt_u64(n);
     if root * root == n { root } else { root + 1 }
 }
 
@@ -523,7 +523,7 @@ pub(crate) fn scaled_dist_floor(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
     let dy = (by2 - ay2).wrapping_mul(ASTAR_SCALE as i64);
     if (bx2 - ax2).unsigned_abs() < 2_900_000 && (by2 - ay2).unsigned_abs() < 2_900_000 {
         let sq = (dx as u64).wrapping_mul(dx as u64) + (dy as u64).wrapping_mul(dy as u64);
-        sq.isqrt() as i64
+        isqrt_u64(sq) as i64
     } else {
         scaled_dist_sq(ax2, ay2, bx2, by2).isqrt() as i64
     }
@@ -2711,7 +2711,7 @@ pub(crate) fn segment_on(
     let mesh = &nav.mesh;
     let dx = i64::from(piece.x1) - i64::from(piece.x0);
     let dy = i64::from(piece.y1) - i64::from(piece.y0);
-    let length_cm = Cm(((dx * dx + dy * dy) as u64).isqrt() as i32);
+    let length_cm = Cm(isqrt_u64((dx * dx + dy * dy) as u64) as i32);
     if length_cm.0 == 0 {
         return None;
     }
