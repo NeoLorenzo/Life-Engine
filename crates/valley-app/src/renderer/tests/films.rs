@@ -265,7 +265,7 @@ fn films_of_movements() {
                     points: vec![([far.x, from, far.y], 0.0), (on, 12.0 / 75.0)],
                 });
             }
-            let eye = (0.80, 3.4, 0.16, 0.55);
+            let eye = (0.86, 4.7, 0.16, 0.55);
             set.go(eye, 0.0);
             if task == T::Throw {
                 let moments: [f32; N] = if set.snap.persons[0].carrying.with_bow {
@@ -308,7 +308,7 @@ fn films_of_movements() {
         if !wanted(name) {
             continue;
         }
-        let eye = (0.70, 3.6, 0.22, 0.75);
+        let eye = (0.80, 4.7, 0.22, 0.75);
         set.only(at, Vec2::X).task = tasks[3];
         set.go(eye, 0.0);
         let mut pictures = Vec::new();
@@ -376,10 +376,10 @@ fn peeled_trunks() {
         set.go((1.0, 4.0, 0.12, 0.0), 0.0);
         let mut pictures = Vec::new();
         // From the side, then from behind the shoulder.
-        for (turn, step) in [(1.25, 1.5), (2.6, 7.0)] {
+        for (turn, step) in [(1.35, 1.5), (2.2, 7.6)] {
             for _ in 0..6 {
                 let way = stand(&set);
-                let eye = (1.05, 3.6, 0.10, way.x.atan2(way.z) + turn);
+                let eye = (0.92, 4.4, 0.10, way.x.atan2(way.z) + turn);
                 set.go(eye, step);
                 pictures.push(set.cut());
             }
@@ -391,9 +391,14 @@ fn peeled_trunks() {
         (set.snap.persons[0].work, set.snap.persons[0].plant) = (None, None);
         set.studio.scratch = FrameScratch::default();
         let mut pictures = Vec::new();
-        for cm in [200, 750, 2_000] {
+        let days = i64::from(set.snap.fibre.days_per_year as i32);
+        for (cm, days) in [(750, 3), (1_350, days / 4), (2_000, days * 2)] {
+            let minute = set.snap.minute as i64;
+            // Two strips are fresh every time.
+            let ages = vec![(cm - 400, minute - days * 1_440), (cm, minute)];
+            set.snap.fibre.peeled.insert(tree, ages);
             set.snap.fibre.taken.insert(tree, cm);
-            for turn in [PI, PI + 0.9] {
+            for turn in [PI - 0.5, PI + 0.4] {
                 set.studio.scratch = FrameScratch::default();
                 let yaw = way.x.atan2(way.z) + turn;
                 let camera = set.camera(plan(foot), (1.25, 4.6, 0.02, yaw));
