@@ -197,11 +197,14 @@ fn small_fish_are_common_and_big_ones_rare() {
 }
 
 /// Every fish somebody has, on the way, on the racks and in the store, is no heavier than the
-/// biggest there is, and many are there at the weight they came out of the water with.
+/// biggest there is, and many are there at the weight they came out of the water with. What comes
+/// off the fire is a piece of one raw fish they had; it is eaten from at once, so it is seldom whole.
 #[test]
 fn a_fish_stays_one_fish_until_it_is_eaten() {
     let mut landed = BTreeSet::new();
     let mut kept: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    let mut raw: BTreeMap<usize, i32> = BTreeMap::new();
+    let mut cooked = 0;
     watch_in(skilled(), 24, |state| {
         let most = *fish_there_are(&state.config).end();
         for end in ended(state).filter(|e| e.task.kind == TaskKind::Fish) {
@@ -209,6 +212,18 @@ fn a_fish_stays_one_fish_until_it_is_eaten() {
             let rate = task.production_per_hour;
             let fish = landings(&state.config, id, rate, task.start_minute, end.minute);
             landed.extend(fish.map(|fish| fish.kcal.0));
+        }
+        for p in &state.foragers {
+            let lots = || p.carried.iter().chain(&p.store);
+            for lot in lots() {
+                if lot.food == FoodKind::CookedFish && lot.harvest_tick == state.minute {
+                    let had = raw.get(&p.id).copied().unwrap_or(0);
+                    assert!(lot.kcal.0 <= had, "cooked {} of {had}", lot.kcal.0);
+                    cooked += 1;
+                }
+            }
+            let fish = lots().filter(|lot| lot.food == FoodKind::Fish);
+            raw.insert(p.id, fish.map(|lot| lot.kcal.0).max().unwrap_or(0));
         }
         if state.minute.0 % 60 != 0 {
             return;
@@ -223,7 +238,6 @@ fn a_fish_stays_one_fish_until_it_is_eaten() {
             for lot in p.carried.iter().chain(&p.store) {
                 match lot.food {
                     FoodKind::Fish => see("fresh", lot.kcal.0),
-                    FoodKind::CookedFish => see("cooked", lot.kcal.0),
                     FoodKind::DriedFish => see("dried", lot.kcal.0),
                     _ => {}
                 }
@@ -235,7 +249,8 @@ fn a_fish_stays_one_fish_until_it_is_eaten() {
             }
         }
     });
-    for what in ["fresh", "cooked", "hung", "dried"] {
+    assert!(cooked > 0);
+    for what in ["fresh", "hung", "dried"] {
         let (all, whole) = kept.get(what).copied().unwrap_or_default();
         assert!(all > 0 && whole * 2 > all, "{what}: {whole} of {all} whole");
     }
