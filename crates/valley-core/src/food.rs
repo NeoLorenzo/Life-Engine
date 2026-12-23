@@ -7,6 +7,7 @@ use crate::places::thicket_capacity;
 pub use crate::tasks::food_kg;
 use crate::units::{Kcal, Minute};
 use crate::view::PlaceKind;
+use crate::year::share_of_year;
 
 /// The foods: berries from bushes, hazelnuts from hazels, and fish from water bodies, hares and
 /// deer, which are raw until someone cooks them.
@@ -280,7 +281,9 @@ pub fn carried_by_food(lots: &[FoodLot]) -> FoodByKind {
 pub const fn shelf_life_of(config: &ValleyConfig, food: FoodKind) -> i32 {
     match food {
         FoodKind::Berries => config.berry_shelf_life_hours,
-        FoodKind::Nuts => config.nut_shelf_life_hours,
+        FoodKind::Nuts => {
+            share_of_year(config.days_per_year, config.nut_shelf_life_hours as i64) as i32
+        }
         FoodKind::Fish => config.fish_shelf_life_hours,
         FoodKind::CookedFish | FoodKind::CookedHare | FoodKind::CookedVenison => {
             config.cooked_fish_shelf_life_hours
@@ -480,8 +483,9 @@ mod tests {
         assert_eq!(spoils_in(&config, &lots, Minute(0)), Some(24 * 60));
         assert_eq!(spoil(&config, &lots, Minute(24 * 60)).spoiled_kcal, 50);
         assert_eq!(spoil(&config, &lots, Minute(48 * 60)).spoiled_kcal, 80);
-        assert_eq!(spoil(&config, &lots, Minute(8_759 * 60)).lots.len(), 1);
-        assert!(spoil(&config, &lots, Minute(8_760 * 60)).lots.is_empty());
+        let year = i64::from(config.days_per_year) * 24;
+        assert_eq!(spoil(&config, &lots, Minute((year - 1) * 60)).lots.len(), 1);
+        assert!(spoil(&config, &lots, Minute(year * 60)).lots.is_empty());
     }
 
     #[test]

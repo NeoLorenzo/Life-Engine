@@ -6,6 +6,7 @@ use valley_core::calendar::{arrival_day, is_warm_half, window_days};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::fish::{FishStock, grow_lake, lake_capacity};
+use valley_core::food::{FoodKind, shelf_life_of};
 use valley_core::places::{PlaceStocks, harvest_of, regrow_places};
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 use valley_core::view::PlaceKind;
@@ -167,4 +168,12 @@ fn hares_have_as_many_generations_in_a_childhood() {
     let found = YEARS.map(hares);
     alike("days until a hare is grown", &found.map(|f| f.1), 3);
     alike("young of a hare in a year", &found.map(|f| f.0), 15);
+}
+
+#[test]
+fn nuts_last_a_year() {
+    for y in YEARS {
+        let config = &small(y).config;
+        assert_eq!(shelf_life_of(config, FoodKind::Nuts), 24 * y);
+    }
 }

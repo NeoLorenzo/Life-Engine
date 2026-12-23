@@ -652,6 +652,7 @@ pub struct ValleyConfig {
     pub practice_minutes_per_day: Minute,
     pub climb_minutes_per_metre: Minute,
     pub berry_shelf_life_hours: i32,
+    /// Real hours, a year of them. See `food::shelf_life_of` for the days of the valley.
     pub nut_shelf_life_hours: i32,
     pub fish_shelf_life_hours: i32,
     pub cooked_fish_shelf_life_hours: i32,
@@ -1445,8 +1446,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "nut_shelf_life_hours",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedHours,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalHours,
         min: 1,
         max: 87_600,
         default: 8_760,
