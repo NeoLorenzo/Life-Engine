@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::calendar::is_daylight;
 use crate::carcass::Remains;
 use crate::cord::hands_full;
 use crate::deer::{Doing, walk_past_quietly};
@@ -24,6 +25,8 @@ use crate::units::{Cm, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 /// How far people make out a deer in the open, and a hare that moves or sits.
 const SEE_DEER_CM: i64 = 15_000;
 const SEE_HARE_CM: i64 = 4_000;
+/// How far off they still know the one they are after.
+const KNOWN_HARE_CM: i64 = 10_000;
 /// How far they look for a spear they threw.
 const FETCH_CM: i64 = 15_000;
 /// Hiding places they keep in mind, how long tracks tell them anything, and how far from the way
@@ -305,7 +308,8 @@ pub(crate) fn aim(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mar
             marks.extend(herd.members.iter().map(|&m| Mark::Deer(m)));
         }
     }
-    for (hare, pose) in state.hares.poses(&state.config, minute.0 * 60) {
+    let hares = &state.hares;
+    for (hare, pose) in hares.poses_near(&state.config, minute.0 * 60, here, 2 * most) {
         if far(pose.point) < 2 * most {
             marks.push(Mark::Hare(hare.id));
         }
@@ -375,14 +379,16 @@ fn game(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mark, PointCm
             }
         }
     }
-    for (hare, pose) in state.hares.poses(&state.config, second) {
+    let hares = &state.hares;
+    for (hare, pose) in hares.poses_near(&state.config, second, here, KNOWN_HARE_CM) {
         let reach = match pose.doing {
             hares::Doing::Feeding | hares::Doing::Hopping => SEE_HARE_CM,
             hares::Doing::Resting => SITS_CM,
             hares::Doing::Running | hares::Doing::Caught => continue,
         };
-        let knows = saw
-            .is_some_and(|s| s.1 == hare.id && minute.0 - s.0.0 <= 3 && far(pose.point) <= 10_000);
+        let knows = saw.is_some_and(|s| {
+            s.1 == hare.id && minute.0 - s.0.0 <= 3 && far(pose.point) <= KNOWN_HARE_CM
+        });
         if knows || far(pose.point) <= reach {
             see(far(pose.point), Mark::Hare(hare.id), pose.point);
         }
@@ -476,7 +482,8 @@ pub fn hunt_seen(state: &ValleyState, id: usize, minute: Minute) -> Option<HuntS
         }
         .filter(|q| !p.hunting.gave_up.contains(q));
     }
-    if is_armed(state, id) {
+    // Nobody hunts in the dark.
+    if is_armed(state, id) && is_daylight(&state.config, minute) {
         seen.can_throw = aim(state, id, minute).is_some();
         seen.game = game(state, id, minute);
     }
@@ -531,9 +538,25 @@ fn notice_tracks(state: &mut ValleyState, id: usize, minute: Minute, way: &[(Poi
     };
     let now = minute.0 * 60;
     let mut read: Vec<(u16, u16)> = Vec::new();
+    // Nearly all ways of deer lie wholly to one side of the walk.
+    let ends = |points: &mut dyn Iterator<Item = PointCm>| {
+        points.fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |b, p| {
+            [
+                b[0].min(p.x.0),
+                b[1].min(p.y.0),
+                b[2].max(p.x.0),
+                b[3].max(p.y.0),
+            ]
+        })
+    };
+    let walk = ends(&mut way.iter().map(|w| w.0));
     for herd in &state.deer.herds {
         for (from, to, second) in herd.went(now - MINUTES_PER_DAY * 60, now) {
             let (c, d) = (land.node(from), land.node(to));
+            let deer = ends(&mut [c, d].into_iter());
+            if (0..2).any(|i| deer[i] > walk[i + 2] || deer[i + 2] < walk[i]) {
+                continue;
+            }
             let (off, _, _) = away_from_line(between(first, last, 1, 2), c, d);
             if off > 2 * i64::from(distance(first, last).0) + 10_000 {
                 continue;

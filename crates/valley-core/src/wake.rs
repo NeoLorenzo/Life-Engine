@@ -73,7 +73,7 @@ use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::ways::{WalkFound, remember_walk};
 use crate::weapons::{
-    Craft, make_weapon, making_left, pass_on_weapons, pick_up, show_weapons, skin_hare,
+    Craft, edge_lasts, make_weapon, making_left, pass_on_weapons, pick_up, show_weapons, skin_hare,
     think_of_bows, think_of_spears, throw,
 };
 use crate::work::{tend_fire, warmth_at};
@@ -563,7 +563,7 @@ fn schedule_task(
             let burns = light_fire(state, id, minute, &mut before_events);
             assert!(burns, "they have a fire or the wood for one");
         }
-        let edge = state.foragers[id].gear.edge_minutes(&state.config);
+        let edge = edge_lasts(state, id, craft);
         let light = light_left(&state.config, &state.foragers[id], minute);
         let left = making_left(state, id, craft);
         end = minute.0 + left.min(edge).min(light).max(1);

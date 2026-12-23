@@ -662,15 +662,27 @@ fn a_stave_at_home_is_worked_on_by_firelight() {
     (t.nettles_cut, t.nettles_regrown) = (t.nettles_cut + stems, t.nettles_regrown + stems);
     (t.fibre_twisted, t.cord_made) = (t.fibre_twisted + length, t.cord_made + length);
     let (start, mut evenings) = (s.minute.0, 0);
-    for quarter in 1..=4 * 24 * 4 {
-        advance_valley(&mut s, Minute(start + quarter * 15));
-        assert_eq!(broken(&s), [""; 0]);
+    let mut pieces = BTreeSet::new();
+    for minute in 1..=4 * MINUTES_PER_DAY {
+        advance_valley(&mut s, Minute(start + minute));
         let dark = !valley_core::forager::is_daylight(&s.config, s.minute);
         let task = s.foragers[maker].task.as_ref();
-        let works = task.is_some_and(|t| t.reason == ActionReason::MakingABow);
-        evenings += i32::from(works && dark);
+        let Some(work) = task.filter(|t| t.reason == ActionReason::MakingABow) else {
+            continue;
+        };
+        evenings += i32::from(dark);
+        pieces.insert((work.start_minute, work.end_minute));
+        if minute % 15 == 0 {
+            assert_eq!(broken(&s), [""; 0]);
+        }
     }
-    assert!(evenings >= 8, "{evenings} quarters of an hour by firelight");
+    assert!(evenings >= 120, "{evenings} minutes by firelight");
+    let short = pieces.iter().filter(|p| p.1.0 - p.0.0 <= 2).count();
+    assert!(
+        short * 4 < pieces.len(),
+        "{short} of {} pieces are of a minute or two",
+        pieces.len()
+    );
 }
 
 #[test]

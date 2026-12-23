@@ -121,13 +121,13 @@ impl Craft {
         matches!(self, Self::Spear | Self::Arrow)
     }
 
-    /// How much of `minutes` of work wears a flake down. The rest goes on turning a point over the
+    /// One in how many minutes of work wears a flake down. The rest go on turning a point over the
     /// fire and scraping off the char, or on bending a bow to see where it is still too stiff.
-    const fn cutting(self, minutes: i64) -> i64 {
+    const fn cuts_one_in(self) -> i64 {
         match self {
-            Self::Pole | Self::Stave | Self::Shafts => minutes,
-            Self::Spear | Self::Arrow => minutes / 2,
-            Self::Bow => minutes / 3,
+            Self::Pole | Self::Stave | Self::Shafts => 1,
+            Self::Spear | Self::Arrow => 2,
+            Self::Bow => 3,
         }
     }
 }
@@ -531,6 +531,14 @@ pub(crate) fn making_left(state: &ValleyState, id: usize, craft: Craft) -> i64 {
     (craft.minutes(&state.config) - state.foragers[id].weapons.worked[craft as usize]).max(1)
 }
 
+/// Minutes of work on something until the flakes that somebody has are blunt.
+pub(crate) fn edge_lasts(state: &ValleyState, id: usize, craft: Craft) -> i64 {
+    let person = &state.foragers[id];
+    let worked = person.weapons.worked[craft as usize];
+    let n = craft.cuts_one_in();
+    person.gear.edge_minutes(&state.config) * n - worked % n
+}
+
 /// Works on something for some minutes. Returns what there is to tell when it is done.
 pub(crate) fn make_weapon(
     state: &mut ValleyState,
@@ -539,7 +547,11 @@ pub(crate) fn make_weapon(
     minutes: i64,
 ) -> Option<HuntNews> {
     let done = minutes >= making_left(state, id, craft);
-    cut(state, id, craft.cutting(minutes));
+    let (n, worked) = (
+        craft.cuts_one_in(),
+        state.foragers[id].weapons.worked[craft as usize],
+    );
+    cut(state, id, (worked + minutes) / n - worked / n);
     let weapons = &mut state.foragers[id].weapons;
     let worked = &mut weapons.worked[craft as usize];
     if !done {

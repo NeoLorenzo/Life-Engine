@@ -714,6 +714,31 @@ impl Hare {
         (Pose { point, doing }, None)
     }
 
+    /// Whether it may be within `reach` of a place in a step of its round: it keeps to the spots it
+    /// is between, or runs from where it was.
+    fn may_be_near(&self, land: &HareLand, step: i64, place: PointCm, reach: i64) -> bool {
+        // A hare feeds and lies within the radius of a spot.
+        let reach = reach + i64::from(SPOT_RADIUS_CM) + 100;
+        let spot = |phase: u8, step: i64| land.spot(self.spot(phase, step));
+        let first = spot(self.phase, step);
+        let (mut low, mut high) = (first, first);
+        let mut take_in = |p: PointCm| {
+            low = PointCm::new(low.x.min(p.x), low.y.min(p.y));
+            high = PointCm::new(high.x.max(p.x), high.y.max(p.y));
+        };
+        take_in(spot(self.phase, step + 1));
+        if let Some(f) = &self.flight {
+            take_in(spot(f.old_phase, step));
+            take_in(spot(f.old_phase, step + 1));
+            [f.from, f.by, f.to].into_iter().for_each(&mut take_in);
+        }
+        if let Some(snare) = self.snare {
+            take_in(snare.at);
+        }
+        let gap = |a: Cm, b: Cm, p: Cm| i64::from((a.0 - p.0).max(p.0 - b.0));
+        gap(low.x, high.x, place.x).max(gap(low.y, high.y, place.y)) <= reach
+    }
+
     /// Runs off at a hundredth of a second to the next spot of its round, and goes on from there.
     fn flee(&mut self, land: &HareLand, cs: i64, from: PointCm, step: i64) {
         self.flight = Some(Flight {
@@ -856,6 +881,23 @@ impl Hares {
         let time = time_at(config, second);
         self.list
             .iter()
+            .map(move |h| (h, h.pose_at(&self.land, time, second * 100).0))
+    }
+
+    /// Where the hares are that are within `reach` of a place, and some that are further off, in
+    /// order of id.
+    pub(crate) fn poses_near<'a>(
+        &'a self,
+        config: &ValleyConfig,
+        second: i64,
+        place: PointCm,
+        reach: i64,
+    ) -> impl Iterator<Item = (&'a Hare, Pose)> + 'a {
+        let time = time_at(config, second);
+        let step = time.step();
+        self.list
+            .iter()
+            .filter(move |h| h.may_be_near(&self.land, step, place, reach))
             .map(move |h| (h, h.pose_at(&self.land, time, second * 100).0))
     }
 
@@ -1168,5 +1210,44 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
             flight: None,
             snare: None,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The quick look round misses no hare, not even one that has just been put to flight.
+    #[test]
+    fn the_hares_near_a_place_are_all_found() {
+        let mut state = crate::engine::create_valley(ValleyConfig::default()).unwrap();
+        let ids: Vec<u32> = state.hares.list.iter().map(|h| h.id).collect();
+        let config = state.config.clone();
+        let mut near = 0;
+        for i in 0..600_i64 {
+            let second = i * 1_237;
+            for id in ids.iter().skip(i as usize % 5).step_by(5) {
+                state.hares.startle(&config, *id, second * 100 - 300);
+            }
+            let someone = &state.hares.list[i as usize % ids.len()];
+            let p = state.hares.pose(&config, someone, second).point;
+            let place = PointCm::new(Cm(p.x.0 + 3_000), Cm(p.y.0 - 5_000));
+            let within = |x: &(&Hare, Pose)| i64::from(distance(x.1.point, place).0) <= 10_000;
+            let found = |all: Vec<(&Hare, Pose)>| -> Vec<(u32, PointCm)> {
+                all.iter()
+                    .filter(|x| within(x))
+                    .map(|x| (x.0.id, x.1.point))
+                    .collect()
+            };
+            let all = found(state.hares.poses(&config, second).collect());
+            let quick = found(
+                state
+                    .hares
+                    .poses_near(&config, second, place, 10_000)
+                    .collect(),
+            );
+            assert_eq!(all, quick, "second {second}");
+            near += all.len();
+        }
+        assert!(near > 600, "{near}");
     }
 }
