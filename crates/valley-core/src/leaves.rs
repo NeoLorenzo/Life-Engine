@@ -10,7 +10,7 @@ use crate::huts::{Hut, hut_leaves, hut_over, wind_kcal_per_hour};
 use crate::kin::{can_walk, children_at_home, parents_at_hearth};
 use crate::nature::{PersonNature, trait_factor};
 use crate::places::{PlaceStocks, PlaceTable, Taken};
-use crate::tasks::{ActionReason, TaskKind, Warmth, night_cost_of};
+use crate::tasks::{ActionReason, TaskKind, Warmth, night_cost_of_rates};
 use crate::trade::NIGHT_HOURS;
 use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::work::warmth_at;
@@ -162,7 +162,6 @@ pub(crate) fn for_body(config: &ValleyConfig, nature: &PersonNature, extra: Kcal
 /// leaves cover.
 pub(crate) fn night_rate(
     state: &ValleyState,
-    personal: &ValleyConfig,
     id: usize,
     kind: TaskKind,
     daylight: bool,
@@ -170,8 +169,9 @@ pub(crate) fn night_rate(
 ) -> Kcal {
     let config = &state.config;
     let person = &state.foragers[id];
+    let rates = &person.nature.rates;
     let home = at_hearth(person);
-    let open = night_cost_of(personal, kind, warmth_at(daylight, fire, false)).0;
+    let open = night_cost_of_rates(rates, kind, warmth_at(daylight, fire, false)).0;
     let mut rate = open;
     if home && let Some(hut) = hut_over(state, id) {
         let hut = &state.huts[hut];
@@ -179,7 +179,7 @@ pub(crate) fn night_rate(
             Warmth::Hut if hut.tier.closed() => Warmth::ClosedHut,
             warmth => warmth,
         };
-        let inside = night_cost_of(personal, kind, warmth).0;
+        let inside = night_cost_of_rates(rates, kind, warmth).0;
         rate -= (open - inside) * cover_of(config, hut).0 / 1_000;
     }
     if kind == TaskKind::Sleep {

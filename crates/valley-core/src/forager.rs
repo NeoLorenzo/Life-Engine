@@ -489,9 +489,12 @@ struct StockExpecter {
     normal: i64,
     capacity: i64,
     grown_today: i64,
+    delta_today: i64,
+    wd_day: i64,
     start_minute: i64,
     today: i64,
-    loss_per_mille: i64,
+    today_start_minute: i64,
+    keep_per_mille: i64,
 }
 
 impl StockExpecter {
@@ -536,9 +539,12 @@ impl StockExpecter {
             normal,
             capacity,
             grown_today,
+            delta_today: 0,
+            wd_day,
             start_minute,
             today: minute.day(),
-            loss_per_mille: i64::from(loss.0),
+            today_start_minute: minute.day() * MINUTES_PER_DAY,
+            keep_per_mille: 1_000 - i64::from(loss.0),
         }
     }
 
@@ -569,6 +575,10 @@ impl StockExpecter {
         let scale = |v: i64| (i128::from(v) * found).div_euclid(usual) as i64;
         self.normal = scale(self.normal);
         self.grown_today = scale(self.grown_today);
+        if self.in_window {
+            let since_today = (self.normal * (self.wd_day - self.start + 1)).div_euclid(self.days);
+            self.delta_today = self.grown_today - since_today;
+        }
         self
     }
 
@@ -583,32 +593,55 @@ impl StockExpecter {
         }
     }
 
+    /// What a place of `plants` bushes holds, given a `seen` entry already known to be from this season.
+    #[inline]
+    fn expected_checked(&self, plants: i32, seen: &Checked) -> i32 {
+        if !self.in_window {
+            let mut left = i64::from(seen.stock);
+            if left <= 0 || seen.minute >= self.today_start_minute {
+                return left as i32;
+            }
+            let seen_day = if seen.minute >= 0 {
+                seen.minute / MINUTES_PER_DAY
+            } else {
+                seen.minute.div_euclid(MINUTES_PER_DAY)
+            };
+            let keep = self.keep_per_mille;
+            for _ in seen_day..self.today {
+                if left == 0 {
+                    break;
+                }
+                left = (left * keep) / 1_000;
+            }
+            return left as i32;
+        }
+        let plants = i64::from(plants);
+        if seen.minute >= self.today_start_minute {
+            return (i64::from(seen.stock) + self.delta_today * plants)
+                .min(self.capacity * plants) as i32;
+        }
+        let day = if seen.minute >= 0 {
+            seen.minute / MINUTES_PER_DAY
+        } else {
+            seen.minute.div_euclid(MINUTES_PER_DAY)
+        };
+        let seen_day = (day + self.arrival).rem_euclid(self.dpy);
+        let since_grown = if seen_day >= self.start && seen_day < self.end {
+            (self.normal * (seen_day - self.start + 1)).div_euclid(self.days)
+        } else {
+            0
+        };
+        (i64::from(seen.stock) + (self.grown_today - since_grown) * plants)
+            .min(self.capacity * plants) as i32
+    }
+
     /// What a place of `plants` bushes holds, given what was found there this season.
     #[inline]
     fn expected(&self, plants: i32, seen: Option<&Checked>, share_per_mille: PerMille) -> i32 {
         let Some(seen) = seen.filter(|c| c.minute >= self.start_minute) else {
             return self.unchecked_stock(plants, share_per_mille);
         };
-        if !self.in_window {
-            let mut left = i64::from(seen.stock);
-            for _ in seen.minute.div_euclid(MINUTES_PER_DAY)..self.today {
-                if left == 0 {
-                    break;
-                }
-                left = (left * (1_000 - self.loss_per_mille)).div_euclid(1_000);
-            }
-            return left as i32;
-        }
-        let seen_day =
-            (seen.minute.div_euclid(MINUTES_PER_DAY) + self.arrival).rem_euclid(self.dpy);
-        let since_grown = if seen_day >= self.start && seen_day < self.end {
-            (self.normal * (seen_day - self.start + 1)).div_euclid(self.days)
-        } else {
-            0
-        };
-        let plants = i64::from(plants);
-        (i64::from(seen.stock) + (self.grown_today - since_grown) * plants)
-            .min(self.capacity * plants) as i32
+        self.expected_checked(plants, seen)
     }
 }
 
@@ -1368,15 +1401,20 @@ struct BushSearch<'v, 'a> {
     person_height: i32,
     daylight: i64,
     pick_cost: i32,
+    floor: Score,
 }
 
 impl BushSearch<'_, '_> {
     /// Keeps place `id` in `best` if its expected `stock` is worth more for the time, or as much
     /// but nearer by, and it can be reached and left before dark.
     #[allow(clippy::too_many_arguments)]
+    #[inline]
     fn weigh(
         &self,
         id: usize,
+        kind: PlaceKind,
+        plants: i32,
+        cap_per_plant: i64,
         stock: i32,
         full_rate: i32,
         best: &mut BestBushes,
@@ -1384,30 +1422,45 @@ impl BushSearch<'_, '_> {
         shared: &mut SharedNavScratch,
         first_tri: &mut Option<Option<usize>>,
     ) {
-        let view = self.view;
-        let (person, places) = (view.person, view.places);
-        let capacity = i64::from(places.capacity(view.config, id)).max(1);
-        let rate = (i64::from(full_rate) * i64::from(stock)).div_euclid(capacity) as i32;
-        if stock <= 0 || rate <= self.pick_cost {
+        if stock <= 0 {
             return;
         }
+        let capacity = (i64::from(plants) * cap_per_plant).max(1);
+        let rate = (i64::from(full_rate) * i64::from(stock) / capacity) as i32;
+        if rate <= self.pick_cost {
+            return;
+        }
+        let bar = self.floor.max(best.score);
+        if Score::whole(i64::from(rate)).lt(bar) {
+            return;
+        }
+        if stock < rate && Score::of_work(rate, stock, 0).lt(bar) {
+            return;
+        }
+        let view = self.view;
+        let (person, places) = (view.person, view.places);
         let target = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
-        let travel_to =
-            |rise: i32| estimate_minutes(view.config, person.position, target, self.speed, rise).0;
-        if Score::of_work(rate, stock, travel_to(0)).lt(best.score)
+        let dist_sq = distance_sq(person.position, target);
+        let speed_i64 = i64::from(self.speed.max(1));
+        let dist_cm = i64::from(crate::geometry::isqrt_u64(dist_sq) as i32);
+        let flat_milli = (dist_cm * 1_000 + speed_i64 - 1) / speed_i64;
+        let flat_travel = (flat_milli + 999) / 1_000;
+        if Score::of_work(rate, stock, flat_travel).lt(bar)
             || !may_work_at(person, target, places.is_at(person.position, id))
         {
             return;
         }
-        let travel = travel_to(view.place_heights[id] - self.person_height);
+        let climb_cm = (view.place_heights[id] - self.person_height).max(0);
+        let climb_milli = view.config.climb_minutes_per_metre.0 * i64::from(climb_cm) * 10;
+        let travel = (flat_milli + climb_milli + 999) / 1_000;
         let home = estimate_minutes(view.config, target, person.hearth, self.speed, 0).0;
         if travel + home + 1 > self.daylight {
             return;
         }
         let score = Score::of_work(rate, stock, travel);
-        let dist_sq = distance_sq(person.position, target);
-        let better = score.gt(best.score)
-            || (score.eq_val(best.score) && (dist_sq, id) < (best.dist_sq, best.id));
+        let better = !score.lt(self.floor)
+            && (score.gt(best.score)
+                || (score.eq_val(best.score) && (dist_sq, id) < (best.dist_sq, best.id)));
         if better && reachability_place(view, Some(id), target, first_tri, kcache, shared) {
             *best = BestBushes {
                 score,
@@ -1415,7 +1468,7 @@ impl BushSearch<'_, '_> {
                 id,
                 rate,
                 stock,
-                kind: places.kind[id],
+                kind,
             };
         }
     }
@@ -2232,6 +2285,7 @@ fn food_goal_body(
     };
 
     let mut floor = Score::NEG_ONE;
+    let mut store_floor = Score::NEG_ONE;
     if !for_store {
         let score_of = |target: PointCm,
                         rate: i32,
@@ -2262,13 +2316,14 @@ fn food_goal_body(
             }
         };
         if stored > 0 {
-            floor = score_of(
+            store_floor = score_of(
                 person.hearth,
                 view.config.store_kcal_per_hour.0,
                 first_tri,
                 kcache,
                 shared,
             );
+            floor = store_floor;
         }
         if full_fish > pick_cost {
             let nearest = nearest_banks_scratch(
@@ -2303,12 +2358,14 @@ fn food_goal_body(
     let speed_i128 = i128::from(speed.max(1));
     let share = person.expected_share(view.config);
     let memory = &person.memory;
+    let bush_floor = store_floor;
     let search = BushSearch {
         view,
         speed,
         person_height,
         daylight,
         pick_cost,
+        floor: bush_floor,
     };
     let mut found = BestBushes {
         score: Score::NEG_ONE,
@@ -2328,17 +2385,40 @@ fn food_goal_body(
             continue;
         }
         let expect = StockExpecter::for_person(view.config, person, kind, view.minute);
+        let cap = i64::from(capacity_of(view.config, kind)).max(1);
         let checked = &memory.checked[kind as usize];
-        for (&id, seen) in checked {
+        let in_window = expect.in_window;
+        for &(id_u32, ref seen) in checked.as_slice() {
             if seen.minute >= expect.start_minute {
-                let id = id as usize;
-                let stock = expect.expected(places.plant_count(id), Some(seen), share);
-                search.weigh(id, stock, full, &mut found, kcache, shared, first_tri);
+                if !in_window {
+                    if seen.stock <= 0 {
+                        continue;
+                    }
+                    let id = id_u32 as usize;
+                    let plants = places.plant_count(id);
+                    let capacity = (i64::from(plants) * cap).max(1);
+                    let max_rate = (i64::from(full) * i64::from(seen.stock) / capacity) as i32;
+                    if max_rate <= pick_cost
+                        || Score::whole(i64::from(max_rate)).lt(bush_floor.max(found.score))
+                    {
+                        continue;
+                    }
+                    let stock = expect.expected_checked(plants, seen);
+                    search.weigh(
+                        id, kind, plants, cap, stock, full, &mut found, kcache, shared, first_tri,
+                    );
+                } else {
+                    let id = id_u32 as usize;
+                    let plants = places.plant_count(id);
+                    let stock = expect.expected_checked(plants, seen);
+                    search.weigh(
+                        id, kind, plants, cap, stock, full, &mut found, kcache, shared, first_tri,
+                    );
+                }
             }
         }
         // Bushes not checked this season are all expected to be equally full, so the search can stop
         // once walking further costs more than any of them could bring.
-        let cap = i64::from(capacity_of(view.config, kind)).max(1);
         let each = i64::from(expect.unchecked_stock(1_000, share));
         let most = ceil_div(i128::from(full) * i128::from(each), i128::from(cap) * 1_000) as i32;
         if most <= pick_cost || memory.known_places[kind as usize] == 0 {
@@ -2361,8 +2441,12 @@ fn food_goal_body(
                             .get(&(id as u32))
                             .is_none_or(|c| c.minute < expect.start_minute);
                         if unchecked {
-                            let stock = expect.unchecked_stock(places.plant_count(id), share);
-                            search.weigh(id, stock, full, &mut found, kcache, shared, first_tri);
+                            let plants = places.plant_count(id);
+                            let stock = expect.unchecked_stock(plants, share);
+                            search.weigh(
+                                id, kind, plants, cap, stock, full, &mut found, kcache, shared,
+                                first_tri,
+                            );
                         }
                     }
                 }

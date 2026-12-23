@@ -4,7 +4,9 @@
 use crate::axes::{
     AxeExchangeEvent, begin_axe, cut_at, exchange_axes, log_cut, nearest_known, work_axe,
 };
-use crate::body::{energy_at_map, first_threshold_minute_map, water_at_map, water_thresholds};
+use crate::body::{
+    energy_at_map, first_threshold_minute_for_nature_map, water_at_map, water_thresholds,
+};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::carcass::{cut_up, cutting_left};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
@@ -57,7 +59,6 @@ use crate::kin::{
 use crate::leaves::{bedding_of, drop_leaves, lay_leaves, leaf_load, leaves_of_a_tree, night_rate};
 use crate::lifecycle::{age_of, birth_due, deliver};
 use crate::lore::{self, AXES, How, learn};
-use crate::nature::person_config;
 use crate::nursing::{feed_children, milk_only, wants_feed};
 use crate::perception::{
     GroupFlag, ObservationContext, for_each_person_in_chunk, observe_at_scratch,
@@ -780,7 +781,6 @@ fn schedule_task(
     let fire = fire_warms(&state.foragers, &state.groups, &state.foragers[id]);
     let sheltered = state.sheltered_at(id);
     let warmth = warmth_at(light, fire, sheltered);
-    let pcfg = person_config(&state.config, &state.foragers[id].nature);
     let mut task = {
         let actor = state.foragers[id].task_actor();
         start_task(
@@ -803,7 +803,7 @@ fn schedule_task(
         .expect("task end minute must exceed start minute")
     };
     if task.feels_the_cold() {
-        task.energy_per_hour = night_rate(state, &pcfg, id, task.kind, light, fire);
+        task.energy_per_hour = night_rate(state, id, task.kind, light, fire);
     }
     task.group_id = state.foragers[id].group_id;
     task.whole_hut = Some(sheltered);
@@ -830,8 +830,12 @@ fn schedule_task(
         id as u32,
         WakeKind::End,
     ));
-    if let Some(threshold) = first_threshold_minute_map(&pcfg, &task, Some(&state.body_routes))
-        && threshold.minute < task.end_minute
+    if let Some(threshold) = first_threshold_minute_for_nature_map(
+        &state.config,
+        &state.foragers[id].nature,
+        &task,
+        Some(&state.body_routes),
+    ) && threshold.minute < task.end_minute
     {
         state.queue.schedule(WakeEntry::new(
             threshold.minute,
@@ -2503,7 +2507,6 @@ fn carried(
     let walk_start = walk.start_minute;
     state.foragers[id].child_kg = Kg::ZERO;
     let sheltered = state.sheltered_at(id);
-    let pcfg = person_config(&state.config, &state.foragers[id].nature);
     let mut task = {
         let actor = state.foragers[id].task_actor();
         start_task(
@@ -2532,8 +2535,12 @@ fn carried(
         id as u32,
         WakeKind::End,
     ));
-    if let Some(threshold) = first_threshold_minute_map(&pcfg, &task, Some(&state.body_routes))
-        && threshold.minute < end_minute
+    if let Some(threshold) = first_threshold_minute_for_nature_map(
+        &state.config,
+        &state.foragers[id].nature,
+        &task,
+        Some(&state.body_routes),
+    ) && threshold.minute < end_minute
     {
         state.queue.schedule(WakeEntry::new(
             threshold.minute,
