@@ -25,14 +25,16 @@ second approval. Choices made on the way are marked **Choice**.
     clears the rest away.
   - *Mending.* People weigh it as they weigh a better shelter: warmer nights and comfort, and the work
     on the next shelter that it puts off, against poles, bark, ties, a log, the walk and the work. The
-    walk is the same for one pole as for ten, so they wait until enough is missing. Careful people
+    walk is the same for one pole as for ten, and it takes half an hour to look the shelter over and
+    get at the bad parts, so they wait until enough is missing. What they gain counts for as many days
+    as it takes to get that bad again, or until it would have come down. Careful people
     value it more, by the same rule as for all shelter work, and so start sooner. No bonus.
   - *Poles from an empty shelter.* Someone who needs poles and sees an unused shelter or a ruin from
     where they stand takes them there if that is nearer than the trees.
 - **Agent Boundary (`LocalView`):** what is missing in the roof they live under, and the unused
   shelters within sight of where they stand. Nobody knows of a shelter they cannot see.
 - **Config & Anchoring:** `hut_fall_per_mille` (100, 900, 500): share of poles or ties below which it
-  falls. Lifetimes: `hut_days`, `bark_hut_days`, `post_house_days`, all `Anchor::Day`.
+  falls. `hut_mend_minutes` (30): work besides the parts themselves, `Anchor::Day`. Lifetimes: `hut_days`, `bark_hut_days`, `post_house_days`, all `Anchor::Day`.
 - **Clock & Streams:** the midnight pass. No chance, so no new stream.
 - **Conservation & Invariants:** every kilo of wood that rots or is cleared goes to `left_wood`, ties
   to `ties_gone`, bark to `strips_lost`, logs to `rotted_logs`. Nothing is put in that nobody brought.
