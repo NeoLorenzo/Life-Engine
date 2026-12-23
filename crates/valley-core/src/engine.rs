@@ -99,6 +99,8 @@ pub enum DeathCause {
     Dehydration,
     StarvationAndDehydration,
     Illness,
+    /// Of the wrong mushrooms.
+    Poisoning,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -267,6 +269,7 @@ pub enum ValleyEvent {
     Built(BuiltEvent),
     Hung(HungEvent),
     Trap(TrapEvent),
+    FellIll(crate::mushrooms::FellIllEvent),
     Better(BetterEvent),
     Skin(SkinEvent),
     Hunt(crate::hunting::HuntEvent),
@@ -329,6 +332,7 @@ impl ValleyEvent {
             Self::Built(e) => Some(e.forager_id),
             Self::Hung(e) => Some(e.forager_id),
             Self::Trap(e) => Some(e.forager_id),
+            Self::FellIll(e) => Some(e.forager_id),
             Self::Skin(e) => Some(e.forager_id),
             Self::Hunt(e) => Some(e.forager_id),
             Self::Gear(e) => Some(e.giver_id),
@@ -465,6 +469,8 @@ pub struct DaySummary {
     pub gathered_hare_kcal: i64,
     pub gathered_venison_kcal: i64,
     pub gathered_roots_kcal: i64,
+    pub gathered_acorns_kcal: i64,
+    pub gathered_mushrooms_kcal: i64,
     pub cooked_kcal: i64,
     pub dried_kcal: i64,
     pub wood_stock: i64,
@@ -716,6 +722,9 @@ pub struct Forager {
     pub trapping: Trapping,
     pub spear: Option<Spear>,
     pub digging_stick: Option<DiggingStick>,
+    pub mushrooms: crate::mushrooms::MushroomPast,
+    /// Until when they are down with something they ate.
+    pub ill_until: Option<Minute>,
     /// How comfortable the last nights were, in millionths. `None` until they have slept once.
     pub comfort: Option<i32>,
     pub skins: Skins,
@@ -1528,6 +1537,8 @@ fn empty_day(
         gathered_hare_kcal: 0,
         gathered_venison_kcal: 0,
         gathered_roots_kcal: 0,
+        gathered_acorns_kcal: 0,
+        gathered_mushrooms_kcal: 0,
         cooked_kcal: 0,
         dried_kcal: 0,
         wood_stock: sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len()),
@@ -1673,6 +1684,7 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
         | TaskKind::Knap
         | TaskKind::Strip
         | TaskKind::Twist
+        | TaskKind::Leach
         | TaskKind::Shape
         | TaskKind::Wait
         | TaskKind::Throw
@@ -2644,6 +2656,8 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.gathered_hare_kcal);
     h.write_i64(d.gathered_venison_kcal);
     h.write_i64(d.gathered_roots_kcal);
+    h.write_i64(d.gathered_acorns_kcal);
+    h.write_i64(d.gathered_mushrooms_kcal);
     h.write_i64(d.cooked_kcal);
     h.write_i64(d.dried_kcal);
     h.write_i64(d.wood_stock);
@@ -2704,6 +2718,8 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.eaten.eaten_hare_kcal);
     h.write_i64(d.eaten.eaten_venison_kcal);
     h.write_i64(d.eaten.eaten_roots_kcal);
+    h.write_i64(d.eaten.eaten_acorns_kcal);
+    h.write_i64(d.eaten.eaten_mushrooms_kcal);
     h.write_i64(d.fire_dark_hours);
     h.write_i64(d.logs_cut);
     h.write_i64(d.axes_made);
@@ -2838,6 +2854,11 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         person.lore.digest(&mut |v| combined_h.write_i64(v));
         combined_h.write_opt_i64(person.spear.map(|s| s.used));
         combined_h.write_opt_i64(person.digging_stick.map(|s| s.used));
+        let past = person.mushrooms;
+        combined_h.write_i64(i64::from(past.meals));
+        combined_h.write_i64(i64::from(past.ills));
+        combined_h.write_i64(i64::from(past.deadly));
+        combined_h.write_opt_i64(person.ill_until.map(|m| m.0));
     }
     ValleyDigest {
         days,

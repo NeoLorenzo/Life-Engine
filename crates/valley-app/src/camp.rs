@@ -39,7 +39,9 @@ impl Piece {
     /// in drying or over the fire but water.
     pub fn of(config: &ValleyConfig, food: FoodKind, kcal: i32) -> Vec<Self> {
         let per_kg = match food {
-            FoodKind::Berries | FoodKind::Nuts => return Vec::new(),
+            FoodKind::Berries | FoodKind::Nuts | FoodKind::Acorns | FoodKind::SweetAcorns | FoodKind::Mushrooms | FoodKind::BadMushrooms => {
+                return Vec::new();
+            }
             FoodKind::Fish | FoodKind::CookedFish | FoodKind::DriedFish => config.fish_kcal_per_kg,
             FoodKind::Hare | FoodKind::CookedHare | FoodKind::DriedHare => config.hare_kcal_per_kg,
             FoodKind::Venison | FoodKind::CookedVenison | FoodKind::DriedVenison => {
@@ -192,7 +194,7 @@ impl Goods {
         });
         let pieces = |lot: &FoodLot| Piece::of(config, lot.food, lot.kcal.0);
         let kept_dry = |lot: &&FoodLot| lot.food.is_dried();
-        let raw: Vec<Piece> = (p.carried.iter().filter(|lot| !lot.food.is_ready()))
+        let raw: Vec<Piece> = (p.carried.iter().filter(|lot| lot.food.is_raw()))
             .flat_map(pieces)
             .collect();
         let doing = |kind: TaskKind| p.task.as_ref().filter(|t| t.kind == kind);
@@ -299,14 +301,7 @@ impl Goods {
         self.tier > StoreTier::Heap
             || self.food_kg.iter().any(|&kg| kg > 0.0)
             || self.stacked_kg > 0
-            || self.axes
-                + self.fish_spears
-                + self.digging_sticks
-                + self.stones
-                + self.logs
-                + self.flakes
-                + self.trays
-                > 0
+            || self.axes + self.fish_spears + self.digging_sticks + self.stones + self.logs + self.flakes + self.trays > 0
             || self.tied_m > 0.0
             || self.store_begun.is_some()
             || self.spears + self.poles + self.bows + self.staves + self.arrows + self.shafts > 0

@@ -1123,3 +1123,65 @@ Sources added for step 19.15:
 139. Morin and Winterhalder, 2024: running down prey. https://escholarship.org/content/qt09p20578/qt09p20578.pdf
 140. Making a point: wood- versus stone-tipped projectiles, Antiquity.
 141. Hawkes, O'Connell and Blurton Jones, 2014: more lessons from the Hadza about men's work.
+
+## Step 19.16: more wild foods, basket traps and nets, 2026-12-23
+
+Settings hold the real number. What is used up by the day (roots, acorns, mushrooms) is multiplied by the days of the valley's year over 365; losses "a day" fall once for each day of real life.
+
+| Setting | Value | Real world | Quality |
+|---|---|---|---|
+| `stick_kcal_per_hour` | 1,200 kcal/h with a digging stick | Bitterroot dug with a stick 1,237 kcal/h [155] | Measured on another root |
+| `hand_dig_kcal_per_hour` | 300 kcal/h by hand | A quarter of that with the stick | Estimate |
+| `reedmace_kcal_per_hour` | 250 kcal/h | Cattail roots 128 to 267 kcal/h [155] | Measured, high end |
+| `root_kcal_per_kg` | 720 | Raw burdock root about 72 kcal in 100 g [156] | Tertiary |
+| Burdock | 3 clumps a hectare, 720 kcal each | Roots of 230 g and more [157]; a clump is a few plants | Number is an estimate |
+| Reedmace | A quarter of the shore, 5,000 kcal a clump | Starch 30 to 46% of the rhizome, about 7 t of flour a hectare [158]; a clump here is about 2 m² | Worked out |
+| `root_growth_per_mille`, `root_seeding_per_mille` | 400‰ of what is left and 50‰ of a full clump, a year | | Estimate |
+| Fresh roots keep | 14 days | | Estimate |
+| Digging stick | 1 kg of wood, 30 min, lasts 40 h of digging | | Estimate |
+| `oak_per_mille` | 70 of 1,000 trees | Oak was common in the mixed woods of the time [159] | Estimate |
+| `acorn_kcal_per_year` and `acorn_year_factors` | 8,000 kcal an oak in a middling year; ×0.05, 1 and 3 | Poor years 23 to 54 kg a hectare, seven in ten damaged [160]; great crops every 2 to 3 years or more over 27 years [161] | Poor years measured, good years an estimate |
+| `acorn_loss_per_mille_per_day` | 50‰ of those on the ground | Eaten by mice, jays and boar | Estimate |
+| `acorn_kcal_per_hour` | 3,300 kcal/h of gathering | Gambel oak: 0.6 to 2.4 h/kg [155]; 5,711 kcal/h [162] | Between two sources |
+| `leach_minutes_per_kg` | 60 min | Processing 1.0 to 1.1 h/kg [155] | Measured |
+| `acorn_kcal_per_kg`, `meal_kcal_per_kg` | 2,700 in the shell, 4,500 leached and dry | Kernel about 3,870 kcal/kg fresh | From memory, to be checked |
+| `mushrooms_per_hectare`, `mushroom_kcal_per_year` | 1 patch a hectare, 3,000 kcal (10 kg) | 16 to 78 and 22 to 41 kg a hectare, 6 to 36% of it good to eat [163] | Measured; the share taken is rounded |
+| `mushroom_year_factors` | ×0.3, 1 and 1.4 | 3.3 million kg picked in a poor year, 16.1 in a good one [163] | Measured |
+| `mushroom_loss_per_mille_per_day` | 150‰ | A cap stands about a week | Estimate |
+| `harmful_per_mille` | 3 patches in 10 | | Estimate |
+| Harm | A day ill, 1 in 100 dies | | Estimate |
+| `pair_apart` | Pairs of ducks 500 m apart along the shore | 0.53 to 0.66 mallard pairs per km of shore [164] | Measured; a little denser here |
+| Clutch, brooding, fledging | 8 to 11 eggs, 28 days, 55 days | 8 to 13, 27 to 28 and 50 to 60 [165] | Measured |
+| `nest_loss_per_day` | 32‰ | Half as many broods as pairs, 2.9 fledged for each pair [166] | Worked out from it |
+| Deaths a year | 467‰ grown, 658‰ in the first year (as rates) | Survival 0.627 and 0.518 [165] | Measured |
+| Duck | 1,210 g, 630 kcal of food | 1,210 g [165]; 630 kcal a bird [155] | Measured |
+| Egg | 50 g, 85 kcal | 54 g, 8% of it shell [165] | Measured |
+| Eggs keep, taking a nest | 3 weeks, 5 min | | Estimate |
+| Ducks fly off | At about 60 m | 92 ± 60 m [167] | Measured, for hunted birds |
+| Basket trap | 8 h, lasts 60 days, 500 g of fish a day in a full lake | Finds at Bergschenhoek of 170 by 70 cm [168] | Size known, work and catch estimated |
+| `net_cord`, `net_knot_minutes` | 48 m of cord and 150 min for each m² | Counted from a mesh of 6 cm, as in the Antrea net [169] | Worked out |
+| `net_most_m2` | 12 m² | Antrea about 27 to 30 by 1.3 to 1.5 m [169] | A net one person can make |
+| `net_grams_per_m2_day` | 92 g for each m² in a full lake | Gillnets took 123 to 681 g of perch a night, about twice that of roach [170] | Measured on modern nets, scaled |
+| Net lasts | 120 days in the water for each m² | | Estimate |
+| Nooses | 9.6 m of cord, 45 min, 30 days, 1 duck in 10 days | | Estimate |
+
+Left out: water lily, silverweed and other roots as kinds of their own, drying mushrooms, two people hauling a net, driving moulting ducks, shooting ducks with a bow, ice.
+
+Sources added for step 19.16:
+
+155. Simms, 1985: acquisition cost and nutritional data on Great Basin resources, tables 3 and 4. https://escholarship.org/content/qt9dm4z045/qt9dm4z045.pdf
+156. Burdock root, food table at yazio.com.
+157. Burdock, foragerchef.com; read as an excerpt.
+158. USDA plant guide for *Typha latifolia*, citing Harrington 1972.
+159. Bishop and others, 2022. https://doi.org/10.1007/s00334-022-00882-1 ; Kubiak-Martens, 2002. https://doi.org/10.1007/s003340200003 ; Buckley and others, 2023. https://pmc.ncbi.nlm.nih.gov/articles/PMC10582258
+160. Acorn crops in poor years. https://doi.org/10.2478/fsmu-2023-0002
+161. Oaks in Southampton over 27 years. https://pmc.ncbi.nlm.nih.gov/articles/PMC7787049
+162. Kievman and others, 2025: Gambel oak, foraging only; read as an excerpt.
+163. Mushroom yields and picking in Finland, Luke. https://jukuri.luke.fi ; Karstenia 18, 1978.
+164. Nummi and Pöysä, 1995. https://ornisfennica.journal.fi/article/download/133889
+165. BTO BirdFacts, mallard. https://www.bto.org/understanding-birds/birdfacts/mallard
+166. Broods for each pair of mallards. https://doi.org/10.2981/wlb.2003.001
+167. Distance at which water birds fly. https://pmc.ncbi.nlm.nih.gov/articles/PMC6634859
+168. Basket traps of the Mesolithic, EXARC Journal. https://exarc.net/ark:/88735/10150
+169. The Antrea net. https://en.wikipedia.org/wiki/Antrea_Net
+170. Gillnet catches in Finnish lakes, University of Jyväskylä (JYU 200807035580); perch by the hectare after Vainikka and others, 2024, Fisheries Research 271, 106922.

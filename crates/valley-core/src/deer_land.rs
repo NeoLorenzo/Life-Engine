@@ -447,7 +447,10 @@ impl DeerLand {
                     PlaceKind::HazelThicket => HAZEL_CM,
                     PlaceKind::BerryThicket => BERRY_CM,
                     PlaceKind::StoneOutcrop => STONE_CM,
-                    PlaceKind::Burdock | PlaceKind::Reedmace => continue,
+                    PlaceKind::Burdock
+                    | PlaceKind::Reedmace
+                    | PlaceKind::Oak
+                    | PlaceKind::Mushrooms => continue,
                 };
                 for plant in places.plants(id) {
                     let q = places.plant_point(plant);

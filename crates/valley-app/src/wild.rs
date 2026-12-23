@@ -15,6 +15,10 @@ use crate::season::visual_hash01;
 /// last to the first.
 pub const BURDOCKS: usize = 4;
 pub const REEDS: usize = 10;
+/// Little heaps of acorns that are drawn under an oak.
+pub const ACORNS: usize = 24;
+/// Mushrooms of one patch.
+pub const CAPS: usize = 18;
 
 const WITHERED: [f32; 3] = [0.43, 0.32, 0.20];
 const STRAW: [f32; 3] = [0.66, 0.56, 0.35];
@@ -32,6 +36,79 @@ pub fn reeds(i: usize) -> Vec3 {
     let a = i as f32 * 2.399_963;
     let out = 1.7 * ((i as f32 + 0.6) / REEDS as f32).sqrt();
     Vec3::new(a.cos(), 0.0, a.sin()) * out
+}
+
+/// Where one little heap of acorns lies under its oak.
+pub fn acorns(i: usize) -> Vec3 {
+    let a = i as f32 * 2.399_963;
+    let out = 0.6 + 1.3 * ((i as f32 + 0.5) / ACORNS as f32).sqrt();
+    Vec3::new(a.cos(), 0.0, a.sin()) * out
+}
+
+/// What has fallen from an oak: acorns, some still in their cups, among a few of its brown leaves.
+/// They are picked up from the last heap to the first.
+pub fn acorns_on_the_ground() -> ModelMeshData {
+    const GREEN: [f32; 3] = [0.52, 0.47, 0.20];
+    const BROWN: [f32; 3] = [0.50, 0.30, 0.13];
+    const CUP: [f32; 3] = [0.42, 0.35, 0.24];
+    const FALLEN: [f32; 3] = [0.50, 0.36, 0.19];
+    let mut m = ModelMeshData::default();
+    for i in 0..ACORNS {
+        let (heap, share) = (acorns(i), share_of(i, ACORNS));
+        for k in 0..7 {
+            let h = |n: u32| visual_hash01((i * 31 + k) as u32 * 131 + n);
+            let at = heap + Vec3::new(h(1) - 0.5, 0.0, h(2) - 0.5) * 0.42 + Vec3::Y * 0.010;
+            let a = h(3) * TAU;
+            let half = Vec3::new(a.cos(), 0.0, a.sin()) * 0.016;
+            let color = if h(4) < 0.3 { GREEN } else { BROWN };
+            m.push_pole(at - half, at + half * 0.2, 0.009, 0.010, 6, color, share);
+            m.push_pole(at + half * 0.2, at + half, 0.010, 0.003, 6, color, share);
+            if h(5) < 0.4 {
+                m.push_pole(at - half * 1.4, at - half * 0.5, 0.007, 0.012, 6, CUP, share);
+            }
+        }
+        for k in 0..2 {
+            let h = |n: u32| visual_hash01((i * 17 + k) as u32 * 173 + n);
+            let a = h(1) * TAU;
+            let along = Vec3::new(a.cos(), 0.0, a.sin()) * 0.06;
+            let at = heap + Vec3::new(h(2) - 0.5, 0.012, h(3) - 0.5) * 0.5;
+            let side = Vec3::Y.cross(along) * 0.45;
+            let shade = FALLEN.map(|c| c * (0.8 + 0.4 * h(4)));
+            for p in [-along, side, along, -along, along, -side] {
+                push_vertex(&mut m, at + p, Vec3::Y, shade, share);
+            }
+        }
+    }
+    m
+}
+
+/// Where one mushroom of a patch stands, in a loose ring.
+pub fn cap(i: usize) -> Vec3 {
+    let h = |k: u32| visual_hash01(i as u32 * 89 + k);
+    let a = i as f32 * 2.399_963;
+    Vec3::new(a.cos(), 0.0, a.sin()) * (0.55 + 0.75 * h(1))
+}
+
+/// A patch of mushrooms, young ones with round caps and old ones with flat ones. The sorts that make
+/// people ill look just the same.
+pub fn mushrooms() -> ModelMeshData {
+    const STEM: [f32; 3] = [0.80, 0.74, 0.62];
+    const GILLS: [f32; 3] = [0.72, 0.62, 0.46];
+    let mut m = ModelMeshData::default();
+    for i in 0..CAPS {
+        let h = |k: u32| visual_hash01(i as u32 * 149 + k);
+        let (at, share) = (cap(i), share_of(i, CAPS));
+        let tall = 0.055 + 0.055 * h(1);
+        let wide = 0.030 + 0.035 * h(2);
+        let lean = Vec3::new(h(3) - 0.5, 0.0, h(4) - 0.5) * 0.03;
+        let top = at + lean + Vec3::Y * tall;
+        let brown = [0.52, 0.31, 0.16].map(|c| c * (0.75 + 0.45 * h(5)));
+        m.push_pole(at, top, wide * 0.34, wide * 0.24, 7, STEM, share);
+        m.push_pole(top - Vec3::Y * 0.004, top, wide * 0.8, wide * 0.97, 10, GILLS, share);
+        let high = wide * (0.38 + 0.35 * h(6));
+        m.push_blob(top, wide, high, wide, 10, 6, brown, share);
+    }
+    m
 }
 
 /// A broad leaf rising from `base` towards `out` and drooping at its end, its edges a little wavy.
@@ -168,25 +245,9 @@ fn push_root(m: &mut ModelMeshData, at: Mat4, long: f32, r: f32, color: [f32; 3]
     let v = |x: f32, y: f32, z: f32| at.transform_point3(Vec3::new(x, y, z));
     let bend = v(0.012, -long * 0.55, 0.006);
     m.push_pole(v(0.0, 0.0, 0.0), bend, r, r * 0.72, 6, color, kind);
-    m.push_pole(
-        bend,
-        v(-0.004, -long, 0.0),
-        r * 0.72,
-        r * 0.18,
-        6,
-        color,
-        kind,
-    );
+    m.push_pole(bend, v(-0.004, -long, 0.0), r * 0.72, r * 0.18, 6, color, kind);
     let stub = color.map(|c| c * 0.75);
-    m.push_pole(
-        v(0.0, -0.004, 0.0),
-        v(0.006, 0.05, 0.0),
-        r * 0.7,
-        r * 0.35,
-        5,
-        stub,
-        kind,
-    );
+    m.push_pole(v(0.0, -0.004, 0.0), v(0.006, 0.05, 0.0), r * 0.7, r * 0.35, 5, stub, kind);
 }
 
 /// Roots of a kilogram tied together by their tops, hanging from the origin. In the colour of the
@@ -199,14 +260,7 @@ pub fn root_bunch(kind: f32) -> ModelMeshData {
         let out = Vec3::new(a.cos(), 0.0, a.sin()) * 0.020;
         let splay = Mat4::from_rotation_z(-0.13 * a.cos()) * Mat4::from_rotation_x(0.13 * a.sin());
         let c = [0.86 + 0.14 * h(2); 3];
-        push_root(
-            &mut m,
-            Mat4::from_translation(out) * splay,
-            0.30 + 0.08 * h(1),
-            0.017,
-            c,
-            kind,
-        );
+        push_root(&mut m, Mat4::from_translation(out) * splay, 0.30 + 0.08 * h(1), 0.017, c, kind);
     }
     m
 }
@@ -216,24 +270,8 @@ pub fn digging_stick() -> ModelMeshData {
     let mut m = ModelMeshData::default();
     let v = Vec3::new;
     let wood = crate::goods::PEELED;
-    m.push_pole(
-        v(0.0, 0.34, 0.0),
-        v(0.0, -0.38, 0.0),
-        0.017,
-        0.018,
-        7,
-        wood,
-        0.0,
-    );
+    m.push_pole(v(0.0, 0.34, 0.0), v(0.0, -0.38, 0.0), 0.017, 0.018, 7, wood, 0.0);
     let char = [0.12, 0.10, 0.09];
-    m.push_pole(
-        v(0.0, -0.38, 0.0),
-        v(0.0, -0.56, 0.0),
-        0.018,
-        0.003,
-        7,
-        char,
-        0.0,
-    );
+    m.push_pole(v(0.0, -0.38, 0.0), v(0.0, -0.56, 0.0), 0.018, 0.003, 7, char, 0.0);
     m
 }

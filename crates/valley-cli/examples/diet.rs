@@ -13,8 +13,8 @@ use valley_core::engine::{
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
 const SEASONS: [&str; 4] = ["spring", "summer", "autumn", "winter"];
-const FOODS: [&str; 7] = [
-    "berries", "nuts", "store", "fish", "hare", "venison", "roots",
+const FOODS: [&str; 9] = [
+    "berries", "nuts", "store", "fish", "hare", "venison", "roots", "acorns", "mushroom",
 ];
 
 struct Lived {
@@ -32,6 +32,8 @@ fn eaten_on(state: &ValleyState) -> [i64; FOODS.len()] {
         eaten.eaten_hare_kcal,
         eaten.eaten_venison_kcal,
         eaten.eaten_roots_kcal,
+        eaten.eaten_acorns_kcal,
+        eaten.eaten_mushrooms_kcal,
     ]
 }
 

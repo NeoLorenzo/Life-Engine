@@ -27,8 +27,8 @@ use crate::flora;
 use crate::goods::{Flesh, hung_at, loose_at};
 use crate::people::{Act, BERRY_M, Carrying, NUT_M, PICK_M, thrust_at};
 use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
-use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 use crate::wild;
+use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 
 /// The task someone is at, and all of what it does by its end.
 #[derive(Debug, Clone, Default)]
@@ -141,7 +141,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         let lots = p
             .carried
             .iter()
-            .filter(move |lot| lot.food.is_ready() != raw);
+            .filter(move |lot| lot.food.is_raw() == raw);
         lots.flat_map(|lot| Piece::of(config, lot.food, lot.kcal.0))
     };
     let doing = |reason| p.task.as_ref().is_some_and(|t| t.reason == reason);
@@ -156,7 +156,9 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         log: load.log > 0,
         bark: load.bark > Cm(0),
         berries_kg: kg(FoodKind::Berries, load.food.berries),
-        nuts_kg: kg(FoodKind::Nuts, load.food.nuts),
+        nuts_kg: kg(FoodKind::Nuts, load.food.nuts)
+            + kg(FoodKind::Acorns, load.food.acorns)
+            + kg(FoodKind::SweetAcorns, load.food.sweet_acorns),
         strung: (pieces(true).chain(pieces(false)))
             .filter(|piece| piece.flesh != Flesh::Venison)
             .collect(),
@@ -513,6 +515,8 @@ impl Works {
                 PlantKind::Berry => (flora::berry(next(flora::BERRIES)), BERRY_M),
                 PlantKind::Burdock => (wild::burdock(next(wild::BURDOCKS)), BERRY_M),
                 PlantKind::Reedmace => (wild::reeds(next(wild::REEDS)), BERRY_M),
+                PlantKind::Acorns => (wild::acorns(next(wild::ACORNS)), BERRY_M),
+                PlantKind::Mushrooms => (wild::cap(next(wild::CAPS)), BERRY_M),
                 _ => (flora::nut(next(flora::NUTS)), NUT_M),
             };
             *others += 1;
@@ -1216,6 +1220,12 @@ mod tests {
                         }
                         PlantKind::Reedmace => {
                             ((0..wild::REEDS).map(wild::reeds).collect(), BERRY_M)
+                        }
+                        PlantKind::Acorns => {
+                            ((0..wild::ACORNS).map(wild::acorns).collect(), BERRY_M)
+                        }
+                        PlantKind::Mushrooms => {
+                            ((0..wild::CAPS).map(wild::cap).collect(), BERRY_M)
                         }
                         PlantKind::Berry => {
                             ((0..flora::BERRIES).map(flora::berry).collect(), BERRY_M)

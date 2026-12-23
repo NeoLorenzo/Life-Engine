@@ -525,6 +525,7 @@ const BERRY: f32 = 4.0;
 const WOOD_PILE: f32 = 5.0;
 const STONE: f32 = 6.0;
 const BURDOCK: f32 = 7.0; // and reedmace, 8
+const ACORNS: f32 = 9.0; // and mushrooms, 10
 const SIDE_M: f32 = 0.4;
 const LOGS: f32 = 3.0;
 const STICKS: f32 = 16.0;
@@ -590,7 +591,7 @@ fn ground_point(plant: PlantIn, i: u32) -> f32 {
 /// Rise of the ground per metre of the mesh at a vertex, for things that hug it.
 fn ground_slope(in: ModelIn, plant: PlantIn) -> vec2<f32> {
     let look = floor(plant.shape.w);
-    if (look != BERRY && look != STONE && look != BURDOCK) {
+    if (look != BERRY && look != STONE && look != BURDOCK && look < ACORNS) {
         return vec2<f32>(0.0);
     }
     let x = select(-ground_point(plant, 1u), ground_point(plant, 0u), in.pos.x > 0.0);

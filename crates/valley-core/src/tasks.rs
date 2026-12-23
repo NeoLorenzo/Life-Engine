@@ -44,6 +44,8 @@ pub enum TaskKind {
     Strip,
     /// Rolling strips or nettle fibre into cord.
     Twist,
+    /// Pounding acorns by the water and rinsing the bitterness out of them.
+    Leach,
     /// Cutting a pole for a spear, or working one into a spear.
     Shape,
     /// Keeping still and hidden for animals, or bending over the ground for a lost trail.
@@ -87,6 +89,9 @@ pub enum ActionReason {
     GatheringNuts,
     /// Digging up burdock, or pulling reedmace out of the mud, for the roots.
     DiggingRoots,
+    PickingMushrooms,
+    /// Down with something they ate, and fit for nothing but to lie by the fire.
+    BeingIll,
     Fishing,
     Gathering,
     SeekingFood,
@@ -117,6 +122,10 @@ pub enum ActionReason {
     GoingHomeToPractise,
     FetchingAStoneToPractise,
     GatheringNutsForTheStore,
+    /// Picking up acorns to make them sweet and put them by.
+    GatheringAcorns,
+    TakingAcornsToTheWater,
+    LeachingAcorns,
     TakingNutsHomeToStore,
     EatingFromTheStore,
     GoingHomeToEatFromTheStore,
@@ -381,8 +390,9 @@ pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
     // Everything but berries and nuts as the fresh fish that weighs the same.
     let food = &load.food;
     let dried = |kcal: i64| kcal * i64::from(config.dried_weight_per_mille.0) / 1_000;
-    let as_fish =
-        |kcal: i64, per_kg: Kcal| kcal * i64::from(config.fish_kcal_per_kg.0) / i64::from(per_kg.0);
+    let as_fish = |kcal: i64, per_kg: Kcal| {
+        kcal * i64::from(config.fish_kcal_per_kg.0) / i64::from(per_kg.0)
+    };
     let hare = food.hare + food.cooked_hare + dried(food.dried_hare);
     let venison = food.venison + food.cooked_venison + dried(food.dried_venison);
     let roots = food.roots + food.cooked_roots + dried(food.dried_roots);
@@ -391,7 +401,10 @@ pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
         + dried(food.dried_fish)
         + as_fish(hare, config.hare_kcal_per_kg)
         + as_fish(venison, config.venison_kcal_per_kg)
-        + as_fish(roots, config.wild.root_kcal_per_kg);
+        + as_fish(roots, config.wild.root_kcal_per_kg)
+        + as_fish(food.acorns, config.wild.acorn_kcal_per_kg)
+        + as_fish(food.sweet_acorns, config.wild.meal_kcal_per_kg)
+        + as_fish(food.mushrooms, config.wild.mushroom_kcal_per_kg);
     let (berries, nuts) = (Kcal(food.berries as i32), Kcal(food.nuts as i32));
     Kg(load.wood.0
         + food_kg(config, berries, nuts, Kcal(fish as i32)).0
@@ -459,6 +472,7 @@ pub fn task_rates(
         | TaskKind::Skins
         | TaskKind::Knap
         | TaskKind::Twist
+        | TaskKind::Leach
         | TaskKind::Shape
         | TaskKind::Throw
         | TaskKind::Butcher => personal.make_kcal_per_hour,

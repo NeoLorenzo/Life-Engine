@@ -343,6 +343,8 @@ pub struct MacroDay {
     pub eaten_hare: f64,
     pub eaten_venison: f64,
     pub eaten_roots: f64,
+    pub eaten_acorns: f64,
+    pub eaten_mushrooms: f64,
     pub food_on_land: f64,
     pub food_in_stores: f64,
     pub food_in_bodies: f64,
@@ -802,6 +804,8 @@ fn finished_day(state: &ValleyState, d: &DaySummary, before: &MacroDay) -> Macro
         eaten_hare: d.eaten.eaten_hare_kcal as f64,
         eaten_venison: d.eaten.eaten_venison_kcal as f64,
         eaten_roots: d.eaten.eaten_roots_kcal as f64,
+        eaten_acorns: d.eaten.eaten_acorns_kcal as f64,
+        eaten_mushrooms: d.eaten.eaten_mushrooms_kcal as f64,
         food_on_land: (d.bush_stock_kcal + d.hazel_stock_kcal + d.fish_kcal).max(0) as f64,
         food_in_stores: stored,
         food_in_bodies: energy.iter().sum(),
@@ -1078,7 +1082,7 @@ pub fn extract_live_snapshot(
         let px_cm = (p.world_pos[0] * 100.0 + half_cm).round() as i32;
         let py_cm = (p.world_pos[2] * 100.0 + half_cm).round() as i32;
 
-        if matches!(p.task, Some(TaskKind::Fish | TaskKind::Drink)) {
+        if by_the_water(p.task) {
             if let Some(dir) = toward_water(mesh, px_cm, py_cm) {
                 p.facing_xz = dir;
             }
@@ -1362,12 +1366,21 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Knap) => "Striking a flake",
         Some(TaskKind::Strip) => "Cutting bark or nettles",
         Some(TaskKind::Twist) => "Twisting cord",
+        Some(TaskKind::Leach) => "Rinsing acorns",
         Some(TaskKind::Shape) => "Shaping wood",
         Some(TaskKind::Wait) => "Keeping still",
         Some(TaskKind::Throw) => "Throwing",
         Some(TaskKind::Butcher) => "Cutting up an animal",
         None => "Idle",
     }
+}
+
+/// Whether a task is done at the edge of the water.
+pub fn by_the_water(task: Option<TaskKind>) -> bool {
+    matches!(
+        task,
+        Some(TaskKind::Fish | TaskKind::Drink | TaskKind::Leach)
+    )
 }
 
 pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
@@ -1386,6 +1399,11 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Foraging) => "Foraging",
         Some(ActionReason::GatheringNuts) => "Gathering nuts",
         Some(ActionReason::DiggingRoots) => "Digging up roots",
+        Some(ActionReason::PickingMushrooms) => "Picking mushrooms",
+        Some(ActionReason::BeingIll) => "Ill from bad mushrooms",
+        Some(ActionReason::GatheringAcorns) => "Picking up acorns",
+        Some(ActionReason::TakingAcornsToTheWater) => "Taking acorns to the water",
+        Some(ActionReason::LeachingAcorns) => "Rinsing the bitterness out of acorns",
         Some(ActionReason::Fishing) => "Fishing",
         Some(ActionReason::Gathering) => "Gathering firewood",
         Some(ActionReason::SeekingFood) => "Seeking food",
@@ -1440,9 +1458,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingHomeToBuild(Structure::Tray)) => "Going home to fold a tray",
         Some(ActionReason::GoingHomeToBuild(Structure::Strap)) => "Going home to knot a strap",
         Some(ActionReason::GoingHomeToBuild(Structure::Spear)) => "Going home to make a spear",
-        Some(ActionReason::Building(Structure::DiggingStick)) => {
-            "Scraping a digging stick to a point"
-        }
+        Some(ActionReason::Building(Structure::DiggingStick)) => "Scraping a digging stick to a point",
         Some(ActionReason::GoingHomeToBuild(Structure::DiggingStick)) => {
             "Going home to make a digging stick"
         }
@@ -1529,6 +1545,7 @@ pub fn death_cause_label(cause: DeathCause) -> &'static str {
         DeathCause::Dehydration => "Dehydration",
         DeathCause::StarvationAndDehydration => "Starvation & Dehydration",
         DeathCause::Illness => "Illness",
+        DeathCause::Poisoning => "Poisonous mushrooms",
     }
 }
 

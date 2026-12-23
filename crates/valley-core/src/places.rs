@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::calendar::{daily_share, day_of_year, window_day_index, year_of, years_to_days};
+use crate::calendar::{
+    daily_share, day_of_year, window_day_index, window_days, year_of, years_to_days,
+};
 use crate::config::ValleyConfig;
 use crate::gathering::Picking;
 use crate::geometry::{distance_sq, distance_sq_xy};
@@ -24,12 +26,14 @@ pub enum CropClass {
     Good,
 }
 
-/// Calendar year's drawn crop classes (berries then hazel).
+/// Calendar year's drawn crop classes, in the order they are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Harvest {
     pub year: i64,
     pub berries: CropClass,
     pub hazel: CropClass,
+    pub acorns: CropClass,
+    pub mushrooms: CropClass,
 }
 
 impl Harvest {
@@ -37,6 +41,8 @@ impl Harvest {
     pub(crate) const fn class_of(&self, kind: PlaceKind) -> CropClass {
         match kind {
             PlaceKind::BerryThicket => self.berries,
+            PlaceKind::Oak => self.acorns,
+            PlaceKind::Mushrooms => self.mushrooms,
             _ => self.hazel,
         }
     }
@@ -53,6 +59,8 @@ pub const KINDS: [PlaceKind; PlaceKind::COUNT] = [
     PlaceKind::HazelThicket,
     PlaceKind::Burdock,
     PlaceKind::Reedmace,
+    PlaceKind::Oak,
+    PlaceKind::Mushrooms,
     PlaceKind::WoodStand,
     PlaceKind::StoneOutcrop,
 ];
@@ -93,6 +101,11 @@ pub struct PlaceTable {
     /// The first plant that is a tree, and the sort of each tree from there on.
     pub(crate) first_tree: usize,
     tree_kinds: Vec<TreeKind>,
+    /// The first plant that is the ground under an oak, and the tree over each from there on.
+    first_oak: usize,
+    oak_trees: Vec<u32>,
+    /// Where the mushrooms are of a sort that makes people ill.
+    harmful: BTreeSet<u32>,
     /// Broad-leaved trees in each place.
     broadleaves: Vec<i32>,
     /// The most plants any one place of each kind has.
@@ -104,6 +117,39 @@ impl PlaceTable {
     #[inline]
     pub fn tree_kind(&self, tree: usize) -> TreeKind {
         self.tree_kinds[tree - self.first_tree]
+    }
+
+    /// Whether what grows at place `id` makes whoever eats it ill.
+    #[inline]
+    pub fn is_harmful(&self, id: usize) -> bool {
+        self.kind[id] == PlaceKind::Mushrooms && self.harmful.contains(&(id as u32))
+    }
+
+    /// Marks the places of mushrooms for which `harmful` says so.
+    pub(crate) fn set_harmful(&mut self, mut harmful: impl FnMut() -> bool) {
+        self.harmful = (0..self.count)
+            .filter(|&id| self.kind[id] == PlaceKind::Mushrooms && harmful())
+            .map(|id| id as u32)
+            .collect();
+    }
+
+    /// Every tree of the valley.
+    #[inline]
+    pub fn trees(&self) -> Range<usize> {
+        self.first_tree..self.first_tree + self.tree_kinds.len()
+    }
+
+    /// Whether a tree is an oak, one of the broad-leaved ones.
+    #[inline]
+    pub fn is_oak(&self, tree: usize) -> bool {
+        self.oak_trees.binary_search(&(tree as u32)).is_ok()
+    }
+
+    /// The oak over the ground where its acorns fall, or `None` for any other plant.
+    #[inline]
+    pub fn oak_over(&self, plant: usize) -> Option<usize> {
+        let oak = plant.checked_sub(self.first_oak)?;
+        self.oak_trees.get(oak).map(|&tree| tree as usize)
     }
 
     /// Broad-leaved trees in one place.
@@ -507,7 +553,9 @@ impl PlaceStocks {
                     PlaceKind::BerryThicket
                     | PlaceKind::HazelThicket
                     | PlaceKind::Burdock
-                    | PlaceKind::Reedmace => {
+                    | PlaceKind::Reedmace
+                    | PlaceKind::Oak
+                    | PlaceKind::Mushrooms => {
                         self.food[plants].iter().sum::<i32>() != self.food_stock[id]
                     }
                     PlaceKind::WoodStand => {
@@ -585,7 +633,7 @@ pub fn build_places(
     split: Vec<bool>,
     bank_of: &dyn Fn(usize, PointCm) -> Option<i32>,
 ) -> PlaceTable {
-    let plants = [berries, hazels, trees, stones, &[], &[]];
+    let plants = [berries, hazels, trees, stones, &[], &[], &[], &[]];
     group_places(valley_size_cm, plants, split, bank_of)
 }
 
@@ -593,7 +641,7 @@ pub fn build_places(
 /// `bank_of` gives the bank a plant in a patch stands on, or `None` where nobody can walk to it;
 /// `split` marks the patches that water divides. People walk to the plant of a place that is
 /// nearest the middle of its patch. Every tree is broad-leaved until `set_tree_kinds` tells them
-/// apart.
+/// apart. Oaks are given among the trees and once more, in the same order, as the ground under them.
 pub(crate) fn group_places(
     valley_size_cm: Cm,
     plants: [&[PointCm]; PlaceKind::COUNT],
@@ -621,6 +669,13 @@ pub(crate) fn group_places(
             .map(|kind| plants[kind as usize].len())
             .sum(),
         tree_kinds: vec![TreeKind::Broadleaf; plants[PlaceKind::WoodStand as usize].len()],
+        first_oak: KINDS
+            .into_iter()
+            .take_while(|&kind| kind != PlaceKind::Oak)
+            .map(|kind| plants[kind as usize].len())
+            .sum(),
+        oak_trees: Vec::new(),
+        harmful: BTreeSet::new(),
         broadleaves: Vec::new(),
         most_plants: [0; PlaceKind::COUNT],
     };
@@ -683,6 +738,19 @@ pub(crate) fn group_places(
     }
     tree_start.push(next);
     table.tree_start = tree_start;
+    // Both are sorted alike, so the oaks come up in the same order among the trees.
+    let mut grounds = (table.first_oak..)
+        .take(plants[PlaceKind::Oak as usize].len())
+        .map(|plant| table.plant_point(plant))
+        .peekable();
+    table.oak_trees = table
+        .trees()
+        .filter(|&tree| {
+            let at = table.plant_point(tree);
+            grounds.next_if_eq(&at).is_some()
+        })
+        .map(|tree| tree as u32)
+        .collect();
     table.set_tree_kinds(|_| TreeKind::Broadleaf);
     table
 }
@@ -712,9 +780,16 @@ pub fn crop_of(config: &ValleyConfig, kind: PlaceKind, factor: PerMille) -> Kcal
 }
 
 /// Maximum kcal one bush holds: its good-year crop, at least 1 kcal. For roots, a full-grown clump.
+/// Mushrooms rot so soon that no more of them stand than come up in a few days.
 #[inline]
 pub fn thicket_capacity(config: &ValleyConfig, kind: PlaceKind) -> Kcal {
     match crop_rule(config, kind) {
+        Some(crop) if kind == PlaceKind::Mushrooms => {
+            let (start, end) = window_days(config.days_per_year, crop.season);
+            let good = i64::from(crop_of(config, kind, crop.factors.good).0);
+            let gone = (end - start) * i64::from(crop.loss_per_day.0);
+            Kcal((good * 1_000 / gone.max(1)).clamp(1, good.max(1)) as i32)
+        }
         Some(crop) => Kcal(crop_of(config, kind, crop.factors.good).0.max(1)),
         None => root_capacity(config, kind),
     }
@@ -743,15 +818,19 @@ pub const fn crop_class_of(config: &ValleyConfig, draw: u32) -> CropClass {
     }
 }
 
-/// Calendar year's crop classes (berries then hazel) from its deterministic `Harvest` stream.
+/// Calendar year's crop classes from its deterministic `Harvest` stream.
 pub fn harvest_of(config: &ValleyConfig, year: i64) -> Harvest {
     let seed = derive_stream_seed(config.seed, StreamKind::Harvest { year: year as u32 });
     let (berries_draw, next) = random_int(seed, 1_000);
-    let (hazel_draw, _) = random_int(next, 1_000);
+    let (hazel_draw, next) = random_int(next, 1_000);
+    let (acorn_draw, next) = random_int(next, 1_000);
+    let (mushroom_draw, _) = random_int(next, 1_000);
     Harvest {
         year,
         berries: crop_class_of(config, berries_draw),
         hazel: crop_class_of(config, hazel_draw),
+        acorns: crop_class_of(config, acorn_draw),
+        mushrooms: crop_class_of(config, mushroom_draw),
     }
 }
 
@@ -783,7 +862,11 @@ pub fn regrow_places(
                 ((crop * (ii + 1)).div_euclid(d) - (crop * ii).div_euclid(d)) as i32
             }
         };
-        Some((gain, thicket_capacity(config, kind).0, rule.loss_per_day.0))
+        Some((
+            gain,
+            thicket_capacity(config, kind).0,
+            rule.loss_per_day.0,
+        ))
     };
     let mut seasons = [None; PlaceKind::COUNT];
     for kind in KINDS {
@@ -809,7 +892,8 @@ pub fn regrow_places(
         let idx = kind as usize;
         // A plant holds too little for a whole share each day, so the rounding falls on different
         // days for different plants.
-        let phase_of = |plant: usize| (plant as i64 * 619 + minute.day() * 383).rem_euclid(1_000);
+        let phase_of =
+            |plant: usize| (plant as i64 * 619 + minute.day() * 383).rem_euclid(1_000);
         let mut growth = PlaceGrowth::default();
         let Some((gain, cap, loss_pm)) = seasons[idx] else {
             if stocks.food_stock[id] < places.capacity(config, id) {
@@ -839,6 +923,12 @@ pub fn regrow_places(
             let phase = phase_of(plant);
             let lost = ((i64::from(*slot) * i64::from(loss_pm) + phase).div_euclid(1_000)) as i32;
             *slot -= lost;
+            // Nothing falls where the oak lies felled.
+            let felled = places
+                .oak_over(plant)
+                .and_then(|tree| stocks.trees.get(&(tree as u32)))
+                .is_some_and(|tree| tree.felled.is_some());
+            let gain = if felled { 0 } else { gain };
             let grown = add_capped(slot, gain, cap);
             growth.lost += lost;
             growth.kcal += grown;

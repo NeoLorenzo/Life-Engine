@@ -38,6 +38,9 @@ pub enum PlantKind {
     Stone,
     Burdock,
     Reedmace,
+    /// The ground under an oak, where its acorns lie.
+    Acorns,
+    Mushrooms,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +94,7 @@ pub fn drawn_plants(state: &ValleyState, half_cm: f32) -> impl Iterator<Item = D
             PlaceKind::StoneOutcrop => PlantKind::Stone,
             PlaceKind::Burdock => PlantKind::Burdock,
             PlaceKind::Reedmace => PlantKind::Reedmace,
+            PlaceKind::Oak => PlantKind::Acorns,
         };
         places.plants(id).map(move |plant| at(plant, kind))
     });
@@ -174,6 +178,8 @@ pub fn plant_states(state: &ValleyState) -> impl Iterator<Item = PlantState> {
         .chain(food(PlaceKind::HazelThicket))
         .chain(food(PlaceKind::Burdock))
         .chain(food(PlaceKind::Reedmace))
+        .chain(food(PlaceKind::Oak))
+        .chain(food(PlaceKind::Mushrooms))
         .chain(standing)
         .chain(stones)
         .chain(piles)
@@ -215,6 +221,8 @@ impl PlantsSeen {
             PlaceKind::HazelThicket,
             PlaceKind::Burdock,
             PlaceKind::Reedmace,
+            PlaceKind::Oak,
+            PlaceKind::Mushrooms,
         ] {
             let full = capacity_of(config, kind);
             let bushes = all_of(state, kind);
@@ -261,7 +269,7 @@ const NEAR_M: f32 = 110.0;
 const MID_M: f32 = 900.0;
 
 /// How a plant looks. The engine has no tree species, so a tree's is only for variety.
-const LOOKS: usize = 9;
+const LOOKS: usize = 11;
 const TREE_LOOKS: usize = 3;
 const HAZEL: usize = 3;
 const BERRY: usize = 4;
@@ -269,6 +277,8 @@ const WOOD_PILE: usize = 5;
 const STONE: usize = 6;
 const BURDOCK: usize = 7;
 const REEDMACE: usize = 8;
+const ACORNS: usize = 9;
+const MUSHROOMS: usize = 10;
 
 /// Meshes of each look from near to far, as indices into [`plant_meshes`].
 const MODELS: [[usize; 3]; LOOKS] = [
@@ -281,6 +291,8 @@ const MODELS: [[usize; 3]; LOOKS] = [
     [14, 14, 14],
     [16, 17, 17],
     [18, 19, 19],
+    [20, 20, 20],
+    [21, 21, 21],
 ];
 const FELLED_MODEL: usize = 15;
 
@@ -296,6 +308,8 @@ const REACH_M: [f32; LOOKS] = [
     120.0,
     400.0,
     1_200.0,
+    60.0,
+    90.0,
 ];
 
 /// What a camera can see and what its sun shades.
@@ -333,6 +347,8 @@ pub fn plant_meshes() -> Vec<ModelMeshData> {
         wild::burdock_far(),
         wild::reedmace(),
         wild::reedmace_far(),
+        wild::acorns_on_the_ground(),
+        wild::mushrooms(),
     ]
 }
 
@@ -387,6 +403,8 @@ fn look_of(plant: &DrawnPlant) -> usize {
         PlantKind::Stone => STONE,
         PlantKind::Burdock => BURDOCK,
         PlantKind::Reedmace => REEDMACE,
+        PlantKind::Acorns => ACORNS,
+        PlantKind::Mushrooms => MUSHROOMS,
     }
 }
 
@@ -400,7 +418,7 @@ fn ground_points() -> [Vec<Vec2>; LOOKS] {
     let sides = || [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].map(|d| d * SIDE_M);
     std::array::from_fn(|look| match look {
         HAZEL | REEDMACE => Vec::new(),
-        BERRY | STONE | BURDOCK => sides().to_vec(),
+        BERRY | STONE | BURDOCK | ACORNS | MUSHROOMS => sides().to_vec(),
         WOOD_PILE => ends(&flora::sticks()),
         _ => ends(&flora::logs()),
     })
@@ -860,6 +878,8 @@ mod tests {
                 PlaceKind::StoneOutcrop => PlantKind::Stone,
                 PlaceKind::Burdock => PlantKind::Burdock,
                 PlaceKind::Reedmace => PlantKind::Reedmace,
+                PlaceKind::Oak => PlantKind::Acorns,
+            PlaceKind::Mushrooms => PlantKind::Mushrooms,
             };
             for i in places.plants(id) {
                 let foot = (places.plant_x[i], places.plant_y[i]);

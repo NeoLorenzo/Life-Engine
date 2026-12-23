@@ -110,6 +110,8 @@ pub struct PairedEvent {
 pub struct AskResult {
     pub events: Vec<TieEvent>,
     pub ate_kcal: i64,
+    /// What they ate of it there and then.
+    pub ate: Vec<FoodLot>,
 }
 
 /// Per-day gift and refusal counters mutated by [`give`].
@@ -654,6 +656,7 @@ pub fn ask(
         return AskResult {
             events,
             ate_kcal: 0,
+            ate: Vec::new(),
         };
     }
     let room = i64::from(people[asker_idx].reserve_max_kcal.0)
@@ -665,6 +668,7 @@ pub fn ask(
     AskResult {
         events,
         ate_kcal: eaten.taken_kcal,
+        ate: eaten.taken,
     }
 }
 

@@ -156,14 +156,7 @@ impl Scene<'_> {
                 let g = self.goods(id)?;
                 let any = g.tier > StoreTier::Heap
                     || g.food_kg.iter().any(|&kg| kg > 0.0)
-                    || g.axes
-                        + g.fish_spears
-                        + g.digging_sticks
-                        + g.stones
-                        + g.logs
-                        + g.flakes
-                        + g.trays
-                        > 0
+                    || g.axes + g.fish_spears + g.digging_sticks + g.stones + g.logs + g.flakes + g.trays > 0
                     || g.tied_m > 0.0
                     || g.store_begun.is_some();
                 any.then_some(())?;
@@ -456,10 +449,7 @@ impl Scene<'_> {
                         }
                         let roots = of(Flesh::Root);
                         if roots > 0 {
-                            short += &format!(
-                                ", {}",
-                                count(roots, "bunch of roots", "bunches of roots")
-                            );
+                            short += &format!(", {}", count(roots, "bunch of roots", "bunches of roots"));
                             line("Bunches of roots", roots.to_string());
                         }
                         if halves > 0 {
@@ -591,6 +581,10 @@ fn food_name(food: FoodKind) -> &'static str {
         FoodKind::Roots => "Fresh roots",
         FoodKind::CookedRoots => "Roasted roots",
         FoodKind::DriedRoots => "Dried roots",
+        FoodKind::Acorns => "Bitter acorns",
+        FoodKind::SweetAcorns => "Rinsed acorns",
+        FoodKind::Mushrooms => "Mushrooms",
+        FoodKind::BadMushrooms => "Mushrooms (poisonous)",
     }
 }
 
