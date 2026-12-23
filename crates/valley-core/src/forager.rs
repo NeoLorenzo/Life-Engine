@@ -1381,7 +1381,51 @@ fn food_goal_inner(
     {
         choice.production_per_hour = catch_rate(view, bank.body_id);
     }
+    if !for_store
+        && spear_comes_first(view, &choice, speed)
+        && let Some(spear) = build_at_home(view, Structure::Spear, speed, kcache, shared, first_tri)
+    {
+        return Some(spear);
+    }
     Some(fish_the_near_side(view, choice, speed, kcache, shared))
+}
+
+/// Whether someone about to fish by hand for what they and their family lack today would have it
+/// sooner by first making a spear at home.
+fn spear_comes_first(view: &ForagerView<'_>, fishing: &TaskChoice, speed: i32) -> bool {
+    let (config, person) = (view.config, view.person);
+    let begun = person.building.filter(|b| b.at == person.hearth);
+    if person.nature.work_per_mille.0 < 1_000
+        || begun.is_some_and(|b| b.what != Structure::Spear)
+        || !person.knows(Skill::FishSpear)
+        || person.spear.is_some()
+    {
+        return false;
+    }
+    let water = fishing.target.unwrap_or(person.position);
+    let walk = |a: PointCm, b: PointCm| estimate_minutes(config, a, b, speed, 0).0;
+    let there = walk(person.position, water);
+    let by_way_of_home = walk(person.position, person.hearth) + walk(person.hearth, water);
+    let make = config.spear_make_minutes.0 - begun.map_or(0, |b| b.worked_minutes);
+    let light = dusk_minute(config, view.minute)
+        - person.dusk_margin(config).0
+        - minute_of_day(view.minute)
+        - there;
+    let lacks = (i64::from(person.nature.satiation_kcal.0)
+        - i64::from(person.energy_kcal.0)
+        - carried_kcal(&person.carried))
+    .max(0)
+        + family_food_need(person, view.family_day_kcal);
+    let by_hand = i64::from(fishing.production_per_hour);
+    let speared = by_hand * i64::from(config.fish_kcal_per_hour.0)
+        / i64::from(config.hand_fish_kcal_per_hour.0);
+    comes_sooner(
+        lacks,
+        light,
+        by_hand,
+        speared,
+        by_way_of_home - there + make,
+    )
 }
 
 /// The same choice of fishing, or water beside them where the way round to the chosen water is so
@@ -1796,6 +1840,16 @@ fn wants_spear(view: &ForagerView<'_>) -> bool {
         && rate > i64::from(food_per_hour(config, &person.skills, view.minute))
 }
 
+/// Whether as much of `lacks` as `slow` kcal an hour brings in `light` minutes is there sooner at
+/// `fast` kcal an hour that take `first` minutes to get ready.
+fn comes_sooner(lacks: i64, light: i64, slow: i64, fast: i64, first: i64) -> bool {
+    if slow <= 0 || fast <= slow || light <= 0 {
+        return false;
+    }
+    let caught = lacks.min(light * slow / 60);
+    first + caught * 60 / fast < caught * 60 / slow
+}
+
 /// Making a fishing spear, or a tray to carry food in or a strap to carry sticks with, once that
 /// saves more time than it takes.
 fn carrying_gear(
@@ -1861,8 +1915,10 @@ fn build_at_home(
             GearStep::Cannot => return None,
         }
     }
-    // The fire comes first tonight.
-    let tonight = if person.group_id.is_some() {
+    // The fire comes first tonight, but a spear takes so little wood that an hour's fire will do.
+    let tonight = if what == Structure::Spear {
+        campfire_burn(config).0
+    } else if person.group_id.is_some() {
         night_wood(config).0 * campfire_burn(config).0 / config.fire_wood_per_hour.0.max(1)
     } else {
         night_wood(config).0
@@ -3842,6 +3898,15 @@ mod tests {
     use crate::perception::CropSeen;
 
     const FULL: PerMille = PerMille(1_000);
+
+    #[test]
+    fn getting_ready_pays_only_with_enough_of_the_day_or_of_the_need_left() {
+        // Twice the catch after 90 minutes: worth it past three hours of slow work.
+        assert!(comes_sooner(10_000, 240, 300, 600, 90));
+        assert!(!comes_sooner(10_000, 170, 300, 600, 90));
+        assert!(!comes_sooner(600, 480, 300, 600, 90));
+        assert!(!comes_sooner(10_000, 480, 0, 0, 90));
+    }
 
     #[test]
     fn a_poor_harvest_seen_so_far_lowers_what_is_expected_elsewhere() {

@@ -2,9 +2,11 @@
 
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyRunner;
+use valley_core::forager::carrying_full_load;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::lore::{How, Skill, SkillSet, first_found};
-use valley_core::units::{Cm, Kcal, PerMille};
+use valley_core::tasks::TaskKind;
+use valley_core::units::{Cm, Kcal, Kg, Minute, PerMille};
 
 /// What an ape does with its bare body is no skill: everyone can. Fire is assumed.
 #[test]
@@ -68,6 +70,65 @@ fn nobody_does_what_they_do_not_know() {
         assert_eq!(p.gear.flakes, 0);
         assert!(p.building.is_none() && p.axe.is_none() && p.spear.is_none());
     }
+}
+
+/// Someone hungry whose spear breaks makes a new one before they fish on, with the day before them.
+#[test]
+fn the_hungry_make_a_new_spear_rather_than_fish_all_day_by_hand() {
+    new_spear(ValleyConfig::default().skilled());
+}
+
+/// So does somebody without a strap, whose armful is less than a night's firewood and a spear.
+#[test]
+fn nobody_needs_a_whole_nights_firewood_before_they_make_a_spear() {
+    new_spear(ValleyConfig {
+        founder_skills: SkillSet::of(&[Skill::Fire, Skill::FishSpear]),
+        wood_armful: Kg(8),
+        ..ValleyConfig::default()
+    });
+}
+
+fn new_spear(config: ValleyConfig) {
+    let mut config = config.sized(Cm(300_000));
+    config.founders = 1;
+    let mut s = ValleyRunner::create(config).unwrap();
+    let life = s.state.config.spear_lasts_minutes.0;
+    let p = &mut s.state.foragers[0];
+    p.memory.own_knowledge().fill_all();
+    p.spear.as_mut().unwrap().used = life - 1;
+    let spent = p.energy_kcal.0 / 2;
+    p.energy_kcal = Kcal(p.energy_kcal.0 - spent);
+    p.hungry = true;
+    s.state.totals.initial_kcal -= i64::from(spent);
+    let made = s.state.totals.spears.made;
+    let (mut by_hand, mut with_spear, mut full_hands) = (0, 0, 0);
+    for minute in 1..=4 * 1_440 {
+        s.advance_to(Minute(minute));
+        // Each day starts with a spear on its last minute and little wood at home.
+        if minute % 1_440 == 300 {
+            let p = &mut s.state.foragers[0];
+            if let Some(spear) = &mut p.spear {
+                spear.used = life - 1;
+            }
+            let used = (p.wood.0 - 1).max(0);
+            p.wood.0 -= used;
+            s.state.totals.left_wood += i64::from(used);
+        }
+        let p = &s.state.foragers[0];
+        let gathers = p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Gather);
+        full_hands += i32::from(gathers && carrying_full_load(&s.state.config, p));
+        if p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Fish) {
+            *(if p.spear.is_some() {
+                &mut with_spear
+            } else {
+                &mut by_hand
+            }) += 1;
+        }
+    }
+    assert!(s.state.totals.spears.made > made);
+    assert!(by_hand < with_spear, "{by_hand} by hand, {with_spear} not");
+    assert!(full_hands < 10, "{full_hands} minutes with full hands");
+    assert_eq!(check_valley_invariants(&s.state), Ok(()));
 }
 
 /// Sitting still costs energy too: food that brings in more than the work adds to that is worth
