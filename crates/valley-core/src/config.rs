@@ -388,11 +388,11 @@ pub struct ValleyConfig {
     pub hare_range_hectares: i32,
     /// Weight of a grown hare.
     pub hare_grams: i32,
-    /// Young that live past weaning, for each female in 365 days.
+    /// Young that live past weaning, for each female in a year of any length.
     pub hare_young_per_year: i32,
-    /// Days until a young hare has its full weight and breeds.
+    /// Natural days until a young hare has its full weight and breeds.
     pub hare_grown_days: i32,
-    /// The longest a hare can live. Any age up to it is as likely.
+    /// The most natural days a hare can live. Any age up to it is as likely.
     pub hare_life_days: i32,
 
     // Deer
@@ -2255,8 +2255,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "hare_grown_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 30,
         max: 365,
         default: 180,
@@ -2264,8 +2264,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "hare_life_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 365,
         max: 5_000,
         default: 1_825,

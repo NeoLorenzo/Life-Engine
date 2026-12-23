@@ -16,6 +16,7 @@ use crate::rng::{RngStream, StreamKind, mix_seed};
 use crate::routes::line_corridor;
 use crate::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 use crate::view::PlaceKind;
+use crate::year::{REAL_DAYS, minutes_by_year, natural_days, nature_age};
 
 /// Feeding spots on one hare's round.
 pub const ROUND: usize = 8;
@@ -51,7 +52,6 @@ const CELL_REACH_CM: i64 = 3_600;
 /// A hare this close to a trap on its run goes by it.
 const PASS_CM: i32 = 300;
 const HOLLOWS: usize = 8;
-const DAYS_PER_REAL_YEAR: i64 = 365;
 const NEWBORN_GRAMS: i64 = 100;
 
 /// A run, by the spots it joins, the lower number first.
@@ -774,14 +774,14 @@ impl Hare {
     /// Weight. A young hare is full grown at about half a year.
     pub fn grams(&self, config: &ValleyConfig, minute: Minute) -> i32 {
         let full = i64::from(config.hare_grams);
-        let days = (minute.0 - self.birth.0).max(0) / MINUTES_PER_DAY;
+        let days = nature_age(config, minute.0 - self.birth.0);
         let grown = i64::from(config.hare_grown_days);
         let young = NEWBORN_GRAMS.min(full);
         (young + (full - young) * days.min(grown) / grown) as i32
     }
 
     pub fn is_grown(&self, config: &ValleyConfig, minute: Minute) -> bool {
-        minute.0 - self.birth.0 >= i64::from(config.hare_grown_days) * MINUTES_PER_DAY
+        nature_age(config, minute.0 - self.birth.0) >= i64::from(config.hare_grown_days)
     }
 }
 
@@ -956,7 +956,7 @@ impl Hares {
 }
 
 fn hare_life_minutes(config: &ValleyConfig) -> u32 {
-    (i64::from(config.hare_life_days) * MINUTES_PER_DAY) as u32
+    minutes_by_year(config, i64::from(config.hare_life_days)) as u32
 }
 
 /// Visits a night by all hares to the spots of a round.
@@ -1131,9 +1131,12 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
     }
 
     let config = &state.config;
+    let nature = natural_days(config, minute);
     let mut users = state.hares.users();
     for hare in &mut state.hares.list {
-        if hare.is_grown(config, minute) || rng.int(YOUNG_LOOK_ROUND_DAYS) != 0 {
+        if hare.is_grown(config, minute)
+            || !nature.clone().any(|_| rng.int(YOUNG_LOOK_ROUND_DAYS) == 0)
+        {
             continue;
         }
         let (pose, Some(step)) = hare.pose_at(&land, time, second * 100) else {
@@ -1183,33 +1186,35 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
         }
         // A year's young all come in its warm half.
         let young = 2 * config.hare_young_per_year.max(0) as u64;
-        if !rng.chance_in(young, DAYS_PER_REAL_YEAR as u64) {
-            continue;
-        }
         let step = time.step();
         let here = mother.spot(mother.phase, step);
-        let round = land.emptiest_round(&mut rng, here, &open, &users);
-        let draw = (rng.int(2) == 0, rng.int(life));
-        state.hares.born += 1;
-        let Some(round) = round.filter(|r| crowd(&users, r) + (ROUND as i32) <= room) else {
-            state.hares.died += 1;
-            continue;
-        };
-        for s in round {
-            users[usize::from(s)] += 1;
+        for _ in nature.clone() {
+            if !rng.chance_in(young, REAL_DAYS as u64) {
+                continue;
+            }
+            let round = land.emptiest_round(&mut rng, here, &open, &users);
+            let draw = (rng.int(2) == 0, rng.int(life));
+            state.hares.born += 1;
+            let Some(round) = round.filter(|r| crowd(&users, r) + (ROUND as i32) <= room) else {
+                state.hares.died += 1;
+                continue;
+            };
+            for s in round {
+                users[usize::from(s)] += 1;
+            }
+            let id = state.hares.next_id;
+            state.hares.next_id += 1;
+            state.hares.list.push(Hare {
+                id,
+                female: draw.0,
+                birth: minute,
+                death: Minute(minute.0 + i64::from(draw.1) + 1),
+                round,
+                phase: (-step).rem_euclid(ROUND as i64) as u8,
+                flight: None,
+                snare: None,
+            });
         }
-        let id = state.hares.next_id;
-        state.hares.next_id += 1;
-        state.hares.list.push(Hare {
-            id,
-            female: draw.0,
-            birth: minute,
-            death: Minute(minute.0 + i64::from(draw.1) + 1),
-            round,
-            phase: (-step).rem_euclid(ROUND as i64) as u8,
-            flight: None,
-            snare: None,
-        });
     }
 }
 

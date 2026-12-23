@@ -2,7 +2,7 @@
 //! these, is in `docs/DELTA_SPEC_SAME_TIME.md`.
 
 use crate::shared_land::create_valley;
-use valley_core::calendar::{arrival_day, window_days};
+use valley_core::calendar::{arrival_day, is_warm_half, window_days};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::fish::{FishStock, grow_lake, lake_capacity};
@@ -128,4 +128,43 @@ fn as_many_nuts_lie_there_when_the_harvest_ends() {
     let left = YEARS.map(nuts_left);
     alike("nuts left at the end of the harvest", &left.map(|l| l.0), 8);
     assert!(left.iter().all(|l| l.1 < 100), "{left:?}");
+}
+
+/// Young hares for each grown female in a year, in hundredths, and thousandths of a year until one
+/// is grown.
+fn hares(days_per_year: i32) -> (i64, i64) {
+    let mut state = create_valley(ValleyConfig {
+        days_per_year,
+        founders: 1,
+        hares_per_km2: 200,
+        ..ValleyConfig::flat_land()
+    })
+    .expect("flat valley");
+    let year = i64::from(days_per_year);
+    let start = year - arrival_day(&state.config);
+    let (mut mothers, mut days) = (0, 0);
+    let born = state.hares.born;
+    for day in start..start + 6 * year {
+        let config = state.config.clone();
+        if is_warm_half(&config, day_at(day)) {
+            let grown =
+                |h: &&valley_core::hares::Hare| h.female && h.is_grown(&config, day_at(day));
+            mothers += state.hares.list.iter().filter(grown).count() as i64;
+            days += 1;
+        }
+        valley_core::hares::hares_at_midnight(&mut state, day_at(day));
+    }
+    let young = (state.hares.born - born) * 100 * days / 6 / mothers.max(1);
+    let hare = state.hares.list.last().expect("a hare").clone();
+    let grown = (0..)
+        .find(|&day| hare.is_grown(&state.config, Minute(hare.birth.0 + day_at(day).0)))
+        .unwrap();
+    (young, grown * 1_000 / year)
+}
+
+#[test]
+fn hares_have_as_many_generations_in_a_childhood() {
+    let found = YEARS.map(hares);
+    alike("days until a hare is grown", &found.map(|f| f.1), 3);
+    alike("young of a hare in a year", &found.map(|f| f.0), 15);
 }
