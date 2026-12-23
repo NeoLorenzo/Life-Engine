@@ -66,6 +66,18 @@ pub enum Found {
     Trap(i32, i32),
 }
 
+impl Found {
+    pub fn fire(at: Vec2) -> Self {
+        let (x, z) = key_of(at);
+        Self::Fire(x, z)
+    }
+
+    pub fn trap(at: Vec2) -> Self {
+        let (x, z) = key_of(at);
+        Self::Trap(x, z)
+    }
+}
+
 /// What there is to say of it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Facts {
@@ -82,7 +94,7 @@ pub struct Scene<'a> {
     pub camps: &'a Camps,
     pub works: &'a Works,
     /// The second of the run that is shown.
-    pub second: i64,
+    pub second: f64,
 }
 
 /// Its place in centimetres.
@@ -267,14 +279,8 @@ impl Scene<'_> {
         let sleepers = (self.snap.persons.iter()).filter(|p| p.goods.in_bed_of.is_none());
         all.extend(sleepers.map(|p| Found::Bed(p.id)));
         all.extend((0..self.snap.huts.len()).map(Found::Hut));
-        all.extend(self.camps.fires.iter().map(|f| {
-            let (x, z) = key_of(f.at);
-            Found::Fire(x, z)
-        }));
-        all.extend(self.snap.traps.iter().map(|t| {
-            let (x, z) = key_of(t.at);
-            Found::Trap(x, z)
-        }));
+        all.extend(self.camps.fires.iter().map(|f| Found::fire(f.at)));
+        all.extend(self.snap.traps.iter().map(|t| Found::trap(t.at)));
         let fallen = self.snap.hunt.carcasses.iter();
         all.extend(fallen.map(|c| Found::Carcass(c.carcass.deer)));
         all.extend(self.world.plants.near_index(near, 12.0).filter_map(|i| {
@@ -764,7 +770,7 @@ mod tests {
             snap: &snap,
             camps: &camps,
             works: &works,
-            second: snap.minute * 60,
+            second: snap.minute as f64 * 60.0,
         };
         let size = Vec2::new(1_200.0, 800.0);
         let mut ground = Ground::new(&world.nav.mesh, half_cm);
@@ -867,7 +873,7 @@ mod tests {
             snap: &snap,
             camps: &camps,
             works: &works,
-            second: 0,
+            second: 0.0,
         };
         let mut open = 0;
         for (i, hut) in snap.huts.iter().enumerate() {

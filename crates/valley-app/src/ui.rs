@@ -21,6 +21,7 @@ use crate::charts::{
     draw_demographics_tab, draw_food_tab, draw_macro_tab, draw_skills_relations_tab, draw_work_tab,
 };
 use crate::feed::{Feed, News, Part};
+use crate::find::{self, Finder, Kind, Shown};
 use crate::ground::Ground;
 use crate::icons::{ICON_SIZE, Icon, draw_icon};
 use crate::inspect::{Found, MARKED_M, Scene};
@@ -104,6 +105,11 @@ pub struct ScreenshotConfig {
     pub frames: u32,
     pub frame_step: f32,
     pub everyday: bool,
+    /// Go to the nearest of a kind, and on to the next so many times in all.
+    pub find: Option<(Kind, usize)>,
+    pub find_open: bool,
+    /// Put the pointer on what was found, or on the person nearest to the middle.
+    pub point: bool,
 }
 
 /// Plays a run in step with the pictures taken of it, however long each takes to draw.
@@ -121,6 +127,7 @@ struct ScreenshotState {
     cfg: ScreenshotConfig,
     ff_sent: bool,
     ff_done: bool,
+    found: bool,
     settle_frames: u32,
     request_sent: bool,
     captured: Arc<Mutex<Option<Arc<ColorImage>>>>,
@@ -170,9 +177,14 @@ pub struct ValleyApp {
     frame_scratch: FrameScratch,
     /// The thing under the pointer, and the one that was clicked.
     pointed: Option<Found>,
+    /// Where the pointer is over the valley.
+    pointer: Option<Pos2>,
     /// What the mouse button went down on.
     pressed: Option<Found>,
     chosen: Option<Found>,
+    finder: Finder,
+    /// What was just found, and until when it is marked.
+    marked: Option<(Found, f64)>,
     screenshot: Option<ScreenshotState>,
 }
 
@@ -219,6 +231,7 @@ impl ValleyApp {
             cfg,
             ff_sent: false,
             ff_done: false,
+            found: false,
             settle_frames: 0,
             request_sent: false,
             captured: Arc::new(Mutex::new(None)),
@@ -264,7 +277,10 @@ impl ValleyApp {
             panel_height,
             frame_scratch: FrameScratch::default(),
             pointed: None,
+            pointer: None,
             pressed: None,
+            finder: Finder::default(),
+            marked: None,
             chosen: None,
             screenshot: ss_state,
         }
@@ -302,6 +318,8 @@ impl ValleyApp {
                     self.marks.clear();
                     self.world = Some(*world);
                     self.pointed = None;
+                    self.marked = None;
+                    self.finder.forget();
                     self.chosen = None;
                     self.snap = Some(*snapshot);
                 }
@@ -648,6 +666,9 @@ impl ValleyApp {
             if i.key_pressed(Key::F) && self.followed_id.is_some() {
                 self.camera.follow_lock = !self.camera.follow_lock;
             }
+            if i.key_pressed(Key::G) {
+                self.finder.open = !self.finder.open;
+            }
             let pan_speed = self.camera.distance * 0.85 * dt;
             let mut right = 0.0;
             let mut fwd = 0.0;
@@ -750,6 +771,7 @@ impl ValleyApp {
                         ui.toggle_value(&mut self.show_person_panel, "Person");
                         ui.toggle_value(&mut self.show_analytics_panel, "Analytics");
                         ui.toggle_value(&mut self.show_feed, "Events");
+                        ui.toggle_value(&mut self.finder.open, "Find (G)");
                     });
                 });
 
@@ -1340,6 +1362,8 @@ impl ValleyApp {
             }
         }
 
+        self.steer_to_found(ui);
+
         // Emit custom wgpu 3D callback covering the exact viewport rect.
         if let (Some(world), Some(snap)) = (&mut self.world, &self.snap) {
             let ppp = ui.ctx().pixels_per_point();
@@ -1392,8 +1416,11 @@ impl ValleyApp {
                 }
             }
 
-            let pointer = response.hover_pos().filter(|_| !over_minimap);
-            self.pointed = pointer.and_then(|p| self.pointed_at(local(p), size));
+            self.pointer = response.hover_pos().filter(|_| !over_minimap);
+            if let Some(ss) = self.screenshot.as_ref().filter(|ss| ss.cfg.point) {
+                self.pointer = self.place_to_point_at(rect, ss.cfg.find.is_some());
+            }
+            self.pointed = self.pointer.and_then(|p| self.pointed_at(local(p), size));
             if self.pointed.is_some() && !response.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -1433,6 +1460,7 @@ impl ValleyApp {
                 INK_MAIN,
             );
             self.draw_feed(ui, rect);
+            self.draw_find_list(ui, rect, mini_rect);
         } else {
             ui.painter().rect_filled(rect, CornerRadius::ZERO, PANEL_BG);
             let msg = self.error_text.as_deref().unwrap_or(&self.status_text);
@@ -1452,7 +1480,7 @@ impl ValleyApp {
             snap: self.snap.as_ref()?,
             camps: &self.frame_scratch.camps,
             works: &self.frame_scratch.works,
-            second: (self.display_minute * 60.0) as i64,
+            second: self.display_minute * 60.0,
         })
     }
 
@@ -1460,6 +1488,138 @@ impl ValleyApp {
     fn pointed_at(&self, px: GVec2, size: GVec2) -> Option<Found> {
         self.scene()?
             .pointed(&self.frame_scratch.drawn, &self.camera, px, size)
+    }
+
+    fn shown(&self) -> Option<Shown<'_>> {
+        Some(Shown {
+            scene: self.scene()?,
+            scratch: &self.frame_scratch,
+        })
+    }
+
+    /// The top of the middle of something, to put a mark over.
+    fn top_of(&self, thing: Found) -> Option<Vec3> {
+        if let Some((low, high)) = self.frame_scratch.drawn.bounds(thing) {
+            return Some(((low + high) * 0.5).with_y(high.y));
+        }
+        let shown = self.shown()?;
+        let at = shown.place(thing)?;
+        let high = shown.scene.outline(thing).map_or(2.5, |(_, high)| high);
+        let mut ground = Ground::new(&shown.scene.world.nav.mesh, shown.scene.world.half_cm);
+        Some(Vec3::new(at.x, ground.height(at.x, at.y) + high, at.y))
+    }
+
+    /// Sets out to the next nearest of a kind and shows what there is to say of it.
+    fn find(&mut self, kind: Kind, now: f64) {
+        let mut finder = std::mem::take(&mut self.finder);
+        let here = self.looked_at();
+        let found = self
+            .shown()
+            .and_then(|shown| finder.go(&shown, kind, &self.camera, here));
+        self.finder = finder;
+        if found.is_some() {
+            self.camera.follow_lock = false;
+            self.choose(found);
+            self.marked = found.map(|thing| (thing, now + find::MARK_S));
+        }
+    }
+
+    /// What the panels tell about.
+    fn looked_at(&self) -> Option<Found> {
+        self.chosen.or(self.followed_id.map(Found::Person))
+    }
+
+    /// Moves the camera on to what was found and keeps that in view.
+    fn steer_to_found(&mut self, ui: &Ui) {
+        let mut find = None;
+        if let Some(ss) = self.screenshot.as_mut().filter(|ss| ss.ff_done)
+            && !ss.found
+        {
+            ss.found = true;
+            find = ss.cfg.find;
+            self.finder.open |= ss.cfg.find_open;
+        }
+        let now = ui.input(|i| i.time);
+        if let Some((kind, times)) = find {
+            for _ in 0..times {
+                self.find(kind, now);
+            }
+            self.marked = self.marked.map(|(thing, _)| (thing, f64::INFINITY));
+        }
+        let dt = if self.screenshot.is_some() {
+            0.1
+        } else {
+            ui.input(|i| i.stable_dt).min(0.1)
+        };
+        let mut finder = std::mem::take(&mut self.finder);
+        let mut camera = self.camera;
+        let arrived = self
+            .shown()
+            .and_then(|shown| finder.steer(&shown, &mut camera, dt));
+        (self.finder, self.camera) = (finder, camera);
+        if arrived.is_some() && self.screenshot.is_none() {
+            self.marked = arrived.map(|thing| (thing, now + find::MARK_S));
+        }
+        if matches!(arrived, Some(Found::Person(_))) {
+            self.camera.follow_lock = true;
+        }
+    }
+
+    /// Where the pointer goes in a picture: onto what was found, or else the person nearest to the
+    /// middle.
+    fn place_to_point_at(&self, rect: Rect, found: bool) -> Option<Pos2> {
+        let size = GVec2::new(rect.width(), rect.height());
+        let snap = self.snap.as_ref()?;
+        let people = snap.persons.iter().map(|p| Found::Person(p.id));
+        let whom: Vec<Found> = match self.looked_at().filter(|_| found) {
+            Some(thing) => vec![thing],
+            None => people.collect(),
+        };
+        let places = whom.into_iter().filter_map(|who| {
+            let (low, high) = self.frame_scratch.drawn.bounds(who)?;
+            let (px, _) = self.camera.project_to_screen((low + high) * 0.5, size)?;
+            Some(px)
+        });
+        let nearest = places.min_by(|a, b| {
+            let off = |p: &GVec2| p.distance(size * 0.5);
+            off(a).total_cmp(&off(b))
+        })?;
+        Some(rect.min + Vec2::new(nearest.x, nearest.y))
+    }
+
+    /// The list of what can be found, under the hint at the top left.
+    fn draw_find_list(&mut self, ui: &Ui, rect: Rect, mini_rect: Rect) {
+        if !self.finder.open {
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let mut finder = std::mem::take(&mut self.finder);
+        let look = GVec2::new(self.camera.target.x, self.camera.target.z);
+        let here = self.looked_at();
+        if let Some(shown) = self.shown() {
+            finder.refresh(&shown, look, here, now);
+        }
+        let from = Pos2::new(rect.left() + 12.0, rect.top() + 40.0);
+        let mut picked = None;
+        egui::Area::new(Id::unique("find-list"))
+            .fixed_pos(from)
+            .order(egui::Order::Middle)
+            .show(ui.ctx(), |ui| {
+                UiFrame::new()
+                    .fill(PLATE)
+                    .corner_radius(CornerRadius::same(5))
+                    .inner_margin(Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(find::LIST_W - 16.0);
+                        egui::ScrollArea::vertical()
+                            .max_height((mini_rect.top() - from.y - 26.0).max(80.0))
+                            .show(ui, |ui| picked = find::list(ui, &finder));
+                    });
+            });
+        self.finder = finder;
+        if let Some(kind) = picked {
+            self.find(kind, now);
+        }
     }
 
     /// People get their own panel and are followed, anything else a small one.
@@ -1507,7 +1667,10 @@ impl ValleyApp {
         let painter = ui.painter().with_clip_rect(rect);
         let size = GVec2::new(rect.width(), rect.height());
         let mut ground = Ground::new(&scene.world.nav.mesh, scene.world.half_cm);
-        for (thing, strong) in [(self.chosen, true), (self.pointed, false)] {
+        let now = ui.input(|i| i.time);
+        let marked = self.marked.filter(|&(_, until)| now < until);
+        let person = marked.map(|(t, _)| t).filter(|&t| Some(t) != self.chosen);
+        for (thing, strong) in [(self.chosen, true), (person, true), (self.pointed, false)] {
             let Some(thing) = thing else {
                 continue;
             };
@@ -1531,8 +1694,23 @@ impl ValleyApp {
                 ));
             }
         }
+        if let Some(at) = marked.and_then(|(thing, _)| self.top_of(thing))
+            && let Some((px, _)) = self.camera.project_to_screen(at, size)
+        {
+            // An arrow over it, bobbing to catch the eye.
+            let tip = rect.min + Vec2::new(px.x, px.y - 10.0 - 5.0 * (now * 5.0).sin() as f32);
+            for (grow, colour) in [(3.0, Color32::from_black_alpha(170)), (0.0, FOUND)] {
+                let (wide, high) = (11.0 + grow, 20.0 + grow);
+                let points = vec![
+                    tip + Vec2::new(0.0, grow * 1.6),
+                    tip + Vec2::new(-wide, -high),
+                    tip + Vec2::new(wide, -high),
+                ];
+                painter.add(egui::Shape::convex_polygon(points, colour, Stroke::NONE));
+            }
+        }
         if let Some(facts) = self.pointed.and_then(|t| scene.facts(t))
-            && let Some(at) = ui.input(|i| i.pointer.hover_pos())
+            && let Some(at) = self.pointer
         {
             let text = format!("{}: {}", facts.title, facts.short);
             let ink = painter.layout_no_wrap(text, FontId::proportional(13.0), INK_MAIN);
@@ -1543,8 +1721,14 @@ impl ValleyApp {
             painter.galley(from, ink, INK_MAIN);
         }
         if let Some(facts) = self.chosen.and_then(|t| scene.facts(t)) {
+            let list = if self.finder.open {
+                find::LIST_W + 10.0
+            } else {
+                0.0
+            };
+            let beside = rect.left() + 12.0 + list;
             egui::Area::new(Id::unique("chosen-thing"))
-                .fixed_pos(Pos2::new(rect.left() + 12.0, rect.top() + 40.0))
+                .fixed_pos(Pos2::new(beside, rect.top() + 40.0))
                 .order(egui::Order::Middle)
                 .show(ui.ctx(), |ui| {
                     UiFrame::new()

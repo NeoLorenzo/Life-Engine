@@ -10,6 +10,7 @@ mod charts;
 mod deer;
 mod feed;
 mod fibre;
+mod find;
 mod flora;
 mod geometry;
 mod goods;
@@ -108,6 +109,16 @@ struct Cli {
     /// Show everyday events in the events list too.
     #[arg(long, default_value_t = false)]
     everyday: bool,
+    /// Go to the nearest of a kind of the find list in `--screenshot`, such as `hare`, `red deer` or
+    /// `shelter`, or with `hare:3` to the third.
+    #[arg(long)]
+    find: Option<String>,
+    /// Open the find list in `--screenshot`.
+    #[arg(long, default_value_t = false)]
+    find_open: bool,
+    /// Put the pointer on what was found, or on the person nearest to the middle of the view.
+    #[arg(long, default_value_t = false)]
+    point: bool,
 }
 
 fn main() -> eframe::Result<()> {
@@ -141,6 +152,14 @@ fn main() -> eframe::Result<()> {
         _ => InitialPanel::None,
     };
 
+    let find = cli.find.as_deref().and_then(|find| {
+        let (name, times) = find.split_once(':').unwrap_or((find, "1"));
+        let kind = find::Kind::named(name);
+        if kind.is_none() {
+            eprintln!("There is no '{name}' in the find list");
+        }
+        Some((kind?, times.parse().unwrap_or(1)))
+    });
     let screenshot = cli.screenshot.map(|path| ScreenshotConfig {
         path,
         sim_days: cli.sim_days,
@@ -156,6 +175,9 @@ fn main() -> eframe::Result<()> {
         frames: cli.frames,
         frame_step: cli.frame_step,
         everyday: cli.everyday,
+        find,
+        find_open: cli.find_open,
+        point: cli.point,
     });
 
     let mut wgpu_cfg = WgpuConfiguration::default();

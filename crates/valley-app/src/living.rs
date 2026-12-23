@@ -72,7 +72,8 @@ impl Scene<'_> {
     /// What there is to say of somebody, or nothing when they are gone or are no living thing.
     pub fn living(&self, who: Found) -> Option<Facts> {
         let config = &self.world.config;
-        let minute = Minute(self.second.div_euclid(60));
+        let second = self.second.floor() as i64;
+        let minute = Minute(second.div_euclid(60));
         let milli = |birth: Minute| {
             let year = i64::from(config.days_per_year) * 1_440;
             ((minute.0 - birth.0) * 1_000 / year) as i32
@@ -93,7 +94,7 @@ impl Scene<'_> {
             }
             Found::Hare(id) => {
                 let hare = self.snap.hares.get(id)?;
-                let now = hare_doing(self.snap.hares.pose(config, hare, self.second).doing);
+                let now = hare_doing(self.snap.hares.pose(config, hare, second).doing);
                 let grown = hare.is_grown(config, minute);
                 line("Sex", sex(hare.female));
                 line("Age", age(milli(hare.birth)));
@@ -104,7 +105,7 @@ impl Scene<'_> {
             }
             Found::Deer(id) => {
                 let deer = self.snap.deer.get(id)?;
-                let now = deer_doing(self.snap.deer.pose(deer, self.second).doing);
+                let now = deer_doing(self.snap.deer.pose(deer, second).doing);
                 let old = age(milli(deer.birth));
                 line("Sex", sex(deer.female));
                 line("Age", old.clone());

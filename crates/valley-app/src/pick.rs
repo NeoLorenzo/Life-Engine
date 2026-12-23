@@ -34,7 +34,7 @@ fn outermost(floats: &[f32]) -> Vec<Vec3> {
     let mut out: Vec<Vec3> = Vec::new();
     for i in 0..27 {
         let way = Vec3::new((i % 3) as f32, (i / 3 % 3) as f32, (i / 9) as f32) - Vec3::ONE;
-        let all = floats.chunks_exact(MODEL_FLOATS_PER_VERT);
+        let all = floats.as_chunks::<MODEL_FLOATS_PER_VERT>().0.iter();
         let furthest = all
             .map(|v| Vec3::new(v[0], v[1], v[2]))
             .max_by(|a, b| a.dot(way).total_cmp(&b.dot(way)));
@@ -267,7 +267,7 @@ impl Drawn {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::people::Tick;
     use crate::plants::PlantsSeen;
@@ -280,10 +280,10 @@ mod tests {
     use valley_core::engine::create_valley_with_shore;
     use valley_core::tasks::TaskKind;
 
-    const SIZE: Vec2 = Vec2::new(1_200.0, 800.0);
+    pub const SIZE: Vec2 = Vec2::new(1_200.0, 800.0);
 
     /// Two kilometres with twelve people, 12 m apart on open ground, each busy with something else.
-    fn valley() -> (StaticWorld, LiveSnapshot) {
+    pub fn valley() -> (StaticWorld, LiveSnapshot) {
         let settings = RunSettings {
             world_km: 2,
             founders: 12,
@@ -324,7 +324,12 @@ mod tests {
         (world, snap)
     }
 
-    fn draw(world: &StaticWorld, snap: &LiveSnapshot, camera: &Camera, scratch: &mut FrameScratch) {
+    pub fn draw(
+        world: &StaticWorld,
+        snap: &LiveSnapshot,
+        camera: &Camera,
+        scratch: &mut FrameScratch,
+    ) {
         let minute = snap.minute as f64;
         let tick = Tick {
             dt: 0.0,
@@ -503,7 +508,7 @@ mod tests {
                 snap: &snap,
                 camps,
                 works,
-                second,
+                second: second as f64,
             };
             let facts = scene.facts(who).expect("facts");
             let told: Vec<_> = facts.lines.iter().map(|(what, _)| what.as_str()).collect();
