@@ -51,3 +51,31 @@ their author named wherever the app is shared, so this file has to go along with
 - `splash-2` and `splash-3`: small jets of water, not a fish.
 - `scrape`: whittling wood with a knife, also used for skins and bark.
 - `crickets`: night crickets in Kraków; which species is not said.
+
+## Adding another sound
+
+Everything is in `crates/valley-app/src/sound.rs`. The rest of the viewer only makes one call to it
+(`self.sound.hear(...)` at the end of `update()` in `ui.rs`), so a new sound rarely touches another file.
+
+1. Put the recording in `crates/valley-app/assets/sounds/<name>.ogg` (mono for a single sound with the stroke
+   at the start, stereo and seamless for a loop) and add a row to the table above.
+2. Add a name to `enum Sound` and a line to `recording()`: its takes, loudness, full-strength distance and
+   how far it carries.
+3. Say when it is heard:
+   - a stroke of work: a line in `strike_of()` with the part of the repeat (`motion.cycle`) at which the drawn
+     hand lands. If an animation changes its timing, change that number too. The tests
+     `the_axe_and_the_stone_are_heard_when_they_are_drawn_landing` and
+     `a_step_is_heard_when_the_foot_comes_down` fail when sound and movement come apart.
+   - an animal in the trees: a line in `CALLS` (season, and calls a minute at dawn, day, dusk and night).
+   - a surrounding (such as rain): add it to `SURROUNDINGS` and one `player.surround(...)` line in
+     `Hearing::surroundings`. Wind strength is worked out there now from trees and leaves only; real wind
+     should scale it.
+
+## Recordings found for work not in the valley yet
+
+Not downloaded or added yet:
+
+- Rain: archive.org `aporee_69982_81513` (public domain, 4.7 MB).
+- Strong wind: opengameart.org `storm-arwen-2022` (CC0, 22 MB).
+- Steps in snow: archive.org `aporee_52977_60541` (public domain, 6.7 MB); also `Red_Library_Footsteps_2` R10-35 (CC0).
+- Ducks (mallard): iNaturalist observations 95020219 (CC BY, Christoph Moning) and 185026410 (CC BY, Pavel Borodin).
