@@ -94,6 +94,21 @@ fn the_hungry_eat_raw_fish_where_there_is_no_fire_and_get_less_from_it() {
     books_balance(&end);
 }
 
+/// Whoever comes to the end of their strength eats what they have with them.
+#[test]
+fn nobody_starves_with_food_in_their_hands() {
+    let alive_with = |raw: i32| {
+        let mut s = cook_at_home(raw, 10);
+        s.totals.initial_kcal -= i64::from(p_energy(&s));
+        s.foragers[0].energy_kcal = Kcal(0);
+        let end = step_valley(&s, Minute(NOON + 1));
+        books_balance(&end);
+        end.foragers[0].alive
+    };
+    assert!(!alive_with(0));
+    assert!(alive_with(600));
+}
+
 #[test]
 fn whoever_is_not_hungry_keeps_raw_fish_for_the_fire() {
     let mut s = cook_at_home(600, 0);

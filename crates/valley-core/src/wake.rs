@@ -1619,6 +1619,14 @@ pub(crate) fn person_wake_with_workspace(
     events
 }
 
+/// Whether `id` has food with them that would give them some strength.
+fn could_eat(state: &ValleyState, id: usize, minute: Minute) -> bool {
+    let person = &state.foragers[id];
+    let left = spoil(&state.config, &person.carried, minute).lots;
+    let raw = raw_kcal(&left) * i64::from(state.config.raw_yield_per_mille.0) / 1_000;
+    !milk_only(&state.config, person, minute) && ready_kcal(&left) + raw > 0
+}
+
 /// What `id` does on waking, with the stock of their household in hand.
 fn wake_up(
     state: &mut ValleyState,
@@ -1710,7 +1718,9 @@ fn wake_up(
         events.push(ValleyEvent::Born(deliver(state, id, minute)));
     }
 
-    let starved = state.foragers[id].energy_kcal <= Kcal::ZERO;
+    // At the end of their strength they eat what they have with them.
+    let spent = state.foragers[id].energy_kcal <= Kcal::ZERO;
+    let starved = spent && !could_eat(state, id, minute);
     let parched = state.foragers[id].water_deficit_ml
         >= water_thresholds(&state.config, state.foragers[id].nature.weight_kg).fatal;
     if starved || parched || fate.is_some() {
@@ -1812,7 +1822,7 @@ fn wake_up(
     state.today.spoiled_kcal += spoiled.spoiled_kcal;
 
     let keeps_food = milk_only(&state.config, &state.foragers[id], minute)
-        || (!state.foragers[id].carried.is_empty() && state.family_need(id, minute).1);
+        || (!spent && !state.foragers[id].carried.is_empty() && state.family_need(id, minute).1);
     let (eaten_kcal, eaten_lots) = if keeps_food {
         (0, Vec::new())
     } else {
