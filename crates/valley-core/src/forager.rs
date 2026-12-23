@@ -1431,8 +1431,27 @@ fn food_goal_inner(
     shared: &mut SharedNavScratch,
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
+    let choice = food_goal_unwalked(view, for_store, to_pay, speed, kcache, shared, first_tri)?;
+    Some(match choice.reason {
+        ActionReason::Fishing | ActionReason::FishingToDry => {
+            fish_the_near_side(view, choice, speed, kcache, shared)
+        }
+        _ => choice,
+    })
+}
+
+/// The same, with fishing at the water that looks best before the way there is known, for whoever may
+/// yet do something else. Fishing starts with the walk, which [`fish_the_near_side`] adds.
+fn food_goal_unwalked(
+    view: &ForagerView<'_>,
+    for_store: bool,
+    to_pay: bool,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
     let mut choice = food_goal_body(view, for_store, to_pay, speed, kcache, shared, first_tri)?;
-    // Fishing starts with the walk to the water.
     if choice.reason != ActionReason::Fishing {
         return Some(choice);
     }
@@ -1456,7 +1475,7 @@ fn food_goal_inner(
     {
         return Some(spear);
     }
-    Some(fish_the_near_side(view, choice, speed, kcache, shared))
+    Some(choice)
 }
 
 /// Whether someone about to fish by hand for what they and their family lack today would have it
@@ -2076,7 +2095,7 @@ fn store_work(
     if !has_store_need(view) && !dries_fish(view) {
         return None;
     }
-    let mut choice = food_goal_inner(view, true, false, speed, kcache, shared, first_tri)?;
+    let mut choice = food_goal_unwalked(view, true, false, speed, kcache, shared, first_tri)?;
     if choice.kind == TaskKind::Store {
         choice.set_store_trip = true;
     }
@@ -2097,6 +2116,7 @@ fn store_work(
             GearStep::Do(step) => return Some(*step),
             GearStep::Cannot => return None,
         }
+        choice = fish_the_near_side(view, choice, speed, kcache, shared);
         choice.desired_carried_kcal = Some(bundle);
     }
     Some(choice)
