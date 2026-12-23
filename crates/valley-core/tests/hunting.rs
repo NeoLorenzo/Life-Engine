@@ -1,12 +1,13 @@
 //! People make spears, look for deer and hares, creep up on them or wait for them, and throw.
 
+use crate::shared_land::create_valley;
 use std::collections::BTreeSet;
 use valley_core::carcass::meat_room;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::deer::{Doing, Species};
 use valley_core::engine::{
-    ValleyState, ValleyWorkspace, advance_valley, advance_valley_with_cache, create_valley,
+    ValleyState, ValleyWorkspace, advance_valley, advance_valley_with_cache,
 };
 use valley_core::geometry::distance;
 use valley_core::hunting::{Ledger, Trail};

@@ -1,7 +1,8 @@
 //! What a viewer is told a task will take is what the engine settles when the task ends.
 
+use crate::shared_land::create_valley;
 use valley_core::config::ValleyConfig;
-use valley_core::engine::{ValleyWorkspace, advance_valley_with_cache, create_valley, task_takes};
+use valley_core::engine::{ValleyWorkspace, advance_valley_with_cache, task_takes};
 use valley_core::tasks::TaskKind;
 use valley_core::units::Minute;
 

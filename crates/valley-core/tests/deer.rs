@@ -2,12 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::shared_land::create_valley;
 use valley_core::calendar::day_of_year;
 use valley_core::config::ValleyConfig;
 use valley_core::deer::{Antlers, Deer, Doing, GROUND_RADIUS_CM, Herd, Species, walk_past};
-use valley_core::engine::{
-    ValleyState, ValleyWorkspace, advance_valley_with_cache, create_valley, valley_digest,
-};
+use valley_core::engine::{ValleyState, ValleyWorkspace, advance_valley_with_cache, valley_digest};
 use valley_core::geometry::distance;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::mesh::{mesh_height, plane_height, triangle_at, walkable_at};

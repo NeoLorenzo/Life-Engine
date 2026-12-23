@@ -27,8 +27,11 @@ Run all checks before finishing any change:
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --release --workspace
+cargo test --release -p valley-core --test all -- --ignored   # the long ones the line above leaves out
 ```
+
+The tests of `valley-core` are one program, `tests/all.rs`, which builds each land once and shares it. List a new test file there, and start valleys with `crate::shared_land::create_valley`. While working on something, run only its own file: `cargo test --release -p valley-core --test all hares::`.
 
 ## Working Through Step 20+
 

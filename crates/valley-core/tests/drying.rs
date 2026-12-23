@@ -1,10 +1,11 @@
 //! Fish someone does not need today dries on a rack and joins their store, which keeps better on a
 //! floor of sticks.
 
+use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::cord::tied_cm;
-use valley_core::engine::{ValleyEvent, ValleyState, create_valley, step_valley};
+use valley_core::engine::{ValleyEvent, ValleyState, step_valley};
 use valley_core::food::{FoodKind, FoodLot, carried_by_food, carried_kcal};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::tasks::{ActionReason, TaskKind};

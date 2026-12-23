@@ -1,11 +1,12 @@
 //! People build deadfall traps on the runs of hares. A hare that goes under one is caught, and
 //! whoever built it skins it, or it rots.
 
+use crate::shared_land::create_valley;
 use valley_core::calendar::dusk_minute;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::cord::food_room_kcal;
-use valley_core::engine::{ValleyEvent, ValleyState, advance_valley, create_valley};
+use valley_core::engine::{ValleyEvent, ValleyState, advance_valley};
 use valley_core::food::{FoodKind, FoodLot};
 use valley_core::geometry::distance;
 use valley_core::hares::{Doing, HEARTH_CLEARANCE_CM};

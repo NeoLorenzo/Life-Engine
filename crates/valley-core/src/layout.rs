@@ -473,13 +473,52 @@ fn patch_banks(mesh: &GroundMesh, size: Cm) -> (Vec<bool>, BTreeMap<usize, BTree
 
 /// Generates terrain, constrained mesh, plants, loose stones, and starting hearths.
 pub fn generate_layout(config: &ValleyConfig) -> Result<ValleyLayout, LayoutError> {
+    let mut layout = generate_land(config)?;
+    let (camp, hearths) = settle_land(config, &layout, &layout.terrain, &layout.mesh)?;
+    layout.camp = camp;
+    layout.hearths = hearths;
+    Ok(layout)
+}
+
+/// Generates the land before anyone settles on it: the camp is its middle and there are no hearths.
+pub(crate) fn generate_land(config: &ValleyConfig) -> Result<ValleyLayout, LayoutError> {
     let mut draws = Draws::new(derive_stream_seed(config.seed, StreamKind::Layout));
     let terrain = generate_terrain(config).map_err(|e| LayoutError(e.0))?;
     let mesh = build_mesh(&terrain, &MeshSettings::from_config(config));
-    let base = &terrain.ground;
     let places = grow_plants(config, &terrain, &mesh, &mut draws);
     let size = config.valley_size_cm.0;
-    let mut camp = PointCm::new(Cm(size / 2), Cm(size / 2));
+    let ground = terrain.ground.clone();
+    let cell_cm = terrain.cell_cm.0;
+    let mut nav_ground = vec![0u8; mesh.triangles];
+    for t in 0..mesh.triangles {
+        let col = (terrain.cells - 1).min((mesh.cx[t] / cell_cm) as usize);
+        let row = (terrain.cells - 1).min((mesh.cy[t] / cell_cm) as usize);
+        nav_ground[t] = ground[row * terrain.cells + col];
+    }
+    let chunk_links = build_chunk_links(&mesh);
+    Ok(ValleyLayout {
+        places: Arc::new(places),
+        mesh,
+        nav_ground,
+        chunk_links,
+        camp: PointCm::new(Cm(size / 2), Cm(size / 2)),
+        terrain,
+        ground,
+        hearths: Vec::new(),
+    })
+}
+
+/// Picks the camp and each founder's hearth on land from [`generate_land`].
+///
+/// The terrain and mesh are passed on their own because a finished land keeps them elsewhere.
+pub(crate) fn settle_land(
+    config: &ValleyConfig,
+    land: &ValleyLayout,
+    terrain: &Terrain,
+    mesh: &GroundMesh,
+) -> Result<(PointCm, Vec<PointCm>), LayoutError> {
+    let (places, ground) = (&land.places, &land.ground);
+    let mut camp = land.camp;
 
     if !config.scattered {
         let half_cell = terrain.cell_cm.0 / 2;
@@ -501,13 +540,13 @@ pub fn generate_layout(config: &ValleyConfig) -> Result<ValleyLayout, LayoutErro
         let mut checked = 0usize;
         for (_, id) in candidates {
             let p = cell_pt(id);
-            if on_main_land(&mesh, p)
+            if on_main_land(mesh, p)
                 && places.is_clear(p, crate::social::CAMP_PLACE_CLEARANCE_CM)
-                && circle_on_ground(&terrain, &mesh, base, p, camp_radius, BUSH_GROUNDS)
+                && circle_on_ground(terrain, mesh, ground, p, camp_radius, BUSH_GROUNDS)
             {
                 let d_sq = distance_sq_xy(p.x.0, p.y.0, camp.x.0, camp.y.0);
                 let (slope_pm, spread_cm) =
-                    footprint_slope_and_spread(&mesh, p, Cm(300)).unwrap_or((0, 0));
+                    footprint_slope_and_spread(mesh, p, Cm(300)).unwrap_or((0, 0));
                 let steep_pen = if slope_pm > 250 {
                     50_000
                 } else if slope_pm > 150 {
@@ -534,23 +573,13 @@ pub fn generate_layout(config: &ValleyConfig) -> Result<ValleyLayout, LayoutErro
         })?;
     }
 
-    let ground = base.clone();
-    let cell_cm = terrain.cell_cm.0;
-    let mut nav_ground = vec![0u8; mesh.triangles];
-    for t in 0..mesh.triangles {
-        let col = (terrain.cells - 1).min((mesh.cx[t] / cell_cm) as usize);
-        let row = (terrain.cells - 1).min((mesh.cy[t] / cell_cm) as usize);
-        nav_ground[t] = ground[row * terrain.cells + col];
-    }
-    let chunk_links = build_chunk_links(&mesh);
-
     let hearths = if config.scattered {
-        let mut starts = draw_starts(config, &terrain, &mesh, &ground)?;
+        let mut starts = draw_starts(config, terrain, mesh, ground)?;
         for s in &mut starts {
             if !places.is_clear(*s, 100)
                 && let Some(clear_pt) =
-                    crate::social::choose_camp_flag(config, &mesh, &places, *s, &[], &|p| {
-                        on_main_land(&mesh, p) && circle_walkable(&mesh, p, Cm(100))
+                    crate::social::choose_camp_flag(config, mesh, places, *s, &[], &|p| {
+                        on_main_land(mesh, p) && circle_walkable(mesh, p, Cm(100))
                     })
             {
                 *s = clear_pt;
@@ -563,13 +592,13 @@ pub fn generate_layout(config: &ValleyConfig) -> Result<ValleyLayout, LayoutErro
         for slot in 0..count {
             let h = crate::social::choose_hut_site(
                 config,
-                &mesh,
-                &places,
+                mesh,
+                places,
                 camp,
                 0,
                 slot,
                 &placed,
-                &|p| on_main_land(&mesh, p) && circle_walkable(&mesh, p, Cm(100)),
+                &|p| on_main_land(mesh, p) && circle_walkable(mesh, p, Cm(100)),
             )
             .ok_or_else(|| {
                 LayoutError("No clear dry hut site available around initial camp".to_string())
@@ -578,16 +607,7 @@ pub fn generate_layout(config: &ValleyConfig) -> Result<ValleyLayout, LayoutErro
         }
         placed
     };
-    Ok(ValleyLayout {
-        places: Arc::new(places),
-        mesh,
-        nav_ground,
-        chunk_links,
-        camp,
-        terrain,
-        ground,
-        hearths,
-    })
+    Ok((camp, hearths))
 }
 
 /// Returns the placement failure message, or `None` when a valid layout builds cleanly.

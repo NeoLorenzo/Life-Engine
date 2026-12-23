@@ -1,8 +1,9 @@
 //! What becomes of a deer that is hit follows from where it was hit.
 
+use crate::shared_land::create_valley;
 use valley_core::config::ValleyConfig;
 use valley_core::deer::Doing;
-use valley_core::engine::{ValleyState, advance_valley, create_valley};
+use valley_core::engine::{ValleyState, advance_valley};
 use valley_core::geometry::distance;
 use valley_core::shots::{Missile, Part};
 use valley_core::units::{Cm, Minute, PointCm};

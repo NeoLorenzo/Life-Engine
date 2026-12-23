@@ -1,8 +1,8 @@
 //! Small standing pools dry up when the valley is made and leave clearings.
 
+use crate::shared_land::create_valley;
 use valley_core::banks::bank_water_height;
 use valley_core::config::ValleyConfig;
-use valley_core::engine::create_valley;
 use valley_core::geometry::distance;
 use valley_core::layout::{ValleyLayout, generate_layout};
 use valley_core::mesh::{MeshSettings, mesh_violations, on_walkable_ground, walkable_triangle};
@@ -127,31 +127,47 @@ fn drying_pools_changes_neither_the_ground_nor_the_larger_waters() {
     assert!(kept.next().is_none());
 }
 
-#[test]
-#[ignore = "five full 7 km valleys; run in release with --include-ignored"]
-fn full_size_valleys_have_no_small_pools_and_starts_that_reach_water() {
-    for seed in [20_260_813, 1, 2, 3, 4] {
-        let config = ValleyConfig {
-            seed,
-            ..ValleyConfig::default()
-        };
-        let layout = generate_layout(&config).expect("layout");
-        check_pools(&config, &layout);
-        // Seed 1 (a mesh height 124 cm off) and seed 3 (a shore point 1 cm off) had faults before
-        // pools dried. Drying must add none; shore points are renumbered, so compare places.
-        let place = |error: &String| match error.split_once(" at ") {
-            Some((_, rest)) => rest.to_string(),
-            None => error.clone(),
-        };
-        let mut wet = config.clone();
-        wet.pool_min_area_m2 = 0;
-        let before: Vec<String> = violations(&wet, &generate_layout(&wet).expect("wet layout"))
-            .iter()
-            .map(place)
-            .collect();
-        for error in violations(&config, &layout) {
-            assert!(before.contains(&place(&error)), "seed {seed}: {error}");
-        }
-        check_starts(config);
+fn check_full_size_valley(seed: u32) {
+    let config = ValleyConfig {
+        seed,
+        ..ValleyConfig::default()
+    };
+    let layout = generate_layout(&config).expect("layout");
+    check_pools(&config, &layout);
+    let errors = violations(&config, &layout);
+    drop(layout); // two full-size lands at once take a lot of memory
+    // Seed 1 (a mesh height 124 cm off) and seed 3 (a shore point 1 cm off) had faults before
+    // pools dried. Drying must add none; shore points are renumbered, so compare places.
+    let place = |error: &String| match error.split_once(" at ") {
+        Some((_, rest)) => rest.to_string(),
+        None => error.clone(),
+    };
+    let mut wet = config.clone();
+    wet.pool_min_area_m2 = 0;
+    let before: Vec<String> = violations(&wet, &generate_layout(&wet).expect("wet layout"))
+        .iter()
+        .map(place)
+        .collect();
+    for error in errors {
+        assert!(before.contains(&place(&error)), "seed {seed}: {error}");
     }
+    check_starts(config);
+}
+
+macro_rules! full_size_valleys_have_no_small_pools_and_starts_that_reach_water {
+    ($($name:ident: $seed:expr,)*) => {$(
+        #[test]
+        #[ignore = "a full 7 km valley; run in release with --include-ignored"]
+        fn $name() {
+            check_full_size_valley($seed);
+        }
+    )*};
+}
+
+full_size_valleys_have_no_small_pools_and_starts_that_reach_water! {
+    full_size_valley_20260813: 20_260_813,
+    full_size_valley_1: 1,
+    full_size_valley_2: 2,
+    full_size_valley_3: 3,
+    full_size_valley_4: 4,
 }

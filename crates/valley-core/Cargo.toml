@@ -3,8 +3,14 @@ name = "valley-core"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
+autotests = false
 
 [dependencies]
+
+# One program for all tests: see tests/all.rs.
+[[test]]
+name = "all"
+path = "tests/all.rs"
 
 [lints]
 workspace = true

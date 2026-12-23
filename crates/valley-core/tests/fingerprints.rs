@@ -10,12 +10,12 @@
 //!
 //! Default `cargo test --workspace` executes the fast core set (all 3 `flat` seeds with daily
 //! interval invariants plus a determinism replay). Run the entire 24-scenario matrix in release mode:
-//! `cargo test --release -p valley-core --test fingerprints -- --include-ignored --test-threads=1`
+//! `cargo test --release -p valley-core --test all fingerprints:: -- --include-ignored`
 
+use crate::shared_land::create_valley;
 use valley_core::config::{TraitRule, ValleyConfig};
 use valley_core::engine::{
-    ValleyDigest, ValleyWorkspace, advance_valley_with_cache, clone_valley, create_valley,
-    valley_digest,
+    ValleyDigest, ValleyWorkspace, advance_valley_with_cache, clone_valley, valley_digest,
 };
 use valley_core::invariants::{check_interval_invariants, check_valley_invariants};
 use valley_core::stores::store_kcal;
@@ -320,7 +320,7 @@ macro_rules! fingerprint_test {
     };
     (ignored $name:ident, $rec:expr, $daily:expr) => {
         #[test]
-        #[ignore = "full 24-scenario matrix; run in release with --include-ignored --test-threads=1"]
+        #[ignore = "full 24-scenario matrix; run in release with --include-ignored"]
         fn $name() {
             verify_recorded($rec, $daily);
         }

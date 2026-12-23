@@ -1,8 +1,9 @@
 //! Spears and arrows fly for as long as their speed says, and hit what is there when they come.
 
+use crate::shared_land::create_valley;
 use valley_core::config::ValleyConfig;
 use valley_core::deer::{Doing, Species};
-use valley_core::engine::{ValleyState, create_valley};
+use valley_core::engine::ValleyState;
 use valley_core::geometry::distance;
 use valley_core::hares::Doing as HareDoing;
 use valley_core::rng::{RngStream, StreamKind};

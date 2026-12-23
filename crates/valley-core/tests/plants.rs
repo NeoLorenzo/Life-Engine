@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
+use crate::shared_land::create_valley;
 use valley_core::config::ValleyConfig;
-use valley_core::engine::{ValleyState, create_valley, plant_at_work, step_valley};
+use valley_core::engine::{ValleyState, plant_at_work, step_valley};
 use valley_core::geometry::distance_sq_xy;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::layout::generate_layout;
