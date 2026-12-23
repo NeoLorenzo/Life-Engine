@@ -210,6 +210,8 @@ pub fn new_person(
         larder: crate::drying::Larder::none(p.hearth),
         trapping: crate::traps::Trapping::default(),
         skins: crate::hides::Skins::default(),
+        weapons: crate::weapons::Weapons::default(),
+        hunting: crate::hunting::Hunting::default(),
         fire_given: 0,
         warm_by_fire_minutes: 0,
         swap_totals: crate::trade::SwapTotals::default(),

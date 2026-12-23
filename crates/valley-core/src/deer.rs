@@ -15,8 +15,10 @@ use crate::geometry::{distance, is_far};
 use crate::hares::{away_from_line, between, hash, seconds_for};
 use crate::layout::ValleyLayout;
 use crate::routes::NavMap;
-use crate::tasks::TaskKind;
+use crate::hunting::{Met, waiters_near};
+use crate::tasks::{TaskKind, TaskRecord};
 use crate::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
+use crate::wake::address;
 use crate::wounds::Wound;
 
 const WALK: i64 = 125;
@@ -778,6 +780,20 @@ impl Herd {
     }
 
     /// The middle of the ground it is at or on its way to.
+    /// Whether it is not running from anybody.
+    pub(crate) fn is_calm(&self, land: &DeerLand, second: i64) -> bool {
+        let stay = &self.plan[self.stay(second)];
+        !matches!(stay.came, Some((_, Gait::Flee))) || self.is_settled(land, second)
+    }
+
+    /// The ways it took between two seconds, each with the second it set off.
+    pub fn went(&self, from: i64, to: i64) -> impl Iterator<Item = (u16, u16, i64)> + '_ {
+        self.plan
+            .iter()
+            .filter(move |s| (from..=to).contains(&s.from))
+            .filter_map(|s| Some((s.came?.0, s.node, s.from)))
+    }
+
     pub(crate) fn centre_node(&self, land: &DeerLand, second: i64) -> PointCm {
         land.node(self.node_at(second))
     }
@@ -1055,6 +1071,19 @@ impl Deers {
     /// The group runs from somebody at `person`.
     fn flee(&mut self, config: &ValleyConfig, h: usize, second: i64, person: PointCm) {
         self.flee_at(config, h, (second * 100, ONE_BY_ONE), person);
+    }
+
+    /// A group has noticed somebody and runs.
+    pub(crate) fn take_fright(
+        &mut self,
+        config: &ValleyConfig,
+        herd: u32,
+        second: i64,
+        person: PointCm,
+    ) {
+        if let Ok(h) = self.herds.binary_search_by_key(&herd, |h| h.id) {
+            self.flee(config, h, second, person);
+        }
     }
 
     /// The group of a deer runs from the noise of a shot, if it is not running already.
@@ -1355,11 +1384,24 @@ pub(crate) const BESIDE_MOTHER: u8 = u8::MAX;
 /// Groups near somebody's way look up as they come, and run when they come too close. `way` holds
 /// the corners of the walk and the milliseconds after `minute` at which the walker gets to each.
 pub fn walk_past(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i64)]) {
+    walk_past_quietly(state, minute, way, &|_| 1_000);
+}
+
+/// `walk_past` for somebody whom each group notices at only a part of the usual distance, `hush`
+/// thousandths of it. Returns the groups that see them or that they can see, each with the second
+/// of the first time.
+pub(crate) fn walk_past_quietly(
+    state: &mut ValleyState,
+    minute: Minute,
+    way: &[(PointCm, i64)],
+    hush: &dyn Fn(u32) -> i64,
+) -> Vec<Met> {
+    let mut met: Vec<Met> = Vec::new();
     let ValleyState { deer, config, .. } = state;
     let start = minute.0 * 60;
     let end = way.last().map_or(0, |w| w.1 / 1_000);
     let Some(walk) = Around::of(way.iter().map(|w| w.0)) else {
-        return;
+        return met;
     };
     for h in 0..deer.herds.len() {
         let species = deer.herds[h].species;
@@ -1369,6 +1411,16 @@ pub fn walk_past(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i64)]
         if !deer.herds[h].comes_near(&deer.land, (start, start + end), &walk, reach) {
             continue;
         }
+        let hush = hush(deer.herds[h].id);
+        let id = deer.herds[h].id;
+        let mut meets = |second: i64, fled: bool| match met.last_mut().filter(|m| m.herd == id) {
+            Some(m) => m.fled |= fled,
+            None => met.push(Met {
+                herd: id,
+                second,
+                fled,
+            }),
+        };
         let (mut t, mut leg) = (0, 0);
         while t <= end {
             while leg + 2 < way.len() && way[leg + 1].1 <= t * 1_000 {
@@ -1393,10 +1445,18 @@ pub fn walk_past(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i64)]
                 t += 5;
                 continue;
             }
-            let noticed = deer.land.noticed_from(species, centre, walker, far / 2);
+            let least = far * 500 / hush;
+            let seen = deer
+                .land
+                .noticed_from(species, centre, walker, least.min(far));
+            let noticed = seen * hush / 1_000;
             if far <= noticed {
                 deer.flee(config, h, second, walker);
-            } else if far <= 2 * noticed {
+                meets(second, true);
+            } else if far <= seen {
+                meets(second, false);
+            }
+            if noticed < far && far <= 2 * noticed {
                 let alarms = &mut deer.herds[h].alarms;
                 match alarms.last_mut().filter(|a| a.until >= second) {
                     Some(alarm) => (alarm.until, alarm.at) = (second + 12, walker),
@@ -1410,6 +1470,17 @@ pub fn walk_past(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i64)]
             t += 5;
         }
     }
+    let fled = met.iter().filter(|m| m.fled);
+    let fled: Vec<(i64, PointCm)> = fled
+        .filter_map(|m| Some((m.second, state.deer.centre(state.deer.herd(m.herd)?, m.second))))
+        .collect();
+    for (second, at) in fled {
+        let next = Minute(second.div_euclid(60).max(minute.0 + 1));
+        for id in waiters_near(state, at) {
+            address(state, id, next);
+        }
+    }
+    met
 }
 
 /// Every hour: groups that find people or a new camp close by leave.
@@ -1423,8 +1494,9 @@ pub(crate) fn deer_look_about(state: &mut ValleyState, minute: Minute) {
         if !hearths.contains(&p.hearth) {
             hearths.push(p.hearth);
         }
-        let walks = p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Walk);
-        if !walks && !sitting.contains(&p.position) {
+        // Those who hide are noticed as `hunting::watch` says.
+        let elsewhere = |t: &TaskRecord| matches!(t.kind, TaskKind::Walk | TaskKind::Wait);
+        if !p.task.as_ref().is_some_and(elsewhere) && !sitting.contains(&p.position) {
             sitting.push(p.position);
         }
     }

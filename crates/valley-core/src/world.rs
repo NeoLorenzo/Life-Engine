@@ -8,7 +8,9 @@ use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::cooking::{cooks_at, light_fire};
 use crate::cord::wear_gear;
 use crate::deer::deer_look_about;
+use crate::carcass::age_carcasses;
 use crate::deer_year::deer_at_midnight;
+use crate::hunting::hunters_at_midnight;
 use crate::drying::{dry_racks, lose_to_the_ground};
 use crate::engine::{
     FireTendEvent, FishRegrowthEvent, HarvestEvent, RateChangeEvent, RegrowthEvent,
@@ -31,6 +33,7 @@ use crate::tasks::RateChange;
 use crate::tidy::lose_damp_wood;
 use crate::ties::fade_ties;
 use crate::traps::{age_traps, catch_ahead};
+use crate::weapons::age_arms;
 use crate::units::Minute;
 use crate::wake::{address, person_wake_with_workspace};
 use crate::work::{tend_fire, warmth_at};
@@ -55,6 +58,8 @@ pub(crate) fn world_wake_with_workspace(
 
     deer_look_about(state, minute);
     age_traps(state, minute);
+    age_arms(state, minute);
+    age_carcasses(state, minute);
     age_skins(state, minute);
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
@@ -175,6 +180,7 @@ pub(crate) fn world_wake_with_workspace(
 
         hares_at_midnight(state, minute);
         deer_at_midnight(state, minute);
+        hunters_at_midnight(state);
 
         // Midnight lifecycle: growth, illness deaths, births due, conceptions.
         let lc_events = lifecycle(

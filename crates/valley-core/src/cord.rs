@@ -80,6 +80,10 @@ pub enum Job {
     Axe,
     SplitFish,
     SkinHares,
+    /// Cutting a pole and pointing it.
+    Spear,
+    /// Cutting up a deer.
+    Butcher,
 }
 
 impl Job {
@@ -120,7 +124,7 @@ impl Job {
                 cord: config.axe_cord_cm,
                 ..none
             },
-            Self::SplitFish | Self::SkinHares => none,
+            Self::SplitFish | Self::SkinHares | Self::Spear | Self::Butcher => none,
         }
     }
 }

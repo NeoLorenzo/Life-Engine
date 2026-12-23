@@ -207,7 +207,8 @@ pub(crate) fn fall(state: &mut ValleyState, id: u32, minute: Minute) {
     let died = Minute(dies.div_euclid(MINUTE));
     let mut carcass = Carcass::of(config, &body, died, pose.point, pose.facing, trail);
     carcass.by.push(wound.by);
+    carcass.by.extend(state.foragers[wound.by].hunting.hit_with);
     deer.remove(config, minute, &[id]);
     deer.killed[body.species as usize] += 1;
-    state.carcasses.list.push(carcass);
+    state.carcasses.add(carcass);
 }

@@ -369,6 +369,14 @@ pub struct ValleyConfig {
     pub trap_stands_days: i32,
     /// How often somebody who finds the run of a hare hits on the idea of a trap.
     pub trap_idea_per_mille: PerMille,
+    // Spears & hunting
+    /// Work to cut and peel a pole, and to point it and harden the point over the fire.
+    pub pole_minutes: Minute,
+    pub spear_minutes: Minute,
+    /// How often somebody at work on wood for an hour hits on the idea of a spear, and somebody
+    /// with a spear who comes on deer on that of hunting them.
+    pub spear_idea_per_mille: PerMille,
+    pub hunt_idea_per_mille: PerMille,
     /// How often a hare that comes along the run of a set trap goes under it and trips it.
     pub trap_catch_per_mille: PerMille,
     /// Share of trapped hares killed at once. The others are only pinned.
@@ -792,6 +800,10 @@ impl Default for ValleyConfig {
             trap_reset_minutes: Minute(5),
             trap_stands_days: 30,
             trap_idea_per_mille: PerMille(20),
+            pole_minutes: Minute(30),
+            spear_minutes: Minute(90),
+            spear_idea_per_mille: PerMille(10),
+            hunt_idea_per_mille: PerMille(200),
             trap_catch_per_mille: PerMille(30),
             trap_kill_per_mille: PerMille(750),
             skin_hare_minutes: Minute(15),
@@ -2217,6 +2229,10 @@ impl ValleyConfig {
             ),
             ("trap_wood", self.trap_wood.0, 5, 60),
             ("trap_idea_per_mille", self.trap_idea_per_mille.0, 0, 1_000),
+            ("pole_minutes", self.pole_minutes.0 as i32, 5, 240),
+            ("spear_minutes", self.spear_minutes.0 as i32, 10, 1_440),
+            ("spear_idea_per_mille", self.spear_idea_per_mille.0, 0, 1_000),
+            ("hunt_idea_per_mille", self.hunt_idea_per_mille.0, 0, 1_000),
             (
                 "trap_catch_per_mille",
                 self.trap_catch_per_mille.0,

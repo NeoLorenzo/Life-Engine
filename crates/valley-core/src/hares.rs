@@ -923,6 +923,29 @@ fn crowd(users: &[i32], round: &[u16; ROUND]) -> i32 {
 /// Hares close to somebody's way run off as they pass. `way` holds the corners of the walk and the
 /// milliseconds after `minute` at which the walker gets to each.
 pub fn pass_through(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i64)]) {
+    pass_quietly(state, minute, way, FLUSH_CM);
+}
+
+/// From how far hares run from somebody, who may be creeping.
+pub(crate) fn flush_cm(seed: u32, id: usize, minute: Minute, creeps: bool) -> i64 {
+    if !creeps {
+        return FLUSH_CM;
+    }
+    let kind = StreamKind::Stalk {
+        minute,
+        forager_id: id as u32,
+    };
+    let share = 300 + i64::from(RngStream::for_substream(seed, kind).int(700));
+    FLUSH_CM * share / 1_000
+}
+
+/// `pass_through` for somebody whom hares only notice from `flush_cm`.
+pub(crate) fn pass_quietly(
+    state: &mut ValleyState,
+    minute: Minute,
+    way: &[(PointCm, i64)],
+    flush_cm: i64,
+) {
     let land = Arc::clone(&state.hares.land);
     let mut met: Vec<(u16, usize)> = Vec::new();
     for (i, pair) in way.windows(2).enumerate() {
@@ -964,7 +987,7 @@ pub fn pass_through(state: &mut ValleyState, minute: Minute, way: &[(PointCm, i6
                 continue;
             };
             if hare.spot(hare.phase, at_step) == spot
-                && away_from_line(pose.point, a, b).0 <= FLUSH_CM
+                && away_from_line(pose.point, a, b).0 <= flush_cm
             {
                 // It will not come by the trap that would have caught it.
                 hare.snare = None;

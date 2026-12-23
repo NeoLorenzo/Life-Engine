@@ -4,6 +4,8 @@
 //! Enforces Principle #2 by accepting only a read-only [`ForagerView`] holding the single
 //! agent's body, memory, family, and same-minute local observations — never `&ValleyState`.
 
+pub(crate) mod hunt;
+
 use std::collections::BTreeMap;
 
 use crate::axes::{HutPlan, farthest_on_the_way, nearest_known, sale_price, worth_to};
@@ -28,6 +30,8 @@ use crate::fire::campfire_burn;
 use crate::food::{FoodKind, carried_by_food, carried_kcal, full_rate_of, raw_kcal, shelf_life_of};
 use crate::geometry::{distance, distance_sq};
 use crate::hides::SkinWork;
+use crate::hunting::{HuntSeen, Way};
+use crate::shots::Mark;
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
 use crate::nature::{PersonNature, trait_factor};
 use crate::perception::{Checked, CropSeen};
@@ -177,6 +181,7 @@ pub struct ForagerView<'a> {
     traps: Vec<OwnTrap>,
     skin_work: Option<SkinWork>,
     hut_to_tie: bool,
+    hunt: Option<HuntSeen>,
 }
 
 impl<'a> ForagerView<'a> {
@@ -225,6 +230,7 @@ impl<'a> ForagerView<'a> {
             traps: Vec::new(),
             skin_work: None,
             hut_to_tie: false,
+            hunt: None,
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -312,6 +318,12 @@ impl<'a> ForagerView<'a> {
     #[inline]
     fn home_store_kcal(&self) -> i64 {
         store_kcal(&self.person.store) + self.shared_store_kcal
+    }
+
+    #[inline]
+    pub(crate) fn with_hunt(mut self, hunt: Option<HuntSeen>) -> Self {
+        self.hunt = hunt;
+        self
     }
 
     #[inline]
@@ -3071,6 +3083,9 @@ pub fn decide_task_with_workspace(
     if let Some(work) = work_at_trap(view) {
         return work;
     }
+    if let Some(hunt) = hunt::going_on(view, speed, kcache, shared, &mut first_tri) {
+        return hunt;
+    }
     let raw = raw_kcal(&person.carried) > 0;
     // The hungry cook what they have before they look for more.
     if !(raw && person.hungry)
@@ -3163,6 +3178,21 @@ pub fn decide_task_with_workspace(
         )
     {
         return trap;
+    }
+    if !person.hungry
+        && !person.short_of_wood
+        && family == 0
+        && !raw
+        && let Some(hunt) = hunt::setting_out(
+            view,
+            food_per_hour(view.config, &person.skills, view.minute),
+            speed,
+            kcache,
+            shared,
+            &mut first_tri,
+        )
+    {
+        return hunt;
     }
 
     if !person.hungry
@@ -3342,6 +3372,14 @@ pub fn decide_task_with_workspace(
         {
             trap.promote_spare_axe = promote_spare_axe;
             return trap;
+        }
+        if !raw
+            && let Some(mut hunt) =
+                hunt::setting_out(view, spare_hour, speed, kcache, shared, &mut first_tri)
+                    .or_else(|| hunt::practice(view))
+        {
+            hunt.promote_spare_axe = promote_spare_axe;
+            return hunt;
         }
         if let Some(frontier) = nearest_frontier_scratch(
             view.nav,

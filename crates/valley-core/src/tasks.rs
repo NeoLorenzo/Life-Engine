@@ -42,6 +42,14 @@ pub enum TaskKind {
     Strip,
     /// Rolling strips or nettle fibre into cord.
     Twist,
+    /// Cutting a pole for a spear, or working one into a spear.
+    Shape,
+    /// Keeping still and hidden for animals, or bending over the ground for a lost trail.
+    Wait,
+    /// Throwing a spear.
+    Throw,
+    /// Cutting up a deer, or a hare hit with a spear.
+    Butcher,
     Store,
     EatStore,
     Carried,
@@ -139,6 +147,44 @@ pub enum ActionReason {
     CuttingNettles,
     TwistingCord,
     GoingHomeToTwistCord,
+    CuttingAPole,
+    MakingASpear,
+    GoingHomeToMakeASpear,
+    LookingForDeer,
+    StalkingDeer,
+    StalkingAHare,
+    GoingToWaitForDeer,
+    WaitingForDeer,
+    DrivingDeer,
+    ThrowingASpear,
+    PractisingThrows,
+    FetchingASpear,
+    FollowingATrail,
+    SearchingForATrail,
+    PickingUpAHare,
+    GoingToACarcass,
+    CuttingUpADeer,
+    CarryingMeatHome,
+}
+
+impl ActionReason {
+    /// Whether somebody does this to get at animals with a weapon.
+    pub const fn is_hunting(self) -> bool {
+        matches!(
+            self,
+            Self::LookingForDeer
+                | Self::StalkingDeer
+                | Self::StalkingAHare
+                | Self::PickingUpAHare
+                | Self::GoingToWaitForDeer
+                | Self::WaitingForDeer
+                | Self::DrivingDeer
+                | Self::ThrowingASpear
+                | Self::FetchingASpear
+                | Self::FollowingATrail
+                | Self::SearchingForATrail
+        )
+    }
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -394,8 +440,11 @@ pub fn task_rates(
         | TaskKind::Trap
         | TaskKind::Skins
         | TaskKind::Knap
-        | TaskKind::Twist => personal.make_kcal_per_hour,
-        TaskKind::Rest | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
+        | TaskKind::Twist
+        | TaskKind::Shape
+        | TaskKind::Throw
+        | TaskKind::Butcher => personal.make_kcal_per_hour,
+        TaskKind::Rest | TaskKind::Wait | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
             personal.rest_kcal_per_hour
         }
     };

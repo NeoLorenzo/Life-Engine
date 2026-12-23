@@ -299,7 +299,7 @@ fn startle(state: &mut ValleyState, mark: Mark, cs: i64, from: PointCm) {
 
 /// The plants that a shot from `from` towards `to` may stop in: the middle, the half width and the
 /// height of each.
-fn plants_ahead(state: &ValleyState, from: PointCm, to: PointCm) -> Vec<(PointCm, i64, i64)> {
+pub(crate) fn plants_ahead(state: &ValleyState, from: PointCm, to: PointCm) -> Vec<(PointCm, i64, i64)> {
     let places = &state.layout.places;
     let middle = between(from, to, 1, 2);
     let reach = distance(from, to).0 / 2 + PATCH_CM;

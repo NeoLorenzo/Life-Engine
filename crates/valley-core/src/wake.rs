@@ -16,7 +16,6 @@ use crate::cord::{
     ask_for_gear, bind_axe, cut, food_room_kcal, knap, pass_on_gear, stick_load, strip, twist,
     unbind_axe,
 };
-use crate::deer::walk_past;
 use crate::drying::{HungEvent, hang_carried, pass_on, put_by};
 use crate::engine::{
     AxeRequestEvent, CarriedEvent, DeathCause, DeathEvent, DeliveryEvent, DrinkEvent,
@@ -33,7 +32,9 @@ use crate::forager::{
     route_for_scratch, walk_speed,
 };
 use crate::geometry::distance_sq;
-use crate::hares::pass_through;
+use crate::carcass::{cut_up, cutting_left};
+use crate::hares::{flush_cm, pass_quietly};
+use crate::hunting::{HuntEvent, HuntNews, count_hunting, creep, notice_carcasses, read_trail, set_out, tell_of_deer, walk_among_deer, watch};
 use crate::hides::{SkinEvent, SkinWork, skin_work_left, work_on_skin};
 use crate::homes::{set_off, weigh_home};
 use crate::huts::{lay_log, leave_hut_if_moved};
@@ -68,6 +69,7 @@ use crate::traps::{
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::ways::{WalkFound, remember_walk};
+use crate::weapons::{throw, skin_hare, pick_up, make_weapon, making_left, pass_on_weapons, show_weapons, think_of_spears};
 use crate::work::{tend_fire, warmth_at};
 
 #[inline]
@@ -238,6 +240,7 @@ fn schedule_task(
         state.foragers[id].job = choice.job;
     }
 
+    let mut looks_up: Option<Minute> = None;
     let mut route_id: Option<usize> = None;
     let mut found: Option<WalkFound> = None;
     let mut end = minute.0 + 60;
@@ -281,7 +284,17 @@ fn schedule_task(
             choice.target = Some(frontier);
             choice.place_id = None;
         }
-        if let Some(w) = walk
+        // They do not try again today to get to where no way leads.
+        let stuck = walk.as_ref().is_none_or(|w| w.route.segments.is_empty());
+        if choice.reason.is_hunting() && (stuck || choice.target != Some(target)) {
+            let hunting = &mut state.foragers[id].hunting;
+            hunting.gave_up.push(target);
+            if choice.reason == ActionReason::FollowingATrail {
+                hunting.trail = None;
+                before_events.push(hunt_news(minute, id, HuntNews::LostTheTrail));
+            }
+        }
+        if let Some(mut w) = walk
             && !w.route.segments.is_empty()
         {
             let rev = state.foragers[id].memory.knowledge.revision;
@@ -296,6 +309,9 @@ fn schedule_task(
                     until: Minute(minute.0 + w.route.minutes.0 + VISIT_MINUTES),
                 });
             }
+            if matches!(choice.reason, ActionReason::StalkingAHare | ActionReason::StalkingDeer) {
+                creep(&mut w.route);
+            }
             let rid = state.next_route_id;
             state.next_route_id += 1;
             end = minute.0 + w.route.minutes.0;
@@ -309,8 +325,13 @@ fn schedule_task(
                     way[way.len() - 1].1 + s.time_units,
                 ));
             }
-            pass_through(state, minute, &way);
-            walk_past(state, minute, &way);
+            let hushed = matches!(choice.reason, ActionReason::StalkingAHare | ActionReason::StalkingDeer);
+            pass_quietly(state, minute, &way, flush_cm(state.config.seed, id, minute, hushed));
+            let (sees, thought) = walk_among_deer(state, id, minute, &way, choice.reason);
+            looks_up = sees.filter(|s| (minute.0 + 1..end).contains(&s.0));
+            if thought {
+                before_events.push(hunt_news(minute, id, HuntNews::ThoughtOfHunting));
+            }
             if notice_signs(state, id, minute, &way) {
                 before_events.push(ValleyEvent::Trap(TrapEvent {
                     minute,
@@ -324,6 +345,8 @@ fn schedule_task(
             choice = TaskChoice::rest(ActionReason::NoKnownRoute);
         }
     }
+
+    set_out(state, id, minute, choice.reason, choice.target);
 
     let mod_min = minute_of_day(minute);
     let dusk_min = dusk_minute(&state.config, minute);
@@ -488,6 +511,37 @@ fn schedule_task(
             + ceil_div(i128::from(choice.expected_stock) * 60, rate)
                 .min(light_left(&state.config, &state.foragers[id], minute))
                 .max(1);
+    }
+    if matches!(choice.kind, TaskKind::Wait | TaskKind::Butcher) {
+        let person = &state.foragers[id];
+        let speed = walk_speed(&state.config, person) * 60;
+        let home = estimate_minutes(&state.config, person.position, person.hearth, speed, 0).0;
+        let light = dusk_min - person.dusk_margin(&state.config).0 - mod_min - home;
+        let edge = person.gear.edge_minutes(&state.config);
+        let left = match choice.reason {
+            ActionReason::CuttingUpADeer => cutting_left(state, id).min(edge),
+            ActionReason::SearchingForATrail => 10,
+            ActionReason::WaitingForDeer => 30,
+            _ => state.config.skin_hare_minutes.0,
+        };
+        end = minute.0 + left.min(light).max(1);
+        if choice.kind == TaskKind::Wait {
+            end = watch(state, id, minute, Minute(end)).0;
+        }
+    }
+    if choice.kind == TaskKind::Throw {
+        end = minute.0 + 1;
+        throw(state, id, minute, choice.reason == ActionReason::PractisingThrows);
+    }
+    if choice.kind == TaskKind::Shape {
+        if choice.reason == ActionReason::MakingASpear {
+            let burns = light_fire(state, id, minute, &mut before_events);
+            assert!(burns, "they have a fire or the wood for one");
+        }
+        let edge = state.foragers[id].gear.edge_minutes(&state.config);
+        let light = light_left(&state.config, &state.foragers[id], minute);
+        let left = making_left(state, id, choice.reason);
+        end = minute.0 + left.min(edge).min(light).max(1);
     }
     if let ActionReason::Building(what) = choice.reason {
         begin_building(state, id, what);
@@ -709,9 +763,21 @@ fn schedule_task(
             &mut workspace.nav,
         );
         state.queue = queue;
+        // They stop where they first see deer.
+        if let Some(sees) = looks_up {
+            address(state, id, sees);
+        }
     }
 
     events
+}
+
+fn hunt_news(minute: Minute, forager_id: usize, news: HuntNews) -> ValleyEvent {
+    ValleyEvent::Hunt(HuntEvent {
+        minute,
+        forager_id,
+        news,
+    })
 }
 
 fn credit_task(
@@ -902,6 +968,24 @@ fn credit_task(
             forager_id: id,
             work,
         }));
+    }
+    if task.reason == ActionReason::CuttingUpADeer && elapsed > 0 {
+        produced.kcal = cut_up(state, id, elapsed);
+        let kcal = produced.kcal;
+        events.push(hunt_news(minute, id, HuntNews::CutMeat { kcal }));
+    }
+    if task.kind == TaskKind::Butcher
+        && task.reason == ActionReason::SkinningAHare
+        && elapsed >= state.config.skin_hare_minutes.0
+    {
+        produced.kcal = skin_hare(state, id, minute);
+    }
+    if task.kind == TaskKind::Shape && make_weapon(state, id, task.reason, elapsed) {
+        events.push(hunt_news(minute, id, HuntNews::MadeASpear));
+    }
+    count_hunting(state, id, task.reason, elapsed, minute);
+    if think_of_spears(state, id, task.kind, elapsed, minute) {
+        events.push(hunt_news(minute, id, HuntNews::ThoughtOfASpear));
     }
     if task.kind == TaskKind::Knap && elapsed > 0 {
         knap(state, id);
@@ -1298,6 +1382,7 @@ fn leave_home_to_family(
         });
     pass_on(state, id, heir, minute);
     pass_on_gear(state, id, heir);
+    pass_on_weapons(state, id, heir);
     drop_leaves(state, id);
     let Some(heir) = heir else { return };
     let store = std::mem::take(&mut state.foragers[id].store);
@@ -1530,10 +1615,34 @@ pub(crate) fn person_wake_with_workspace(
         .as_ref()
         .is_some_and(|t| t.kind == TaskKind::Walk)
     {
+        pick_up(state, id);
+        if notice_carcasses(state, id) {
+            events.push(hunt_news(minute, id, HuntNews::FoundADeer));
+        }
+        let here = state.foragers[id].position;
+        let legs = &mut state.foragers[id].hunting.legs;
+        if legs.first() == Some(&here) {
+            legs.remove(0);
+        }
         look_at_traps(state, id, minute);
+    }
+    let reads = |t: &crate::tasks::TaskRecord| {
+        matches!(
+            t.reason,
+            ActionReason::FollowingATrail | ActionReason::SearchingForATrail
+        )
+    };
+    if ended_task.as_ref().is_some_and(reads)
+        && let Some(news) = read_trail(state, id, minute)
+    {
+        events.push(hunt_news(minute, id, news));
     }
     if at_hearth(&state.foragers[id]) {
         show_catch(state, id);
+        show_weapons(state, id);
+        tell_of_deer(state, id);
+        let hunting = &mut state.foragers[id].hunting;
+        hunting.kept = hunting.kept.plus(std::mem::take(&mut hunting.bag));
         put_by(state, id, minute, &mut events);
         if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
             drop_leaves(state, id);
