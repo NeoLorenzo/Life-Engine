@@ -14,7 +14,7 @@ use valley_core::units::PointCm;
 use valley_core::weapons::Lying;
 
 use crate::camp::Goods;
-use crate::deer::{Dead, DeerPart, deer_meshes, look_of_dead, place_dead};
+use crate::deer::{self, Dead, DeerPart, Stride, deer_meshes, look_of_dead, place_dead};
 use crate::geometry::ModelMeshData;
 use crate::goods::{BARK, PEELED, Thing, hash, pole, shade};
 use crate::ground::Ground;
@@ -640,6 +640,7 @@ pub fn draw_hunt(
         let dead = Dead {
             look: &look,
             fallen: 1.0,
+            from: (deer::Stance::of(deer::DEAD), Stride::STILL),
             hide: cut.hide,
             left: cut.left,
         };
