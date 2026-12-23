@@ -9,6 +9,7 @@ use crate::forager::at_hearth;
 use crate::store_tiers::{StoreTier, room_kcal};
 use crate::stores::{put_into_store, store_kcal};
 use crate::units::{Kcal, Minute, PointCm};
+use crate::year::{MILLION, daily_loss, in_a_day};
 
 /// A raw fish or hare hung up, or part of one, and how far it has dried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +156,7 @@ pub fn store_pays(
     let (now, step) = tier;
     let better = StoreTier::of(step).unwrap_or(now);
     let saved = i64::from(now.loss(config).0 - better.loss(config).0);
-    stored * saved * days / 2 + extra * 1_000
+    in_a_day(config, stored * saved * days) / 2 + extra * 1_000
         > cost_milli_hours(config, step, wood_per_hour, ties) * i64::from(food_per_hour)
 }
 
@@ -173,10 +174,11 @@ pub(crate) fn dry_racks(state: &mut ValleyState, minute: Minute) {
 }
 
 /// Stored food lost in a night to damp and mice, the oldest first.
-pub(crate) fn lose_to_the_ground(state: &mut ValleyState, id: usize) -> i64 {
+pub(crate) fn lose_to_the_ground(state: &mut ValleyState, id: usize, minute: Minute) -> i64 {
     let person = &mut state.foragers[id];
     let loss = person.larder.tier_at(person.hearth).loss(&state.config);
-    let lost = store_kcal(&person.store) * i64::from(loss.0) / 1_000;
+    let loss = daily_loss(&state.config, minute, i64::from(loss.0) * 1_000);
+    let lost = store_kcal(&person.store) * loss / MILLION;
     if lost > 0 {
         person.store = take_oldest(&person.store, lost).rest;
     }
@@ -360,6 +362,29 @@ mod tests {
         let laid = (StoreTier::Heap, Structure::Floor);
         assert!(!store_pays(&c, laid, 2_000, 0, 40, 500, 10, 0));
         assert!(store_pays(&c, laid, 40_000, 0, 40, 500, 10, 0));
+    }
+
+    #[test]
+    fn as_much_of_a_winter_store_is_left_in_spring_in_a_year_of_any_length() {
+        for days_per_year in [90, 180, 365] {
+            let config = ValleyConfig {
+                days_per_year,
+                ..ValleyConfig::flat_land()
+            };
+            let mut state = crate::engine::create_valley(config).unwrap();
+            state.foragers[0].store = vec![FoodLot {
+                food: FoodKind::Nuts,
+                kcal: Kcal(1_000_000),
+                harvest_tick: Minute(0),
+                from_store: false,
+            }];
+            for day in 0..i64::from(days_per_year) / 2 {
+                lose_to_the_ground(&mut state, 0, Minute::from_days(day));
+            }
+            // 0.995 to the power of 182.
+            let left = store_kcal(&state.foragers[0].store) / 1_000;
+            assert!((left - 401).abs() <= 6, "{days_per_year} days: {left}");
+        }
     }
 
     #[test]

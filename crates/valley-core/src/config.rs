@@ -712,7 +712,7 @@ pub struct ValleyConfig {
     pub dry_days_cold: i32,
     pub dry_days_fire: i32,
     pub dried_fish_shelf_life_per_mille: PerMille,
-    /// Stored food lost each day to damp and mice, on the bare ground and on a floor of sticks.
+    /// Stored food lost each natural day to damp and mice, on the bare ground and on a floor of sticks.
     pub ground_loss_per_mille: PerMille,
     /// Loose firewood that rots each day.
     pub damp_loss_per_mille: PerMille,
@@ -789,6 +789,7 @@ pub struct ValleyConfig {
     pub thirst_body_per_mille: PerMille,
     pub urgent_thirst_body_per_mille: PerMille,
     pub fatal_water_loss_body_per_mille: PerMille,
+    /// Fruit on the ground that is eaten or rots each natural day.
     pub berry_loss_per_mille_per_day: PerMille,
     pub nut_loss_per_mille_per_day: PerMille,
     pub tie_fade_per_million_per_day: i32,
@@ -1579,8 +1580,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "ground_loss_per_mille",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedRate,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
         min: 0,
         max: 1_000,
         default: 5,
@@ -1588,8 +1589,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "floor_loss_per_mille",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedRate,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
         min: 0,
         max: 1_000,
         default: 1,
@@ -1993,8 +1994,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "berry_loss_per_mille_per_day",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedRate,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
         min: 0,
         max: 1_000,
         default: 48,
@@ -2002,8 +2003,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "nut_loss_per_mille_per_day",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedRate,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
         min: 0,
         max: 1_000,
         default: 48,

@@ -2,10 +2,13 @@
 //! these, is in `docs/DELTA_SPEC_SAME_TIME.md`.
 
 use crate::shared_land::create_valley;
+use valley_core::calendar::{arrival_day, window_days};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::fish::{FishStock, grow_lake, lake_capacity};
+use valley_core::places::{PlaceStocks, harvest_of, regrow_places};
 use valley_core::units::{MINUTES_PER_DAY, Minute};
+use valley_core::view::PlaceKind;
 
 const YEARS: [i32; 3] = [90, 180, 365];
 
@@ -92,4 +95,37 @@ fn a_lake_gives_as_much_for_ever_for_each_day() {
         grown / i64::from(y)
     });
     alike("fish a lake can give each day", &most, 2);
+}
+
+/// Per mille of the nuts that fell which still lie on the ground when the harvest ends and at the
+/// next spring, if nobody takes any.
+fn nuts_left(days_per_year: i32) -> (i64, i64) {
+    let state = small(days_per_year);
+    let (config, places) = (&state.config, &state.layout.places);
+    let mut stocks = PlaceStocks::untouched(config, places);
+    let year = i64::from(days_per_year);
+    let spring = year - arrival_day(config);
+    let (_, last) = window_days(days_per_year, config.nut_season);
+    let (mut fell, mut at_end) = (0, 0);
+    let held = |stocks: &PlaceStocks| -> i64 {
+        (0..places.count)
+            .filter(|&id| places.kind[id] == PlaceKind::HazelThicket)
+            .map(|id| i64::from(stocks.food_stock[id]))
+            .sum()
+    };
+    for day in 0..year {
+        fell += regrow_places(config, places, &mut stocks, day_at(spring + day), None).crop[1];
+        if day == last - 1 {
+            at_end = held(&stocks) * 1_000 / fell;
+        }
+    }
+    assert_eq!(harvest_of(config, 1).year, 1);
+    (at_end, held(&stocks) * 100_000 / fell)
+}
+
+#[test]
+fn as_many_nuts_lie_there_when_the_harvest_ends() {
+    let left = YEARS.map(nuts_left);
+    alike("nuts left at the end of the harvest", &left.map(|l| l.0), 8);
+    assert!(left.iter().all(|l| l.1 < 100), "{left:?}");
 }

@@ -14,7 +14,7 @@ use crate::geometry::{distance_sq, distance_sq_xy};
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
-use crate::year::REAL_DAYS;
+use crate::year::{MILLION, REAL_DAYS, daily_loss};
 
 /// Year-to-year crop outcome class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -736,7 +736,7 @@ pub fn regrow_places(
     let dpy = i64::from(config.days_per_year);
     let harvest = harvest_of(config, year_of(config, minute));
 
-    let season_info = |kind: PlaceKind| -> (i32, i32, i32) {
+    let season_info = |kind: PlaceKind| -> (i32, i32, i64) {
         let window_cfg = if kind == PlaceKind::BerryThicket {
             config.berry_season
         } else {
@@ -759,10 +759,11 @@ pub fn regrow_places(
         };
         let cap = thicket_capacity(config, kind).0;
         let loss = if kind == PlaceKind::BerryThicket {
-            config.berry_loss_per_mille_per_day.0
+            config.berry_loss_per_mille_per_day
         } else {
-            config.nut_loss_per_mille_per_day.0
+            config.nut_loss_per_mille_per_day
         };
+        let loss = daily_loss(config, minute, i64::from(loss.0) * 1_000);
         (gain, cap, loss)
     };
     let seasons = [
@@ -787,7 +788,7 @@ pub fn regrow_places(
             PlaceKind::HazelThicket => 1,
             _ => break,
         };
-        let (gain, cap, loss_pm) = seasons[idx];
+        let (gain, cap, loss) = seasons[idx];
         if gain == 0 && stocks.food_stock[id] == 0 {
             continue;
         }
@@ -797,7 +798,8 @@ pub fn regrow_places(
             // A bush holds too little for a whole share each day, so the rounding falls on
             // different days for different bushes.
             let phase = (plant as i64 * 619 + minute.day() * 383).rem_euclid(1_000);
-            let lost = ((i64::from(*slot) * i64::from(loss_pm) + phase).div_euclid(1_000)) as i32;
+            let phase = phase * (MILLION / 1_000);
+            let lost = (i64::from(*slot) * loss + phase).div_euclid(MILLION) as i32;
             *slot -= lost;
             let grown = add_capped(slot, gain, cap);
             growth.lost += lost;
@@ -1004,7 +1006,10 @@ mod tests {
 
     #[test]
     fn nuts_left_on_the_bush_halve_in_a_fortnight() {
-        let cfg = ValleyConfig::flat_land();
+        let cfg = ValleyConfig {
+            days_per_year: 365,
+            ..ValleyConfig::flat_land()
+        };
         let layout = generate_layout(&cfg).expect("flat layout");
         let mut stocks = PlaceStocks::full(&cfg, &layout.places);
         let nuts = |stocks: &PlaceStocks| -> i64 {

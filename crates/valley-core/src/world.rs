@@ -66,7 +66,7 @@ pub(crate) fn world_wake_with_workspace(
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
         for id in 0..state.foragers.len() {
-            let lost = lose_to_the_ground(state, id);
+            let lost = lose_to_the_ground(state, id, minute);
             state.totals.spoiled_kcal += lost;
             state.today.store_spoiled_kcal += lost;
             think_of_stores(state, id, lost, minute, &mut events);
