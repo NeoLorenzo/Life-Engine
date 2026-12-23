@@ -197,7 +197,7 @@ fn a_short_year_has_the_same_seasons_and_the_same_days() {
     // January's average comes at January's share of the year.
     let coldest = |config: &ValleyConfig| {
         let year = i64::from(config.days_per_year);
-        let mut mean = vec![0i64; 12];
+        let mut mean = [0i64; 12];
         for day in 0..year * 40 {
             let month = valley_core::calendar::day_of_year(config, Minute(day * 1_440)) * 12 / year;
             for hour in 0..24 {

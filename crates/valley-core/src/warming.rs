@@ -171,3 +171,49 @@ pub(crate) fn more_wood_for_the_cold(state: &ValleyState, target: Kg) -> Kg {
     let share = (cold(&state.felt) * 1_000 / usual).clamp(1_000, 2_000);
     Kg((i64::from(target.0) * share / 1_000) as i32)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{advance_valley, create_valley};
+    use crate::heat::Nights;
+
+    /// A camp sitting at home before its first dawn, with so much wood for each.
+    fn camp(wood: i32) -> ValleyState {
+        let config = ValleyConfig {
+            weather: true,
+            ..ValleyConfig::flat_land()
+        };
+        let mut state = create_valley(config).expect("test land");
+        advance_valley(&mut state, Minute(3 * 60));
+        for person in &mut state.foragers {
+            person.wood = Kg(wood);
+            (person.heat.owed, person.heat.wet, person.heat.unwarmed) = (0, 0, 0);
+        }
+        state
+    }
+
+    #[test]
+    fn people_keep_a_fire_by_day_only_when_they_are_cold_and_have_wood_to_spare() {
+        let noon = Minute(12 * 60);
+        let mut state = camp(1_000);
+        assert!(!wants_a_day_fire(&state, 0, noon), "warm");
+        state.foragers[0].heat.unwarmed = 300;
+        assert!(wants_a_day_fire(&state, 0, noon), "cold");
+        let mut state = camp(1);
+        state.foragers[0].heat.unwarmed = 300;
+        assert!(!wants_a_day_fire(&state, 0, noon), "wood for the night");
+    }
+
+    #[test]
+    fn cold_nights_make_people_want_more_wood_and_mild_ones_do_not() {
+        let mut state = camp(0);
+        let after_nights_of = |state: &mut ValleyState, air| {
+            let nights = Nights { air, wind: 500 };
+            state.felt = nights.prices(&state.config);
+            more_wood_for_the_cold(state, Kg(100)).0
+        };
+        assert_eq!(after_nights_of(&mut state, 2_000), 100);
+        assert!(after_nights_of(&mut state, -500) > 120);
+    }
+}

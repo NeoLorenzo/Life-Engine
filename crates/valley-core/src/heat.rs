@@ -189,7 +189,7 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
     };
     let still = task.is_none_or(|task| !matches!(task.kind, TaskKind::Walk | TaskKind::Carried));
     let home = still && at_hearth(person);
-    let roof = Some(id).filter(|_| home).and_then(|id| hut_over(state, id));
+    let roof = home.then_some(id).and_then(|id| hut_over(state, id));
     let mut fire = if home && fire_warms(&state.foragers, &state.groups, person) {
         FIRE
     } else {

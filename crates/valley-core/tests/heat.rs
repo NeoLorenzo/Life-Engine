@@ -219,13 +219,3 @@ fn snow_slows_people_as_much_as_was_measured() {
     assert!((640..=700).contains(&pace_in_snow(100).0));
     assert!((560..=600).contains(&pace_in_snow(200).0));
 }
-
-#[test]
-fn people_keep_more_wood_and_a_day_fire_in_winter() {
-    let burned = |arrival| {
-        let state = after(land(arrival), 4);
-        let alive = state.foragers.iter().filter(|p| p.alive).count() as i64;
-        state.totals.burned_wood / alive.max(1)
-    };
-    assert!(burned(JANUARY) > burned(JULY));
-}
