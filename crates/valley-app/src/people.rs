@@ -513,6 +513,15 @@ impl Carrying {
         self.in_arms() > 0 || self.food_kg() > 0.0 || self.leaves_kg > 0.0
     }
 
+    /// Legs and shoulders of deer, as few as can be carried.
+    fn joints(&self) -> usize {
+        if self.venison_kg > 0.05 {
+            (self.venison_kg / 12.0).ceil().min(3.0) as usize
+        } else {
+            0
+        }
+    }
+
     /// Sticks on the forearms, with the one in the hand.
     fn in_arms(&self) -> usize {
         self.sticks.saturating_sub(self.on_back)
@@ -606,6 +615,17 @@ fn walking(m: Motion, carrying: &Carrying) -> Pose {
         p.lean = -0.04;
         p.arm_out = [0.10, 0.10];
         p = p.hand(0, 0.36, 1.02).hand(1, 0.36, 1.02);
+    }
+    let joints = carrying.joints();
+    if joints > 0 && !carrying.armful() && !carrying.log && !carrying.bark {
+        // A hand on the shank of each that lies over a shoulder, unless it holds a weapon.
+        let shank = |side: f32| Vec3::new(side * 0.20, SPINE + 0.04, 0.15);
+        if carrying.bows + carrying.arrows == 0 {
+            p = p.hold(0, shank(1.0));
+        }
+        if joints > 1 && carrying.spears == 0 {
+            p = p.hold(1, shank(-1.0));
+        }
     }
     match carrying.act {
         Act::Stalk => {
@@ -733,6 +753,11 @@ fn throwing(t: f32) -> Pose {
     p
 }
 
+/// How far the bow is on its way from hanging level by the side to standing up in front.
+fn bow_up(t: f32) -> f32 {
+    ease((t + DRAWS_S) / 0.45) * (1.0 - ease((t - 0.4) / (EASES_S - 0.4)))
+}
+
 /// How far behind the grip the string is, `t` seconds after an arrow is let go.
 fn drawn(t: f32) -> f32 {
     if t >= 0.0 {
@@ -744,7 +769,7 @@ fn drawn(t: f32) -> f32 {
 /// Shooting: the left shoulder goes forward and the bow up, the right hand draws the string to the
 /// cheek and holds it there until it lets go. `t` counts from that moment.
 fn shooting(t: f32) -> Pose {
-    let up = ease((t + DRAWS_S) / 0.45) * (1.0 - ease((t - 0.4) / (EASES_S - 0.4)));
+    let up = bow_up(t);
     let mix = |low: f32, high: f32| low + (high - low) * up;
     let turned = mix(0.0, -SIDEWAYS);
     let pose = Pose {
@@ -756,7 +781,7 @@ fn shooting(t: f32) -> Pose {
         knee: [0.06, 0.08],
         ..STANDING
     };
-    let grip = Vec3::new(mix(0.24, 0.06), mix(0.95, BOW_UP_M), mix(0.22, 0.60));
+    let grip = Vec3::new(mix(0.20, 0.06), mix(0.95, BOW_UP_M), mix(0.38, 0.60));
     // After the shot the hand goes back a little, off the string.
     let back = if t < 0.0 {
         drawn(t)
@@ -1687,8 +1712,9 @@ fn bow_held(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
     if let Some(t) = shoots.filter(|_| task == Some(TaskKind::Throw)) {
         let drawn = drawn(t);
         let (limbs, halves) = bow_pieces(drawn);
-        let mut out: Vec<Held> = limbs.map(|l| Held::Turned(0, Part::Limb, l)).into();
-        out.extend(halves.map(|s| Held::Turned(0, Part::BowString, s)));
+        let hangs = Mat4::from_rotation_x(PI * 0.5 * (1.0 - bow_up(t)));
+        let mut out: Vec<Held> = limbs.map(|l| Held::Turned(0, Part::Limb, hangs * l)).into();
+        out.extend(halves.map(|s| Held::Turned(0, Part::BowString, hangs * s)));
         let on_string = !(0.0..EASES_S * 0.8).contains(&t) && with.arrows > 0;
         if on_string {
             let nock = at(0.012, 0.01, HALF_ARROW_M - drawn);
@@ -1719,7 +1745,11 @@ fn bow_held(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
         let level = Mat4::from_rotation_x(PI * 0.5);
         return bows
             .map(|i| Held::Turned(0, Part::Bow, at(0.03 * i as f32, 0.0, 0.0) * level))
-            .chain(arrows.map(|i| Held::Turned(0, Part::Arrow, at(0.02, 0.01, 0.0) * bunch(i))))
+            // The first already as far forward as when it is laid on the string.
+            .chain(arrows.map(|i| {
+                let first = at(0.012, 0.01, HALF_ARROW_M - BRACED_M);
+                Held::Turned(0, Part::Arrow, first * bunch(i))
+            }))
             .collect();
     }
     bows.map(|i| {
@@ -2001,9 +2031,9 @@ fn loads(
             put(part, string * m);
         }
     }
-    if with.venison_kg > 0.05 && task != Some(TaskKind::Cook) {
-        // As few pieces as can be carried: over one shoulder, the other, and across the back.
-        let n = (with.venison_kg / 12.0).ceil().min(3.0) as usize;
+    if with.joints() > 0 && task != Some(TaskKind::Cook) {
+        // Over one shoulder, the other, and across the back.
+        let n = with.joints();
         let size = Mat4::from_scale(Vec3::splat((with.venison_kg / n as f32).cbrt()));
         for i in 0..n {
             let seat = match i {
