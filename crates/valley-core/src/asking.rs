@@ -218,6 +218,9 @@ pub(crate) fn help_near(state: &ValleyState, id: usize, minute: Minute) -> Vec<H
     if !camps.is_empty() {
         return camps;
     }
+    if person.searched_day == today {
+        return camps;
+    }
     let lately = minute.0 - i64::from(config.help_again_days) * MINUTES_PER_DAY;
     let seen = person.memory.seen_minute.iter().enumerate();
     seen.filter(|&(o, &m)| {
@@ -276,6 +279,32 @@ fn look_for_fires(state: &mut ValleyState, id: usize, minute: Minute) {
     state.foragers[id].memory.known_flags.extend(seen);
 }
 
+/// Whoever `id` meets in need tells them of the camps they know, and the way there.
+fn hear_of_camps(
+    state: &mut ValleyState,
+    id: usize,
+    minute: Minute,
+    near: &[usize],
+    workspace: &mut ValleyWorkspace,
+) {
+    for &o in near {
+        let teller = &state.foragers[o];
+        let asleep = (teller.task.as_ref()).is_some_and(|t| t.kind == TaskKind::Sleep);
+        if !teller.alive || asleep || !homes::grown(state, o) {
+            continue;
+        }
+        let known = &state.foragers[id].memory.known_flags;
+        let news: Vec<usize> = (teller.memory.known_flags.iter().copied())
+            .filter(|gid| !known.contains(gid))
+            .filter(|&gid| state.groups[gid].dissolved_minute.is_none())
+            .collect();
+        for gid in news {
+            state.foragers[id].memory.known_flags.push(gid);
+            homes::show_the_way(state, o, id, state.groups[gid].flag, minute, workspace);
+        }
+    }
+}
+
 /// Whether `host` takes `id` in: their goodwill, by nature, by what they shared and by blood, must
 /// outweigh what is owed them, what they hold against `id`, and their own hunger.
 fn takes_in(state: &ValleyState, host: usize, id: usize) -> bool {
@@ -283,11 +312,10 @@ fn takes_in(state: &ValleyState, host: usize, id: usize) -> bool {
     let (them, me) = (&state.foragers[host], &state.foragers[id]);
     let tie = them.ties.get(&id).copied().unwrap_or(NO_TIE);
     let kind = i64::from(them.nature.give_goodwill_per_mille.0);
-    let welcome = i64::from(config.welcome_minutes.0);
+    let welcome = config.welcome_minutes.0;
     let kin = i64::from(closeness(&state.foragers, them, me));
     let shared = tie.familiarity * i64::from(config.trust_per_mille.0) / 1_000;
-    let good =
-        (shared + welcome) * kind / 1_000 + i64::from(config.kin_goodwill_minutes.0) * kin / 1_000;
+    let good = (shared + welcome) * kind / 1_000 + config.kin_goodwill_minutes.0 * kin / 1_000;
     let strain = welcome * (500 + them.hunger_per_mille(config)) / 1_000;
     good >= tie.credit.max(0) + tie.grievance + strain
 }
@@ -319,6 +347,7 @@ pub(crate) fn ask_for_a_place(
         return Asked::default();
     }
     look_for_fires(state, id, minute);
+    hear_of_camps(state, id, minute, near, workspace);
     let today = day_of(minute);
     let tell = |events: &mut Vec<ValleyEvent>, group_id, news| {
         events.push(ValleyEvent::Plea(PleaEvent {
@@ -401,6 +430,7 @@ pub(crate) fn ask_for_a_place(
                 Host::Camp(_) => _ = person.turned_away.insert(plea.host, today),
                 // Whoever was last seen around here and is not in sight has gone elsewhere.
                 Host::Person(who) => {
+                    person.searched_day = today;
                     let memory = &mut person.memory;
                     for (o, at) in memory.met_position.iter_mut().enumerate() {
                         let missed = there

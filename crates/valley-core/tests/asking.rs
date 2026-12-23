@@ -1,5 +1,7 @@
 //! People driven by hunger go to others they know of, ask for help and may come to live there.
 
+use std::sync::Arc;
+
 use crate::common::rebalance;
 use crate::shared_land::create_valley;
 use valley_core::asking::{Guest, Host, PleaNews, Reserves};
@@ -12,6 +14,7 @@ use valley_core::geometry::distance;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::lifecycle::{deliver, nature_at, set_nature};
 use valley_core::nature::{Personality, Sex};
+use valley_core::routes::Knowledge;
 use valley_core::skills::skills_of;
 use valley_core::social::new_group;
 use valley_core::ties::{NO_TIE, Tie};
@@ -352,17 +355,62 @@ fn whoever_is_not_where_they_were_seen_is_not_looked_for_there_again() {
     let place = |far: i32| PointCm::new(home.x, Cm(home.y.0 + up * far));
     let p = &mut s.foragers[0];
     p.memory.known_flags.clear();
-    // Two were last seen close together, where nobody is now.
-    for (o, far) in [(1, 30_000), (2, 31_000)] {
+    // Two were last seen close together, where nobody is now, and one elsewhere.
+    for (o, far) in [(1, 30_000), (2, 31_000), (3, 60_000)] {
         p.memory.seen_minute[o] = NOON - 600;
         p.memory.met_position[o] = Some(place(far));
     }
     reserves(&mut s, 0, STARVING);
     let news = run(&mut s, 0, 8);
-    assert_eq!(news, [PleaNews::SetOut]);
+    assert_eq!(news, [PleaNews::SetOut], "one search a day");
     let p = &s.foragers[0];
     assert!(p.plea.is_none() && p.turned_away.is_empty());
     assert_eq!(p.memory.met_position[1..3], [None, None]);
+    assert!(p.memory.met_position[3].is_some());
+}
+
+/// `id` knows no ground but what they see from here on, and nobody sees further than 60 m.
+fn a_stranger_here(s: &mut ValleyState, id: usize) {
+    s.config.sight_radius_cm = Cm(6_000);
+    s.config.fire_sight_cm = Cm(6_000);
+    let person = &mut s.foragers[id];
+    let ground = person.memory.knowledge.triangles.len();
+    person.memory.knowledge = Arc::new(Knowledge::new_empty(ground * 8));
+    person.memory.known_flags.clear();
+}
+
+#[test]
+fn whoever_is_asked_tells_where_others_live() {
+    let mut s = camp_and_loner(5, 60_000);
+    let home = s.foragers[0].hearth;
+    // 4 lives alone nearby and has nothing, but knows of the camp.
+    leave_camp(&mut s, 4, PointCm::new(home.x, Cm(home.y.0 + 1_000)));
+    s.foragers[4].settled = true;
+    a_stranger_here(&mut s, 0);
+    reserves(&mut s, 0, STARVING);
+    let news = run(&mut s, 0, 28);
+    assert!(s.foragers[0].memory.known_flags.contains(&0));
+    assert_eq!(news[0], PleaNews::SetOut);
+    assert!(taken_in(&news), "{news:?}");
+}
+
+#[test]
+fn whoever_is_taken_in_far_from_the_camp_is_told_the_way() {
+    let mut s = camp_and_loner(5, 60_000);
+    let home = s.foragers[0].hearth;
+    leave_camp(&mut s, 4, home);
+    s.foragers[0].partner_id = Some(4);
+    s.foragers[4].partner_id = Some(0);
+    s.foragers[4].household = s.foragers[0].household;
+    a_stranger_here(&mut s, 0);
+    a_stranger_here(&mut s, 4);
+    // Someone of the camp is out here.
+    s.foragers[1].position = PointCm::new(home.x, Cm(home.y.0 + 500));
+    reserves(&mut s, 0, STARVING);
+    let news = run(&mut s, 0, 30);
+    assert!(taken_in(&news), "{news:?}");
+    let camps = [0, 4].map(|id| s.foragers[id].group_id);
+    assert_eq!(camps, [Some(0), Some(0)]);
 }
 
 #[test]

@@ -24,14 +24,15 @@ use crate::huts::{Tier, hut_over, whole_minutes, wind_kcal_per_hour};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
 use crate::leaves::{cover_of, drop_leaves, leaves_of_a_tree};
 use crate::nature::trait_factor;
-use crate::routes::learn_triangle;
+use crate::routes::{self, chunk_of, learn_triangle};
 use crate::shelter_ideas::knows;
 use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
 use crate::store_tiers::spill;
 use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::TaskKind;
 use crate::trade::NIGHT_HOURS;
-use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
+use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
+use crate::ways::find_walk_scratch;
 
 /// Minutes a day people have for one another: what good company can be worth at most.
 const LEISURE_MINUTES: i64 = 240;
@@ -46,6 +47,8 @@ const PACKING_MINUTES: i64 = 180;
 const NEW_GROUND_CM: i32 = 50_000;
 /// How far around a new camp those who know it tell the others of its water.
 const TOLD_CM: i32 = 100_000;
+/// How far around the fire of a camp its ground is described to someone who is to come there.
+const CAMP_GROUND_CM: i32 = 5_000;
 /// New places looked at in an evening.
 const NEW_PLACES: usize = 4;
 
@@ -535,6 +538,9 @@ pub(crate) fn go_as_guest(
     minute: Minute,
     workspace: &mut ValleyWorkspace,
 ) -> Option<bool> {
+    if let Some(host) = plan.host {
+        show_the_way(state, host, id, plan.flag, minute, workspace);
+    }
     let home = household_of(state, id);
     if state.foragers[id].group_id.is_some() || home.people().count() > 1 {
         let free = home.heads.iter().all(|&h| {
@@ -1085,6 +1091,55 @@ fn new_hearths(
         }
     }
     Some(hearths)
+}
+
+/// `teller` tells `listener`, who stands beside them, the way from there to the camp at `flag` and
+/// what the ground there is like, as far as they know it.
+pub(crate) fn show_the_way(
+    state: &mut ValleyState,
+    teller: usize,
+    listener: usize,
+    flag: PointCm,
+    minute: Minute,
+    workspace: &mut ValleyWorkspace,
+) {
+    workspace.ensure_people(state.foragers.len());
+    let from = state.foragers[listener].position;
+    let guide = &state.foragers[teller];
+    let ValleyWorkspace { nav, persons } = workspace;
+    let Some(walk) = find_walk_scratch(
+        &state.nav,
+        &state.config,
+        &guide.nature,
+        minute,
+        from,
+        &guide.memory.knowledge,
+        &guide.ways.ways,
+        flag,
+        false,
+        Kg::ZERO,
+        &mut persons[teller],
+        nav,
+    ) else {
+        return;
+    };
+    let mesh = &state.nav.mesh;
+    let camp = CAMP_GROUND_CM;
+    let around = [(-camp, -camp), (-camp, camp), (camp, -camp), (camp, camp)]
+        .map(|(x, y)| chunk_of(&state.nav, PointCm::new(Cm(flag.x.0 + x), Cm(flag.y.0 + y))));
+    let ground = around.iter().flat_map(|&chunk| {
+        let range = mesh.chunk_start[chunk] as usize..mesh.chunk_start[chunk + 1] as usize;
+        mesh.chunk_triangles[range].iter().map(|&t| t as usize)
+    });
+    let told: Vec<usize> = ground
+        .filter(|&t| routes::knows(&guide.memory.knowledge, t))
+        .chain(walk.route.segments.iter().map(|s| s.triangle))
+        .collect();
+    let known = state.foragers[listener].memory.own_knowledge();
+    for t in told {
+        learn_triangle(known, t);
+    }
+    known.revision += 1;
 }
 
 /// `teller` tells `listener` of the water around a camp to be: where one can fish, and how well.

@@ -170,6 +170,7 @@ pub fn new_person(
         plea: None,
         guest: None,
         turned_away: BTreeMap::new(),
+        searched_day: -1,
         reserves: crate::asking::Reserves {
             day: day_of(p.minute),
             kcal: p.energy_kcal,

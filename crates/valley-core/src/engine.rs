@@ -659,6 +659,8 @@ pub struct Forager {
     pub guest: Option<crate::asking::Guest>,
     /// The day each host last turned them away.
     pub turned_away: BTreeMap<crate::asking::Host, i64>,
+    /// The last day they went to where they had seen somebody, and nobody took them in.
+    pub searched_day: i64,
     pub reserves: crate::asking::Reserves,
     pub carried: Vec<FoodLot>,
     pub store: Vec<FoodLot>,
