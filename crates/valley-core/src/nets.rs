@@ -5,7 +5,7 @@
 use crate::calendar::day_of;
 use crate::config::ValleyConfig;
 use crate::cord::{Job, food_room_kcal, tie_up};
-use crate::ducks::{Doing, Ducks};
+use crate::ducks::Doing;
 use crate::engine::{FishMemory, Forager, Produced, ValleyEvent, ValleyState};
 use crate::fish::fish_rate;
 use crate::food::{FoodKind, FoodLot, add_lots, carried_kcal, spoiled_by};
@@ -95,7 +95,7 @@ impl Default for NetRules {
             net_most_m2: 12,
             net_grams_per_m2_day: 92,
             net_lasts_days: 120,
-            noose_cord: Cm(1_000),
+            noose_cord: Cm(960),
             noose_minutes: 45,
             noose_lasts_days: 30,
             noose_catch_per_day: PerMille(100),
@@ -253,9 +253,8 @@ impl Setting {
 
     fn remember(&mut self, spot: Spot) {
         let near = |s: &Spot| s.ducks == spot.ducks && distance_sq(s.at, spot.at) < APART_CM.pow(2);
-        self.spots.retain(|s| {
-            !near(s) && spot.minute.0 - s.minute.0 < SPOT_DAYS * MINUTES_PER_DAY
-        });
+        self.spots
+            .retain(|s| !near(s) && spot.minute.0 - s.minute.0 < SPOT_DAYS * MINUTES_PER_DAY);
         let of_kind = self.spots.iter().filter(|s| s.ducks == spot.ducks).count();
         if of_kind >= MAX_SPOTS
             && let Some(i) = self.spots.iter().position(|s| s.ducks == spot.ducks)
@@ -281,7 +280,11 @@ pub struct OwnSet {
 pub enum SetNews {
     Made(SetKind),
     Set(SetKind),
-    Emptied { kind: SetKind, kcal: i64, ducks: i32 },
+    Emptied {
+        kind: SetKind,
+        kcal: i64,
+        ducks: i32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -453,7 +456,11 @@ fn wear_sets(state: &mut ValleyState) {
 /// The cord in all that people have made and that is still in use.
 pub(crate) fn tied_in_sets(state: &ValleyState) -> i64 {
     let tied = |kind: SetKind| i64::from(kind.job().needs(&state.config).tied().0);
-    let in_water = state.sets.list.iter().map(|s| i64::from(s.m2) * tied(s.kind));
+    let in_water = state
+        .sets
+        .list
+        .iter()
+        .map(|s| i64::from(s.m2) * tied(s.kind));
     let ready = state.foragers.iter().flat_map(|p| {
         SetKind::ALL.map(|kind| i64::from(p.setting.ready[kind as usize]) * tied(kind))
     });
@@ -482,7 +489,7 @@ pub(crate) fn set_faults(state: &ValleyState) -> Vec<String> {
 }
 
 /// What a walker sees of what others have set along their way, from which they may learn it.
-pub(crate) fn notice_sets(
+pub fn notice_sets(
     state: &mut ValleyState,
     id: usize,
     minute: Minute,
@@ -535,7 +542,12 @@ pub(crate) fn saw_ducks(
         return;
     }
     let ducks = true;
-    state.foragers[id].setting.remember(Spot { at, body_id, ducks, minute });
+    state.foragers[id].setting.remember(Spot {
+        at,
+        body_id,
+        ducks,
+        minute,
+    });
 }
 
 /// Where `id` has just fished is where they would set a basket or a net.
@@ -549,7 +561,12 @@ pub(crate) fn fished_at(
     let person = &mut state.foragers[id];
     if person.knows(Skill::Baskets) || person.knows(Skill::Nets) {
         let ducks = false;
-        person.setting.remember(Spot { at, body_id, ducks, minute });
+        person.setting.remember(Spot {
+            at,
+            body_id,
+            ducks,
+            minute,
+        });
     }
 }
 
@@ -722,7 +739,11 @@ fn empty(
             && days > 0
         {
             let (stock, capacity) = (water.stock as i32, water.capacity as i32);
-            let memory = FishMemory { stock, capacity, minute };
+            let memory = FishMemory {
+                stock,
+                capacity,
+                minute,
+            };
             person.fish_memory.insert(set.body_id, memory);
         }
     } else if days > 0 {

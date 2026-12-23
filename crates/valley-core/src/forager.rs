@@ -5,11 +5,11 @@
 //! agent's body, memory, family, and same-minute local observations — never `&ValleyState`.
 
 pub(crate) mod hunt;
+mod shore;
 
 use std::collections::BTreeMap;
 
 use crate::acorns::{acorn_rate, leaching, once_sweet};
-use crate::mushrooms::{is_ill, mushroom_rate, picks_here, risk_per_hour};
 use crate::axes::{best_technique, farthest_on_the_way, make_seconds, nearest_known};
 use crate::bank_search::{
     body_box, body_distance_bound, is_puddle, knows_bank_within, nearest_banks_scratch,
@@ -27,6 +27,7 @@ use crate::cord::{
     gear_minutes, hands_full, nettles_stand, stick_load, strap_pays, tray_pays,
 };
 use crate::drying::{hang_per_hour, rack_pays, store_pays};
+use crate::ducks::nest_task;
 use crate::engine::{Forager, TripGoal};
 use crate::fire::campfire_burn;
 use crate::food::{FoodKind, FoodLot, carried_by_food, carried_kcal, raw_kcal, shelf_life_of};
@@ -36,6 +37,7 @@ use crate::hunting::{HuntSeen, Way};
 use crate::huts::{Roof, wood_for_tonight};
 use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay};
 use crate::lore::Skill;
+use crate::mushrooms::{is_ill, mushroom_rate, picks_here, risk_per_hour};
 use crate::nature::{PersonNature, trait_factor, wood_armful};
 use crate::perception::{Checked, CropSeen};
 use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
@@ -57,8 +59,8 @@ use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::wading::wades;
 use crate::water::CellHeap;
-use crate::wild_foods::{crop_rule, dig_rate, dig_rate_with};
 use crate::ways::{WalkFound, find_walk_scratch};
+use crate::wild_foods::{crop_rule, dig_rate, dig_rate_with};
 
 /// Precomputes every place's terrain height once for a layout.
 pub fn build_place_heights(nav: &NavMap, places: &PlaceTable) -> Vec<i32> {
@@ -184,6 +186,7 @@ pub struct ForagerView<'a> {
     bedding: Bedding,
     mess: Mess,
     traps: Vec<OwnTrap>,
+    sets: Vec<crate::nets::OwnSet>,
     skin_work: Option<SkinWork>,
     household_day_kcal: i64,
     wood_target: Kg,
@@ -231,6 +234,7 @@ impl<'a> ForagerView<'a> {
             bedding: Bedding::default(),
             mess: Mess::default(),
             traps: Vec::new(),
+            sets: Vec::new(),
             skin_work: None,
             household_day_kcal: day_kcal(config, person.nature.weight_kg) + family_day_kcal,
             wood_target: person.nature.wood_stock_target,
@@ -297,6 +301,12 @@ impl<'a> ForagerView<'a> {
     /// The traps they have set.
     pub fn with_traps(mut self, traps: Vec<OwnTrap>) -> Self {
         self.traps = traps;
+        self
+    }
+
+    /// The baskets, nets and nooses they have in the water.
+    pub fn with_sets(mut self, sets: Vec<crate::nets::OwnSet>) -> Self {
+        self.sets = sets;
         self
     }
 
@@ -1459,7 +1469,9 @@ fn food_goal_inner(
 ) -> Option<TaskChoice> {
     let mut choice = food_goal_body(view, for_store, to_pay, speed, kcache, shared, first_tri)?;
     if choice.reason == ActionReason::DiggingRoots {
-        return Some(dig_or_get_ready(view, choice, speed, kcache, shared, first_tri));
+        return Some(dig_or_get_ready(
+            view, choice, speed, kcache, shared, first_tri,
+        ));
     }
     // Fishing starts with the walk to the water.
     if choice.reason != ActionReason::Fishing {
@@ -1534,8 +1546,7 @@ fn spear_comes_first(view: &ForagerView<'_>, fishing: &TaskChoice, speed: i32) -
     let config = view.config;
     let speared = i64::from(fishing.production_per_hour) * i64::from(config.fish_kcal_per_hour.0)
         / i64::from(config.hand_fish_kcal_per_hour.0);
-    view.person.spear.is_none()
-        && tool_comes_first(view, fishing, Structure::Spear, speared, speed)
+    view.person.spear.is_none() && tool_comes_first(view, fishing, Structure::Spear, speared, speed)
 }
 
 /// Whether someone about to get food at `work` would have what they and their family lack today
@@ -3573,7 +3584,9 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
         }
     }
     if view.firelight
-        && let Some(work) = work_on_skins(view).or_else(|| hunt::shaping_at_home(view))
+        && let Some(work) = work_on_skins(view)
+            .or_else(|| hunt::shaping_at_home(view))
+            .or_else(|| shore::by_the_fire(view, walk_speed(view.config, person) * 60))
     {
         return work;
     }
@@ -3758,7 +3771,10 @@ pub fn decide_task_with_workspace(
     if !person.hungry && carrying_full_load(view.config, person) && !at_hearth(person) {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingALoadHome);
     }
-    if let Some(work) = work_at_trap(view) {
+    if let Some(eggs) = nest_task(view) {
+        return eggs;
+    }
+    if let Some(work) = work_at_trap(view).or_else(|| shore::at_the_water(view)) {
         return work;
     }
     if let Some(hunt) = hunt::going_on(view, speed, kcache, shared, &mut first_tri) {
@@ -3786,6 +3802,14 @@ pub fn decide_task_with_workspace(
             shared,
             &mut first_tri,
         )
+    {
+        return round;
+    }
+    if !(raw && person.hungry)
+        && let Some(round) = {
+            let hour = food_per_hour(view.config, &person.skills, view.minute);
+            shore::round(view, hour, speed, shared)
+        }
     {
         return round;
     }
@@ -3898,6 +3922,17 @@ pub fn decide_task_with_workspace(
         && !person.short_of_wood
         && family == 0
         && !raw
+        && let Some(set) = {
+            let hour = food_per_hour(view.config, &person.skills, view.minute);
+            shore::making(view, hour, speed, kcache, shared, &mut first_tri)
+        }
+    {
+        return set;
+    }
+    if !person.hungry
+        && !person.short_of_wood
+        && family == 0
+        && !raw
         && let Some(hunt) = {
             let hour = food_per_hour(view.config, &person.skills, view.minute);
             hunt::getting_a_bow(view, hour, speed, kcache, shared, &mut first_tri)
@@ -3993,6 +4028,13 @@ pub fn decide_task_with_workspace(
         {
             trap.promote_spare_axe = promote_spare_axe;
             return trap;
+        }
+        if !raw
+            && let Some(mut set) = shore::round(view, spare_hour, speed, shared)
+                .or_else(|| shore::making(view, spare_hour, speed, kcache, shared, &mut first_tri))
+        {
+            set.promote_spare_axe = promote_spare_axe;
+            return set;
         }
         if !raw
             && let Some(mut hunt) =

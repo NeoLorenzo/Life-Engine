@@ -68,13 +68,19 @@ pub enum Skill {
     Leaching,
     /// Telling the mushrooms that make people ill from the rest.
     Mushrooms,
+    /// Weaving a trap for fish of hazel rods.
+    Baskets,
+    /// Knotting cord into a net.
+    Nets,
+    /// Tying nooses along the shore for ducks.
+    Nooses,
 }
 
 /// The skill of making an axe by each technique, in the order of `config.axe_techniques`.
 pub const AXES: [Skill; 3] = [Skill::FlakedAxe, Skill::TranchetAxe, Skill::GroundAxe];
 
 impl Skill {
-    pub const COUNT: usize = 27;
+    pub const COUNT: usize = 30;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Fire,
         Self::FishSpear,
@@ -103,6 +109,9 @@ impl Skill {
         Self::DiggingStick,
         Self::Leaching,
         Self::Mushrooms,
+        Self::Baskets,
+        Self::Nets,
+        Self::Nooses,
     ];
 
     /// What someone has to know before this can occur to them, or be shown to them.
@@ -111,10 +120,12 @@ impl Skill {
             Self::Fire | Self::Flakes | Self::Leaching | Self::Mushrooms => &[],
             // The point is hardened in the fire.
             Self::FishSpear | Self::Spit | Self::DiggingStick => &[Self::Fire],
-            Self::Bark | Self::Traps | Self::SoftSkins => &[Self::Flakes],
+            Self::Bark | Self::Traps | Self::SoftSkins | Self::Baskets => &[Self::Flakes],
             Self::Cord | Self::Rack | Self::Floor => &[Self::Flakes, Self::Bark],
             Self::Crib => &[Self::Flakes, Self::Bark, Self::Floor],
-            Self::Tray | Self::Strap => &[Self::Flakes, Self::Bark, Self::Cord],
+            Self::Tray | Self::Strap | Self::Nets | Self::Nooses => {
+                &[Self::Flakes, Self::Bark, Self::Cord]
+            }
             Self::FlakedAxe | Self::TranchetAxe | Self::GroundAxe => {
                 &[Self::Flakes, Self::Bark, Self::Cord]
             }
@@ -186,6 +197,9 @@ impl Skill {
             Self::DiggingStick => "digging with a stick",
             Self::Leaching => "making acorns sweet",
             Self::Mushrooms => "telling mushrooms apart",
+            Self::Baskets => "weaving fish traps",
+            Self::Nets => "knotting nets",
+            Self::Nooses => "snaring ducks",
         }
     }
 
@@ -296,6 +310,9 @@ pub const SKILL_RULES: [SkillRule; Skill::COUNT] = [
     rule(20_000, 300, 200), // DiggingStick: for each hour of digging with the hands
     rule(1_000, 300, 200),  // Leaching: for each time they come past acorns on the ground
     rule(50_000, 300, 200), // Mushrooms: for each meal of them, and five times that if it made them ill
+    rule(3_000, 200, 100),  // Baskets: for each hour of fishing
+    rule(3_000, 100, 50),   // Nets: for each hour of twisting cord, by those who fish
+    rule(1_000, 300, 200),  // Nooses: for each time they come past ducks
 ];
 
 /// How someone came by a skill.
@@ -653,6 +670,13 @@ pub(crate) fn after_task(
     if on_wood {
         wonder(state, id, Skill::Spear, hours, minute, events);
     }
+    if task.kind == TaskKind::Fish {
+        wonder(state, id, Skill::Baskets, hours, minute, events);
+    }
+    // Whoever knows how fish push through reeds may see what cord crossed over cord would do.
+    if task.kind == TaskKind::Twist && !state.foragers[id].fish_memory.is_empty() {
+        wonder(state, id, Skill::Nets, hours, minute, events);
+    }
     let person = &state.foragers[id];
     match task.kind {
         TaskKind::Fish if !person.spears_fish() => {
@@ -740,6 +764,12 @@ fn shown_by(state: &ValleyState, person: &Forager, task: &TaskRecord) -> Option<
         TaskKind::Hang => Skill::Rack,
         TaskKind::Make => AXES[task.technique?],
         TaskKind::Trap => Skill::Traps,
+        TaskKind::Tend => match task.reason {
+            ActionReason::Making(what)
+            | ActionReason::Setting(what)
+            | ActionReason::Emptying(what) => what.skill(),
+            _ => return None,
+        },
         TaskKind::Skins => skin_work_of(task.reason).map(|_| Skill::SoftSkins)?,
         TaskKind::Shape => match Craft::of(task.reason)? {
             Craft::Pole | Craft::Spear => Skill::Spear,

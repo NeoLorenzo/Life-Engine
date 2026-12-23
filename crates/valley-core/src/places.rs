@@ -862,11 +862,7 @@ pub fn regrow_places(
                 ((crop * (ii + 1)).div_euclid(d) - (crop * ii).div_euclid(d)) as i32
             }
         };
-        Some((
-            gain,
-            thicket_capacity(config, kind).0,
-            rule.loss_per_day.0,
-        ))
+        Some((gain, thicket_capacity(config, kind).0, rule.loss_per_day.0))
     };
     let mut seasons = [None; PlaceKind::COUNT];
     for kind in KINDS {
@@ -892,8 +888,7 @@ pub fn regrow_places(
         let idx = kind as usize;
         // A plant holds too little for a whole share each day, so the rounding falls on different
         // days for different plants.
-        let phase_of =
-            |plant: usize| (plant as i64 * 619 + minute.day() * 383).rem_euclid(1_000);
+        let phase_of = |plant: usize| (plant as i64 * 619 + minute.day() * 383).rem_euclid(1_000);
         let mut growth = PlaceGrowth::default();
         let Some((gain, cap, loss_pm)) = seasons[idx] else {
             if stocks.food_stock[id] < places.capacity(config, id) {

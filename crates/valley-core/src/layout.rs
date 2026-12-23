@@ -415,9 +415,8 @@ fn grow_plants(
     // Roots have draws of their own and stand only where nothing else does, so that nothing else
     // depends on them.
     let mut wild = Draws::new(derive_stream_seed(config.seed, StreamKind::WildPlants));
-    let cell_at = |p: PointCm| {
-        (p.y.0 / PLANT_CELL_CM) as usize * cells + (p.x.0 / PLANT_CELL_CM) as usize
-    };
+    let cell_at =
+        |p: PointCm| (p.y.0 / PLANT_CELL_CM) as usize * cells + (p.x.0 / PLANT_CELL_CM) as usize;
     let mut bare = vec![true; cells * cells];
     for &p in plants.iter().flatten() {
         bare[cell_at(p)] = false;
@@ -503,8 +502,7 @@ fn grow_plants(
         }
     };
     let all = (0..cells * cells).map(wooded).sum::<i64>();
-    let each =
-        i64::from(config.wild.mushrooms_per_hectare) * hectares_e2 * 10_000_000 / all.max(1);
+    let each = i64::from(config.wild.mushrooms_per_hectare) * hectares_e2 * 10_000_000 / all.max(1);
     let mut mushrooms = Vec::new();
     for cell in 0..cells * cells {
         let weight = wooded(cell);
@@ -525,8 +523,7 @@ fn grow_plants(
     let mut places = group_places(
         config.valley_size_cm,
         [
-            &plants[0], &plants[1], &plants[2], &plants[3], &burdock, &reedmace, &oaks,
-            &mushrooms,
+            &plants[0], &plants[1], &plants[2], &plants[3], &burdock, &reedmace, &oaks, &mushrooms,
         ],
         split,
         &|patch, p| {

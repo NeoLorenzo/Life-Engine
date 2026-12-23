@@ -19,6 +19,7 @@ use crate::cord::{
     unbind_axe,
 };
 use crate::drying::{HungEvent, hang_carried, pass_on, put_by};
+use crate::ducks::{Sight, forget_nest, notice_nest, pass_by, take_nest};
 use crate::engine::{
     AxeRequestEvent, CarriedEvent, DeathCause, DeathEvent, DrinkEvent, ExchangeEvent,
     FireTendEvent, FishMemory, Forager, MeetEvent, Paid, Produced, TaskEndEvent, TaskStartEvent,
@@ -59,6 +60,9 @@ use crate::lifecycle::{age_of, birth_due, deliver};
 use crate::lore::{self, AXES, How, learn};
 use crate::mushrooms::{dies_of_it, eat_mushrooms};
 use crate::nature::person_config;
+use crate::nets::{
+    fished_at, look_at_spot, notice_sets, pass_on_sets, saw_ducks, spell_minutes, work_on_sets,
+};
 use crate::nursing::{feed_children, milk_only, wants_feed};
 use crate::perception::{
     GroupFlag, ObservationContext, for_each_person_in_chunk, observe_at_scratch,
@@ -429,11 +433,26 @@ fn schedule_task(
             let reason = choice.reason;
             let sees = walk_among_deer(state, id, minute, &way, reason, &mut before_events);
             state.foragers[id].hunting.saw = hare;
+            let birds = pass_by(state, Some(id), minute, &way);
+            let nest = if reason.is_hunting() || reason == ActionReason::TakingEggs {
+                None
+            } else {
+                notice_nest(state, id, &birds)
+            };
             looks_up = sees
                 .into_iter()
                 .chain(hare.map(|h| h.0))
+                .chain(nest)
                 .min()
                 .filter(|s| (minute.0 + 1..end).contains(&s.0));
+            for sight in &birds {
+                if let Sight::Ducks { stretch, .. } = *sight {
+                    let shore = &state.ducks.land.stretches[usize::from(stretch)];
+                    let (at, body) = (shore.bank, shore.body_id);
+                    saw_ducks(state, id, at, body, minute, &mut before_events);
+                }
+            }
+            notice_sets(state, id, minute, &way, &mut before_events);
             notice_signs(state, id, minute, &way, &mut before_events);
             lore::on_the_way(state, id, minute, &way, &mut before_events);
             notice_shelters(state, id, &way, minute, &mut before_events);
@@ -597,6 +616,16 @@ fn schedule_task(
 
     if choice.kind == TaskKind::Trap {
         end = minute.0 + work_left(state, id);
+    }
+    if choice.kind == TaskKind::Tend {
+        end = minute.0
+            + match choice.reason {
+                ActionReason::TakingEggs => state.config.ducks.take_eggs_minutes,
+                ActionReason::Making(_) => spell_minutes(state, id, choice.reason)
+                    .min(light_left(&state.config, &state.foragers[id], minute))
+                    .max(1),
+                _ => spell_minutes(state, id, choice.reason),
+            };
     }
     if let Some(work) = skin_work_of(choice.reason) {
         end = minute.0 + skin_work_left(&state.config, &state.foragers[id].skins, work);
@@ -1009,6 +1038,9 @@ fn credit_task(
                 },
             );
             *state.today.fish_catch_by_body.entry(body_id).or_insert(0) += caught;
+            if caught > 0 {
+                fished_at(state, id, state.foragers[id].position, body_id, minute);
+            }
             produced.kcal = caught;
         } else {
             let taken = settle_picked(state, id, minute);
@@ -1142,6 +1174,13 @@ fn credit_task(
     }
     if task.kind == TaskKind::Trap {
         produced = work_on_trap(state, id, elapsed, minute, events);
+    }
+    if task.kind == TaskKind::Tend {
+        if task.reason != ActionReason::TakingEggs {
+            produced = work_on_sets(state, id, task, elapsed, minute, events);
+        } else if elapsed >= state.config.ducks.take_eggs_minutes {
+            produced.kcal = take_nest(state, id, minute, events);
+        }
     }
     if let Some(work) = skin_work_of(task.reason)
         && work_on_skin(state, id, work, elapsed, minute)
@@ -1618,6 +1657,7 @@ fn leave_home_to_family(
         minute,
     );
     pass_on_gear(state, id, heir);
+    pass_on_sets(state, id, heir);
     pass_on_spear(state, id, heir);
     crate::digging::pass_on(state, id, heir);
     pass_on_weapons(state, id, heir);
@@ -1720,6 +1760,7 @@ fn wake_up(
             minute,
         );
         state.foragers[id].position = point;
+        forget_nest(state, id, minute);
         if record {
             ended_index = Some(events.len());
             events.push(ValleyEvent::TaskEnd(TaskEndEvent {
@@ -1916,6 +1957,7 @@ fn wake_up(
             legs.remove(0);
         }
         look_at_traps(state, id, minute);
+        look_at_spot(state, id);
     }
     let reads = |t: &crate::tasks::TaskRecord| {
         matches!(

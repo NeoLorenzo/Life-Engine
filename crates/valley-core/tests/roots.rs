@@ -52,7 +52,10 @@ fn burdock_grows_over_the_land_and_reedmace_only_beside_water() {
     let hectares = i64::from(config.valley_size_cm.0 / 10_000).pow(2);
     let wanted = hectares * i64::from(config.wild.burdock_per_hectare);
     let grown = burdock.len() as i64;
-    assert!((grown - wanted).abs() * 100 <= wanted * 15, "{grown} of {wanted}");
+    assert!(
+        (grown - wanted).abs() * 100 <= wanted * 15,
+        "{grown} of {wanted}"
+    );
     let reedmace = points_of(&layout.places, PlaceKind::Reedmace);
     assert!(!reedmace.is_empty());
     assert!(reedmace.iter().all(|&p| water_within(&layout, p, 1_000)));
@@ -76,7 +79,11 @@ fn everything_that_grew_before_stays_where_it_was() {
         PlaceKind::WoodStand,
         PlaceKind::StoneOutcrop,
     ] {
-        assert_eq!(points_of(&with, kind), points_of(&without, kind), "{kind:?}");
+        assert_eq!(
+            points_of(&with, kind),
+            points_of(&without, kind),
+            "{kind:?}"
+        );
     }
 }
 
@@ -113,7 +120,10 @@ fn roots_stand_in_the_ground_all_year_and_do_not_grow_beyond_what_there_is_room_
         let (config, places, mut stocks, id) = place(kind);
         let full = places.capacity(&config, id);
         assert!(full > 0);
-        assert_eq!(stocks.food_stock[id], full, "{kind:?} is there from the start");
+        assert_eq!(
+            stocks.food_stock[id], full,
+            "{kind:?} is there from the start"
+        );
         let year = i64::from(config.days_per_year);
         assert_eq!(grown(&config, &places, &mut stocks, id, year), full);
     }
@@ -131,10 +141,16 @@ fn a_thinned_clump_grows_on_in_a_year_and_an_emptied_one_takes_many() {
             grown(&config, &places, &mut stocks, id, years * year) * 100 / full
         };
         let (thinned, dead) = (after(full / 2, 1), after(0, 1));
-        assert!((70..=90).contains(&thinned), "{kind:?}: {thinned}% after a year");
+        assert!(
+            (70..=90).contains(&thinned),
+            "{kind:?}: {thinned}% after a year"
+        );
         assert!((3..=8).contains(&dead), "{kind:?}: {dead}% after a year");
         let later = after(0, 4);
-        assert!((25..=60).contains(&later), "{kind:?}: {later}% after four years");
+        assert!(
+            (25..=60).contains(&later),
+            "{kind:?}: {later}% after four years"
+        );
     }
 }
 
@@ -143,14 +159,21 @@ fn a_thinned_clump_grows_on_in_a_year_and_an_emptied_one_takes_many() {
 pub(crate) fn digger(per_mille: i64, skills: &[Skill]) -> ValleyState {
     let mut config = moraine().skilled();
     config.founders = 1;
-    let day = run_day_of(&config, 1, i64::from(config.days_per_year) * per_mille / 1_000);
+    let day = run_day_of(
+        &config,
+        1,
+        i64::from(config.days_per_year) * per_mille / 1_000,
+    );
     let start = Minute(day * MINUTES_PER_DAY + 360);
     let mut s = create_valley(config).expect("create valley");
     s.minute = start;
     s.queue = WakeQueue::new();
     let places = std::sync::Arc::clone(&s.layout.places);
     for id in 0..places.count {
-        if matches!(places.kind[id], PlaceKind::BerryThicket | PlaceKind::HazelThicket) {
+        if matches!(
+            places.kind[id],
+            PlaceKind::BerryThicket | PlaceKind::HazelThicket
+        ) {
             s.stocks.set_food(&places, id, 0);
         }
     }
@@ -195,12 +218,21 @@ pub(crate) fn balance(s: &mut ValleyState) {
     let p = &s.foragers[0];
     s.totals.initial_kcal =
         food + s.fish_kcal + i64::from(p.energy_kcal.0) + carried_kcal(&p.store);
-    s.totals.initial_wood = s.stocks.wood_stock.iter().map(|&v| i64::from(v)).sum::<i64>()
+    s.totals.initial_wood = s
+        .stocks
+        .wood_stock
+        .iter()
+        .map(|&v| i64::from(v))
+        .sum::<i64>()
         + i64::from(p.wood.0)
         + valley_core::cooking::built_wood(s);
 }
 
-pub(crate) fn hours(mut s: ValleyState, hours: i64, mut look: impl FnMut(&ValleyState)) -> ValleyState {
+pub(crate) fn hours(
+    mut s: ValleyState,
+    hours: i64,
+    mut look: impl FnMut(&ValleyState),
+) -> ValleyState {
     for _ in 0..hours * 6 {
         s = step_valley(&s, Minute(s.minute.0 + 10));
         look(&s);
@@ -229,7 +261,10 @@ fn the_hungry_dig_roots_in_winter_and_roast_them() {
         }
     });
     let after: i64 = end.stocks.food_stock.iter().map(|&v| i64::from(v)).sum();
-    assert!(digging > 0 && cooking > 0, "dug {digging}, cooked {cooking}");
+    assert!(
+        digging > 0 && cooking > 0,
+        "dug {digging}, cooked {cooking}"
+    );
     assert!(after < before);
     assert!(end.today.eaten.eaten_roots_kcal > 0);
 }
@@ -291,7 +326,10 @@ fn roots_are_raw_until_roasted_or_dried_and_keep_two_weeks() {
     ];
     assert_eq!(raw_kcal(&lots), 1_440);
     let by = carried_by_food(&lots);
-    assert_eq!((by.roots, by.cooked_roots, by.dried_roots), (1_440, 1_440, 1_440));
+    assert_eq!(
+        (by.roots, by.cooked_roots, by.dried_roots),
+        (1_440, 1_440, 1_440)
+    );
     let mut eaten = Default::default();
     count_eaten(&mut eaten, &lots[1..]);
     assert_eq!(eaten.eaten_roots_kcal, 2_880);

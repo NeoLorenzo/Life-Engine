@@ -127,7 +127,15 @@ fn stock(s: &ValleyState, body: i32) -> i64 {
 }
 
 fn know(s: &mut ValleyState, id: usize, skill: Skill) {
-    learn(s, id, skill, How::Invented, None, Minute(0), &mut Vec::new());
+    learn(
+        s,
+        id,
+        skill,
+        How::Invented,
+        None,
+        Minute(0),
+        &mut Vec::new(),
+    );
 }
 
 #[test]
@@ -229,7 +237,12 @@ fn fisher(skill: Skill, cord: i32) -> ValleyState {
     let minute = s.minute;
     let p = &mut s.foragers[0];
     p.fish_memory.insert(body_id, memory);
-    p.setting.spots = vec![Spot { at, body_id, ducks: false, minute }];
+    p.setting.spots = vec![Spot {
+        at,
+        body_id,
+        ducks: false,
+        minute,
+    }];
     p.gear.cord.0 += cord;
     p.gear.flakes += 4;
     p.gear.core = s.config.flakes_per_stone - 4;
@@ -291,10 +304,7 @@ fn whoever_passes_a_net_learns_how_it_works() {
     let (body, at) = lake(&s);
     put(&mut s, SetKind::Net, 6, at, body);
     // The rule for learning by looking asks for some repetition.
-    let way = [
-        (at, 0),
-        (PointCm::new(Cm(at.x.0 + 500), at.y), 10_000),
-    ];
+    let way = [(at, 0), (PointCm::new(Cm(at.x.0 + 500), at.y), 10_000)];
     let mut events = Vec::new();
     let minute = s.minute;
     valley_core::nets::notice_sets(&mut s, 1, minute, &way, &mut events);

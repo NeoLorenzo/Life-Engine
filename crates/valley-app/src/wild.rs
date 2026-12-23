@@ -64,7 +64,15 @@ pub fn acorns_on_the_ground() -> ModelMeshData {
             m.push_pole(at - half, at + half * 0.2, 0.009, 0.010, 6, color, share);
             m.push_pole(at + half * 0.2, at + half, 0.010, 0.003, 6, color, share);
             if h(5) < 0.4 {
-                m.push_pole(at - half * 1.4, at - half * 0.5, 0.007, 0.012, 6, CUP, share);
+                m.push_pole(
+                    at - half * 1.4,
+                    at - half * 0.5,
+                    0.007,
+                    0.012,
+                    6,
+                    CUP,
+                    share,
+                );
             }
         }
         for k in 0..2 {
@@ -104,7 +112,15 @@ pub fn mushrooms() -> ModelMeshData {
         let top = at + lean + Vec3::Y * tall;
         let brown = [0.52, 0.31, 0.16].map(|c| c * (0.75 + 0.45 * h(5)));
         m.push_pole(at, top, wide * 0.34, wide * 0.24, 7, STEM, share);
-        m.push_pole(top - Vec3::Y * 0.004, top, wide * 0.8, wide * 0.97, 10, GILLS, share);
+        m.push_pole(
+            top - Vec3::Y * 0.004,
+            top,
+            wide * 0.8,
+            wide * 0.97,
+            10,
+            GILLS,
+            share,
+        );
         let high = wide * (0.38 + 0.35 * h(6));
         m.push_blob(top, wide, high, wide, 10, 6, brown, share);
     }
@@ -245,9 +261,25 @@ fn push_root(m: &mut ModelMeshData, at: Mat4, long: f32, r: f32, color: [f32; 3]
     let v = |x: f32, y: f32, z: f32| at.transform_point3(Vec3::new(x, y, z));
     let bend = v(0.012, -long * 0.55, 0.006);
     m.push_pole(v(0.0, 0.0, 0.0), bend, r, r * 0.72, 6, color, kind);
-    m.push_pole(bend, v(-0.004, -long, 0.0), r * 0.72, r * 0.18, 6, color, kind);
+    m.push_pole(
+        bend,
+        v(-0.004, -long, 0.0),
+        r * 0.72,
+        r * 0.18,
+        6,
+        color,
+        kind,
+    );
     let stub = color.map(|c| c * 0.75);
-    m.push_pole(v(0.0, -0.004, 0.0), v(0.006, 0.05, 0.0), r * 0.7, r * 0.35, 5, stub, kind);
+    m.push_pole(
+        v(0.0, -0.004, 0.0),
+        v(0.006, 0.05, 0.0),
+        r * 0.7,
+        r * 0.35,
+        5,
+        stub,
+        kind,
+    );
 }
 
 /// Roots of a kilogram tied together by their tops, hanging from the origin. In the colour of the
@@ -260,7 +292,14 @@ pub fn root_bunch(kind: f32) -> ModelMeshData {
         let out = Vec3::new(a.cos(), 0.0, a.sin()) * 0.020;
         let splay = Mat4::from_rotation_z(-0.13 * a.cos()) * Mat4::from_rotation_x(0.13 * a.sin());
         let c = [0.86 + 0.14 * h(2); 3];
-        push_root(&mut m, Mat4::from_translation(out) * splay, 0.30 + 0.08 * h(1), 0.017, c, kind);
+        push_root(
+            &mut m,
+            Mat4::from_translation(out) * splay,
+            0.30 + 0.08 * h(1),
+            0.017,
+            c,
+            kind,
+        );
     }
     m
 }
@@ -270,8 +309,24 @@ pub fn digging_stick() -> ModelMeshData {
     let mut m = ModelMeshData::default();
     let v = Vec3::new;
     let wood = crate::goods::PEELED;
-    m.push_pole(v(0.0, 0.34, 0.0), v(0.0, -0.38, 0.0), 0.017, 0.018, 7, wood, 0.0);
+    m.push_pole(
+        v(0.0, 0.34, 0.0),
+        v(0.0, -0.38, 0.0),
+        0.017,
+        0.018,
+        7,
+        wood,
+        0.0,
+    );
     let char = [0.12, 0.10, 0.09];
-    m.push_pole(v(0.0, -0.38, 0.0), v(0.0, -0.56, 0.0), 0.018, 0.003, 7, char, 0.0);
+    m.push_pole(
+        v(0.0, -0.38, 0.0),
+        v(0.0, -0.56, 0.0),
+        0.018,
+        0.003,
+        7,
+        char,
+        0.0,
+    );
     m
 }

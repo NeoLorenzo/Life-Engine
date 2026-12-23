@@ -28,13 +28,25 @@ fn mushrooms_come_up_in_autumn_and_rot_within_weeks() {
     let mut stocks = PlaceStocks::untouched(&config, &places);
     let days: Vec<i64> = (0..90)
         .map(|day| {
-            regrow_places(&config, &places, &mut stocks, Minute(day * MINUTES_PER_DAY), None);
-            patches.iter().map(|&id| i64::from(stocks.food_stock[id])).sum()
+            regrow_places(
+                &config,
+                &places,
+                &mut stocks,
+                Minute(day * MINUTES_PER_DAY),
+                None,
+            );
+            patches
+                .iter()
+                .map(|&id| i64::from(stocks.food_stock[id]))
+                .sum()
         })
         .collect();
     let most = (0..90).max_by_key(|&d| days[d]).unwrap();
     assert!((36..=56).contains(&most), "most on day {most}");
-    assert_eq!(days[..34].iter().sum::<i64>() + days[75..].iter().sum::<i64>(), 0);
+    assert_eq!(
+        days[..34].iter().sum::<i64>() + days[75..].iter().sum::<i64>(),
+        0
+    );
 }
 
 fn valley() -> ValleyState {
@@ -96,7 +108,10 @@ fn whoever_was_ill_trusts_them_less() {
     let used_to_them = risk_per_hour(&config, p);
     p.mushrooms.ills = 2;
     let after = risk_per_hour(&config, p);
-    assert!(used_to_them < first && first < after, "{used_to_them} {first} {after}");
+    assert!(
+        used_to_them < first && first < after,
+        "{used_to_them} {first} {after}"
+    );
 }
 
 #[test]
@@ -104,6 +119,9 @@ fn mushrooms_keep_two_days() {
     let config = ValleyConfig::default();
     for food in [FoodKind::Mushrooms, FoodKind::BadMushrooms] {
         assert!(food.is_ready() && !food.keeps());
-        assert_eq!(keeps_hours(&config, &FoodLot::new(food, Kcal(1), Minute(0))), 48);
+        assert_eq!(
+            keeps_hours(&config, &FoodLot::new(food, Kcal(1), Minute(0))),
+            48
+        );
     }
 }

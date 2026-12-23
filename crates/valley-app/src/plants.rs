@@ -879,7 +879,7 @@ mod tests {
                 PlaceKind::Burdock => PlantKind::Burdock,
                 PlaceKind::Reedmace => PlantKind::Reedmace,
                 PlaceKind::Oak => PlantKind::Acorns,
-            PlaceKind::Mushrooms => PlantKind::Mushrooms,
+                PlaceKind::Mushrooms => PlantKind::Mushrooms,
             };
             for i in places.plants(id) {
                 let foot = (places.plant_x[i], places.plant_y[i]);

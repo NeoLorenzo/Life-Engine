@@ -15,9 +15,11 @@ use std::f32::consts::{PI, TAU};
 use glam::{Mat4, Quat, Vec3, Vec4};
 use valley_core::carcass::Remains;
 use valley_core::engine::{Forager, ValleyState};
+use valley_core::nets::SetKind;
 use valley_core::tasks::{ActionReason, TaskKind};
 
 use crate::camp::Piece;
+use crate::ducks::clutch_mesh;
 use crate::fibre::push_nettle;
 use crate::geometry::ModelMeshData;
 use crate::goods::{FUR, Flesh, SHEET_BARK, coil_turn, push_leaf, skin_mesh};
@@ -28,6 +30,7 @@ use crate::hunt::{
 use crate::season::{
     BERRY_RED, HAIR_DARK, HUT_LOG, NUT_BROWN, ROCK_GREY, SKIN_TONE, TRUNK_BROWN, visual_hash01,
 };
+use crate::sets::{NET_BUNCH_M2, basket_mesh, bunch_mesh};
 use crate::wild::digging_stick;
 use valley_core::view::PlaceKind;
 use valley_core::weapons::Craft;
@@ -96,6 +99,11 @@ pub enum Part {
     /// A kilogram of roots tied by their tops, and the same off the fire.
     OneRoots,
     RoastRoots,
+    /// A duck by its feet, and the same off the fire.
+    OneDuck,
+    RoastDuck,
+    /// Half a kilogram of duck eggs.
+    Eggs,
     /// Upright and held at the origin.
     DiggingStick,
     /// A kilogram of venison on the bone, along z.
@@ -111,8 +119,11 @@ pub enum Part {
     Limb,
     BowString,
     Stave,
+    /// A basket trap along z with its mouth at the front, and a net gathered up.
+    Basket,
+    NetBunch,
 }
-pub const PARTS: [Part; 44] = [
+pub const PARTS: [Part; 46] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -156,7 +167,12 @@ pub const PARTS: [Part; 44] = [
     Part::Stave,
     Part::OneRoots,
     Part::RoastRoots,
+    Part::OneDuck,
+    Part::RoastDuck,
+    Part::Eggs,
     Part::DiggingStick,
+    Part::Basket,
+    Part::NetBunch,
 ];
 
 impl Part {
@@ -167,6 +183,7 @@ impl Part {
             Flesh::Hare => Self::OneHalf,
             Flesh::Venison => Self::OneCut,
             Flesh::Root => Self::OneRoots,
+            Flesh::Duck => Self::OneDuck,
         }
     }
 
@@ -176,6 +193,7 @@ impl Part {
             Flesh::Hare => Self::RoastHalf,
             Flesh::Venison => Self::RoastCut,
             Flesh::Root => Self::RoastRoots,
+            Flesh::Duck => Self::RoastDuck,
         }
     }
 }
@@ -312,6 +330,7 @@ pub struct Carrying {
     pub bark: bool,
     pub berries_kg: f32,
     pub nuts_kg: f32,
+    pub eggs_kg: f32,
     /// Fish and halves of hare, each by itself.
     pub strung: Vec<Piece>,
     /// What they are just hanging up.
@@ -339,6 +358,10 @@ pub struct Carrying {
     pub spear: bool,
     pub strap: bool,
     pub tray: bool,
+    /// Baskets, square metres of net and rows of nooses on the way to the water.
+    pub sets: [i32; 3],
+    /// How much of the one they are making is done.
+    pub woven: f32,
     /// Metres of strip and cord wound round the waist.
     pub tied_m: f32,
     /// Metres of strip hanging from the hands, coming off a tree.
@@ -386,6 +409,12 @@ pub enum Act {
     /// Digs for roots with a stick, or with the hands alone.
     Dig,
     Grub,
+    /// Make a basket trap, a net or nooses.
+    Weave,
+    Knot,
+    TieNooses,
+    /// Sets one of them in the water, or takes out what it caught.
+    AtTheWater,
 }
 
 impl Act {
@@ -402,6 +431,10 @@ impl Act {
             | ActionReason::CuttingAStave
             | ActionReason::CuttingShafts => Self::CutAPole,
             ActionReason::MakingABow => Self::ScrapeABow,
+            ActionReason::Making(SetKind::Basket) => Self::Weave,
+            ActionReason::Making(SetKind::Net) => Self::Knot,
+            ActionReason::Making(SetKind::Nooses) => Self::TieNooses,
+            ActionReason::Setting(_) | ActionReason::Emptying(_) => Self::AtTheWater,
             ActionReason::MakingASpear | ActionReason::MakingAnArrow => {
                 let craft = Craft::of(task.reason).expect("they shape something");
                 let before = p.weapons.worked[craft as usize];
@@ -441,7 +474,7 @@ impl Carrying {
     }
 
     pub fn food_kg(&self) -> f32 {
-        self.berries_kg + self.nuts_kg
+        self.berries_kg + self.nuts_kg + self.eggs_kg
     }
 
     /// Both arms are full.
@@ -965,6 +998,22 @@ fn twisting(c: f32) -> Pose {
         .hand(1, 0.26 + 0.14 * roll, 0.36 - 0.05 * roll)
 }
 
+/// Sitting, the hands working at what stands before them.
+fn weaving(c: f32) -> Pose {
+    let a = c * TAU;
+    let p = Pose {
+        lean: 0.26,
+        head_pitch: 0.46,
+        arm_out: [-0.12, -0.12],
+        ..CROSS_LEGGED
+    };
+    p.hand(0, 0.40 + 0.02 * a.sin(), 0.44).hand(
+        1,
+        0.40 + 0.05 * (a * 2.0).cos(),
+        0.44 + 0.05 * (a * 2.0).sin(),
+    )
+}
+
 /// On the knees with a fish on the ground in front, opening it with small strokes.
 fn gutting(c: f32) -> Pose {
     let a = c * TAU;
@@ -1333,6 +1382,7 @@ fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
         Some(TaskKind::Strip) => (0.12, 1.0),
         Some(TaskKind::Twist) => (0.45, 1.0),
         Some(TaskKind::Leach) => (0.40, 1.0),
+        Some(TaskKind::Tend) => (0.25, 1.0),
         Some(TaskKind::Lay) => (0.45, 1.0),
         Some(TaskKind::Leaves) => (0.35, 1.0),
         Some(TaskKind::Hang | TaskKind::Tidy) => (0.20, 1.0),
@@ -1386,6 +1436,10 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -
         Some(TaskKind::Strip) => cutting_nettles(c),
         Some(TaskKind::Twist) => twisting(c),
         Some(TaskKind::Leach) => rinsing(c),
+        Some(TaskKind::Tend) => match with.act {
+            Act::Weave | Act::Knot | Act::TieNooses => weaving(c),
+            _ => gathering(c),
+        },
         Some(TaskKind::Cook) if with.spit => turning_a_spit(c),
         Some(TaskKind::Cook) => cooking(c),
         Some(TaskKind::Hang) if m.pause => gutting(c),
@@ -1442,6 +1496,22 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
         }
         Some(TaskKind::Hang) if working && m.pause => out.push(Held::RightHand(Part::Flake)),
         Some(TaskKind::Twist) if working => out.push(Held::Between(Part::Twine, Mat4::IDENTITY)),
+        Some(TaskKind::Tend) if working => match with.act {
+            // It stands on its closed end and grows from there.
+            Act::Weave => {
+                let long = 0.30 + 0.70 * with.woven;
+                let stands = at(0.0, 0.55 * long, 0.62) * Mat4::from_rotation_x(-PI * 0.5);
+                let size = Mat4::from_scale(Vec3::new(1.0, 1.0, long)) * at(0.0, -0.20, 0.0);
+                out.push(Held::Ground(Part::Basket, stands * size));
+            }
+            Act::Knot => {
+                let size = Mat4::from_scale(Vec3::splat(0.35 + 0.35 * with.woven));
+                out.push(Held::Between(Part::NetBunch, size));
+                out.push(Held::Between(Part::Twine, Mat4::IDENTITY));
+            }
+            Act::TieNooses => out.push(Held::Between(Part::Twine, Mat4::IDENTITY)),
+            _ => {}
+        },
         Some(TaskKind::Make | TaskKind::Knap) if working => {
             out.push(Held::RightHand(Part::Cobble));
             out.push(Held::LeftHand(Part::Cobble));
@@ -1509,6 +1579,32 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
             }
         }
         _ => {}
+    }
+    let [baskets, net, nooses] = with.sets;
+    if baskets > 0 {
+        let upright = Mat4::from_rotation_x(-PI * 0.5) * at(0.0, -0.20, 0.0);
+        out.push(if m.moving {
+            Held::Back(Part::Basket, at(0.0, 0.0, -0.20) * upright)
+        } else {
+            Held::Ground(Part::Basket, at(-0.65, 0.0, 0.10))
+        });
+    }
+    if net > 0 {
+        let size = (net as f32 / NET_BUNCH_M2).cbrt();
+        out.push(if m.moving {
+            Held::Below(0, Part::NetBunch, size)
+        } else {
+            let lies = Mat4::from_rotation_x(PI * 0.5) * Mat4::from_scale(Vec3::splat(size));
+            Held::Ground(Part::NetBunch, at(-0.55, 0.08, 0.0) * lies)
+        });
+    }
+    if nooses > 0 {
+        let hangs = Mat4::from_rotation_z(PI * 0.5) * Mat4::from_scale(Vec3::splat(0.8));
+        out.push(if m.moving {
+            Held::Turned(0, Part::Coil, at(0.0, -0.12, 0.0) * hangs)
+        } else {
+            Held::Ground(Part::Coil, at(-0.50, 0.01, 0.10))
+        });
     }
     if with.spears > 0 {
         out.extend(spears_held(task, m, with));
@@ -1793,6 +1889,15 @@ fn loads(
         };
         put(part, seat * size);
         (up, food) = (up + 0.12 * kg.cbrt(), food + 1.0);
+    }
+    if with.eggs_kg > 0.0 {
+        let seat = if m.moving {
+            chest * at(0.0, up + 0.02, 0.0)
+        } else {
+            ground(food)
+        };
+        put(Part::Eggs, seat);
+        up += 0.06;
     }
     if with.leaves_kg > 0.0 {
         let size = (with.leaves_kg / LEAF_BUNDLE_KG).cbrt();
@@ -2819,18 +2924,21 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 }
             }
         }
-        Part::RoastFish | Part::RoastHalf | Part::RoastCut | Part::RoastRoots => {
+        Part::Eggs => m = clutch_mesh(),
+        Part::RoastFish | Part::RoastHalf | Part::RoastCut | Part::RoastRoots | Part::RoastDuck => {
             let flesh = match part {
                 Part::RoastRoots => Flesh::Root,
+                Part::RoastDuck => Flesh::Duck,
                 Part::RoastHalf => Flesh::Hare,
                 Part::RoastCut => Flesh::Venison,
                 _ => Flesh::Fish,
             };
             push_catch(&mut m, flesh, Vec3::ZERO, -Vec3::Y, Vec3::X, flesh.roast());
         }
-        Part::OneFish | Part::OneHalf | Part::OneCut | Part::OneRoots => {
+        Part::OneFish | Part::OneHalf | Part::OneCut | Part::OneRoots | Part::OneDuck => {
             let flesh = match part {
                 Part::OneRoots => Flesh::Root,
+                Part::OneDuck => Flesh::Duck,
                 Part::OneHalf => Flesh::Hare,
                 Part::OneCut => Flesh::Venison,
                 _ => Flesh::Fish,
@@ -2838,6 +2946,8 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
             push_catch(&mut m, flesh, Vec3::ZERO, -Vec3::Y, Vec3::X, flesh.fresh());
         }
         Part::DiggingStick => m = digging_stick(),
+        Part::Basket => m = basket_mesh(),
+        Part::NetBunch => m = bunch_mesh(),
         Part::ThrowingSpear => m = spear_mesh(),
         Part::Arrow => m = arrow_mesh(),
         Part::Bow => m = bow_mesh(),
@@ -2888,8 +2998,9 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
 mod tests {
     use super::*;
 
-    const TASKS: [Option<TaskKind>; 30] = [
+    const TASKS: [Option<TaskKind>; 31] = [
         Some(TaskKind::Leach),
+        Some(TaskKind::Tend),
         Some(TaskKind::Shape),
         Some(TaskKind::Wait),
         Some(TaskKind::Throw),

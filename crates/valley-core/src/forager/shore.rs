@@ -98,7 +98,13 @@ fn spot_for<'a>(view: &ForagerView<'a>, kind: SetKind) -> Option<&'a Spot> {
     }
     let free = person.setting.spots.iter();
     free.filter(|spot| is_free(spot, kind, &view.sets))
-        .min_by_key(|spot| (distance_sq(spot.at, person.hearth), spot.at.x.0, spot.at.y.0))
+        .min_by_key(|spot| {
+            (
+                distance_sq(spot.at, person.hearth),
+                spot.at.x.0,
+                spot.at.y.0,
+            )
+        })
 }
 
 /// What they would make next: the one that brings most for the time it takes, if they still want for
@@ -134,7 +140,10 @@ fn wanted(view: &ForagerView<'_>, hour: i32, speed: i32) -> Option<(SetKind, Poi
         let an_hour = food * 60 / work.max(1);
         (an_hour > i64::from(hour) * 1_000).then_some((an_hour, kind, at))
     };
-    let best = SetKind::ALL.into_iter().filter_map(pays).max_by_key(|p| p.0);
+    let best = SetKind::ALL
+        .into_iter()
+        .filter_map(pays)
+        .max_by_key(|p| p.0);
     best.map(|(_, kind, at)| (kind, at))
 }
 

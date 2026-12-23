@@ -26,7 +26,10 @@ fn oaks_are_some_of_the_broad_leaved_trees_and_there_is_an_acorn_ground_under_ea
     let oaks: Vec<usize> = places.trees().filter(|&t| places.is_oak(t)).collect();
     let hectares = i64::from(config.valley_size_cm.0 / 10_000).pow(2);
     let each = oaks.len() as i64 * 10 / hectares;
-    assert!((15..=80).contains(&each), "{each} tenths of an oak a hectare");
+    assert!(
+        (15..=80).contains(&each),
+        "{each} tenths of an oak a hectare"
+    );
     let grounds: Vec<PointCm> = (0..places.count)
         .filter(|&id| places.kind[id] == PlaceKind::Oak)
         .flat_map(|id| places.plants(id))
@@ -75,14 +78,20 @@ fn some_years_have_hardly_any_acorns() {
     let config = moraine();
     let of = |class| {
         let year = (0..40).find(|&y| harvest_of(&config, y).acorns == class);
-        through_a_year(year.expect("such a year comes")).into_iter().max().unwrap()
+        through_a_year(year.expect("such a year comes"))
+            .into_iter()
+            .max()
+            .unwrap()
     };
     let (poor, normal, good) = (
         of(CropClass::Poor),
         of(CropClass::Normal),
         of(CropClass::Good),
     );
-    assert!(poor * 5 < normal && normal * 2 < good, "{poor} {normal} {good}");
+    assert!(
+        poor * 5 < normal && normal * 2 < good,
+        "{poor} {normal} {good}"
+    );
 }
 
 #[test]
@@ -150,7 +159,8 @@ fn in_october(skills: &[Skill]) -> ValleyState {
     let places = std::sync::Arc::clone(&s.layout.places);
     for id in 0..places.count {
         if places.kind[id] == PlaceKind::Oak {
-            s.stocks.set_food(&places, id, places.capacity(&s.config, id));
+            s.stocks
+                .set_food(&places, id, places.capacity(&s.config, id));
         }
     }
     let p = &mut s.foragers[0];
@@ -178,9 +188,15 @@ fn who_knows_how_puts_acorns_by_for_the_winter() {
             assert!(knows_bank_within(&s.nav, banks, p.position, reach));
         }
     });
-    assert!(gathered && leached, "gathered {gathered}, leached {leached}");
+    assert!(
+        gathered && leached,
+        "gathered {gathered}, leached {leached}"
+    );
     let store = &end.foragers[0].store;
-    assert!(store.iter().any(|lot| lot.food == FoodKind::SweetAcorns), "{store:?}");
+    assert!(
+        store.iter().any(|lot| lot.food == FoodKind::SweetAcorns),
+        "{store:?}"
+    );
 }
 
 #[test]

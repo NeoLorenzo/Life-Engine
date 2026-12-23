@@ -11,6 +11,7 @@ use crate::cord::wear_gear;
 use crate::deer::deer_look_about;
 use crate::deer_year::deer_at_midnight;
 use crate::drying::{dry_racks, lose_to_the_ground};
+use crate::ducks::ducks_at_midnight;
 use crate::engine::{
     FireTendEvent, FishRegrowthEvent, HarvestEvent, RateChangeEvent, RegrowthEvent,
     StoreSpoiledEvent, ValleyEvent, ValleyState, ValleyWorkspace,
@@ -27,6 +28,7 @@ use crate::kin::fire_warms;
 use crate::leaves::{crush_beds_and_covers, night_rate};
 use crate::lifecycle::lifecycle;
 use crate::nature::person_config;
+use crate::nets::age_sets;
 use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
 use crate::store_tiers::think_of_stores;
@@ -60,6 +62,7 @@ pub(crate) fn world_wake_with_workspace(
 
     deer_look_about(state, minute);
     age_traps(state, minute);
+    age_sets(state, minute);
     age_arms(state, minute);
     age_carcasses(state, minute);
     age_skins(state, minute);
@@ -174,6 +177,7 @@ pub(crate) fn world_wake_with_workspace(
 
         hares_at_midnight(state, minute);
         deer_at_midnight(state, minute);
+        ducks_at_midnight(state, minute);
         hunters_at_midnight(state, minute);
 
         // Midnight lifecycle: growth, illness deaths, births due, conceptions.

@@ -297,7 +297,9 @@ impl DuckLand {
                 break;
             }
             if nav.bank_spots[slot] == u32::MAX
-                || stretches.iter().any(|s| distance_sq(s.bank, bank.point) < apart)
+                || stretches
+                    .iter()
+                    .any(|s| distance_sq(s.bank, bank.point) < apart)
             {
                 continue;
             }
@@ -312,9 +314,7 @@ impl DuckLand {
                 let p = out_from(mesh, b, FEEDS_OUT_CM);
                 let joined = match path.last() {
                     None => water_between(mesh, p, p),
-                    Some(&last) => {
-                        distance(last, p).0 > 1_000 && water_between(mesh, last, p)
-                    }
+                    Some(&last) => distance(last, p).0 > 1_000 && water_between(mesh, last, p),
                 };
                 if joined {
                     path.push(p);
@@ -334,9 +334,8 @@ impl DuckLand {
             path.push(rest.unwrap_or(path[path.len() - 2]));
             let nests: Vec<PointCm> = (0..40)
                 .map(|i| {
-                    let draw = |salt: i64, span: i32| {
-                        (hash(bank.id as u32, i, salt) % span as u32) as i32
-                    };
+                    let draw =
+                        |salt: i64, span: i32| (hash(bank.id as u32, i, salt) % span as u32) as i32;
                     PointCm::new(
                         Cm(bank.point.x.0 + draw(2, 2 * NEST_TO_CM) - NEST_TO_CM),
                         Cm(bank.point.y.0 + draw(3, 2 * NEST_TO_CM) - NEST_TO_CM),
@@ -344,15 +343,17 @@ impl DuckLand {
                 })
                 .filter(|&p| {
                     let off = distance(p, bank.point).0;
-                    (NEST_FROM_CM..=NEST_TO_CM).contains(&off)
-                        && circle_walkable(mesh, p, Cm(100))
+                    (NEST_FROM_CM..=NEST_TO_CM).contains(&off) && circle_walkable(mesh, p, Cm(100))
                 })
                 .take(NEST_SPOTS)
                 .collect();
             if nests.is_empty() {
                 continue;
             }
-            let reach = path.iter().chain(&nests).map(|&p| distance(p, bank.point).0);
+            let reach = path
+                .iter()
+                .chain(&nests)
+                .map(|&p| distance(p, bank.point).0);
             stretches.push(Stretch {
                 body_id: bank.body_id,
                 bank: bank.point,
@@ -368,7 +369,10 @@ impl DuckLand {
 
 /// The stay on the water that holds a second, and the seconds since it began.
 const fn stay_at(second: i64) -> (i64, i64) {
-    (second.div_euclid(STAY_SECONDS), second.rem_euclid(STAY_SECONDS))
+    (
+        second.div_euclid(STAY_SECONDS),
+        second.rem_euclid(STAY_SECONDS),
+    )
 }
 
 impl Stretch {
@@ -537,7 +541,11 @@ impl Ducks {
         }
         // It flies between the nest and the water at the start of a stay.
         let water = duck.swims(&self.land, second - into + 60).point;
-        let (from, to) = if now { (water, nest.at) } else { (nest.at, water) };
+        let (from, to) = if now {
+            (water, nest.at)
+        } else {
+            (nest.at, water)
+        };
         let flight = seconds_for(from, to, FLY_CM_PER_SECOND).clamp(1, 60);
         if into < flight {
             Pose {
@@ -649,7 +657,11 @@ fn first_nest_day(config: &ValleyConfig, id: u32, year: i64) -> i64 {
 pub enum Sight {
     /// Ducks on a stretch of shore.
     Ducks { stretch: u16, minute: Minute },
-    Nest { id: u32, at: PointCm, minute: Minute },
+    Nest {
+        id: u32,
+        at: PointCm,
+        minute: Minute,
+    },
 }
 
 /// Ducks near somebody's way fly off, and the walker sees them and the nests they pass. `way` holds
@@ -708,14 +720,21 @@ pub fn pass_by(
             let shy = least + i64::from(hash(duck.id, second / 600, 8)) % (most - least);
             let flies = duck.can_fly(&state.config, minute)
                 && !matches!(pose.doing, Doing::Flying)
-                && off <= if pose.doing == Doing::Sitting { NEST_SEEN_CM } else { shy };
+                && off
+                    <= if pose.doing == Doing::Sitting {
+                        NEST_SEEN_CM
+                    } else {
+                        shy
+                    };
             if !flies {
                 continue;
             }
             // To the nearest water that is out of sight of whoever comes.
-            let far = land.stretches.iter().enumerate().filter(|&(o, other)| {
-                o != s && distance(other.bank, pose.point).0 > 20_000
-            });
+            let far = land
+                .stretches
+                .iter()
+                .enumerate()
+                .filter(|&(o, other)| o != s && distance(other.bank, pose.point).0 > 20_000);
             let to = far
                 .min_by_key(|(_, other)| distance_sq(other.bank, pose.point))
                 .map(|(_, other)| other.path[other.path.len() - 1]);
@@ -737,7 +756,12 @@ pub fn pass_by(
                 minute: Minute(second.div_euclid(60)),
             });
         }
-        for nest in state.ducks.nests.iter().filter(|n| usize::from(n.stretch) == s) {
+        for nest in state
+            .ducks
+            .nests
+            .iter()
+            .filter(|n| usize::from(n.stretch) == s)
+        {
             if let Some((off, second)) = nearest(nest.at)
                 && off <= NEST_SEEN_CM
             {
@@ -804,9 +828,9 @@ pub(crate) fn notice_nest(state: &mut ValleyState, id: usize, seen: &[Sight]) ->
 /// Whoever stopped or turned off before they came to a nest does not know of it.
 pub(crate) fn forget_nest(state: &mut ValleyState, id: usize, minute: Minute) {
     let person = &mut state.foragers[id];
-    person.nest = person.nest.filter(|n| {
-        (0..NEST_IN_MIND_MINUTES).contains(&(minute.0 - n.minute.0))
-    });
+    person.nest = person
+        .nest
+        .filter(|n| (0..NEST_IN_MIND_MINUTES).contains(&(minute.0 - n.minute.0)));
 }
 
 /// Someone who came past a nest goes to it and takes the eggs.
@@ -903,8 +927,7 @@ pub(crate) fn ducks_at_midnight(state: &mut ValleyState, minute: Minute) {
     // Losses of a day of real life come once for each such day.
     let loss = i64::from(rules.nest_loss_per_day.0) * 365 / dpy;
     let hatches = |n: &Nest| {
-        minute.0 - n.begun.0
-            >= grown_in(config, n.clutch) + grown_in(config, rules.brood_days)
+        minute.0 - n.begun.0 >= grown_in(config, n.clutch) + grown_in(config, rules.brood_days)
     };
     for nest in std::mem::take(&mut ducks.nests) {
         let eggs = Ducks::eggs(config, &nest, minute);
@@ -951,9 +974,8 @@ pub(crate) fn ducks_at_midnight(state: &mut ValleyState, minute: Minute) {
 
     // Two tries, and none so late that the young could not fly before they leave.
     let (leaves, _) = window_days(config.days_per_year, rules.away_season);
-    let needs = (grown_in(config, rules.most_clutch + rules.brood_days) + fledged)
-        / MINUTES_PER_DAY
-        + 1;
+    let needs =
+        (grown_in(config, rules.most_clutch + rules.brood_days) + fledged) / MINUTES_PER_DAY + 1;
     let (first, _) = window_days(config.days_per_year, rules.nest_season);
     if day < first || day + needs >= leaves {
         return;
@@ -1030,7 +1052,12 @@ fn take_stretches(ducks: &mut Ducks, rng: &mut RngStream) {
         // Beside a mate rather than alone.
         let to = free.min_by_key(|&s| {
             let own = s == usize::from(duck.stretch);
-            (!own, !taken[s][1 - sex], distance_sq(land.stretches[s].bank, home), s)
+            (
+                !own,
+                !taken[s][1 - sex],
+                distance_sq(land.stretches[s].bank, home),
+                s,
+            )
         });
         if let Some(s) = to {
             taken[s][sex] = true;

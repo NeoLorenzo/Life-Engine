@@ -101,12 +101,39 @@ pub fn duck_meshes() -> [ModelMeshData; DUCK_PARTS] {
 fn body_mesh(p: &Plumage) -> ModelMeshData {
     let v = Vec3::new;
     let mut m = ModelMeshData::default();
-    m.push_blob(v(0.0, 0.035, -0.03), 0.088, 0.075, 0.175, 10, 7, p.body, 0.0);
-    m.push_blob(v(0.0, 0.040, 0.090), 0.076, 0.072, 0.095, 9, 6, p.breast, 0.0);
+    m.push_blob(
+        v(0.0, 0.035, -0.03),
+        0.088,
+        0.075,
+        0.175,
+        10,
+        7,
+        p.body,
+        0.0,
+    );
+    m.push_blob(
+        v(0.0, 0.040, 0.090),
+        0.076,
+        0.072,
+        0.095,
+        9,
+        6,
+        p.breast,
+        0.0,
+    );
     // Folded wings, a little darker, their tips crossed over the tail.
     let wing = p.body.map(|c| c * 0.80);
     for side in [-1.0, 1.0] {
-        m.push_blob(v(side * 0.060, 0.062, -0.055), 0.034, 0.042, 0.150, 7, 5, wing, 0.0);
+        m.push_blob(
+            v(side * 0.060, 0.062, -0.055),
+            0.034,
+            0.042,
+            0.150,
+            7,
+            5,
+            wing,
+            0.0,
+        );
         m.push_pole(
             v(side * 0.050, 0.075, -0.15),
             v(side * -0.008, 0.098, -0.25),
@@ -117,21 +144,54 @@ fn body_mesh(p: &Plumage) -> ModelMeshData {
             0.0,
         );
     }
-    m.push_pole(v(0.0, 0.055, -0.17), v(0.0, 0.085, -0.29), 0.050, 0.012, 6, p.tail, 0.0);
+    m.push_pole(
+        v(0.0, 0.055, -0.17),
+        v(0.0, 0.085, -0.29),
+        0.050,
+        0.012,
+        6,
+        p.tail,
+        0.0,
+    );
     m
 }
 
 fn head_mesh(p: &Plumage) -> ModelMeshData {
     let v = Vec3::new;
     let mut m = ModelMeshData::default();
-    m.push_pole(v(0.0, -0.02, -0.010), v(0.0, 0.095, 0.018), 0.036, 0.025, 8, p.head, 0.0);
+    m.push_pole(
+        v(0.0, -0.02, -0.010),
+        v(0.0, 0.095, 0.018),
+        0.036,
+        0.025,
+        8,
+        p.head,
+        0.0,
+    );
     if let Some(ring) = p.ring {
-        m.push_pole(v(0.0, 0.022, 0.0), v(0.0, 0.032, 0.003), 0.0355, 0.0345, 8, ring, 0.0);
+        m.push_pole(
+            v(0.0, 0.022, 0.0),
+            v(0.0, 0.032, 0.003),
+            0.0355,
+            0.0345,
+            8,
+            ring,
+            0.0,
+        );
     }
     m.push_blob(v(0.0, 0.118, 0.030), 0.031, 0.033, 0.044, 9, 6, p.head, 0.0);
     m.push_blob(v(0.0, 0.106, 0.088), 0.015, 0.008, 0.034, 7, 4, BILL, 0.0);
     for side in [-1.0, 1.0] {
-        m.push_blob(v(side * 0.028, 0.124, 0.046), 0.005, 0.006, 0.006, 5, 3, BLACK, 0.0);
+        m.push_blob(
+            v(side * 0.028, 0.124, 0.046),
+            0.005,
+            0.006,
+            0.006,
+            5,
+            3,
+            BLACK,
+            0.0,
+        );
     }
     m
 }
@@ -151,7 +211,15 @@ fn far_mesh(p: &Plumage) -> ModelMeshData {
     let v = Vec3::new;
     let mut m = ModelMeshData::default();
     m.push_blob(v(0.0, 0.040, -0.02), 0.090, 0.078, 0.200, 6, 4, p.body, 0.0);
-    m.push_pole(v(0.0, 0.05, 0.14), v(0.0, 0.20, 0.17), 0.045, 0.036, 5, p.head, 0.0);
+    m.push_pole(
+        v(0.0, 0.05, 0.14),
+        v(0.0, 0.20, 0.17),
+        0.045,
+        0.036,
+        5,
+        p.head,
+        0.0,
+    );
     m
 }
 
@@ -160,12 +228,25 @@ fn nest_mesh() -> ModelMeshData {
     const GRASS: [f32; 3] = [0.55, 0.47, 0.28];
     const DOWN: [f32; 3] = [0.38, 0.33, 0.28];
     let mut m = ModelMeshData::default();
-    m.push_blob(Vec3::new(0.0, 0.0, 0.0), 0.12, 0.018, 0.12, 12, 4, DOWN, 0.0);
+    m.push_blob(
+        Vec3::new(0.0, 0.0, 0.0),
+        0.12,
+        0.018,
+        0.12,
+        12,
+        4,
+        DOWN,
+        0.0,
+    );
     for i in 0..110_u32 {
         let h = |k: u32| visual_hash01(i * 97 + k);
         let a = h(1) * TAU;
         let out = 0.125 + 0.050 * h(2);
-        let at = Vec3::new(a.cos() * out, 0.008 + 0.055 * h(3) * (1.0 - h(2) * 0.6), a.sin() * out);
+        let at = Vec3::new(
+            a.cos() * out,
+            0.008 + 0.055 * h(3) * (1.0 - h(2) * 0.6),
+            a.sin() * out,
+        );
         let b = a + PI * 0.5 + (h(4) - 0.5) * 0.9;
         let along = Vec3::new(b.cos(), (h(5) - 0.5) * 0.35, b.sin()) * (0.05 + 0.05 * h(6));
         let color = GRASS.map(|c| c * (0.7 + 0.5 * h(7)));
@@ -185,11 +266,55 @@ pub fn duck_body() -> ModelMeshData {
         let (foot, knee) = (v(side * 0.006, 0.010, 0.0), v(side * 0.026, -0.070, 0.0));
         m.push_pole(foot, knee, 0.006, 0.008, 5, shade(0.95), TINTED);
     }
-    m.push_blob(v(0.0, -0.185, 0.0), 0.076, 0.135, 0.066, 10, 7, shade(1.0), TINTED);
-    m.push_pole(v(0.0, -0.29, 0.0), v(0.010, -0.42, 0.004), 0.030, 0.019, 7, shade(0.9), TINTED);
-    m.push_blob(v(0.012, -0.440, 0.006), 0.026, 0.036, 0.026, 7, 5, shade(0.85), TINTED);
-    m.push_blob(v(0.014, -0.492, 0.008), 0.012, 0.028, 0.007, 6, 4, shade(0.6), TINTED);
-    m.push_blob(v(0.078, -0.235, 0.006), 0.016, 0.125, 0.044, 7, 5, shade(0.78), TINTED);
+    m.push_blob(
+        v(0.0, -0.185, 0.0),
+        0.076,
+        0.135,
+        0.066,
+        10,
+        7,
+        shade(1.0),
+        TINTED,
+    );
+    m.push_pole(
+        v(0.0, -0.29, 0.0),
+        v(0.010, -0.42, 0.004),
+        0.030,
+        0.019,
+        7,
+        shade(0.9),
+        TINTED,
+    );
+    m.push_blob(
+        v(0.012, -0.440, 0.006),
+        0.026,
+        0.036,
+        0.026,
+        7,
+        5,
+        shade(0.85),
+        TINTED,
+    );
+    m.push_blob(
+        v(0.014, -0.492, 0.008),
+        0.012,
+        0.028,
+        0.007,
+        6,
+        4,
+        shade(0.6),
+        TINTED,
+    );
+    m.push_blob(
+        v(0.078, -0.235, 0.006),
+        0.016,
+        0.125,
+        0.044,
+        7,
+        5,
+        shade(0.78),
+        TINTED,
+    );
     m
 }
 
@@ -202,7 +327,8 @@ pub fn clutch_mesh() -> ModelMeshData {
         } else {
             (egg_at(i - 7) * 0.8, 0.032)
         };
-        let turned = Mat4::from_translation(at + Vec3::Y * up) * Mat4::from_rotation_y(i as f32 * 1.7);
+        let turned =
+            Mat4::from_translation(at + Vec3::Y * up) * Mat4::from_rotation_y(i as f32 * 1.7);
         m.push_mesh(&egg_mesh(), turned, [1.0; 3]);
     }
     m
@@ -231,7 +357,12 @@ struct Stance {
     wings: Option<f32>,
 }
 
-fn place_duck(root: Mat4, s: Stance, [body, head]: [DuckPart; 2], put: &mut impl FnMut(DuckPart, Mat4)) {
+fn place_duck(
+    root: Mat4,
+    s: Stance,
+    [body, head]: [DuckPart; 2],
+    put: &mut impl FnMut(DuckPart, Mat4),
+) {
     let turn = Mat4::from_rotation_x;
     let at = |x: f32, y: f32, z: f32| Mat4::from_translation(Vec3::new(x, y, z));
     let trunk = root * at(0.0, 0.02, 0.0) * turn(s.tip) * at(0.0, -0.02, 0.0);
@@ -271,7 +402,10 @@ pub fn draw_ducks(
         put(DuckPart::Nest, root);
         for i in 0..eggs as usize {
             let turned = Mat4::from_rotation_y(i as f32 * 1.7);
-            put(DuckPart::Egg, root * Mat4::from_translation(egg_at(i)) * turned);
+            put(
+                DuckPart::Egg,
+                root * Mat4::from_translation(egg_at(i)) * turned,
+            );
         }
     }
 
@@ -322,7 +456,14 @@ pub fn draw_ducks(
             * Mat4::from_scale(Vec3::splat(size));
         let downy = grown < DOWNY_PER_MILLE;
         if (at + up - view.eye).length() > JOINTED_M {
-            put(if duck.female || downy { DuckPart::HenFar } else { DuckPart::DrakeFar }, root);
+            put(
+                if duck.female || downy {
+                    DuckPart::HenFar
+                } else {
+                    DuckPart::DrakeFar
+                },
+                root,
+            );
             continue;
         }
         // Tipped up with its head on the bed for a while, then up to breathe and look about.
@@ -364,4 +505,17 @@ pub fn draw_ducks(
         };
         place_duck(root, stance, parts, &mut put);
     }
+}
+
+/// A dead one floating at `at`, its neck limp.
+pub fn dead_on_the_water(at: Vec3, yaw: f32, mut put: impl FnMut(DuckPart, Mat4)) {
+    let root = Mat4::from_translation(at + Vec3::Y * 0.02)
+        * Mat4::from_rotation_y(yaw)
+        * Mat4::from_rotation_z(1.3);
+    let limp = Stance {
+        tip: 0.0,
+        head: 1.45,
+        wings: None,
+    };
+    place_duck(root, limp, [DuckPart::Hen, DuckPart::HenHead], &mut put);
 }

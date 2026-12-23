@@ -27,8 +27,8 @@ use crate::flora;
 use crate::goods::{Flesh, hung_at, loose_at};
 use crate::people::{Act, BERRY_M, Carrying, NUT_M, PICK_M, thrust_at};
 use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
-use crate::wild;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
+use crate::wild;
 
 /// The task someone is at, and all of what it does by its end.
 #[derive(Debug, Clone, Default)]
@@ -138,10 +138,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
     let kg = |food: FoodKind, kcal: i64| kcal as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
     // What is still raw first: that is what they hang up.
     let pieces = |raw: bool| {
-        let lots = p
-            .carried
-            .iter()
-            .filter(move |lot| lot.food.is_raw() == raw);
+        let lots = p.carried.iter().filter(move |lot| lot.food.is_raw() == raw);
         lots.flat_map(|lot| Piece::of(config, lot.food, lot.kcal.0))
     };
     let doing = |reason| p.task.as_ref().is_some_and(|t| t.reason == reason);
@@ -159,6 +156,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         nuts_kg: kg(FoodKind::Nuts, load.food.nuts)
             + kg(FoodKind::Acorns, load.food.acorns)
             + kg(FoodKind::SweetAcorns, load.food.sweet_acorns),
+        eggs_kg: kg(FoodKind::Eggs, load.food.eggs),
         strung: (pieces(true).chain(pieces(false)))
             .filter(|piece| piece.flesh != Flesh::Venison)
             .collect(),
@@ -186,6 +184,19 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         strap: p.gear.strap.is_some(),
         // At home these lie by the store.
         tray: p.gear.tray.is_some() && goods.trays == 0,
+        sets: if goods.sets == [0; 3] {
+            p.setting.ready
+        } else {
+            [0; 3]
+        },
+        woven: match p.task.as_ref().map(|t| (t.reason, t.start_minute)) {
+            Some((ActionReason::Making(kind), since)) => {
+                let done = p.setting.work[kind as usize] + state.minute.0 - since.0;
+                let all = config.nets.make_minutes(kind).max(1);
+                (done as f32 / all as f32).clamp(0.05, 1.0)
+            }
+            _ => 0.0,
+        },
         tied_m: if goods.tied_m > 0.0 { 0.0 } else { tied_m(p) },
         peeled_m: 0.0,
         twisted_m: 0.0,
@@ -1224,9 +1235,7 @@ mod tests {
                         PlantKind::Acorns => {
                             ((0..wild::ACORNS).map(wild::acorns).collect(), BERRY_M)
                         }
-                        PlantKind::Mushrooms => {
-                            ((0..wild::CAPS).map(wild::cap).collect(), BERRY_M)
-                        }
+                        PlantKind::Mushrooms => ((0..wild::CAPS).map(wild::cap).collect(), BERRY_M),
                         PlantKind::Berry => {
                             ((0..flora::BERRIES).map(flora::berry).collect(), BERRY_M)
                         }
