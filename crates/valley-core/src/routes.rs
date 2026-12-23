@@ -80,6 +80,8 @@ pub struct NavMap {
     pub opp_edge: Vec<u8>,
     /// Exact `scaled_dist_ceil` between midpoint pairs `(0,1), (0,2), (1,2)` of each triangle.
     pub tri_mid_step: Vec<u32>,
+    /// Each triangle as the search for a ford looks at it.
+    pub(crate) fords: Vec<crate::wading::FordTriangle>,
 }
 
 /// Bitset of seen triangles plus lazily allocated chunk completion flags.
@@ -292,34 +294,41 @@ pub struct PieceFilter<'a> {
     pub id: i32,
 }
 
-/// Reusable integer search arrays (SoA) shared by triangle A* and coarse piece-chain A*.
-/// Separate `seen`/`closed` arrays keep inner-loop rejection checks densely packed in L1 cache.
+/// What a search has found out about one triangle, or one piece of known ground. All of it is looked
+/// at together, so it lies together.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SearchNode {
+    pub(crate) cost: i64,
+    /// Where the search for a ford enters the triangle, in half centimetres.
+    pub(crate) point: (i32, i32),
+    pub(crate) parent: i32,
+    pub(crate) seen: u32,
+    pub(crate) closed: u32,
+    in_edge: u8,
+}
+
+const UNSEEN: SearchNode = SearchNode {
+    cost: 0,
+    point: (0, 0),
+    parent: -1,
+    seen: 0,
+    closed: 0,
+    in_edge: 3,
+};
+
+/// Reusable integer search nodes shared by triangle A* and coarse piece-chain A*.
 #[derive(Debug, Clone, Default)]
 pub struct SearchBuffers {
-    pub(crate) costs: Vec<i64>,
-    pub(crate) parents: Vec<i32>,
-    pub(crate) in_edge: Vec<u8>,
-    /// Where the search for a ford enters each triangle, in half centimetres.
-    pub(crate) points: Vec<(i64, i64)>,
-    pub(crate) seen: Vec<u32>,
-    pub(crate) closed: Vec<u32>,
+    pub(crate) nodes: Vec<SearchNode>,
     pub(crate) heap: CellHeap,
     stamp: u32,
 }
 
 impl SearchBuffers {
     pub(crate) fn prepare(&mut self, count: usize) -> u32 {
-        if self.costs.len() != count {
-            self.costs.resize(count, 0);
-            self.parents.resize(count, -1);
-            self.in_edge.resize(count, 3);
-            self.seen.resize(count, 0);
-            self.closed.resize(count, 0);
-            self.stamp = 0;
-        }
-        if self.stamp == u32::MAX {
-            self.seen.fill(0);
-            self.closed.fill(0);
+        if self.nodes.len() != count || self.stamp == u32::MAX {
+            self.nodes.clear();
+            self.nodes.resize(count, UNSEEN);
             self.stamp = 0;
         }
         self.stamp += 1;
@@ -1016,6 +1025,7 @@ pub fn build_nav_from_mesh(
     let chunk_cells = mesh.chunk_cells;
     let slots = compute_slots(&mesh);
     let wade = wade_classes(config, terrain, &mesh);
+    let fords = crate::wading::ford_triangles(&mesh, &wade);
     let (access_banks, bank_chunks, bank_chunk_slots, bank_slot_by_halfedge) =
         build_access_banks(config, terrain, &mesh, chunk_cm, chunk_cells);
     let mut bank_index = index_banks_with_slots(&access_banks, &mesh, &bank_slot_by_halfedge);
@@ -1101,6 +1111,7 @@ pub fn build_nav_from_mesh(
         edge_my2,
         opp_edge,
         tri_mid_step,
+        fords,
     }
 }
 
@@ -1439,15 +1450,11 @@ fn corridor_of_half_inner<const FILTERED: bool>(
     buffers: &mut SearchBuffers,
 ) -> Option<Vec<usize>> {
     let stamp = buffers.prepare(mesh.triangles);
-    let costs = &mut buffers.costs;
-    let parents = &mut buffers.parents;
-    let in_edge = &mut buffers.in_edge;
-    let seen = &mut buffers.seen;
-    let closed = &mut buffers.closed;
-    seen[first] = stamp;
-    costs[first] = 0;
-    parents[first] = -1;
-    in_edge[first] = 3;
+    let nodes = buffers.nodes.as_mut_slice();
+    nodes[first] = SearchNode {
+        seen: stamp,
+        ..UNSEEN
+    };
     let heap = &mut buffers.heap;
     heap.push(
         first as u32,
@@ -1461,15 +1468,16 @@ fn corridor_of_half_inner<const FILTERED: bool>(
 
     while !heap.is_empty() {
         let t = heap.pop_id() as usize;
-        if closed[t] == stamp {
+        let node = &mut nodes[t];
+        if node.closed == stamp {
             continue;
         }
-        closed[t] = stamp;
+        node.closed = stamp;
         if t == last {
             break;
         }
-        let base_cost = costs[t];
-        let e_in = in_edge[t] as usize;
+        let base_cost = node.cost;
+        let e_in = node.in_edge as usize;
         let tri_base = 3 * t;
         for e in 0..3 {
             let next_i32 = mesh.tn[tri_base + e];
@@ -1477,7 +1485,7 @@ fn corridor_of_half_inner<const FILTERED: bool>(
                 continue;
             }
             let next = next_i32 as usize;
-            if closed[next] == stamp || ((know_bytes[next >> 3] >> (next & 7)) & 1) == 0 {
+            if ((know_bytes[next >> 3] >> (next & 7)) & 1) == 0 || nodes[next].closed == stamp {
                 continue;
             }
             if mesh.area[next] != GROUND_AREA {
@@ -1529,26 +1537,27 @@ fn corridor_of_half_inner<const FILTERED: bool>(
                 (mx2, my2, step, ne)
             };
             let cost = base_cost.saturating_add(step);
-            if seen[next] != stamp
-                || cost < costs[next]
-                || (cost == costs[next] && (t as i32) < parents[next])
+            let node = &mut nodes[next];
+            if node.seen != stamp
+                || cost < node.cost
+                || (cost == node.cost && (t as i32) < node.parent)
             {
-                seen[next] = stamp;
-                costs[next] = cost;
-                parents[next] = t as i32;
-                in_edge[next] = next_in_edge;
+                node.seen = stamp;
+                node.cost = cost;
+                node.parent = t as i32;
+                node.in_edge = next_in_edge;
                 let h = scaled_dist_floor(mx2, my2, to_x2, to_y2);
                 heap.push(next as u32, cost.saturating_add(h));
             }
         }
     }
 
-    if closed[last] != stamp {
+    if nodes[last].closed != stamp {
         return None;
     }
     let mut corridor = vec![last];
     while *corridor.last().expect("non-empty") != first {
-        let prev = parents[*corridor.last().expect("non-empty")];
+        let prev = nodes[*corridor.last().expect("non-empty")].parent;
         corridor.push(prev as usize);
     }
     corridor.reverse();
@@ -2052,30 +2061,28 @@ fn piece_chain_inner(
 
     let buffers = &mut shared.search_buffers;
     let stamp = buffers.prepare(mesh.triangles);
-    let costs = &mut buffers.costs;
-    let parents = &mut buffers.parents;
-    let seen = &mut buffers.seen;
-    let closed = &mut buffers.closed;
+    let nodes = buffers.nodes.as_mut_slice();
     let heap = &mut buffers.heap;
     let from_u = from as usize;
     let to_u = to as usize;
     let goal = mesh.chunk[to_u] as usize;
-    seen[from_u] = stamp;
-    costs[from_u] = 0;
-    parents[from_u] = -1;
+    nodes[from_u] = SearchNode {
+        seen: stamp,
+        ..UNSEEN
+    };
     heap.push(from as u32, gap_floor(mesh.chunk[from_u] as usize, goal));
 
     while !heap.is_empty() {
         let p = heap.pop_id() as usize;
-        if closed[p] == stamp {
+        if nodes[p].closed == stamp {
             continue;
         }
-        closed[p] = stamp;
+        nodes[p].closed = stamp;
         if p == to_u {
             break;
         }
         let c = mesh.chunk[p] as usize;
-        let base_cost = costs[p];
+        let base_cost = nodes[p].cost;
         if pieces.chunk_edges[c].is_none() {
             if pieces.chunks[c].is_none() {
                 pieces.chunks[c] = Some(compute_chunk_pieces(mesh, slots, knowledge, c));
@@ -2121,32 +2128,31 @@ fn piece_chain_inner(
                 break;
             }
             let q_u = q as usize;
-            if closed[q_u] == stamp {
+            let node = &mut nodes[q_u];
+            if node.closed == stamp {
                 continue;
             }
             let n = n_u16 as usize;
             let cost = base_cost.saturating_add(gap_ceil(c, n));
-            if seen[q_u] != stamp
-                || cost < costs[q_u]
-                || (cost == costs[q_u] && p_i32 < parents[q_u])
+            if node.seen != stamp || cost < node.cost || (cost == node.cost && p_i32 < node.parent)
             {
-                seen[q_u] = stamp;
-                costs[q_u] = cost;
-                parents[q_u] = p_i32;
+                node.seen = stamp;
+                node.cost = cost;
+                node.parent = p_i32;
                 let h = gap_floor(n, goal);
                 heap.push(q as u32, cost.saturating_add(h));
             }
         }
     }
 
-    if closed[to_u] != stamp {
+    if nodes[to_u].closed != stamp {
         return None;
     }
     let mut chain = Vec::new();
     let mut cur = to;
     while cur >= 0 {
         chain.push(cur as usize);
-        cur = parents[cur as usize];
+        cur = nodes[cur as usize].parent;
     }
     chain.reverse();
     Some(chain)
