@@ -132,6 +132,7 @@ struct DeathBreakdown {
     dehydration: usize,
     both: usize,
     illness: usize,
+    cold: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,6 +344,8 @@ fn summarize_state(
                 deaths.both += 1;
             } else if p.death_causes.contains(&DeathCause::Illness) {
                 deaths.illness += 1;
+            } else if p.death_causes.contains(&DeathCause::Cold) {
+                deaths.cold += 1;
             } else if p.death_causes.contains(&DeathCause::Starvation) {
                 deaths.starvation += 1;
             } else if p.death_causes.contains(&DeathCause::Dehydration) {
@@ -483,7 +486,7 @@ fn format_run_json(summary: &RunSummary) -> String {
             "\"ms_per_day\":{:.3},\"days_per_sec\":{:.3},\"years_per_sec\":{:.4},",
             "\"wake_ups\":{},\"wake_ups_per_sec\":{:.1},",
             "\"alive\":{},\"under_15\":{},\"births\":{},",
-            "\"deaths\":{{\"total\":{},\"starvation\":{},\"dehydration\":{},\"both\":{},\"illness\":{}}},",
+            "\"deaths\":{{\"total\":{},\"starvation\":{},\"dehydration\":{},\"both\":{},\"illness\":{},\"cold\":{}}},",
             "\"groups\":{},\"huts_whole\":{},\"huts_active\":{},",
             "\"stored_kcal\":{},\"axes_made\":{},",
             "\"hares\":{},\"traps\":{},\"trappers\":{},\"trap_nights\":{},",
@@ -520,6 +523,7 @@ fn format_run_json(summary: &RunSummary) -> String {
         summary.deaths.dehydration,
         summary.deaths.both,
         summary.deaths.illness,
+        summary.deaths.cold,
         summary.groups,
         summary.huts_whole,
         summary.huts_active,
@@ -583,7 +587,7 @@ fn print_run_human(summary: &RunSummary) {
         summary.total_elapsed, summary.init_elapsed, summary.sim_elapsed,
     );
     println!(
-        "  people:   alive={} (under_15={}) | births={} | deaths={} (starvation={}, dehydration={}, both={}, illness={})",
+        "  people:   alive={} (under_15={}) | births={} | deaths={} (starvation={}, dehydration={}, both={}, illness={}, cold={})",
         summary.alive,
         summary.under_15,
         summary.births,
@@ -592,6 +596,7 @@ fn print_run_human(summary: &RunSummary) {
         summary.deaths.dehydration,
         summary.deaths.both,
         summary.deaths.illness,
+        summary.deaths.cold,
     );
     println!(
         "  society:  groups={} | huts_whole={} (active={}) | stored_kcal={} | axes_made={}",

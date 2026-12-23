@@ -329,6 +329,8 @@ pub struct Carrying {
     pub arrows: usize,
     /// What they have of a deer besides its meat.
     pub bag: Remains,
+    /// Pulls in their arms against the cold or the rain.
+    pub huddled: bool,
 }
 
 /// How somebody moves on a hunt and at the work for it.
@@ -1277,6 +1279,31 @@ const MOST_A_FRAME: f32 = 0.2;
 
 /// The pose for `task` at a moment of its movement.
 pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -> Pose {
+    let pose = pose_in_fair_weather(task, m, id, with);
+    let idle = matches!(task, Some(TaskKind::Rest | TaskKind::Walk) | None);
+    if with.huddled && idle && !with.armful() {
+        huddled(pose, m.cycle, m.moving)
+    } else {
+        pose
+    }
+}
+
+/// Bent forward with the arms crossed on the chest and the head down, shivering a little.
+fn huddled(pose: Pose, c: f32, moving: bool) -> Pose {
+    let shiver = 0.015 * (c * TAU * 23.0).sin();
+    Pose {
+        lean: pose.lean + if moving { 0.16 } else { 0.10 } + shiver,
+        head_pitch: pose.head_pitch + 0.22,
+        head_yaw: pose.head_yaw * 0.4,
+        shoulder: [0.62, 0.55],
+        arm_out: [0.06, 0.06],
+        arm_in: [0.70, 0.62],
+        elbow: [1.75 + shiver, 1.65 - shiver],
+        ..pose
+    }
+}
+
+fn pose_in_fair_weather(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -> Pose {
     if m.moving && task != Some(TaskKind::Carried) {
         return walking(m, with);
     }

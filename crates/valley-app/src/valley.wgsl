@@ -17,6 +17,11 @@ struct SceneUniforms {
     misc: vec4<f32>,           // number of camps, shadow strength, shadow texel (m), valley half size (m)
     camps: array<vec4<f32>, 32>, // xyz = hearth, w = camp radius
     bush_leaf: array<vec4<f32>, 2>, // hazel, bilberry: xyz = leaf rgb, w = 1 in fruit
+    weather: vec4<f32>,        // cloud 0..1, rain and snowfall in mm an hour, wet ground 0..1
+    snow: vec4<f32>,           // m of snow low down and high up, and the heights (m) of those
+    air: vec4<f32>,            // x = degrees, y = wind (m/s), z = breaths to draw
+    ice: array<vec4<f32>, 16>, // mm on each lake
+    breath: array<vec4<f32>, 12>, // xyz = mouth, w = where in a breath
 };
 
 @group(0) @binding(0)
@@ -109,6 +114,37 @@ fn noise3(p: vec3<f32>) -> f32 {
 }
 
 // ----------------------------------------------------------------------------
+// Snow and ice
+// ----------------------------------------------------------------------------
+
+/// Metres of snow on open ground at a height.
+fn snow_at(y: f32) -> f32 {
+    return mix(u.snow.x, u.snow.y, clamp((y - u.snow.z) / max(u.snow.w - u.snow.z, 1.0), 0.0, 1.0));
+}
+
+/// Share of the ground that `depth` metres of snow hide. Hollows fill first.
+fn snow_cover(p: vec2<f32>, depth: f32, near: f32) -> f32 {
+    if (depth < 0.001) {
+        return 0.0;
+    }
+    let rough = noise(p / 7.0) * 0.45 + noise(p * 0.8) * 0.35 + mix(0.5, noise(p * 3.1), near) * 0.20;
+    return smoothstep(rough * 0.07 - 0.012, rough * 0.07 + 0.012, depth);
+}
+
+fn snow_albedo(p: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(0.80, 0.83, 0.88) * (0.93 + 0.07 * noise(p * 0.35));
+}
+
+/// Millimetres of ice on the lake with this number, counted from 1.
+fn ice_of(lake: f32) -> f32 {
+    let i = i32(lake + 0.5) - 1;
+    if (i < 0) {
+        return 0.0;
+    }
+    return u.ice[i / 4][i & 3];
+}
+
+// ----------------------------------------------------------------------------
 // Light
 // ----------------------------------------------------------------------------
 
@@ -138,10 +174,12 @@ fn sun_light() -> vec3<f32> {
     return srgb_to_linear(u.sun_color.xyz) * u.sun_dir.w;
 }
 
-/// Sky radiance in a direction: pale at the horizon, deeper overhead, with thin cloud.
+/// Sky radiance in a direction: pale at the horizon, deeper overhead, with as much cloud as there is.
 fn sky_at(dir: vec3<f32>) -> vec3<f32> {
     let horizon = srgb_to_linear(u.sky_color.xyz);
-    let zenith = horizon * vec3<f32>(0.34, 0.52, 0.86);
+    let covered = u.weather.x;
+    let overcast = smoothstep(0.55, 1.0, covered);
+    let zenith = horizon * mix(vec3<f32>(0.34, 0.52, 0.86), vec3<f32>(0.80, 0.82, 0.86), overcast);
     let up = max(dir.y, 0.0);
     var c = mix(horizon, zenith, pow(up, 0.55));
     let toward = max(dot(dir, normalize(u.sun_dir.xyz)), 0.0);
@@ -149,11 +187,17 @@ fn sky_at(dir: vec3<f32>) -> vec3<f32> {
     let day = u.ambient_ground.w;
     if (up > 0.02) {
         let p = dir.xz / (up + 0.12) * 1.1 + vec2<f32>(u.eye_pos.w * 0.004, 0.0);
-        let cloud = smoothstep(0.50, 0.80, fbm(p)) * smoothstep(0.02, 0.22, up);
-        c = mix(c, (horizon * 0.5 + sun_light() * 0.28) * (0.25 + 0.75 * day), cloud * 0.65);
+        let from_ = mix(0.74, 0.12, covered);
+        let lumps = fbm(p);
+        let cloud = smoothstep(from_, from_ + 0.28, lumps) * smoothstep(0.02, 0.22, up);
+        // Thick cloud is darker underneath.
+        let under = 1.0 - 0.38 * overcast * smoothstep(0.40, 0.75, lumps);
+        let lit = (horizon * mix(0.5, 0.95, overcast) + sun_light() * 0.28) * (0.25 + 0.75 * day) * under;
+        c = mix(c, lit, cloud * mix(0.65, 0.95, covered));
     }
+    let hidden = (1.0 - overcast) * (1.0 - overcast);
     c = c + srgb_to_linear(u.sun_color.xyz) * above
-        * (pow(toward, 24.0) * 0.16 + smoothstep(0.99965, 0.99985, toward) * 6.0);
+        * (pow(toward, 24.0) * 0.16 + smoothstep(0.99965, 0.99985, toward) * 6.0) * hidden;
     return c;
 }
 
@@ -190,6 +234,7 @@ struct TerrainIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
     // Land: x = bare soil share, y = stone share. Water: x = depth in metres.
+    // Both: z = the lake here or beside, counted from 1.
     @location(2) paint: vec3<f32>,
     @location(3) kind: f32,
 };
@@ -256,6 +301,29 @@ fn shore_at(p: vec2<f32>) -> vec2<f32> {
     return textureSampleLevel(shore_map, shore_sampler, uv, 0.0).xy * vec2<f32>(6.0, 1.0);
 }
 
+/// Rings that drops make on open water, close up.
+fn ripples(p: vec2<f32>, eye_d: f32) -> vec2<f32> {
+    let much = clamp(u.weather.y / 2.0, 0.0, 1.0) * (1.0 - smoothstep(25.0, 70.0, eye_d));
+    if (much <= 0.01) {
+        return vec2<f32>(0.0);
+    }
+    var tilt = vec2<f32>(0.0);
+    for (var layer = 0; layer < 2; layer = layer + 1) {
+        let q = p * (1.6 + 0.9 * f32(layer)) + f32(layer) * 13.7;
+        let cell = floor(q);
+        let turn = u.eye_pos.w * 1.1 + hash_cell(cell) * 7.0;
+        let nth = floor(turn);
+        let life = turn - nth;
+        let there = cell + 0.25 + 0.5 * vec2<f32>(
+            hash_cell(cell + nth * 3.0 + 11.0), hash_cell(cell - nth * 5.0 + 29.0));
+        let away = q - there;
+        let far = length(away);
+        let ring = (far - life * 0.45) * 26.0;
+        tilt = tilt + away / max(far, 0.02) * sin(ring) * exp(-ring * ring * 0.12) * (1.0 - life);
+    }
+    return tilt * much * 0.16;
+}
+
 @fragment
 fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let p = in.world_pos.xz;
@@ -318,6 +386,21 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
             let hz = noise(q + vec2<f32>(0.0, e)) + noise((q + vec2<f32>(0.0, e)) * 3.1) * 0.35;
             n = normalize(n + vec3<f32>(h0 - hx, 0.0, h0 - hz) * 0.45 * near);
         }
+        // Rain darkens the ground; snow lies on it, but not on steep slopes, by the water or by fires.
+        albedo = albedo * mix(1.0, 0.68, u.weather.w);
+        let depth = snow_at(in.world_pos.y);
+        if (depth > 0.001) {
+            var lies = snow_cover(p, depth, near) * (1.0 - smoothstep(0.25, 0.50, 1.0 - ground_n.y));
+            if (by_shore) {
+                lies = lies * (1.0 - smoothstep(-0.7, -0.2, still) * (1.0 - step(5.0, ice_of(in.paint.z))));
+            }
+            let fires = i32(u.grass_tint.w + 0.5);
+            for (var i = 0; i < fires; i = i + 1) {
+                lies = lies * smoothstep(0.9, 2.2, distance(p, u.fire_lights[i].xz));
+            }
+            albedo = mix(albedo, snow_albedo(p), lies);
+            n = normalize(mix(n, ground_n, lies * 0.75));
+        }
         land = albedo * (ambient_at(n) + sun_light() * max(dot(n, sun_l), 0.0) * sun
             + campfire_glow(in.world_pos, n));
     }
@@ -349,6 +432,8 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
                 tilt = tilt - way * cos(into * 7.0 + t * 2.6) * size * fine * 0.10;
             }
         }
+        let frozen = smoothstep(0.0, 25.0, ice_of(in.paint.z));
+        tilt = tilt * (1.0 - frozen) + ripples(p, eye_d) * (1.0 - frozen);
         let n = normalize(vec3<f32>(tilt.x, 1.0, tilt.y));
 
         let deep = srgb_to_linear(vec3<f32>(0.10, 0.21, 0.23));
@@ -371,7 +456,21 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
             let off = (into - 0.06) / max(soft, 0.08);
             let rim = exp(-off * off) * (0.06 + 0.12 * shore.y) * (1.0 + 0.7 * swell)
                 * smoothstep(0.2, 0.9, noise(p * 1.3));
-            water = mix(water, (ambient_at(n) + sun_light() * max(sun_l.y, 0.0) * sun) * 0.55, rim * close);
+            water = mix(water, (ambient_at(n) + sun_light() * max(sun_l.y, 0.0) * sun) * 0.55,
+                rim * close * (1.0 - frozen));
+        }
+        if (frozen > 0.0) {
+            // Grey ice with pale cracks and air in it, and the snow that has settled on it.
+            let crack = 1.0 - smoothstep(0.0, 0.035, abs(noise(p / 5.0 + 3.0) - 0.5));
+            let fine = 1.0 - smoothstep(0.0, 0.05, abs(noise(p / 1.7 + 40.0) - 0.5));
+            var c = mix(vec3<f32>(0.24, 0.31, 0.35), vec3<f32>(0.40, 0.47, 0.50), fbm(p / 9.0));
+            c = c + vec3<f32>(0.22) * (crack * 0.8 + fine * 0.35 * calm);
+            // Wind sweeps the ice bare in places.
+            let swept = smoothstep(0.30, 0.62, fbm(p / 22.0 + 5.0));
+            c = mix(c, snow_albedo(p), snow_cover(p, snow_at(in.world_pos.y) * swept, calm));
+            let ice = c * (ambient_at(n) + sun_light() * max(sun_l.y, 0.0) * sun
+                + campfire_glow(in.world_pos, n)) + sky_at(normalize(r)) * fresnel * 0.35;
+            water = mix(water, ice, frozen * 0.94);
         }
     }
     return vec4<f32>(finish_color(mix(land, water, cover), in.world_pos), 1.0);
@@ -403,6 +502,7 @@ struct ModelOut {
     @location(2) color: vec3<f32>,
     @location(3) mat_kind: f32,
     @location(4) foliage: f32,
+    @location(5) snowy: f32, // how readily snow lies on it
 };
 
 const HIDDEN: vec4<f32> = vec4<f32>(0.0, 0.0, -2.0, 1.0);
@@ -424,7 +524,12 @@ fn instance_world(in: ModelIn, inst: InstanceIn) -> vec3<f32> {
         local_pos.y = local_pos.y * (0.90 + 0.18 * sin(phase));
         local_pos.x = local_pos.x + 0.03 * sin(phase * 1.3);
     }
-    return (model * vec4<f32>(local_pos, 1.0)).xyz;
+    var world = (model * vec4<f32>(local_pos, 1.0)).xyz;
+    if (inst.inst_color.w >= 0.0 && in.mat_kind > 2.5 && in.mat_kind < 3.5) {
+        // Snow buries the grass from its foot up.
+        world.y = world.y - snow_at(world.y);
+    }
+    return world;
 }
 
 @vertex
@@ -442,6 +547,8 @@ fn vs_instanced(in: ModelIn, inst: InstanceIn) -> ModelOut {
     out.normal = normalize((model * vec4<f32>(in.normal, 0.0)).xyz);
     out.color = select(in.color, in.color * inst.inst_color.xyz, in.mat_kind > 1.5 && in.mat_kind < 3.5);
     out.mat_kind = in.mat_kind;
+    // Between -1.5 and -1 it lies under the open sky.
+    out.snowy = select(0.0, 1.0, inst.inst_color.w < -1.1);
     out.foliage = select(0.0, 1.0, (in.mat_kind > 2.5 && in.mat_kind < 3.5 && inst.inst_color.w >= 0.0)
         || (in.mat_kind > 4.5 && in.mat_kind < 5.5));
     return out;
@@ -497,6 +604,16 @@ fn fs_instanced(in: ModelOut) -> @location(0) vec4<f32> {
             }
             albedo = albedo * mix(1.0, 0.42 + 0.85 * speck + 0.25 * clump, near);
             n = normalize(n + (vec3<f32>(leaf, fine, 1.0 - leaf) - 0.5) * 1.3 * near);
+        }
+    }
+    if (in.snowy > 0.0) {
+        let depth = snow_at(in.world_pos.y);
+        if (depth > 0.001) {
+            // On whatever faces up; needles and leaves hold it in lumps.
+            let lump = noise3(in.world_pos * 3.3) - 0.5;
+            let up = smoothstep(0.15, 0.62, normalize(in.normal).y + lump * 0.7);
+            let deep = smoothstep(0.004, 0.06, depth);
+            albedo = mix(albedo, snow_albedo(in.world_pos.xz), up * deep * in.snowy * 0.92);
         }
     }
     return vec4<f32>(finish_color(lit_model(albedo, n, in), in.world_pos), 1.0);
@@ -636,6 +753,8 @@ fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
     out.normal = normalize(vec3<f32>(c * n.x + s * n.z, n.y, c * n.z - s * n.x));
     out.mat_kind = select(in.mat_kind, 0.0, in.mat_kind > 6.5);
     out.foliage = 0.0;
+    // Snow slides off the crowns when it thaws, and off what lies on the ground with the rest.
+    out.snowy = select(1.0, smoothstep(2.0, -0.5, u.air.x), in.pos.y > 1.0);
     var color = in.color;
     let look = floor(plant.shape.w);
     let tint = (plant.shape.w - look) / 0.9;
@@ -665,6 +784,97 @@ fn vs_plant_shadow(in: ModelIn, plant: PlantIn) -> @builtin(position) vec4<f32> 
         return HIDDEN;
     }
     return u.light_vp * vec4<f32>(plant_world(in, plant), 1.0);
+}
+
+// ============================================================================
+// Falling rain and snow, and breath in the cold
+// ============================================================================
+
+const FIRST_FLAKE: u32 = 20000u;
+const FIRST_PUFF: u32 = 60000u;
+const PUFFS: u32 = 6u;
+
+struct FallOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) across: vec2<f32>, // -1..1 each way
+    @location(1) color: vec3<f32>,
+    @location(2) alpha: f32,
+    @location(3) round: f32,
+};
+
+fn hash1(n: u32) -> f32 {
+    return hash_cell(vec2<f32>(f32(n % 4096u), f32(n / 4096u) + 77.0));
+}
+
+@vertex
+fn vs_fall(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) -> FallOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+    let q = corners[corner];
+    let t = u.eye_pos.w;
+    let light = ambient_at(vec3<f32>(0.0, 1.0, 0.0)) + sun_light() * 0.35;
+    var out: FallOut;
+    out.across = q;
+
+    if (i >= FIRST_PUFF) {
+        // Puffs drift from the mouth and thin out.
+        let n = i - FIRST_PUFF;
+        let mouth = u.breath[n / PUFFS];
+        let age = fract(t * 0.28 + mouth.w + f32(n % PUFFS) * 0.035);
+        let at = mouth.xyz + vec3<f32>(0.05 * u.air.y * 0.2, 0.10, 0.0) * age * 2.0
+            + (vec3<f32>(hash1(n), hash1(n + 99u), hash1(n + 199u)) - 0.5) * 0.12 * age;
+        let to_eye = normalize(u.eye_pos.xyz - at);
+        let right = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), to_eye));
+        let size = 0.03 + 0.13 * age;
+        out.clip_pos = u.view_proj * vec4<f32>(at + (right * q.x + cross(to_eye, right) * q.y) * size, 1.0);
+        out.color = light * 0.75;
+        out.alpha = 0.16 * smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(0.15, 0.55, age));
+        out.round = 1.0;
+        return out;
+    }
+
+    let flake = i >= FIRST_FLAKE;
+    let blow = u.air.y * select(0.28, 0.45, flake);
+    let speed = select(-7.5, -1.1, flake) * (0.85 + 0.3 * hash1(i + 9000u));
+    let way = vec3<f32>(blow, speed, blow * 0.3);
+    let box = select(vec3<f32>(34.0, 24.0, 34.0), vec3<f32>(30.0, 20.0, 30.0), flake);
+    // A block of falling drops that goes with the eye, though each keeps its own place in the world.
+    var start = vec3<f32>(hash1(i), hash1(i + 30011u), hash1(i + 60013u)) * box + way * t;
+    if (flake) {
+        start.x = start.x + 0.25 * sin(t * 1.1 + f32(i));
+        start.z = start.z + 0.25 * cos(t * 0.9 + f32(i) * 1.7);
+    }
+    let off = (fract((start - u.eye_pos.xyz) / box) - 0.5) * box;
+    let at = u.eye_pos.xyz + off;
+    let far = length(off);
+    let to_eye = -off / max(far, 0.01);
+    if (flake) {
+        let right = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), to_eye));
+        let size = max(0.010 + 0.010 * hash1(i + 5u), far * 0.0011);
+        out.clip_pos = u.view_proj * vec4<f32>(at + (right * q.x + cross(to_eye, right) * q.y) * size, 1.0);
+        out.color = light * 0.95;
+        out.alpha = 0.85;
+    } else {
+        let along = normalize(way);
+        let side = normalize(cross(along, to_eye));
+        let wide = max(0.0025, far * 0.0007);
+        out.clip_pos = u.view_proj * vec4<f32>(at + along * q.y * 0.24 + side * q.x * wide, 1.0);
+        out.color = light * 0.85;
+        out.alpha = 0.30;
+    }
+    out.round = f32(flake);
+    // Nothing pops up at the sides of the block, or smears over the lens.
+    let edge = max(max(abs(off.x) / box.x, abs(off.y) / box.y), abs(off.z) / box.z) * 2.0;
+    out.alpha = out.alpha * (1.0 - smoothstep(0.75, 1.0, edge)) * smoothstep(0.6, 2.2, far);
+    return out;
+}
+
+@fragment
+fn fs_fall(in: FallOut) -> @location(0) vec4<f32> {
+    let d = select(abs(in.across.x), length(in.across), in.round > 0.5);
+    let a = in.alpha * (1.0 - smoothstep(0.35, 1.0, d));
+    return vec4<f32>(tone(in.color), a);
 }
 
 // ============================================================================

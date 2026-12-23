@@ -207,6 +207,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
             p.weapons.arrows.max(0) as usize
         },
         bag: p.hunting.bag,
+        huddled: p.huddles(),
     }
 }
 

@@ -25,8 +25,13 @@ pub enum Icon {
     Thirst,
     StarvedAndThirst,
     Ill,
+    Frozen,
     // The land.
     Leaf,
+    // The sky.
+    Snow,
+    Rain,
+    Sun,
     // Things made and traded.
     Axe,
     Swap,
@@ -289,6 +294,40 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
                 (7.4, 11.9),
             ]);
             pen.line(&[(4.6, 11.4), (10.4, 5.6)]);
+        }
+        Icon::Frozen => {
+            // A thermometer with its bulb full and nothing above it.
+            pen.dot(5.4, 12.6, 2.2);
+            pen.line(&[(3.4, 11.0), (3.4, 2.6), (7.4, 2.6), (7.4, 11.0)]);
+            pen.line(&[(10.0, 5.0), (14.6, 5.0)]);
+            pen.line(&[(12.3, 2.7), (12.3, 7.3)]);
+        }
+        Icon::Snow => {
+            for turn in 0..3 {
+                let (y, x) = (turn as f32 * PI / 3.0 + PI / 6.0).sin_cos();
+                let (dx, dy) = (x * 6.4, y * 6.4);
+                pen.line(&[(8.0 - dx, 8.0 - dy), (8.0 + dx, 8.0 + dy)]);
+            }
+            pen.ring(8.0, 8.0, 2.4);
+        }
+        Icon::Rain => {
+            let mut cloud = arc(5.0, 6.6, 2.8, 0.5 * PI, 1.4 * PI);
+            cloud.extend(arc(8.6, 4.8, 3.4, 1.1 * PI, 1.9 * PI));
+            cloud.extend(arc(11.6, 7.0, 2.4, 1.6 * PI, 2.5 * PI));
+            pen.outline(&cloud);
+            for x in [5.6, 9.0, 12.4] {
+                pen.line(&[(x, 11.4), (x - 1.2, 14.6)]);
+            }
+        }
+        Icon::Sun => {
+            pen.ring(8.0, 8.0, 3.0);
+            for ray in 0..8 {
+                let (y, x) = (ray as f32 * PI / 4.0).sin_cos();
+                pen.line(&[
+                    (8.0 + x * 4.8, 8.0 + y * 4.8),
+                    (8.0 + x * 6.8, 8.0 + y * 6.8),
+                ]);
+            }
         }
         Icon::Leaf => {
             let mut leaf = arc(12.6, 11.4, 9.6, PI, 1.5 * PI);
