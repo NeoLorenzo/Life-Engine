@@ -1,0 +1,193 @@
+# One clock for everything: how each timing fits a short year
+
+The owner asked for this fix on 2026-12-23: "Everything should scale the same with time." It is
+approved in that sense; what is left for the owner to choose stands under [Choices](#choices).
+
+## The problem
+
+A year in the valley has 90 days instead of 365. People still eat, sleep and work by the real day,
+because nobody can live a day in a quarter of the time. So a year holds a quarter of the meals and a
+quarter of the work of a real year. Whatever else happens in the valley has to be fitted to one of
+the two, the day or the year, and until now it was not always the right one. Lakes filled up again at
+a quarter of the speed at which children grew up. A hare took two game years to grow up. A basket of
+nuts kept for four.
+
+## The principle
+
+Judge every timing by the ratio it has in real life to the things it meets, and keep that ratio.
+Every timing belongs to one of five groups.
+
+| Group | What belongs to it | What it keeps to | Ratio that stays right |
+|---|---|---|---|
+| **Body and work** | Meals, sleep, walking, making things, wear by use, fresh food going off, favours | The day | Food and work a person needs in a day |
+| **Nature's clock** | Growing, breeding, ageing, rotting and losses over a season, how long shelters and nuts last | The year | Generations of hares in a childhood, winters a hut stands, share of the autumn store left in spring |
+| **Yearly amounts used up by the day** | Berries, hazelnuts, fish, fallen wood | The amount of a real year × days per year / 365, both what grows and what stands there, with the yearly rate of growth unchanged | Food for each person and day; years to fish a lake down and years until it is full again |
+| **Learning and getting to know** | Experience, ideas, lessons, knowing someone | An hour counts for 365 / days-per-year hours | What somebody of a given age has learned, whom they know |
+| **Animals and plants met one by one** | Trees, bushes, deer, hares | Numbers never thinned; they live by the year | Food for an hour's hunting; generations and recovery |
+
+**How it is written down.** A setting always holds the real-life number with its real-life source: a
+bark hut lasts 360 real days, a hare lives 1,825. One module turns real days into days of the valley,
+and holds the only 365. Nobody needs to know the length of the year to give a setting its value.
+
+A game day stands for 365 / 90, or about four, *natural days* of the year's clock. Daily losses and
+growth of nature's kind are applied once for each natural day, so that they compound just as over a
+real year.
+
+### Which ratio matters, and what keeps it
+
+| Ratio | Real life | Before, 90-day year | After | Kept by |
+|---|---|---|---|---|
+| Crop for each person and day | a year's crop / 365 days of eating | right | right | amount |
+| Fish that lakes can give for ever, for each day | growth of a year / 365 | right | right | amount |
+| Years to fish a lake down | stock / catch of a year | 4 times too long | right | amount, standing stock too |
+| Years for a lake to recover from a tenth to a half (40% a year) | 5.5 | 22 | 5.5 | yearly rate |
+| Hare: years until grown | 0.49 | 2 | 0.49 | year |
+| Hare generations in a childhood of 15 years | about 30 at the shortest | 7.5 | about 30 | year |
+| Hare young for a mother in a year | 5 | 1.2 | 5 | year |
+| Share of a heap of nuts left after half a year | 40% (5‰ a day) | 80% | 40% | natural days |
+| Nuts on the ground left when the harvest ends | 4.8% lost each real day | a quarter of the loss | right | natural days |
+| How long nuts keep | 1 year | 4 years | 1 year | year |
+| Years a lean-to, a bark hut, a post house stand | 0.5, 1, 2.5 | 2, 4, 10 | 0.5, 1, 2.5 | year |
+| Hours of practice by a given age | set by the skill | right | right | × 365 / D |
+| Ideas and lessons by a given age | set by the skill | a quarter | right | × 365 / D |
+| Time until two people who meet daily know each other well | months | years | months | × 365 / D |
+
+## Do children arrive four times too fast for the food?
+
+This was said while the problem was being found, and it is only partly true.
+
+- **For berries and nuts it is not true.** A woman has a child about every three years, and a child
+  takes 15 years to grow up, in both kinds of year. In a 90-day year that child eats 1,350 days'
+  food while growing instead of 5,475, a quarter. The bushes bear a quarter as well. Mouths, crops
+  and years fit each other, and did before.
+- **For lakes and hares it was true.** The most that a lake adds in a year was 10% of its fish at
+  full growth (40% × 90 / 365) instead of 40%, and a hare had a quarter of its young. Set against
+  the speed at which families grow, those two were four times too slow.
+- What a lake gives **for each day of eating** was right even so. A quarter of the growth, spread
+  over a quarter of the days, is the same meal. So a full year's growth on a full lake, as in the test
+  of 2026-12-22 that left 73 people alive instead of 12, would feed four times too many.
+
+The mistake was in time and not in food: the lakes held four times too much *standing* fish for the
+length of the year. It carried people through the first years and then ran out.
+
+## Choices
+
+### Lakes
+
+| Choice | Food a day | Years to run down and recover | Balance level | |
+|---|---|---|---|---|
+| a. As before: full lake, a quarter of the growth | right | 4 times too long | right | |
+| b. Full lake, full growth | 4 times too much | right | too high | People live better because the food is not real |
+| **c. A quarter of the fish, full growth** | **right** | **right** | **right** | **Built** |
+| d. A year of 365 days | right | right | right | Everything is right, and a generation takes four times as long to watch |
+
+With c the lake holds as many *years* of eating as a real one. It holds a quarter of the *days* of
+eating, as the bushes always have. How fast people catch fish hangs on how full the lake is, so an
+hour of fishing brings the same as before. **This is not a kindness to the people of the valley:**
+the big first stock was what fed them for years, so lakes should run down sooner than before.
+
+To go back to a, set `fish_growth_percent_per_year` to 10 and `fish_kg_per_hectare` to 406.
+
+### Deer and hares
+
+Their numbers stay as they are in real life, for otherwise a hunter would walk four times as far to
+meet one. They breed and die by the year. The price: an animal is one meal whatever the year, so for
+each *day of eating* the land bears up to four times the meat of a real one. It matters only if people
+kill a large share of the young; the measurements below say whether they do. `hares_per_km2`,
+`red_deer_per_km2` and `roe_deer_per_km2` can be lowered to a quarter for the other choice.
+
+### What no choice keeps
+
+A body, a hand and a tree have one size. In a short year these stay out of proportion, and only a
+longer year mends them:
+
+- **Fat on the body.** A full reserve is 28 days of food. That is most of a 45-day winter half and a
+  sixth of a real one. Hungry winters are easier to survive here than in life.
+- **A store.** A crib holds about 112 days of nuts for one person, more than a whole 90-day year.
+  What people can gather in the season is right; the room to keep it is generous.
+- **Work on shelters and tools.** Putting up a lean-to takes the hours it takes. If it lasts half a
+  year, then in a short year it takes four times the share of people's working days.
+- **What one tree gives.** Logs, bark and leaves of a tree are not thinned, so for each day of work
+  the woods bear four times as much of them as in life. None of them runs short.
+
+The way out is the setting `days_per_year`, which was there before. Everything in this table is right
+at 365, less wrong at 180, and history takes longer to watch.
+
+## All timings
+
+"Day" is body and work, "year" is nature's clock, "amount", "learning" as above. *D* is days per year.
+A row says "kept" where nothing changes.
+
+### Body and work: the day
+
+| Setting or code | Was | Now | Why |
+|---|---|---|---|
+| `sleep_`, `fire_sleep_`, `hut_sleep_`, `closed_sleep_`, `cold_sleep_`, `bare_ground_`, `rest_`, `walk_`, `pick_`, `gather_`, `chop_`, `make_kcal_per_hour`, `pregnancy_kcal_per_day`, `store_kcal_per_day` | day | kept | What a body burns |
+| `metabolism_by_age`, `water_base_ml_per_day`, `drink_ml_per_second` | day | kept | The same |
+| `berry_`, `nut_`, `fish_`, `hand_fish_`, `store_kcal_per_hour`, `wood_per_hour`, `leaf_kg_per_hour`, `leaf_lay_kg_per_hour`, `hang_kg_per_hour`, `stack_kg_per_hour`, `strip_cm_per_minute`, `cord_cm_per_hour` | day | kept | What a pair of hands does in an hour |
+| `walk_cm_per_second`, `climb_minutes_per_metre`, `way_recheck_minutes`, `dusk_margin_minutes` | day | kept | Walking and daylight |
+| All `*_build_minutes`, `*_minutes_per_m2`, `cook_`, `flake_`, `flake_cut_`, `nettle_`, `log_chop_`, `skin_hare_`, `scrape_`, `soften_`, `trap_reset_`, `spear_make_`, `pole_`, `spear_`, `stave_`, `bow_`, `shaft_`, `arrow_minutes` | day | kept | Time to make something |
+| `practice_minutes_per_day` | day | kept | Spare time in a day; what is learned from it is under learning |
+| `berry_shelf_life_hours` 48, `fish_` 24, `cooked_fish_` 48, `hare_keeps_*`, `skin_keeps_*_hours` | day | kept | Fresh food is eaten or lost within days |
+| `dry_days_warm`, `_cold`, `_fire`, `skin_dry_days` | day | kept | Work in progress on a rack |
+| `fire_wood_per_hour`, `campfire_wood_per_hour`, `wood_stock_nights`, `damp_loss_per_mille` | day | kept | Firewood is burned by the night and stacked for the next two |
+| `strip_days` 20, `tray_days` 60, `strap_days` 90, `spear_lasts_minutes`, `bow_lasts_shots`, `bed_kg_days`, crushed beds | day | kept | Worn out by use, and things are used by the day |
+| `trap_stands_days` 30, `SIGN_DAYS` 30, `NIGHTS_REMEMBERED` 40, `trap_catch_per_mille`, `PINNED_MINUTES` | day | kept | Rounds of the traps, hares passing each night |
+| `leisure_walk_days` 7, `visit_days` 10, `store_gift_days` 3, `store_keep_days` 10, `FAMILY_STORE_DAYS`, `VISIT_MINUTES`, `WORK_IN_A_DAY` | day | kept | Days of food and of company |
+| `terms_memory_hours`, `kin_goodwill_minutes`, `refusal_grievance_minutes`; fading of credit and grievance | day | kept | Favours are goods and work; both are paid by the day. In a short year a favour is remembered for more years |
+| `NIGHTS` of comfort 3, sleep pressure `DRAIN`, `BUILD` | day | kept | Sleep |
+| Wounds: bleeding, `NURSES_SECONDS`, `HEALS_MINUTES` 10 days; deer wariness 5 days; tracks, sight, waiting (`hunting.rs`); lost spears 5 days | day | kept | A hunt and what follows it take days |
+
+### Nature's clock: the year
+
+| Setting or code | Was | Now | Why |
+|---|---|---|---|
+| `berry_season`, `nut_season`, `leaf_season`, `bark_season`, `nettle_season`, `arrival_per_mille`, season spans, daylight | year | kept | Seasons |
+| `pregnancy_`, `weaning_`, `amenorrhea_`, `solid_food_milli_years`, `pair_from_years`, `last_birth_years`, growth, work, walking and range by age, `learns_from_age_milli`, `death_per_million_by_age`, `fecund_per_mille_per_cycle` | year | kept | A life |
+| `tree_regrowth_years`, `bark_regrowth_years`, new leaves, nettles and leaves each spring | year | kept | Growth |
+| `dried_fish_shelf_life_per_mille` | half a year | kept | Kept through a winter |
+| Deer: growth, rut, calves, deaths, fat, food eaten and grown | year | kept | Already in step |
+| `nut_shelf_life_hours` 8,760 | hours: 4 game years | real days: 1 year | "Keep about a year" in the source |
+| `ground_loss_per_mille` 5, `floor_loss_per_mille` 1 | a game day | a natural day | Share of the autumn store left in spring |
+| `berry_loss_per_mille_per_day` 48, `nut_loss_per_mille_per_day` 48, and what people expect to find | a game day | a natural day | Half gone in 14 days of a season of 47 |
+| `hare_young_per_year` 5 | 1 draw in 365 each day | as many each year | Generations |
+| `hare_grown_days` 180, `hare_life_days` 1,825, `YOUNG_LOOK_ROUND_DAYS` 7 | game days | real days | The same |
+| `hut_days` 180, `bark_hut_days` 360, `post_house_days` 900, `hut_cover_days` 200 | game days | real days | Rain, frost and rot; winters a roof lasts |
+| `home_outlook_days` 15 | game days, "a sixth of the 90-day year" | 61 real days, a sixth of any year | The next season; still 15 at D = 90 |
+
+### Yearly amounts used up by the day
+
+| Setting or code | Was | Now | Why |
+|---|---|---|---|
+| `berry_kcal_per_year`, `hazel_kcal_per_year` and what a bush holds | × D / 365 | kept | Food for each day |
+| `fish_growth_percent_per_year` 40 | × D / 365 | the whole rate each year | Years to recover |
+| `fish_kg_per_hectare` 100 | full | × D / 365 | Years to run down |
+| `tree_deadfall_kg_per_year` 2, `tree_wood_kg` 16 | full | × D / 365 | Fires burn by the night; what lies there is eight years of fall, as before |
+| `leaf_kg_per_year`, `logs_per_tree`, `bark_cm_per_tree`, `nettles_per_bush`, `fell_wood` | full | kept | What one tree offers whoever comes to it; see [What no choice keeps](#what-no-choice-keeps) |
+
+### Learning and getting to know
+
+| Setting or code | Was | Now | Why |
+|---|---|---|---|
+| `forage_`, `wood_`, `craft_half_hours`, `experience_half_years`, `founder_*_hours` | × 365 / D | kept | Mastery at the same age |
+| `invent_per_million_per_hour` | × 365 / D | kept | |
+| `skill_rules`: ideas (`idea_per_million`) | an hour, night or occasion | × 365 / D | As with the line above |
+| `skill_rules`: seen and shown (`seen_`, `shown_per_mille`), `trap_idea_per_mille`, `shelter_seen_per_mille` | an hour or occasion | × 365 / D | Known by the same age |
+| Familiarity: minutes together, and its part of `tie_fade_per_million_per_day` | a game day | × 365 / D, fading each natural day | Two people who meet daily end up knowing each other as well as in life, after the same part of a year |
+| `pair_familiarity_minutes` | minutes | kept | A mark on that scale |
+
+### Neither
+
+`days_per_year` itself, and `EVENT_HISTORY_DAYS`, which only says how long records are kept for the
+screen.
+
+## Checks
+
+- The ratios of the first table are tested at 90, 180 and 365 days a year (`tests/same_time.rs`).
+- A test fails if a setting that looks like a timing has no line in `TIMING_SPECS`, if a constant that
+  looks like one is not listed with its clock, or if a 365 stands anywhere but in the shared module.
+
+## Not part of this
+
+Fingerprints change and are recorded again when the branches are joined. No number is chosen here
+because more people live with it.
