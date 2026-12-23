@@ -38,13 +38,18 @@ hares with both. All of it is learned. Sources and numbers are in `docs/CALIBRAT
 - **The carcass (`carcass.rs`)** lies where the deer fell. It is cut up with flakes, taken home in
   loads, eaten, cooked, dried, shared, or it rots. Hide, bone, antler and sinew are counted and can be
   brought home. Nothing is made of them yet.
+- **Bows:** The stave is a hazel stem, since the valley has no elm. The string is twisted cord, which
+  stays with the bow. Shafts are hazel shoots, scraped, straightened over the fire and pointed. A
+  bow takes some 25 hours, most of them in the evening by the light of the fire. People start one
+  when they expect more of a bow than of their spear and of an hour of other work.
+- **Practice** at a mark on the ground near home makes the aim better, with spears and with bows.
 - **Knowledge:** Making a spear, hunting deer, making a bow, making arrows and shooting are five
   things to know. Each starts unknown, sits behind one small function, comes as an idea during related
   work and spreads by being seen.
 - **Agent Boundary (`LocalView`):** Animals in sight from where they stand; tracks on ways they
   crossed; where they themselves saw deer; the trail of an animal they hit; carcasses they made or
   were told of; their own things that lie about. What a hunt brings is learned from their own hunts.
-- **Clock & Streams:** `Shot { cs, forager }`, `Stalk { minute, forager }`, `Trail { minute, forager }`
+- **Clock & Streams:** `Shot { cs, forager }`, `Wound`, `Breaks`, `BowIdea`, `Stalk { minute, forager }`, `Trail { minute, forager }`
   and `HuntIdea { minute, forager }`. No work while nobody shoots.
 - **Conservation & Invariants:** Deer born, dead by themselves and killed add up. So do the meat of the
   carcasses (carried, left, rotted), hides and antlers, and all spears, poles, bows and arrows.
