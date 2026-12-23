@@ -3,6 +3,7 @@
 use glam::{Vec2, Vec3};
 use valley_core::cooking::Structure;
 use valley_core::food::FoodKind;
+use valley_core::huts::Tier;
 
 use crate::camera::Camera;
 use crate::camp::{Camps, Goods, Item, Plot, plan};
@@ -20,6 +21,14 @@ use crate::work::Works;
 const LEAVES_IN_A_KG: f32 = 1_000.0;
 /// Things further from the camera are too small to point at.
 const REACH_M: f32 = 160.0;
+
+fn kind_name(tier: Tier) -> &'static str {
+    match tier {
+        Tier::LeanTo => "Lean-to",
+        Tier::BarkHut => "Bark hut",
+        Tier::PostHouse => "Post house",
+    }
+}
 
 /// Something that can be pointed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +159,7 @@ impl Scene<'_> {
                 (hut.wood_kg > 0).then_some(())?;
                 let way = plan(Vec3::from_array(hut.door_dir)).normalize_or(Vec2::Y);
                 let mid = plan(Vec3::from_array(hut.world_pos));
-                (shelter::floor(mid, way, hut.places()), 1.4)
+                (hut.will().floor(mid, way), hut.will().high())
             }
             Found::CampWood(id) => (*self.camps.place(Item::CampWood(id))?, 0.5),
             Found::Fire(x, z) => {
@@ -254,9 +263,14 @@ impl Scene<'_> {
             // anything else among fallen sticks.
             let at = match thing {
                 Found::Hut(i) => {
-                    let covered = self.snap.huts[i].covered > 0.5;
+                    let hut = &self.snap.huts[i];
+                    let covered = hut.covered > 0.5;
                     let roof = shelter::roof_hit(eye - Vec3::Y * foot, way, &plot);
-                    roof.filter(|_| covered).unwrap_or(at + 3.0)
+                    if hut.now().is_some_and(|s| s.tier.closed()) {
+                        at
+                    } else {
+                        roof.filter(|_| covered).unwrap_or(at + 3.0)
+                    }
                 }
                 Found::Pile(_) => at + 1_000.0,
                 _ => at,
@@ -440,23 +454,36 @@ impl Scene<'_> {
                     line("Cover", leaves(share * hut.cover_kg as f32));
                     line("Covered", format!("{:.0}%", share * 100.0));
                 }
-                if hut.planned > hut.sleeps {
-                    line("Going up, for", sleepers(hut.planned));
-                    line("Frame done", format!("{:.0}%", hut.up * 100.0));
+                let (now, will) = (hut.now(), hut.will());
+                if hut.becomes != hut.tier {
+                    line("Becomes", kind_name(will.tier).to_string());
+                }
+                if now != Some(will) {
+                    line("Going up, for", sleepers(will.places));
+                    line("Work done", format!("{:.0}%", hut.up * 100.0));
                 }
                 let poles = kilos(hut.wood_kg as f32);
                 let all = kilos(hut.frame_kg[1] as f32);
                 line("Poles", format!("{poles} of {all}"));
+                let [bark, logs] = hut.whole;
+                if bark > 0.0 {
+                    line("Bark", format!("{:.0} of {bark:.0} m²", hut.bark_m2));
+                }
+                if logs > 0.0 {
+                    line("Logs", format!("{} of {logs:.0}", hut.logs));
+                }
                 line("Built by", of(hut.builder_id));
                 if hut.abandoned {
                     line("Left behind", "nobody lives here".to_string());
                 }
-                let short = if hut.sleeps > 0 {
+                let short = if now.is_some_and(|s| s.tier.closed()) {
+                    format!("for {}", hut.sleeps)
+                } else if hut.sleeps > 0 {
                     format!("for {}, {:.0}% covered", hut.sleeps, share * 100.0)
                 } else {
                     format!("for {}, frame {:.0}% done", hut.planned, hut.up * 100.0)
                 };
-                ("Shelter", short)
+                (kind_name(now.unwrap_or(will).tier), short)
             }
             Found::Fire(x, z) => {
                 let fire = self.camps.fires.iter().find(|f| key_of(f.at) == (x, z))?;

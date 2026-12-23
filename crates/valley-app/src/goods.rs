@@ -51,6 +51,8 @@ pub enum Thing {
     Bed,
     /// A bunch of leaves on a hut.
     Tuft,
+    /// A sheet of bark a metre each way, standing on its foot with its outside to +z.
+    Sheet,
     Axe,
     Stone,
     /// A heap of nuts from afar.
@@ -80,7 +82,7 @@ pub enum Thing {
 }
 
 pub const THINGS: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len();
-const NETTLES: usize = 21;
+const NETTLES: usize = 22;
 
 impl Thing {
     pub fn slot(self) -> usize {
@@ -106,6 +108,7 @@ impl Thing {
             Self::Meat => 18,
             Self::Skin => 19,
             Self::Pelt => 20,
+            Self::Sheet => 21,
             Self::Nettles(more, dry) => NETTLES + more + if dry { BUNCHES } else { 0 },
             Self::Nuts(size) => NETTLES + 2 * BUNCHES + size,
         }
@@ -129,7 +132,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
         scar_mesh(),
     ];
     out.extend(hare_meshes());
-    out.extend([meat_mesh(), skin_mesh(false), skin_mesh(true)]);
+    out.extend([meat_mesh(), skin_mesh(false), skin_mesh(true), sheet_mesh()]);
     for dry in [false, true] {
         out.extend((0..BUNCHES).map(|more| nettles_mesh(more, dry)));
     }
@@ -144,6 +147,11 @@ pub const BARK: [f32; 3] = [0.44, 0.33, 0.23];
 /// Peeled sticks for building with.
 pub const PEELED: [f32; 3] = [0.58, 0.45, 0.29];
 pub const LOG_BARK: [f32; 3] = [0.47, 0.35, 0.24];
+/// Weathered bark, and width and length of a sheet: half of what comes off a tree in a year.
+pub const SHEET_BARK: [f32; 3] = [0.37, 0.32, 0.26];
+pub const SHEET_M: Vec2 = Vec2::new(0.55, 1.0);
+/// The side that was on the wood.
+const INNER_BARK: [f32; 3] = [0.66, 0.47, 0.30];
 const NUT: [f32; 3] = [0.62, 0.41, 0.20];
 const FRESH_FISH: [f32; 3] = [0.62, 0.68, 0.68];
 const DRY_FISH: [f32; 3] = [0.70, 0.46, 0.22];
@@ -510,6 +518,73 @@ fn tuft_mesh() -> ModelMeshData {
             Vec3::Z,
             0.11 + 0.06 * hash(i, 11),
             color,
+            TINTED,
+        );
+    }
+    m
+}
+
+/// Bark flattened under stones, still a little hollow, with short cracks along it.
+fn sheet_mesh() -> ModelMeshData {
+    const ACROSS: usize = 9;
+    const UP: usize = 5;
+    let mut m = ModelMeshData::default();
+    let at = |i: usize, k: usize| {
+        // Uneven steps, and torn ends.
+        let edge = i == 0 || i == ACROSS;
+        let shift = if edge {
+            0.0
+        } else {
+            0.05 * (hash(i, 86) - 0.5)
+        };
+        let x = i as f32 / ACROSS as f32 - 0.5 + shift;
+        let torn = 0.05 * (hash(i + 20 * k, 87) - 0.5);
+        let rough = 0.006 * hash(i * 13 + k, 88);
+        let side = if edge {
+            0.03 * (hash(i + 7 * k, 85) - 0.5)
+        } else {
+            0.0
+        };
+        let y = k as f32 / UP as f32 + torn;
+        Vec3::new(x + side, y, 0.016 * (1.0 - 4.0 * x * x) + rough)
+    };
+    let back = |i: usize, k: usize| at(i, k) - Vec3::Z * 0.004;
+    for i in 0..ACROSS {
+        for k in 0..UP {
+            let c = shade(WHITE, 0.93 + 0.13 * hash(i * 11 + k, 89));
+            m.push_quad(
+                at(i, k),
+                at(i + 1, k),
+                at(i + 1, k + 1),
+                at(i, k + 1),
+                c,
+                TINTED,
+            );
+            let c = shade(INNER_BARK, 0.92 + 0.12 * hash(i * 11 + k, 91));
+            m.push_quad(
+                back(i + 1, k),
+                back(i, k),
+                back(i, k + 1),
+                back(i + 1, k + 1),
+                c,
+                0.0,
+            );
+        }
+    }
+    for i in 0..26 {
+        let (x, y) = (0.94 * (hash(i, 92) - 0.5), 0.05 + 0.78 * hash(i, 93));
+        let (wide, long) = (0.006 + 0.012 * hash(i, 94), 0.05 + 0.14 * hash(i, 95));
+        let p = |dx: f32, dy: f32| {
+            let x = x + dx;
+            Vec3::new(x, y + dy, 0.016 * (1.0 - 4.0 * x * x) + 0.0075)
+        };
+        let c = shade(WHITE, 0.58 + 0.16 * hash(i, 96));
+        m.push_quad(
+            p(-wide, 0.0),
+            p(wide, 0.02),
+            p(wide * 0.4, long),
+            p(-wide * 0.4, long),
+            c,
             TINTED,
         );
     }

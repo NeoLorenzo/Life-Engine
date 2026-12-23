@@ -17,7 +17,7 @@ use valley_core::tasks::TaskKind;
 
 use crate::fibre::push_nettle;
 use crate::geometry::ModelMeshData;
-use crate::goods::{FUR, coil_turn, fish_mesh, meat_mesh, push_leaf, skin_mesh};
+use crate::goods::{FUR, SHEET_BARK, coil_turn, fish_mesh, meat_mesh, push_leaf, skin_mesh};
 use crate::season::{
     BERRY_RED, HAIR_DARK, HUT_LOG, NUT_BROWN, ROCK_GREY, SHELTER_MAT, SKIN_TONE, TRUNK_BROWN,
     visual_hash01,
@@ -47,6 +47,8 @@ pub enum Part {
     Berries,
     Nuts,
     Log,
+    /// Sheets of bark rolled into each other.
+    BarkRoll,
     Cobble,
     /// A fish on a stick to hold over the fire.
     Skewer,
@@ -76,7 +78,7 @@ pub enum Part {
     /// The two loops of a strap for the back, round the shoulders.
     Strap,
 }
-pub const PARTS: [Part; 28] = [
+pub const PARTS: [Part; 29] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -89,6 +91,7 @@ pub const PARTS: [Part; 28] = [
     Part::Berries,
     Part::Nuts,
     Part::Log,
+    Part::BarkRoll,
     Part::Cobble,
     Part::Skewer,
     Part::Twig,
@@ -235,6 +238,8 @@ pub struct Carrying {
     /// Those of them slung on the back.
     pub on_back: usize,
     pub log: bool,
+    /// Sheets of bark, rolled up.
+    pub bark: bool,
     pub berries_kg: f32,
     pub nuts_kg: f32,
     pub fish: usize,
@@ -349,7 +354,7 @@ fn walking(m: Motion, carrying: Carrying) -> Pose {
         elbow: [0.35 - 0.15 * s, 0.35 + 0.15 * s],
         ..STANDING
     };
-    if carrying.log {
+    if carrying.log || carrying.bark {
         p.lean = 0.12;
         p.shoulder[1] = 1.15;
         p.elbow[1] = 2.1;
@@ -1207,6 +1212,13 @@ fn loads(
             put(Part::Log, root * at(-0.75, 0.07, 0.0));
         }
     }
+    if with.bark && !with.log {
+        if m.moving {
+            put(Part::BarkRoll, torso * at(-0.21, SPINE + 0.13, 0.0));
+        } else {
+            put(Part::BarkRoll, root * at(-0.80, 0.11, 0.0));
+        }
+    }
 }
 
 /// Calls `put` with the matrix of every body part and of what they have with them. `root` stands the
@@ -1960,6 +1972,32 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 HUT_LOG,
                 0.0,
             );
+        }
+        Part::BarkRoll => {
+            // Wound round and round, the outside of the bark outwards.
+            const ROUND: usize = 14;
+            for turn in 0..3 {
+                let r = 0.105 - 0.026 * turn as f32;
+                for i in 0..ROUND {
+                    let at = |i: usize, z: f32| {
+                        let a = i as f32 / ROUND as f32 * TAU;
+                        let r = r - 0.006 * i as f32 / ROUND as f32;
+                        v(a.cos() * r, a.sin() * r, z)
+                    };
+                    let shade = 0.80 + 0.30 * visual_hash01((turn * 31 + i) as u32 * 7_919);
+                    let (z, w) = (-0.42 + 0.02 * turn as f32, 0.58 - 0.03 * turn as f32);
+                    let c = SHEET_BARK.map(|c| c * shade);
+                    m.push_quad(at(i, z), at(i, w), at(i + 1, w), at(i + 1, z), c, 0.0);
+                    m.push_quad(
+                        at(i, z),
+                        at(i + 1, z),
+                        at(i + 1, w),
+                        at(i, w),
+                        [0.62, 0.45, 0.29],
+                        0.0,
+                    );
+                }
+            }
         }
         Part::Cobble => {
             m.push_blob(v(0.0, -0.02, 0.03), 0.05, 0.04, 0.055, 6, 4, ROCK_GREY, 0.0);

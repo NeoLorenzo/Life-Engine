@@ -13,6 +13,7 @@ use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal, take_raw};
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
 use valley_core::places::capacity_of;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
+use valley_core::units::Cm;
 use valley_core::view::PlaceKind;
 
 use crate::camp::{Camps, Goods, Hung, Item, plan, skins_carried, tied_m};
@@ -132,6 +133,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
             0
         },
         log: load.log > 0,
+        bark: load.bark > Cm(0),
         berries_kg: kg(FoodKind::Berries, load.berries_kcal.0),
         nuts_kg: kg(FoodKind::Nuts, load.nuts_kcal.0),
         fish: some(fresh) + some(dried),

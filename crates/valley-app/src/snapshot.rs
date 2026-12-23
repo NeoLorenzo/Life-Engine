@@ -13,7 +13,7 @@ use valley_core::engine::{DaySummary, DeathCause, Forager, ValleyState, plant_at
 use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
 use valley_core::hares::Hares;
-use valley_core::huts::{Hut, Tier, hut_minutes, hut_over, hut_wood};
+use valley_core::huts::{Hut, Tier, hut_over, parts};
 use valley_core::leaves::leaves_of_a_tree;
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
@@ -24,18 +24,19 @@ use valley_core::sleep;
 use valley_core::stores::{store_days, store_kcal};
 use valley_core::tasks::{ActionReason, RoutePath, TaskKind, load_kg, load_of, position_at_map};
 use valley_core::terrain::{DIRT, STONE, Terrain};
-use valley_core::units::PointCm;
+use valley_core::units::{Cm, PointCm};
 use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
-use crate::fibre::Fibre;
+use crate::fibre::{Fibre, STRIP_WIDE_M};
 use crate::ground::Ground;
 use crate::landscape::{Land, build_land};
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
 use crate::people::Carrying;
 use crate::plants::{PlantScene, PlantState, PlantsSeen, drawn_plants};
 use crate::season::SkyParams;
+use crate::shelter::Shape;
 use crate::traps::{TrapSnap, traps_of};
 use crate::work::{Work, carrying_of};
 
@@ -156,10 +157,18 @@ pub struct HutSnap {
     /// Sleepers it covers, and those it will cover once the frame going up is done.
     pub sleeps: usize,
     pub planned: usize,
+    /// What it is, and what it will be.
+    pub tier: Tier,
+    pub becomes: Tier,
     /// Poles in it or lying by it, and those of its frame as it is and as it will be.
     pub wood_kg: i32,
     pub frame_kg: [i32; 2],
-    pub ties_m: f32,
+    /// Ties in the frame as it is and as it will be.
+    pub frame_ties_m: [f32; 2],
+    /// Bark and logs in it or lying by it, and what the whole of it takes of each.
+    pub bark_m2: f32,
+    pub logs: usize,
+    pub whole: [f32; 2],
     /// How much of the frame going up is done, 0 to 1.
     pub up: f32,
     /// How much of it is covered with leaves, 0 to 1, and what a whole cover weighs.
@@ -170,21 +179,25 @@ pub struct HutSnap {
 }
 
 impl HutSnap {
-    /// Places there are or will be.
-    pub fn places(&self) -> usize {
-        self.sleeps.max(self.planned).max(1)
+    /// What stands, once the first frame is up.
+    pub fn now(&self) -> Option<Shape> {
+        (self.sleeps > 0).then(|| Shape::new(self.tier, self.sleeps))
+    }
+
+    /// What it will be when the work on it is done.
+    pub fn will(&self) -> Shape {
+        Shape::new(self.becomes, self.sleeps.max(self.planned))
     }
 }
 
 /// How much of the frame going up is done, with what those at it have done by now.
 fn frame_up(state: &ValleyState, h: &Hut) -> f32 {
     let config = &state.config;
-    let whole = |of: fn(&ValleyConfig, i32) -> i64| of(config, h.planned) - of(config, h.sleeps);
-    if h.planned <= h.sleeps {
+    if !h.unfinished() {
         return 0.0;
     }
-    let here = i64::from(h.wood.0) - i64::from(hut_wood(config, h.sleeps).0);
-    let brought = here as f32 / whole(|c, n| i64::from(hut_wood(c, n).0)).max(1) as f32;
+    // Nobody ties what has not been brought.
+    let brought = h.worked_minutes + h.workable(config);
     let now: i64 = state
         .foragers
         .iter()
@@ -193,8 +206,8 @@ fn frame_up(state: &ValleyState, h: &Hut) -> f32 {
         .filter(|t| t.kind == TaskKind::Build && t.hut == Some(h.id))
         .map(|t| (state.minute.0 - t.start_minute.0).max(0))
         .sum();
-    let done = (h.worked_minutes + now) as f32 / whole(hut_minutes).max(1) as f32;
-    done.min(brought).clamp(0.0, 1.0)
+    let done = (h.worked_minutes + now).min(brought) as f32;
+    (done / h.frame_minutes(config).max(1) as f32).clamp(0.0, 1.0)
 }
 
 #[derive(Debug, Clone)]
@@ -986,6 +999,11 @@ pub fn extract_live_snapshot(
         let raw_dir = Vec3::new(way.x, 0.0, way.y);
         let proj = raw_dir - n_vec * raw_dir.dot(n_vec);
         let door_dir = proj.normalize_or(Vec3::Z).to_array();
+        let frames = [
+            parts(&state.config, h.tier, h.sleeps),
+            parts(&state.config, h.becomes, h.planned.max(h.sleeps)),
+        ];
+        let sheets = |bark: Cm| bark.0 as f32 * 0.01 * STRIP_WIDE_M;
         huts.push(HutSnap {
             builder_id: h.builder_id,
             world_pos: world_pos.to_array(),
@@ -994,8 +1012,13 @@ pub fn extract_live_snapshot(
             sleeps: h.sleeps.max(0) as usize,
             planned: h.planned.max(0) as usize,
             wood_kg: h.wood.0,
-            frame_kg: [h.sleeps, h.planned.max(h.sleeps)].map(|n| hut_wood(&state.config, n).0),
-            ties_m: h.ties.0 as f32 * 0.01,
+            tier: h.tier,
+            becomes: h.becomes,
+            frame_kg: frames.map(|f| f.wood.0),
+            frame_ties_m: frames.map(|f| f.ties.0 as f32 * 0.01),
+            bark_m2: sheets(h.bark),
+            logs: h.logs.max(0) as usize,
+            whole: [sheets(frames[1].bark), frames[1].logs as f32],
             up: frame_up(state, h),
             covered: h.leaves.0 as f32 / h.full_cover(&state.config).0.max(1) as f32,
             cover_kg: h.full_cover(&state.config).0,

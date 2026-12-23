@@ -22,7 +22,7 @@ const NETTLES_M: [f32; 2] = [45.0, 60.0];
 const SCARS_M: f32 = 120.0;
 /// Length and width of one strip on the trunk, and the height it begins at.
 pub const STRIP_CM: i32 = 200;
-const STRIP_WIDE_M: f32 = 0.055;
+pub const STRIP_WIDE_M: f32 = 0.055;
 const STRIP_FROM_M: f32 = 0.20;
 /// A broad-leaved trunk at the foot and 3.7 m up, from half a metre under the ground.
 const TRUNK_M: [f32; 2] = [0.36, 0.26];

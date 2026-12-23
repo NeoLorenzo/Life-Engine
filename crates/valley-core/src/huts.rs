@@ -352,7 +352,7 @@ impl Hut {
 
     /// Work the frame going up takes from beginning to end. A house of posts is a new one, whatever
     /// of the hut goes into it.
-    const fn frame_minutes(&self, config: &ValleyConfig) -> i64 {
+    pub const fn frame_minutes(&self, config: &ValleyConfig) -> i64 {
         let whole = self.planned_parts(config).minutes;
         if matches!(self.becomes, Tier::PostHouse) {
             whole
@@ -362,7 +362,7 @@ impl Hut {
     }
 
     /// Work left that the poles, bark and logs in it allow: nobody ties what has not been brought.
-    fn workable(&self, config: &ValleyConfig) -> i64 {
+    pub fn workable(&self, config: &ValleyConfig) -> i64 {
         if !self.unfinished() {
             return 0;
         }

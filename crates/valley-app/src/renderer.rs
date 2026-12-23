@@ -3226,13 +3226,45 @@ mod tests {
         }
     }
 
-    /// Pictures of a shelter of each size with its people asleep in it, and half built, saved as
+    /// A shelter of a kind for so many that they make another of, with all of it brought. It is
+    /// there for the picture only.
+    fn hut_for_a_picture(
+        config: &valley_core::config::ValleyConfig,
+        (tier, sleeps): (valley_core::huts::Tier, i32),
+        (becomes, planned): (valley_core::huts::Tier, i32),
+    ) -> HutSnap {
+        use valley_core::huts::{hut_leaves, parts};
+        let frames = [parts(config, tier, sleeps), parts(config, becomes, planned)];
+        let bark_m2 = frames[1].bark.0 as f32 * 0.01 * crate::fibre::STRIP_WIDE_M;
+        HutSnap {
+            builder_id: 7,
+            world_pos: [0.0; 3],
+            normal: [0.0, 1.0, 0.0],
+            door_dir: [0.0, 0.0, 1.0],
+            tier,
+            becomes,
+            sleeps: sleeps as usize,
+            planned: planned as usize,
+            wood_kg: frames[1].wood.0,
+            frame_kg: frames.map(|f| f.wood.0),
+            frame_ties_m: frames.map(|f| f.ties.0 as f32 * 0.01),
+            bark_m2,
+            logs: frames[1].logs as usize,
+            whole: [bark_m2, frames[1].logs as f32],
+            up: 0.0,
+            covered: 1.0,
+            cover_kg: hut_leaves(config, sleeps.max(1)).0,
+            abandoned: false,
+        }
+    }
+
+    /// Pictures of a shelter of each kind with its people asleep in it, and half built, saved as
     /// `target/pictures/shelter-*.png`. They are put there for the picture only.
     /// `cargo test --release -p valley-app shelter_pictures -- --ignored --nocapture`
     #[test]
     #[ignore = "pictures to look at; needs a graphics card"]
     fn shelter_pictures() {
-        use valley_core::huts::{hut_leaves, hut_ties, hut_wood};
+        use valley_core::huts::Tier::{BarkHut, LeanTo, PostHouse};
         let cfg = RunSettings::default().to_valley_config().expect("valid");
         let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
         let mut state = create_valley_with_shore(cfg, true).expect("valley");
@@ -3256,37 +3288,34 @@ mod tests {
             .filter(|&i| snap.persons[i].age_years > 16.0)
             .collect();
         grown.sort_by_key(|&i| bare(&snap.persons[i]));
-        // Places that have a roof, places it will have, how much of the frame and the cover is there.
+        // What it is and will be, how much of the work and the cover is there.
         let shown = [
-            ("1", 1, 1, 0.0, 1.0),
-            ("2", 2, 2, 0.0, 1.0),
-            ("3", 3, 3, 0.0, 1.0),
-            ("4", 4, 4, 0.0, 1.0),
-            ("bare", 2, 2, 0.0, 0.0),
-            ("part", 2, 2, 0.0, 0.5),
-            ("half", 0, 2, 0.5, 0.0),
-            ("wider", 1, 2, 0.6, 1.0),
+            ("1", (LeanTo, 1), (LeanTo, 1), 0.0, 1.0),
+            ("2", (LeanTo, 2), (LeanTo, 2), 0.0, 1.0),
+            ("4", (LeanTo, 4), (LeanTo, 4), 0.0, 1.0),
+            ("half", (LeanTo, 0), (LeanTo, 2), 0.5, 0.0),
+            ("wider", (LeanTo, 1), (LeanTo, 2), 0.6, 1.0),
+            ("bark-1", (BarkHut, 1), (BarkHut, 1), 0.0, 1.0),
+            ("bark-2", (BarkHut, 2), (BarkHut, 2), 0.0, 1.0),
+            ("bark-4", (BarkHut, 4), (BarkHut, 4), 0.0, 1.0),
+            ("bark-half", (LeanTo, 2), (BarkHut, 2), 0.8, 1.0),
+            ("house-1", (PostHouse, 1), (PostHouse, 1), 0.0, 1.0),
+            ("house-2", (PostHouse, 2), (PostHouse, 2), 0.0, 1.0),
+            ("house-4", (PostHouse, 4), (PostHouse, 4), 0.0, 1.0),
+            ("house-half", (BarkHut, 2), (PostHouse, 2), 0.4, 1.0),
+            ("house-frame", (BarkHut, 2), (PostHouse, 2), 0.15, 1.0),
         ];
         let hearth = snap.persons[grown[0]].hearth_pos;
         let mut studio = Studio::new(&mut world);
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
         std::fs::create_dir_all(&dir).expect("folder");
-        for (name, sleeps, planned, up, covered) in shown {
-            let cover_kg = hut_leaves(&config, sleeps.max(1)).0;
+        for (name, now, will, up, covered) in shown {
+            let (sleeps, planned) = (now.1, will.1);
             snap.huts = vec![HutSnap {
-                builder_id: 7,
                 world_pos: hearth,
-                normal: [0.0, 1.0, 0.0],
-                door_dir: [0.0, 0.0, 1.0],
-                sleeps: sleeps as usize,
-                planned: planned as usize,
-                wood_kg: hut_wood(&config, planned).0,
-                frame_kg: [sleeps, planned].map(|n| hut_wood(&config, n).0),
-                ties_m: hut_ties(&config, planned).0 as f32 * 0.01,
                 up,
                 covered,
-                cover_kg,
-                abandoned: false,
+                ..hut_for_a_picture(&config, now, will)
             }];
             let builds = up > 0.0;
             for (k, &i) in grown.iter().take(4).enumerate() {
@@ -3321,7 +3350,8 @@ mod tests {
                 studio.scratch.camps.update(&world, &snap);
                 let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
                 camera.target = Vec3::from_array(hearth) + Vec3::Y * 0.6;
-                (camera.distance, camera.pitch) = (5.2, pitch);
+                let far = if will.0 == LeanTo { 5.2 } else { 6.4 };
+                (camera.distance, camera.pitch) = (far, pitch);
                 let from = right_of(Vec2::Y) * from.x + Vec2::Y * from.y;
                 camera.yaw = from.x.atan2(from.y);
                 studio.frame(&mut world, &snap, &camera, 0.0);
@@ -3339,6 +3369,7 @@ mod tests {
     #[test]
     #[ignore = "pictures to look at; needs a graphics card"]
     fn slope_pictures() {
+        use valley_core::huts::Tier::LeanTo;
         let instance = wgpu::Instance::default();
         let adapter = block_on(instance.request_adapter(&Default::default())).expect("graphics");
         let (device, queue) =
@@ -3410,18 +3441,11 @@ mod tests {
         };
         snap.huts.push(HutSnap {
             builder_id: 9_999,
-            sleeps: 2,
-            planned: 2,
-            wood_kg: 21,
-            frame_kg: [21, 21],
-            ties_m: 7.2,
-            up: 0.0,
-            cover_kg: 36,
             world_pos: hut_at.to_array(),
             normal: normal(hut_at),
             door_dir: (-side).to_array(),
-            abandoned: false,
             covered: 0.6,
+            ..hut_for_a_picture(&state.config, (LeanTo, 2), (LeanTo, 2))
         });
         for (i, p) in snap
             .persons
