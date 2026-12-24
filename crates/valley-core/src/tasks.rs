@@ -142,6 +142,7 @@ pub enum ActionReason {
     TakingAcornsToTheWater,
     LeachingAcorns,
     TakingNutsHomeToStore,
+    FetchingFoodLeftBehind,
     EatingFromTheStore,
     GoingHomeToEatFromTheStore,
     GatheringFoodForTheFamily,

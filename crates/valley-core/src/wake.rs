@@ -63,6 +63,7 @@ use crate::kin::{
     lives_with_parent,
 };
 use crate::leaves::{bedding_of, drop_leaves, lay_leaves, leaf_load, leaves_of_a_tree, night_rate};
+use crate::left_food::{leave_stores_behind, load_up, take_back};
 use crate::lifecycle::{age_of, birth_due, deliver};
 use crate::lore::{self, AXES, How, learn};
 use crate::mushrooms::{dies_of_it, eat_mushrooms};
@@ -82,7 +83,7 @@ use crate::skills::{InventTarget, invent_after, practice_budget};
 use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
 use crate::spear::{pass_on_spear, wear};
-use crate::store_tiers::{leave_stores_behind, look_at_stores};
+use crate::store_tiers::look_at_stores;
 use crate::stores::{day_kcal, store_kcal, take_from_store};
 use crate::tales::{Happening, after_asking, live_through, regard_for, seen_by_all_near};
 use crate::tasks::{ActionReason, StartTaskParams, TaskKind, position_at_map, start_task};
@@ -1919,6 +1920,7 @@ fn wake_up(
         release_route_if_unused(state, rid);
     }
     state.foragers[id].last_wake_minute = minute;
+    load_up(state, id);
     state.totals.wake_ups += 1;
     state.today.wake_ups_by_id[id] += 1;
 
@@ -2123,6 +2125,7 @@ fn wake_up(
         tell_of_deer(state, id, minute, &mut events);
         let hunting = &mut state.foragers[id].hunting;
         hunting.kept = hunting.kept.plus(std::mem::take(&mut hunting.bag));
+        take_back(&mut state.foragers[id]);
         put_by(state, id, minute, &mut events);
         if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
             drop_leaves(state, id);

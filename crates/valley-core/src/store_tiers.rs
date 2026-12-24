@@ -1,18 +1,18 @@
-//! How big a store is. Food poured on the ground makes a small heap; to keep more of it a household
-//! builds the store bigger, one tier after the other, once somebody has hit on how.
+//! How big a store is. Food poured on the ground makes a heap, which the damp and the mice get at; to
+//! keep more of it safe a household builds the store bigger, one tier after the other, once somebody
+//! has hit on how. What does not fit lies on the ground beside it.
 //!
 //! A new kind of store is one more [`StoreTier`] with its size, its loss and what it is built of.
 
 use crate::config::ValleyConfig;
 use crate::cooking::Structure;
-use crate::cord::food_room_kcal;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
-use crate::food::{FoodKind, FoodLot, add_lots, kcal_per_kg_of};
+use crate::food::{FoodKind, FoodLot, kcal_per_kg_of};
 use crate::forager::at_hearth;
 use crate::geometry::distance;
 use crate::household::members;
 use crate::lore::{How, ONE, Skill, learn, wonder};
-use crate::units::{Kcal, Minute, PerMille};
+use crate::units::{Minute, PerMille};
 
 /// What a store lies in, the smallest first. Each is built onto the one before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -126,9 +126,19 @@ fn free_mm3(config: &ValleyConfig, tier: StoreTier, lots: &[FoodLot]) -> i64 {
     tier.litres(config) * 1_000_000 - store_mm3(config, lots)
 }
 
-/// Whether `lots` are more than fits in a store of `tier`.
-pub fn overfull(config: &ValleyConfig, tier: StoreTier, lots: &[FoodLot]) -> bool {
-    free_mm3(config, tier, lots) < 0
+/// What damp and mice take in a natural day of `lots` kept in a store of `tier`, in thousandths of a
+/// kcal. What does not fit in it lies on the ground.
+pub fn loss_milli(config: &ValleyConfig, tier: StoreTier, lots: &[FoodLot]) -> i64 {
+    let kcal: i64 = lots.iter().map(|lot| i64::from(lot.kcal.0)).sum();
+    let beside = kcal * ground_per_mille(config, tier, lots) / 1_000;
+    let ground = i64::from(config.ground_loss_per_mille.0);
+    (kcal - beside) * i64::from(tier.loss(config).0) + beside * ground
+}
+
+/// How much of `lots` lies on the ground beside a store of `tier`, for want of room in it.
+pub fn ground_per_mille(config: &ValleyConfig, tier: StoreTier, lots: &[FoodLot]) -> i64 {
+    let all = store_mm3(config, lots);
+    (all - tier.litres(config) * 1_000_000).max(0) * 1_000 / all.max(1)
 }
 
 /// How much of `food` still fits with `lots` in a store of `tier`.
@@ -141,67 +151,6 @@ pub fn is_full(config: &ValleyConfig, tier: StoreTier, lots: &[FoodLot]) -> bool
     let nuts = FoodKind::Nuts;
     let handful = i64::from(config.hands_food_kg.0) * i64::from(kcal_per_kg_of(config, nuts).0);
     room_kcal(config, tier, lots, nuts) < handful
-}
-
-/// Takes what does not fit out of the store of `id`, the oldest first.
-pub(crate) fn take_excess(state: &mut ValleyState, id: usize) -> Vec<FoodLot> {
-    let config = &state.config;
-    let person = &mut state.foragers[id];
-    let tier = person.larder.tier_at(person.hearth);
-    let mut out = Vec::new();
-    while !person.store.is_empty() {
-        let over = -free_mm3(config, tier, &person.store);
-        if over <= 0 {
-            break;
-        }
-        let lot = &mut person.store[0];
-        let per_m3 = kcal_per_m3(config, lot.food);
-        let part = (over * per_m3 / MM3_PER_M3 + 1).min(i64::from(lot.kcal.0));
-        out.push(FoodLot {
-            kcal: Kcal(part as i32),
-            ..*lot
-        });
-        lot.kcal.0 -= part as i32;
-        if lot.kcal.0 == 0 {
-            person.store.remove(0);
-        }
-    }
-    out
-}
-
-/// What does not fit in the store of `id` goes into the hands of those of the household who are at
-/// home, and the rest is lost on the ground.
-pub(crate) fn spill(state: &mut ValleyState, id: usize) {
-    let mut over = take_excess(state, id);
-    if over.is_empty() {
-        return;
-    }
-    let grown = |p: &&Forager| p.nature.work_per_mille.0 >= 1_000 && at_hearth(p);
-    let hands: Vec<usize> = members(state, id).filter(grown).map(|p| p.id).collect();
-    for by in hands {
-        for lot in &mut over {
-            let person = &mut state.foragers[by];
-            let fits = food_room_kcal(&state.config, person, lot.food);
-            let part = Kcal(fits.min(i64::from(lot.kcal.0)) as i32);
-            if part.0 > 0 {
-                person.carried = add_lots(&person.carried, &[FoodLot { kcal: part, ..*lot }]);
-                lot.kcal.0 -= part.0;
-            }
-        }
-    }
-    let lost: i64 = over.iter().map(|lot| i64::from(lot.kcal.0)).sum();
-    state.totals.spoiled_kcal += lost;
-    state.today.spoiled_kcal += lost;
-}
-
-/// Whoever has a new hearth has only a heap there: what they built is where they lived.
-pub(crate) fn leave_stores_behind(state: &mut ValleyState) {
-    for id in 0..state.foragers.len() {
-        let p = &state.foragers[id];
-        if p.alive && p.larder.at != p.hearth {
-            spill(state, id);
-        }
-    }
 }
 
 /// A store this close does not escape anybody.

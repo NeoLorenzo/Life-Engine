@@ -13,22 +13,28 @@ use crate::engine::{Forager, ValleyState};
 use crate::food::FoodLot;
 use crate::forager::at_hearth;
 use crate::growth::{age_milli, day_need};
-use crate::store_tiers::{StoreTier, spill, take_excess};
+use crate::left_food::{LeftFood, add_heap};
+use crate::store_tiers::StoreTier;
 use crate::stores::{DependentChild, day_kcal, family_day_kcal, store_kcal, store_target};
 use crate::tasks::ActionReason;
-use crate::units::{Kcal, Kg, Minute, PerMille};
+use crate::units::{Kcal, Kg, Minute, PerMille, PointCm};
 
 /// What a household keeps at its hearth.
 struct Stock {
     store: Vec<FoodLot>,
+    store_at: PointCm,
     larder: Larder,
+    left_food: Vec<LeftFood>,
     wood: Kg,
     stacked: Kg,
 }
 
 impl Stock {
     fn is_empty(&self) -> bool {
-        self.store.is_empty() && self.larder.is_bare() && self.wood.0 == 0
+        self.store.is_empty()
+            && self.larder.is_bare()
+            && self.left_food.is_empty()
+            && self.wood.0 == 0
     }
 }
 
@@ -39,7 +45,10 @@ pub fn home_wood(person: &Forager) -> Kg {
 
 /// Whether `person` holds anything that belongs to a household.
 pub(crate) fn holds_stock(person: &Forager) -> bool {
-    !person.store.is_empty() || !person.larder.is_bare() || home_wood(person).0 > 0
+    !person.store.is_empty()
+        || !person.larder.is_bare()
+        || !person.left_food.is_empty()
+        || home_wood(person).0 > 0
 }
 
 fn lift(person: &mut Forager) -> Stock {
@@ -47,25 +56,38 @@ fn lift(person: &mut Forager) -> Stock {
     person.wood.0 -= wood.0;
     Stock {
         store: std::mem::take(&mut person.store),
+        store_at: person.store_at,
         larder: std::mem::replace(&mut person.larder, Larder::none(person.hearth)),
+        left_food: std::mem::take(&mut person.left_food),
         wood,
         stacked: std::mem::replace(&mut person.stacked, Kg::ZERO).min(wood),
     }
 }
 
-/// Puts `stock` with what `id` has. What there is no room for is carried or lost.
-fn give(state: &mut ValleyState, id: usize, stock: Stock, minute: Minute) {
-    add_stock(state, id, stock, minute);
-    spill(state, id);
-}
-
-fn add_stock(state: &mut ValleyState, id: usize, stock: Stock, minute: Minute) {
+/// Puts `stock` with what `id` has.
+fn add_stock(state: &mut ValleyState, id: usize, mut stock: Stock, minute: Minute) {
     if stock.is_empty() {
         return;
     }
     let person = &mut state.foragers[id];
     person.wood.0 += stock.wood.0;
     person.stacked.0 += stock.stacked.0;
+    for heap in stock.left_food {
+        add_heap(&mut person.left_food, heap);
+    }
+    // What does not lie at their hearth stays where it is.
+    let hearth = person.hearth;
+    let stores = [
+        (person.store_at, &mut person.store),
+        (stock.store_at, &mut stock.store),
+    ];
+    for (at, store) in stores {
+        if at != hearth {
+            let lots = std::mem::take(store);
+            add_heap(&mut person.left_food, LeftFood { at, lots });
+        }
+    }
+    person.store_at = hearth;
     if person.store.is_empty() {
         person.store = stock.store;
     } else {
@@ -183,7 +205,7 @@ pub(crate) fn settle(state: &mut ValleyState, minute: Minute) {
                     p.household = new_home;
                 }
             }
-            give(state, new_home, stock, minute);
+            add_stock(state, new_home, stock, minute);
             return;
         }
     }
@@ -193,7 +215,7 @@ pub(crate) fn settle(state: &mut ValleyState, minute: Minute) {
         if p.alive && p.household != id && holds_stock(p) {
             let home = p.household;
             let stock = lift(p);
-            give(state, home, stock, minute);
+            add_stock(state, home, stock, minute);
         }
     }
     let wanted: Vec<usize> = (0..state.foragers.len())
@@ -218,14 +240,11 @@ pub(crate) fn settle(state: &mut ValleyState, minute: Minute) {
         p.household = wanted[p.id];
     }
     for mut sides in shares {
-        let (stays, mut stock) = sides.pop().expect("somebody lived there");
+        let (stays, stock) = sides.pop().expect("somebody lived there");
         for (to, share) in sides {
             add_stock(state, to, share, minute);
-            // Nobody takes what they have no room for from those who have.
-            stock.store.extend(take_excess(state, to));
         }
-        stock.store.sort_by_key(|lot| lot.harvest_tick);
-        give(state, stays, stock, minute);
+        add_stock(state, stays, stock, minute);
     }
 }
 
@@ -265,16 +284,26 @@ fn divide(
             let amount = i64::from(amount);
             (amount * upto / all - amount * before / all) as i32
         };
-        let lots = stock.store.iter().map(|lot| FoodLot {
-            kcal: Kcal(part(lot.kcal.0)),
-            ..*lot
-        });
-        let wood = Kg(part(stock.wood.0));
+        let share = |lots: &[FoodLot]| -> Vec<FoodLot> {
+            let lots = lots.iter().map(|lot| FoodLot {
+                kcal: Kcal(part(lot.kcal.0)),
+                ..*lot
+            });
+            lots.filter(|lot| lot.kcal.0 > 0).collect()
+        };
         let hearth = state.foragers[side].hearth;
+        let mut left_food = Vec::new();
+        for heap in &stock.left_food {
+            let lots = share(&heap.lots);
+            add_heap(&mut left_food, LeftFood { at: heap.at, lots });
+        }
+        let wood = Kg(part(stock.wood.0));
         out.push((
             side,
             Stock {
-                store: lots.filter(|lot| lot.kcal.0 > 0).collect(),
+                store: share(&stock.store),
+                store_at: stock.store_at,
+                left_food,
                 larder: if Some(side) == stays {
                     std::mem::replace(&mut stock.larder, Larder::none(hearth))
                 } else {
@@ -302,7 +331,7 @@ pub(crate) fn take_up(state: &mut ValleyState, id: usize, minute: Minute) {
             p.household = id;
         }
     }
-    give(state, id, stock, minute);
+    add_stock(state, id, stock, minute);
 }
 
 /// Lets one person of each other household among `near` speak for it, with its stock in hand: someone
@@ -361,7 +390,7 @@ pub(crate) fn part_with(
     for &id in stayers {
         state.foragers[id].household = left;
     }
-    give(state, left, stock, minute);
+    add_stock(state, left, stock, minute);
     taken
 }
 

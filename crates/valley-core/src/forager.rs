@@ -54,7 +54,7 @@ use crate::routes::{
 use crate::shots::Mark;
 use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
-use crate::store_tiers::{StoreTier, is_full, next_known, room_kcal};
+use crate::store_tiers::{StoreTier, is_full, next_known};
 use crate::stores::{cracked_per_hour, day_kcal, store_kcal, unshelled_per_hour};
 use crate::tales::Hearsay;
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, loaded_speed};
@@ -785,12 +785,10 @@ fn expects_at(view: &ForagerView<'_>, kind: PlaceKind, least: i32) -> bool {
     memory.known_places[kind as usize] > checked && expect.unchecked_stock(1, share) >= least
 }
 
-/// Whether the store is below target and has room, and nuts are expected at a remembered hazel place.
+/// Whether the store is below target, and nuts are expected at a remembered hazel place.
 #[inline]
 pub fn has_store_need(view: &ForagerView<'_>) -> bool {
-    store_kcal(&view.person.store) < view.store_target_kcal
-        && !store_full(view)
-        && expects_nuts(view)
+    store_kcal(&view.person.store) < view.store_target_kcal && expects_nuts(view)
 }
 
 fn store_full(view: &ForagerView<'_>) -> bool {
@@ -802,17 +800,9 @@ fn store_full(view: &ForagerView<'_>) -> bool {
     )
 }
 
-/// Fish worth drying for the store that there will be room for.
-pub fn fish_to_dry(view: &ForagerView<'_>) -> i64 {
-    let person = view.person;
-    let tier = person.larder.tier_at(person.hearth);
-    let room = room_kcal(view.config, tier, &person.store, FoodKind::DriedFish);
-    fish_wanted(view).min(room - person.larder.hanging_kcal())
-}
-
 /// Fish they would dry for the store, beyond what is in it and on the racks. It keeps for only part
 /// of a year, so nobody wants more than they would eat in that time.
-fn fish_wanted(view: &ForagerView<'_>) -> i64 {
+pub fn fish_to_dry(view: &ForagerView<'_>) -> i64 {
     let (config, person) = (view.config, view.person);
     let reserve = i64::from(trait_factor(
         config.bad_year_rule,
@@ -826,15 +816,9 @@ fn fish_wanted(view: &ForagerView<'_>) -> i64 {
         - person.larder.hanging_kcal()
 }
 
-/// Nuts for the store that someone can still carry and has room for at home, in kcal.
+/// Nuts for the store that someone can still carry, in kcal.
 pub fn nut_room_kcal(config: &ValleyConfig, person: &Forager) -> i64 {
-    let nuts = FoodKind::Nuts;
-    let tier = person.larder.tier_at(person.hearth);
-    let kept = |lot: &&FoodLot| lot.food.keeps() || lot.food == FoodKind::Acorns;
-    let carried = person.carried.iter().filter(kept);
-    let brings: i64 = carried.map(|lot| i64::from(lot.kcal.0)).sum();
-    (room_kcal(config, tier, &person.store, nuts) - brings)
-        .clamp(0, food_room_kcal(config, person, nuts))
+    food_room_kcal(config, person, FoodKind::Nuts)
 }
 
 /// Pure decision output returned by [`decide_task`]. Side effects from TS `chooseTask`
@@ -2386,27 +2370,27 @@ fn store_to_build(view: &ForagerView<'_>, days: i64) -> Option<Structure> {
         return None;
     }
     let tier = person.larder.tier_at(person.hearth);
-    let stored = store_kcal(&person.store);
-    // What they would put by, had they the room.
-    let extra = if store_full(view) {
+    let mut lots = person.store.clone();
+    // What they will still put by, for which there is no room left in the store.
+    if store_full(view) {
         let (food, wanted) = if expects_nuts(view) {
-            (FoodKind::Nuts, view.store_target_kcal - stored)
+            (
+                FoodKind::Nuts,
+                view.store_target_kcal - store_kcal(&person.store),
+            )
         } else if person.skills.fish_rate > 0 {
             let hung = person.larder.hanging_kcal();
-            (FoodKind::DriedFish, fish_wanted(view) + hung)
+            (FoodKind::DriedFish, fish_to_dry(view) + hung)
         } else {
             (FoodKind::Nuts, 0)
         };
-        let more = |tier| room_kcal(config, tier, &person.store, food);
-        wanted.clamp(0, more(next) - more(tier))
-    } else {
-        0
-    };
+        let wanted = wanted.clamp(0, i64::from(i32::MAX)) as i32;
+        lots.push(FoodLot::new(food, Kcal(wanted), view.minute));
+    }
     store_pays(
         config,
         (tier, step),
-        stored,
-        extra,
+        &lots,
         days,
         food_per_hour(config, &person.skills, view.minute),
         person.skills.wood_rate,
@@ -4013,6 +3997,52 @@ pub fn family_food_need(person: &Forager, family_day_kcal: i64) -> i64 {
     }
 }
 
+/// Going back for food their household left where it lived before, while a load from there is worth
+/// more than what they would find in the time it takes.
+fn food_left_behind(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let (config, person) = (view.config, view.person);
+    let daylight = dusk_minute(config, view.minute)
+        - person.dusk_margin(config).0
+        - minute_of_day(view.minute);
+    let hour = i64::from(food_per_hour(config, &person.skills, view.minute));
+    let mut best: Option<(i64, PointCm)> = None;
+    for heap in &person.left_food {
+        let load: i64 = (heap.lots.last())
+            .map_or(0, |lot| food_room_kcal(config, person, lot.food))
+            .min(store_kcal(&heap.lots));
+        let there = estimate_from(
+            view,
+            person.position,
+            heap.at,
+            speed,
+            &mut shared.height_cache,
+        );
+        let back = estimate_from(
+            view,
+            heap.at,
+            person.hearth,
+            speed,
+            &mut shared.height_cache,
+        );
+        let trip = there + back + 1;
+        if heap.at != person.position
+            && trip <= daylight
+            && load * 60 > hour * trip
+            && best.is_none_or(|(least, _)| trip < least)
+            && reachability(view, heap.at, first_tri, kcache, shared)
+        {
+            best = Some((trip, heap.at));
+        }
+    }
+    best.map(|(_, at)| TaskChoice::walk_to(at, ActionReason::FetchingFoodLeftBehind))
+}
+
 /// Food for a child who is hungrier than the person: find it, then take it home.
 fn children_first_goal(
     view: &ForagerView<'_>,
@@ -4222,6 +4252,13 @@ pub fn decide_task_with_workspace(
     {
         return wood;
     }
+    if !raw
+        && (person.hungry || view.children_first || view.family_day_kcal > 0)
+        && view.home_store_kcal() <= FAMILY_STORE_DAYS * view.family_day_kcal
+        && let Some(fetch) = food_left_behind(view, speed, kcache, shared, &mut first_tri)
+    {
+        return fetch;
+    }
     if let Some(choice) = children_first_goal(view, speed, kcache, shared, &mut first_tri) {
         return choice;
     }
@@ -4298,6 +4335,14 @@ pub fn decide_task_with_workspace(
         && let Some(roof) = shelter_work(view, speed, kcache, shared, &mut first_tri)
     {
         return roof;
+    }
+    if !person.hungry
+        && !person.short_of_wood
+        && family == 0
+        && !raw
+        && let Some(fetch) = food_left_behind(view, speed, kcache, shared, &mut first_tri)
+    {
+        return fetch;
     }
     if !person.hungry
         && !person.short_of_wood

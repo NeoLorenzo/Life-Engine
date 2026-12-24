@@ -9,7 +9,7 @@ use valley_core::store_tiers::StoreTier;
 use crate::camera::Camera;
 use crate::camp::{Camps, Goods, Hung, Item, Plot, household_goods, plan};
 use crate::flora;
-use crate::goods::{Flesh, food_hanging};
+use crate::goods::{Flesh, LeftSnap, food_hanging};
 use crate::ground::Ground;
 use crate::pick::Drawn;
 use crate::plants::{PlantKind, PlantState};
@@ -55,6 +55,8 @@ pub enum Found {
     Stack(usize),
     /// The floor they keep food and tools on.
     Store(usize),
+    /// What there is no room for in it.
+    Heaps(usize),
     Rack(usize, usize),
     Bed(usize),
     Hut(usize),
@@ -68,6 +70,8 @@ pub enum Found {
     Skins(usize),
     /// A hare trap, by its place in centimetres.
     Trap(i32, i32),
+    /// Food left at an old home, by its place in centimetres.
+    Left(i32, i32),
     /// Someone dead, or their grave.
     Grave(usize),
     /// A basket trap, a net or nooses in the water, by its number.
@@ -214,6 +218,7 @@ impl Scene<'_> {
                 (plot, high * plant.size)
             }
             Found::Loose(id) => (*self.camps.place(Item::Loose(id))?, 0.2),
+            Found::Heaps(id) => (*self.camps.place(Item::Heaps(id))?, 0.5),
             Found::Stack(id) => {
                 let store = self.camps.place(Item::Store(id))?;
                 let kg = self.goods(id)?.stacked_kg;
@@ -283,6 +288,7 @@ impl Scene<'_> {
                 };
                 (plot, 0.5)
             }
+            Found::Left(x, z) => (self.left(x, z)?.plot(), 0.5),
             Found::Grave(person) => {
                 let grave = self.snap.graves.iter().find(|g| g.person == person)?;
                 let plot = Plot {
@@ -304,6 +310,10 @@ impl Scene<'_> {
         self.snap.traps.iter().find(|t| key_of(t.at) == (x, z))
     }
 
+    fn left(&self, x: i32, z: i32) -> Option<&LeftSnap> {
+        self.snap.left_food.iter().find(|l| key_of(l.at) == (x, z))
+    }
+
     fn all(&self, near: Vec2) -> Vec<Found> {
         let mut all: Vec<Found> = Vec::new();
         for (item, _) in self.camps.places() {
@@ -313,6 +323,7 @@ impl Scene<'_> {
                 Item::Rack(id, i) => all.push(Found::Rack(id, i)),
                 Item::CampWood(id) => all.push(Found::CampWood(id)),
                 Item::Skins(id) => all.push(Found::Skins(id)),
+                Item::Heaps(id) => all.push(Found::Heaps(id)),
             }
         }
         let sleepers = (self.snap.persons.iter()).filter(|p| p.goods.in_bed_of.is_none());
@@ -321,6 +332,10 @@ impl Scene<'_> {
         all.extend(self.camps.fires.iter().map(|f| Found::fire(f.at)));
         all.extend(self.snap.traps.iter().map(|t| Found::trap(t.at)));
         all.extend(self.snap.sets.iter().map(|s| Found::Set(s.id)));
+        all.extend(self.snap.left_food.iter().map(|l| {
+            let (x, z) = key_of(l.at);
+            Found::Left(x, z)
+        }));
         let fallen = self.snap.hunt.carcasses.iter();
         all.extend(fallen.map(|c| Found::Carcass(c.carcass.deer)));
         all.extend(self.snap.graves.iter().map(|g| Found::Grave(g.person)));
@@ -527,6 +542,13 @@ impl Scene<'_> {
                 line("Belongs to", of(set.owner));
                 (title, how)
             }
+            Found::Heaps(id) => {
+                let much = kilos(self.goods(id)?.beside_kg);
+                line("Nuts", much.clone());
+                line("Kept on", "the bare ground, for want of room".to_string());
+                line("Belongs to", self.household(id));
+                ("Nuts beside a store", much)
+            }
             Found::Store(id) => {
                 let g = self.goods(id)?;
                 let mut short = Vec::new();
@@ -566,6 +588,9 @@ impl Scene<'_> {
                     StoreTier::Crib => "a floor with walls of sticks",
                 };
                 line("Kept on", format!("{kept}, {:.0}% full", g.taken * 100.0));
+                if g.beside_kg > 0.0 {
+                    line("No room for", format!("{} of the nuts", kilos(g.beside_kg)));
+                }
                 if let Some((tier, share)) = g.store_begun {
                     let what = match tier {
                         StoreTier::Heap | StoreTier::Floor => "a floor of sticks",
@@ -725,6 +750,18 @@ impl Scene<'_> {
                     format!("for {}, frame {:.0}% done", hut.planned, hut.up * 100.0)
                 };
                 (kind_name(now.unwrap_or(will).tier), short)
+            }
+            Found::Left(x, z) => {
+                let left = self.left(x, z)?;
+                let much = kilos(left.kg);
+                line("Food", much.clone());
+                line(
+                    "Kept on",
+                    "the bare ground, where they lived before".to_string(),
+                );
+                let whose: Vec<String> = left.owners.iter().map(|&id| self.household(id)).collect();
+                line("Belongs to", whose.join(", "));
+                ("Food at an old home", much)
             }
             Found::Grave(person) => {
                 let g = self.snap.graves.iter().find(|g| g.person == person)?;

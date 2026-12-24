@@ -35,6 +35,7 @@ use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
 use crate::evening::{EveningDetail, lap_of};
 use crate::fibre::Fibre;
+use crate::goods::{LeftSnap, left_of};
 use crate::graves::{GraveSnap, graves_of};
 use crate::ground::Ground;
 use crate::hunt::HuntSnap;
@@ -425,6 +426,8 @@ pub struct LiveSnapshot {
     /// Everyone who died.
     pub graves: Vec<GraveSnap>,
     pub sets: Vec<SetSnap>,
+    /// Food where people lived before.
+    pub left_food: Vec<LeftSnap>,
     pub hunt: HuntSnap,
     pub fibre: Fibre,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
@@ -1173,6 +1176,7 @@ pub fn extract_live_snapshot(
         traps: traps_of(state, half_cm),
         graves: graves_of(state, half_cm),
         sets: sets_of(state, half_cm),
+        left_food: left_of(state, half_cm),
         hunt: HuntSnap::of(state, half_cm),
         fibre: Fibre::of(state, plants_seen),
         plant_changes,
@@ -1476,6 +1480,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::FetchingAStoneToPractise) => "Fetching stone to practise",
         Some(ActionReason::GatheringNutsForTheStore) => "Storing nuts",
         Some(ActionReason::TakingNutsHomeToStore) => "Carrying nuts home",
+        Some(ActionReason::FetchingFoodLeftBehind) => "Fetching food from old home",
         Some(ActionReason::EatingFromTheStore) => "Eating stored nuts",
         Some(ActionReason::GoingHomeToEatFromTheStore) => "Heading home to eat",
         Some(ActionReason::GatheringFoodForTheFamily) => "Foraging for family",

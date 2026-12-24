@@ -11,7 +11,7 @@ use std::iter::successors;
 
 use crate::asking::{Guest, Host, PleaEvent, PleaNews, hunger_of, tried};
 use crate::burial::bodies_near;
-use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
+use crate::calendar::{dawn_minute, day_of, dusk_minute, in_window, is_daylight, minute_of_day};
 use crate::comfort::of_leaving;
 use crate::config::ValleyConfig;
 use crate::cooking::{abandon_building, inherit_spits};
@@ -25,11 +25,11 @@ use crate::household;
 use crate::huts::{Tier, hut_over, whole_minutes, wind_kcal_per_hour};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
 use crate::leaves::{cover_of, drop_leaves, leaves_of_a_tree};
+use crate::left_food::{LeftFood, leave};
 use crate::nature::trait_factor;
 use crate::routes::{self, chunk_of, learn_triangle};
 use crate::shelter_ideas::knows;
 use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
-use crate::store_tiers::spill;
 use crate::stores::{day_kcal, store_kcal, unshelled_per_hour};
 use crate::tasks::TaskKind;
 use crate::trade::NIGHT_HOURS;
@@ -402,7 +402,8 @@ impl Evening<'_> {
                 part(store_kcal(&p.store) + p.larder.hanging_kcal(), stock)
             })
             .sum();
-        let left = (stored - load * i64::from(config.nut_kcal_per_kg.0)).max(0);
+        let load = (load * i64::from(config.nut_kcal_per_kg.0)).max(1);
+        let left = (stored - load).max(0);
         // Without a roof they sleep colder and eat more for it, and less comfortably: for one night
         // if they can build again, or every night when they do not know how, there is nothing to
         // build it of or it takes longer. Under a plainer roof than they had they miss the rest.
@@ -438,7 +439,28 @@ impl Evening<'_> {
             .fold(bare, i64::min);
         let speed = i64::from(head.nature.walk_cm_per_second.0.max(1)) * 60;
         let walk = i64::from(distance(head.hearth, place).0) / speed;
-        let refill = left * 60 / i64::from(unshelled_per_hour(config, head.skills.nut_rate).max(1));
+        // They go back for the rest load by load, or gather as much again while there are nuts.
+        let anew = in_window(config, config.nut_season, state.minute)
+            .then(|| i64::from(unshelled_per_hour(config, head.skills.nut_rate).max(1)));
+        let fetching = |kcal: i64, from: PointCm, to: PointCm| {
+            let way = i64::from(distance(from, to).0) / speed;
+            let carrying = kcal * 2 * way * home.heads.len() as i64 / load;
+            anew.map_or(carrying, |rate| carrying.min(kcal * 60 / rate))
+        };
+        let nearer = |heap: &LeftFood, kcal: i64| {
+            fetching(kcal, heap.at, place) - fetching(kcal, heap.at, head.hearth)
+        };
+        let still_there: i64 = stocks
+            .iter()
+            .flat_map(|&stock| {
+                state.foragers[stock]
+                    .left_food
+                    .iter()
+                    .map(move |h| (stock, h))
+            })
+            .map(|(stock, heap)| nearer(heap, part(store_kcal(&heap.lots), stock)))
+            .sum();
+        let refill = fetching(left, head.hearth, place) + still_there;
         // The walk, and the morning spent packing and waiting for the others.
         let lost = (walk + PACKING_MINUTES) * home.heads.len() as i64;
         // Racks and what the store lies in stay behind, so whoever has them has them to build again.
@@ -994,6 +1016,7 @@ pub(crate) fn set_off(
         for p in home.people() {
             let person = &mut state.foragers[p];
             person.hearth = hearth;
+            person.store_at = hearth;
             person.on_the_move = !stay;
             person.plea = None;
             if !whole_camp {
@@ -1314,11 +1337,9 @@ fn pack_stocks(
         let store = &mut state.foragers[stays].store;
         store.append(&mut lots);
         store.sort_by_key(|lot| lot.harvest_tick);
-        spill(state, stays);
     }
-    let left: i64 = lots.iter().map(|lot| i64::from(lot.kcal.0)).sum();
-    state.totals.spoiled_kcal += left;
-    state.today.spoiled_kcal += left;
+    let first = party[0].heads[0];
+    leave(state, first, state.foragers[first].hearth, lots);
 }
 
 /// Leaves the camp `id` belongs to and joins `to`.

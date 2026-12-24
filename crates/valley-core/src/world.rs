@@ -26,6 +26,7 @@ use crate::hunting::hunters_at_midnight;
 use crate::huts::weather_huts;
 use crate::kin::fire_warms;
 use crate::leaves::{crush_beds_and_covers, night_rate};
+use crate::left_food::rot;
 use crate::lifecycle::lifecycle;
 use crate::nets::age_sets;
 use crate::places::{harvest_of, regrow_places};
@@ -72,6 +73,9 @@ pub(crate) fn world_wake_with_workspace(
             state.totals.spoiled_kcal += lost;
             state.today.store_spoiled_kcal += lost;
             think_of_stores(state, id, lost, minute, &mut events);
+            let rotted = rot(state, id, minute);
+            state.totals.spoiled_kcal += rotted;
+            state.today.store_spoiled_kcal += rotted;
             let kcal = spoil_store(&state.config, &mut state.foragers[id].store, minute);
             if kcal == 0 {
                 continue;

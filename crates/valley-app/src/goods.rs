@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Quat, Vec2, Vec3};
-use valley_core::food::FoodKind;
+use valley_core::engine::ValleyState;
+use valley_core::food::{FoodKind, kcal_per_kg_of};
 use valley_core::store_tiers::StoreTier;
 
 use crate::camp::{
@@ -1206,6 +1207,17 @@ pub fn draw_camps(
             draw_stack(seat, fire.wood_kg, 27, i, &mut put);
         }
     }
+    for left in &snap.left_food {
+        let away = near(left.at);
+        if away > DRAW_M {
+            continue;
+        }
+        let plot = left.plot();
+        for (at, kg) in heaps_beside(left.kg) {
+            let seat = lie(ground, plot.at(at.x, at.y), plot.way, 0.4);
+            draw_nut_heap(seat, kg, true, away < NUTS_M, &mut put);
+        }
+    }
     for p in &snap.persons {
         let Some(home) = camps.home(p.id) else {
             continue;
@@ -1230,6 +1242,12 @@ pub fn draw_camps(
         }
         if let Some(plot) = camps.place(Item::Store(p.id)) {
             draw_store(ground, plot, goods, p.id, away < NUTS_M, &mut put);
+        }
+        if let Some(plot) = camps.place(Item::Heaps(p.id)) {
+            for (at, kg) in heaps_beside(goods.beside_kg) {
+                let seat = lie(ground, plot.at(at.x, at.y), plot.way, 0.4);
+                draw_nut_heap(seat, kg, true, away < NUTS_M, &mut put);
+            }
         }
         if let Some(plot) = camps.place(Item::Loose(p.id)) {
             draw_loose(ground, plot, goods.loose_kg, p.id, &mut put);
@@ -1441,6 +1459,79 @@ fn nearest_size(sizes: &[f32], kg: f32) -> usize {
         .unwrap_or(0)
 }
 
+/// Nuts lying where people lived before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeftSnap {
+    pub at: Vec2,
+    pub kg: f32,
+    /// Whose they are, by who keeps the stock of each household.
+    pub owners: Vec<usize>,
+}
+
+impl LeftSnap {
+    pub fn plot(&self) -> Plot {
+        Plot {
+            mid: self.at,
+            way: Vec2::Y,
+            half: Vec2::splat(0.85),
+        }
+    }
+}
+
+/// What people left at their old homes. Those who lived together have theirs in one place.
+pub fn left_of(state: &ValleyState, half_cm: f32) -> Vec<LeftSnap> {
+    let mut all: BTreeMap<(i32, i32), LeftSnap> = BTreeMap::new();
+    for p in &state.foragers {
+        for heap in &p.left_food {
+            let (x, y) = (heap.at.x.0, heap.at.y.0);
+            let kg = heap.lots.iter().map(|lot| {
+                lot.kcal.0 as f32 / kcal_per_kg_of(&state.config, lot.food).0.max(1) as f32
+            });
+            let there = all.entry((x, y)).or_insert_with(|| LeftSnap {
+                at: Vec2::new(x as f32 - half_cm, y as f32 - half_cm) * 0.01,
+                kg: 0.0,
+                owners: Vec::new(),
+            });
+            there.kg += kg.sum::<f32>();
+            there.owners.push(p.id);
+        }
+    }
+    all.into_values().collect()
+}
+
+/// Where the heaps beside a store lie on their plot, and what each weighs. One is made as big as it
+/// gets before the next is begun.
+fn heaps_beside(kg: f32) -> Vec<(Vec2, f32)> {
+    let biggest = NUT_HEAP_KG[NUT_HEAP_KG.len() - 1].max(kg / 4.0);
+    [(-0.42, 0.39), (0.42, 0.39), (-0.42, -0.39), (0.42, -0.39)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (x, z))| (Vec2::new(x, z), (kg - i as f32 * biggest).min(biggest)))
+        .filter(|&(_, kg)| kg > 0.0)
+        .collect()
+}
+
+fn draw_nut_heap(
+    at: Mat4,
+    kg: f32,
+    on_the_ground: bool,
+    close: bool,
+    put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    let size = nearest_size(&NUT_HEAP_KG, kg);
+    let mut s = Vec3::splat((kg / NUT_HEAP_KG[size]).cbrt());
+    if on_the_ground {
+        // Nothing holds them together.
+        s *= Vec3::new(1.12, 0.80, 1.12);
+    }
+    if close {
+        put(Thing::Nuts(size), at * Mat4::from_scale(s), WHITE);
+    } else {
+        let half = nut_heap_shape(NUT_HEAP_KG[size]).0;
+        put(Thing::Dome, at * Mat4::from_scale(half * s), NUT);
+    }
+}
+
 fn draw_store(
     ground: &mut Ground<'_>,
     plot: &Plot,
@@ -1503,7 +1594,8 @@ fn draw_store(
 
     // Only nuts, sweet acorns and what has been dried keep, so nothing else is ever put by. Acorns
     // out of their shells lie among the nuts.
-    let nuts = goods.food_kg[FoodKind::Nuts.index()] + goods.food_kg[FoodKind::SweetAcorns.index()];
+    let nuts = goods.food_kg[FoodKind::Nuts.index()] + goods.food_kg[FoodKind::SweetAcorns.index()]
+        - goods.beside_kg;
     // So many that they lie from wall to wall.
     let level = crib && nuts > NUT_FILL_KG[0] * 0.8;
     if level {
@@ -1512,19 +1604,8 @@ fn draw_store(
         let deep = Vec3::new(1.0, nuts / NUT_FILL_KG[size], 1.0);
         put(Thing::NutFill(size), at * Mat4::from_scale(deep), WHITE);
     } else if nuts > 0.0 {
-        let size = nearest_size(&NUT_HEAP_KG, nuts);
-        let mut s = Vec3::splat((nuts / NUT_HEAP_KG[size]).cbrt());
-        if !raised {
-            // Nothing holds them together on the ground.
-            s *= Vec3::new(1.12, 0.80, 1.12);
-        }
         let at = floor * Mat4::from_translation(Vec3::new(0.0, top(12.0), NUTS_Z));
-        if close {
-            put(Thing::Nuts(size), at * Mat4::from_scale(s), WHITE);
-        } else {
-            let half = nut_heap_shape(NUT_HEAP_KG[size]).0;
-            put(Thing::Dome, at * Mat4::from_scale(half * s), NUT);
-        }
+        draw_nut_heap(at, nuts, !raised, close, put);
     }
     if !goods.dried.is_empty() {
         // Dried food lies on top of nuts that cover the whole crib, and over all of it once there is
@@ -1819,6 +1900,25 @@ mod tests {
             assert!(NUTS_Z + half.z < PARTING_Z, "{kg}");
             assert!(half.x < 0.40, "{kg}");
         }
+    }
+
+    #[test]
+    fn nuts_beside_a_store_lie_in_heaps_on_their_own_ground() {
+        use crate::camp::HEAPS_HALF;
+        for kg in [0.5, 30.0, 46.0, 60.0, 150.0, 183.0, 260.0] {
+            let heaps = heaps_beside(kg);
+            let all: f32 = heaps.iter().map(|h| h.1).sum();
+            assert!((all - kg).abs() < 0.01, "{kg}: {all}");
+            assert_eq!(heaps.len(), ((kg / 46.0).ceil() as usize).min(4), "{kg}");
+            for (at, _) in heaps {
+                let out = at.abs() + Vec2::new(0.36, 0.33) * 1.12;
+                assert!(
+                    out.x < HEAPS_HALF.x + 0.01 && out.y < HEAPS_HALF.y + 0.01,
+                    "{at}"
+                );
+            }
+        }
+        assert!(heaps_beside(0.0).is_empty());
     }
 
     #[test]

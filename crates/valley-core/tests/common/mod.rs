@@ -205,6 +205,7 @@ pub fn one_hearth(s: &mut ValleyState, ids: &[usize]) {
     for &id in ids {
         let p = &mut s.foragers[id];
         p.hearth = hearth;
+        p.store_at = hearth;
         p.position = hearth;
         p.bed.at = hearth;
     }

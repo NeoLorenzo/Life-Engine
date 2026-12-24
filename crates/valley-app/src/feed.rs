@@ -446,7 +446,10 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::TakingFoodHomeToBuyAnAxe
         | R::GatheringFoodForTheFamily
         | R::TakingFoodHomeToTheFamily => Icon::Berries,
-        R::GatheringNuts | R::GatheringNutsForTheStore | R::TakingNutsHomeToStore => Icon::Nut,
+        R::GatheringNuts
+        | R::GatheringNutsForTheStore
+        | R::TakingNutsHomeToStore
+        | R::FetchingFoodLeftBehind => Icon::Nut,
         R::DiggingRoots => Icon::Root,
         R::PickingMushrooms => Icon::Mushroom,
         R::BeingIll => Icon::Ill,

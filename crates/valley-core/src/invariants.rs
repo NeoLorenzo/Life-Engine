@@ -15,13 +15,13 @@ use crate::geometry::distance;
 use crate::growth::death_hazard;
 use crate::household::holds_stock;
 use crate::kin::are_kin_foragers;
+use crate::left_food::left_kcal;
 use crate::lifecycle::{age_of, body_age, fate_draws};
 use crate::lore::lore_violations;
 use crate::nature::{derive_nature, nature_violations};
 use crate::nursing::milk_only;
 use crate::skills::{MakingCheck, skill_violations};
 use crate::spear::held;
-use crate::store_tiers::overfull;
 use crate::stores::store_kcal;
 use crate::tales::tale_violations;
 use crate::tasks::TaskKind;
@@ -327,12 +327,14 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         .sum();
     let stored_total_kcal: i64 = state.foragers.iter().map(|p| store_kcal(&p.store)).sum();
     let hanging_kcal: i64 = state.foragers.iter().map(|p| p.larder.hanging_kcal()).sum();
+    let left_kcal: i64 = state.foragers.iter().map(left_kcal).sum();
     let end_energy_total = food_on_places
         + state.fish_kcal
         + body_kcal
         + carried_total_kcal
         + stored_total_kcal
         + hanging_kcal
+        + left_kcal
         + state.sets.held_kcal();
     let energy_diff = (state.totals.initial_kcal
         + state.totals.regrown_kcal
@@ -563,11 +565,10 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
                 format!("person {} lives apart from their household", person.id),
             ));
         }
-        let tier = person.larder.tier_at(person.hearth);
-        if person.alive && overfull(&state.config, tier, &person.store) {
+        if person.alive && !person.store.is_empty() && person.store_at != person.hearth {
             violations.push(InvariantViolation::new(
                 InvariantKind::StructuralBounds,
-                format!("person {} stores more than their {tier:?} holds", person.id),
+                format!("the store of person {} is not at their hearth", person.id),
             ));
         }
         if person.alive {

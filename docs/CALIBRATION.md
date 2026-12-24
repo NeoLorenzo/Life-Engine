@@ -670,7 +670,7 @@ The difference is nearly all in seed 1. One run a valley is too few to tell chan
 | `crib_wood`, `crib_build_minutes`, `crib_ties_cm` | 25 kg, 40 minutes and 8 m of strip on top of the floor | Sticks laid on each other round the edge between stakes, as log pens and corn cribs are [92] | Estimate |
 | `SKILL_RULES`, floor and crib | An idea 20 in a thousand nights of need, times openness | Nobody can measure it | Estimate |
 
-A heap loses 5‰ each natural day. A floor and a crib lose 1‰, as the floor did; a crib is open and mice climb it, so it is not better. No source was found for an open stick-walled store of nuts as such.
+A heap loses 5‰ each natural day. A floor and a crib lose 1‰, as the floor did; a crib is open and mice climb it, so it is not better. No source was found for an open stick-walled store of nuts as such. Since 2026-12-24 what does not fit lies on the ground beside it and loses 5‰ too. The measurements below are from before that.
 
 Measured with `cargo run --release -p valley-cli --example households -- <seed> 90`, before → after, on day 90:
 

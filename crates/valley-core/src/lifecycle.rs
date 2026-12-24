@@ -243,6 +243,8 @@ pub fn new_person(
         gear: crate::cord::Gear::default(),
         job: None,
         larder: crate::drying::Larder::none(p.hearth),
+        store_at: p.hearth,
+        left_food: Vec::new(),
         trapping: crate::traps::Trapping::default(),
         comfort: None,
         skins: crate::hides::Skins::default(),

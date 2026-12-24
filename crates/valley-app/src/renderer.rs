@@ -5377,7 +5377,9 @@ mod tests {
                 bed_share: 1.0,
                 ..Goods::default()
             };
-            p.goods.food_kg[FoodKind::Nuts.index()] = 14.0;
+            // Some have more than there is room for.
+            p.goods.beside_kg = [0.0, 25.0, 130.0][i % 3];
+            p.goods.food_kg[FoodKind::Nuts.index()] = 14.0 + p.goods.beside_kg;
             p.goods.food_kg[FoodKind::DriedFish.index()] = 3.0;
             p.task = Some(if i % 2 == 0 {
                 TaskKind::Sleep
@@ -5410,14 +5412,24 @@ mod tests {
             ("camp-close", fire, 9.0, 0.35),
             ("camp-middle", fire, 24.0, 0.45),
             ("camp-store", fire, 4.5, 0.35),
+            ("camp-heaps", fire, 5.0, 0.45),
         ] {
             let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
             let mut stores = scratch.camps.places();
-            let store = stores.find(|(item, _)| matches!(item, Item::Store(_)));
+            let store = stores.find(|(item, _)| match item {
+                Item::Heaps(id) => {
+                    name == "camp-heaps" && {
+                        let whose = snap.persons.iter().find(|p| p.id == *id);
+                        whose.is_some_and(|p| p.goods.beside_kg > 100.0)
+                    }
+                }
+                Item::Store(_) => name == "camp-store",
+                _ => false,
+            });
             let store = store.map(|(_, plot)| plot.mid);
             drop(stores);
             let at = match store {
-                Some(p) if name == "camp-store" => ground(Vec3::new(p.x, 0.0, p.y)),
+                Some(p) => ground(Vec3::new(p.x, 0.0, p.y)),
                 _ => at,
             };
             (camera.target, camera.distance, camera.pitch) = (at, distance, pitch);

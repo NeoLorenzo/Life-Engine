@@ -42,6 +42,7 @@ pub mod invariants;
 pub mod kin;
 pub mod layout;
 pub mod leaves;
+pub mod left_food;
 pub mod lifecycle;
 pub mod lore;
 pub mod mesh;

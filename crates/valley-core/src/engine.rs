@@ -40,6 +40,7 @@ use crate::layout::{
     generate_land, settle_land,
 };
 use crate::leaves::{Bed, bedding_of, leaf_load, leaves_of_a_tree};
+use crate::left_food::{LeftFood, left_kcal};
 use crate::lifecycle::{BornEvent, ConceivedEvent, NewPersonParams, new_person, person_skills};
 use crate::lore::{AXES, Lore};
 use crate::nature::{PersonNature, SexMetrics, founder_metrics, trait_factor};
@@ -638,7 +639,8 @@ pub struct Forager {
     pub birth_minute: Minute,
     pub mother_id: Option<usize>,
     pub father_id: Option<usize>,
-    /// Who has the stock of their household: `store`, `larder`, `stacked` and the wood at home.
+    /// Who has the stock of their household: `store`, `larder`, `left_food`, `stacked` and the wood
+    /// at home.
     pub household: usize,
     pub partner_id: Option<usize>,
     pub pregnancy: Option<Pregnancy>,
@@ -750,6 +752,10 @@ pub struct Forager {
     pub job: Option<Job>,
     /// Their racks, and the floor under their store.
     pub larder: Larder,
+    /// Where `store` lies. When there is anything in it, that is their hearth.
+    pub store_at: PointCm,
+    /// Food of their household where they lived before.
+    pub left_food: Vec<LeftFood>,
     pub trapping: Trapping,
     pub spear: Option<Spear>,
     pub digging_stick: Option<DiggingStick>,
@@ -2027,6 +2033,7 @@ fn settle_valley(
     let groups = starting_groups(&config, layout.camp, &mut members);
     for (f, m) in foragers.iter_mut().zip(members) {
         f.apply_social_member(m);
+        f.store_at = f.hearth;
     }
 
     let mut queue = WakeQueue::new();
@@ -2932,6 +2939,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i64(store_kcal(&p.store));
         combined_h.write_i32(p.larder.racks);
         combined_h.write_i64(p.larder.hanging_kcal());
+        combined_h.write_i64(left_kcal(p));
         combined_h.write_i32(p.larder.tier as i32);
         combined_h.write_i32(p.leaves.0);
         combined_h.write_i32(p.bed.leaves.0);

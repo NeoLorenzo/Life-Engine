@@ -12,6 +12,7 @@ use valley_core::homes::MovePlan;
 use valley_core::huts::{Hut, Tier};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::kin::children_at_home;
+use valley_core::left_food::left_kcal;
 use valley_core::store_tiers::StoreTier;
 use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, TaskKind};
@@ -57,6 +58,7 @@ fn camp(people: i32) -> ValleyState {
 fn at_hearth_of(s: &mut ValleyState, id: usize, other: usize) {
     let hearth = s.foragers[other].hearth;
     s.foragers[id].hearth = hearth;
+    s.foragers[id].store_at = hearth;
     s.foragers[id].position = hearth;
 }
 
@@ -195,7 +197,14 @@ fn two_people_who_move_in_together_join_their_stocks() {
     let next = after_waking(&s);
     assert_eq!(next.foragers[0].hearth, next.foragers[1].hearth);
     assert_eq!(keepers(&next, &[0, 1]).len(), 1);
-    assert_eq!(sum(&next, &[0, 1], food), 100_000);
+    let held = |p: &Forager| food(p) + left_kcal(p) + carried_kcal(&p.carried);
+    let ate = next.today.eaten.eaten_store_kcal + next.today.eaten.eaten_nuts_kcal;
+    assert_eq!(sum(&next, &[0, 1], held) + ate, 100_000);
+    // They walk over with what does not fit in their hands.
+    let later = step_valley(&next, Minute(MORNING + 180));
+    books_balance(&later);
+    assert_eq!(sum(&later, &[0, 1], left_kcal), 0);
+    assert_eq!(later.totals.spoiled_kcal, s.totals.spoiled_kcal);
 }
 
 #[test]
@@ -410,12 +419,15 @@ fn a_couple_that_parts_divides_the_stock() {
     let next = step_valley(&s, Minute(MORNING + 3));
     books_balance(&next);
     let (stays, goes) = (&next.foragers[0], &next.foragers[1]);
-    assert_eq!(food(stays) + food(goes), 80_000);
+    // Their share lies where they lived until they come for it.
+    assert_eq!(food(goes), 0);
+    assert_eq!(goes.left_food[0].at, stays.hearth);
+    assert_eq!(food(stays) + left_kcal(goes), 80_000);
     let (a, b) = (
         i64::from(stays.nature.weight_kg.0),
         i64::from(goes.nature.weight_kg.0),
     );
-    assert!((food(goes) - 80_000 * b / (a + b)).abs() < 300);
+    assert!((left_kcal(goes) - 80_000 * b / (a + b)).abs() < 300);
     assert!(home_wood(goes) > 0 && home_wood(stays) > 0);
     assert!(home_wood(goes) + home_wood(stays) <= wood);
     assert!(stays.larder.tier == StoreTier::Floor && stays.larder.racks == 1);

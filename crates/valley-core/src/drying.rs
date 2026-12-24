@@ -6,9 +6,9 @@ use crate::cord::lose_ties;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal, take_oldest};
 use crate::forager::at_hearth;
-use crate::store_tiers::{StoreTier, room_kcal};
+use crate::store_tiers::{StoreTier, ground_per_mille, loss_milli};
 use crate::stores::{put_into_store, store_kcal};
-use crate::units::{Kcal, Minute, PointCm};
+use crate::units::{Kcal, Minute, PerMille, PointCm};
 use crate::year::{MILLION, daily_loss, in_a_day};
 
 /// A raw fish or hare hung up, or part of one, and how far it has dried.
@@ -140,14 +140,13 @@ pub fn rack_pays(
 }
 
 /// Whether building a store up to `tier` saves its builder more than they would find in the time it
-/// takes them: of the `stored` kcal in it, what damp and mice would take, and the `extra` food they
-/// want to keep and have no room for. A store used up over `days` holds half of it on average.
+/// takes them, of `lots` that they have in it or mean to put by. A store used up over `days` holds
+/// half of it on average.
 #[allow(clippy::too_many_arguments)]
 pub fn store_pays(
     config: &ValleyConfig,
     tier: (StoreTier, Structure),
-    stored: i64,
-    extra: i64,
+    lots: &[FoodLot],
     days: i64,
     food_per_hour: i32,
     wood_per_hour: i32,
@@ -155,8 +154,8 @@ pub fn store_pays(
 ) -> bool {
     let (now, step) = tier;
     let better = StoreTier::of(step).unwrap_or(now);
-    let saved = i64::from(now.loss(config).0 - better.loss(config).0);
-    in_a_day(config, stored * saved * days) / 2 + extra * 1_000
+    let saved = loss_milli(config, now, lots) - loss_milli(config, better, lots);
+    in_a_day(config, saved * days) / 2
         > cost_milli_hours(config, step, wood_per_hour, ties) * i64::from(food_per_hour)
 }
 
@@ -176,17 +175,22 @@ pub(crate) fn dry_racks(state: &mut ValleyState, minute: Minute) {
 /// Stored food lost in a night to damp and mice, the oldest first.
 pub(crate) fn lose_to_the_ground(state: &mut ValleyState, id: usize, minute: Minute) -> i64 {
     let person = &mut state.foragers[id];
-    let loss = person.larder.tier_at(person.hearth).loss(&state.config);
-    let loss = daily_loss(&state.config, minute, i64::from(loss.0) * 1_000);
-    let lost = store_kcal(&person.store) * loss / MILLION;
+    if person.store.is_empty() {
+        return 0;
+    }
+    let tier = person.larder.tier_at(person.hearth);
+    let share = |of: PerMille| daily_loss(&state.config, minute, i64::from(of.0) * 1_000);
+    let kcal = store_kcal(&person.store);
+    let beside = kcal * ground_per_mille(&state.config, tier, &person.store) / 1_000;
+    let lost = (kcal - beside) * share(tier.loss(&state.config)) / MILLION
+        + beside * share(state.config.ground_loss_per_mille) / MILLION;
     if lost > 0 {
         person.store = take_oldest(&person.store, lost).rest;
     }
     lost
 }
 
-/// Puts by what `id` has at home that keeps, as far as there is room: what they carried back, and dry
-/// fish off the racks. The rest stays in their hands and on the racks.
+/// Puts by what `id` has at home that keeps: what they carried back, and dry fish off the racks.
 pub(crate) fn put_by(
     state: &mut ValleyState,
     id: usize,
@@ -199,34 +203,22 @@ pub(crate) fn put_by(
         person.carried = add_lots(&person.carried, &fish);
     }
     let enough = dry_enough(&state.config);
-    let config = &state.config;
     let person = &mut state.foragers[id];
-    let tier = person.larder.tier;
     let mut dry = 0;
-    // What they brought goes in first, as the racks can hold the fish a while longer. A fish or hare
-    // goes in whole or stays where it hangs.
-    let mut kept = Vec::new();
-    if person.larder.hanging.iter().any(|h| h.dried >= enough) {
-        kept.extend_from_slice(&person.store);
-        kept.extend(person.carried.iter().filter(|lot| lot.food.keeps()));
-    }
     let carried = &mut person.carried;
     person.larder.hanging.retain(|h| {
-        let lot = FoodLot::new(h.food.dried(), h.kcal, minute);
-        let kcal = i64::from(h.kcal.0);
-        if h.dried < enough || room_kcal(config, tier, &kept, lot.food) < kcal {
+        if h.dried < enough {
             return true;
         }
-        kept.push(lot);
-        carried.push(lot);
-        dry += kcal;
+        carried.push(FoodLot::new(h.food.dried(), h.kcal, minute));
+        dry += i64::from(h.kcal.0);
         false
     });
     state.totals.dried_kcal += dry;
     state.today.dried_kcal += dry;
     let at = person.position;
     let (carried, store) = (&mut person.carried, &mut person.store);
-    if let Some(stored) = put_into_store(config, tier, id, at, carried, store, minute) {
+    if let Some(stored) = put_into_store(id, at, carried, store, minute) {
         events.push(ValleyEvent::Stored(stored));
     }
 }
@@ -363,8 +355,9 @@ mod tests {
     fn a_floor_pays_for_a_winter_store_only() {
         let c = ValleyConfig::flat_land();
         let laid = (StoreTier::Heap, Structure::Floor);
-        assert!(!store_pays(&c, laid, 2_000, 0, 40, 500, 10, 0));
-        assert!(store_pays(&c, laid, 40_000, 0, 40, 500, 10, 0));
+        let nuts = |kcal| [FoodLot::new(FoodKind::Nuts, Kcal(kcal), Minute(0))];
+        assert!(!store_pays(&c, laid, &nuts(2_000), 40, 500, 10, 0));
+        assert!(store_pays(&c, laid, &nuts(40_000), 40, 500, 10, 0));
     }
 
     #[test]

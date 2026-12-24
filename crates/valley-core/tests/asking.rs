@@ -97,6 +97,7 @@ fn store(s: &mut ValleyState, id: usize, kcal: i32) {
     let p = &mut s.foragers[id];
     s.totals.initial_kcal -= p.store.iter().map(|l| i64::from(l.kcal.0)).sum::<i64>();
     p.store.clear();
+    p.store_at = p.hearth;
     if kcal > 0 {
         p.store = vec![FoodLot::new(FoodKind::Nuts, Kcal(kcal), Minute(NOON))];
         s.totals.initial_kcal += i64::from(kcal);

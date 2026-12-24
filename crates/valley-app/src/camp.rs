@@ -139,6 +139,8 @@ pub struct Goods {
     /// What it is kept in, and how much of the room there is taken, from 0 to 1.
     pub tier: StoreTier,
     pub taken: f32,
+    /// The part of the nuts in `food_kg` that lies on the ground beside it, for want of room.
+    pub beside_kg: f32,
     pub stacked_kg: i32,
     pub loose_kg: i32,
     pub racks: i32,
@@ -191,8 +193,11 @@ impl Goods {
         for lot in &p.store {
             food_kg[lot.food.index()] += kg(lot.food, i64::from(lot.kcal.0));
         }
+        let nuts_kg = food_kg[FoodKind::Nuts.index()] + food_kg[FoodKind::SweetAcorns.index()];
         let kept = p.larder.at == p.hearth;
         let tier = p.larder.tier_at(p.hearth);
+        let over_ml = store_ml(config, &p.store) - tier.litres(config) * 1_000;
+        let over_kg = over_ml.max(0) as f32 * config.nut_kg_per_m3 as f32 * 1e-6;
         // As `dry_enough` in the engine's drying.rs.
         let dry = 24
             * i64::from(config.dry_days_warm)
@@ -239,7 +244,9 @@ impl Goods {
             food_kg,
             dried: p.store.iter().filter(kept_dry).flat_map(pieces).collect(),
             tier,
-            taken: store_ml(config, &p.store) as f32 / (tier.litres(config) * 1_000) as f32,
+            taken: (store_ml(config, &p.store) as f32 / (tier.litres(config) * 1_000) as f32)
+                .min(1.0),
+            beside_kg: over_kg.min(nuts_kg),
             stacked_kg: p.stacked.0,
             loose_kg: loose_wood(p).0,
             racks: if kept { p.larder.racks } else { 0 },
@@ -478,6 +485,8 @@ impl Plot {
 pub const STORE_HALF: Vec2 = Vec2::new(0.45, 1.08);
 /// Loose sticks lie about in this.
 pub const LOOSE_HALF: Vec2 = Vec2::new(1.0, 0.55);
+/// Nuts there is no room for in the store are heaped in this.
+pub const HEAPS_HALF: Vec2 = Vec2::new(0.84, 0.78);
 pub const RACK_HALF: Vec2 = Vec2::new(0.86, 0.48);
 pub const CAMP_WOOD_HALF: Vec2 = Vec2::new(0.75, 0.45);
 pub const SKINS_HALF: Vec2 = Vec2::new(0.95, 0.44);
@@ -504,6 +513,8 @@ pub enum Item {
     CampWood(usize),
     /// Skins being dried, and those before and after that.
     Skins(usize),
+    /// Nuts on the ground beside a store.
+    Heaps(usize),
 }
 
 type Cell = (i32, i32);
@@ -884,6 +895,9 @@ impl Camps {
             if goods.loose_kg > 0 {
                 wanted.push((Item::Loose(p.id), home));
             }
+            if goods.beside_kg > 0.0 {
+                wanted.push((Item::Heaps(p.id), home));
+            }
             if goods.has_skins() {
                 wanted.push((Item::Skins(p.id), home));
             }
@@ -1149,6 +1163,17 @@ fn spots(home: &Home, item: Item) -> Vec<Plot> {
         Item::Loose(_) => {
             for (x, z) in [(0.0, -2.15), (0.0, -3.35), (2.1, -2.15), (-2.1, -2.15)] {
                 out.push(home.plot(x, z, LOOSE_HALF));
+            }
+        }
+        Item::Heaps(_) => {
+            for (x, z) in [
+                (3.25, 0.0),
+                (-3.25, 0.0),
+                (2.2, -2.2),
+                (-2.2, -2.2),
+                (0.0, -3.4),
+            ] {
+                out.push(home.plot(x, z, HEAPS_HALF));
             }
         }
         Item::Skins(_) => {
