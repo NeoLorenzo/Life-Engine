@@ -289,6 +289,12 @@ pub struct ValleyConfig {
     pub company_radius_cm: Cm,
     pub ways_remembered: u32,
     pub ties_remembered: u32,
+    /// How many tales someone holds on to.
+    pub tales_remembered: u32,
+    /// How far people trust what they are told, against what they saw. Again for each further mouth.
+    pub hearsay_trust_per_mille: PerMille,
+    /// How far off people hear that others sit at a fire of an evening.
+    pub earshot_cm: Cm,
     pub trust_per_mille: PerMille,
     pub arrival_per_mille: PerMille,
 
@@ -637,6 +643,11 @@ pub struct ValleyConfig {
     pub way_recheck_minutes: Minute,
     pub pair_familiarity_minutes: Minute,
     pub kin_goodwill_minutes: Minute,
+    /// What one tale of someone's giving, or of what they can do, is worth in minutes of
+    /// acquaintance with them. One of their refusing costs as much.
+    pub said_goodwill_minutes: Minute,
+    /// About how long a tale by the fire takes.
+    pub tale_minutes: Minute,
     pub refusal_grievance_minutes: Minute,
     /// The goodwill a stranger who asks for a place meets with, as minutes together.
     pub welcome_minutes: Minute,
@@ -721,6 +732,25 @@ pub struct ValleyConfig {
     pub bark_hut_days: i32,
     /// Days until the posts of a house rot through where they stand in the ground.
     pub post_house_days: i32,
+    /// A shelter comes down once no more than this share of its poles, ties or posts is good.
+    pub hut_fall_per_mille: PerMille,
+    /// Work to dig a grave for a grown body with an antler, how much longer it takes with bare
+    /// hands, and the work to heap branches and earth over one instead.
+    pub grave_minutes: i32,
+    pub grave_bare_hands_per_mille: PerMille,
+    pub grave_cover_minutes: i32,
+    pub grave_cover_wood: Kg,
+    /// How far from where they live people bury their dead.
+    pub grave_away_cm: Cm,
+    /// A body nearer than this is bad to live beside, by so many minutes of work a day.
+    pub body_near_cm: Cm,
+    pub body_minutes_per_day: i32,
+    /// Days in which someone who lost a person close to them keeps to themselves.
+    pub mourning_days: i32,
+    /// How long people stand at a grave.
+    pub graveside_minutes: i32,
+    /// Opening the cover of a shelter and closing it again, however little is mended.
+    pub hut_mend_minutes: i32,
     /// Days in which the whole cover of a shelter rots away.
     pub hut_cover_days: i32,
     /// Days in which a sleeper crushes one kg of their bed.
@@ -845,6 +875,9 @@ impl Default for ValleyConfig {
             company_radius_cm: Cm(60_000),
             ways_remembered: 64,
             ties_remembered: 150,
+            tales_remembered: 60,
+            hearsay_trust_per_mille: PerMille(700),
+            earshot_cm: Cm(20_000),
             trust_per_mille: PerMille(100),
             arrival_per_mille: PerMille(330),
 
@@ -1221,6 +1254,8 @@ impl Default for ValleyConfig {
             way_recheck_minutes: Minute(1_440),
             pair_familiarity_minutes: Minute(10_080),
             kin_goodwill_minutes: Minute(1_440),
+            said_goodwill_minutes: Minute(120),
+            tale_minutes: Minute(12),
             refusal_grievance_minutes: Minute(60),
             welcome_minutes: Minute(120),
             fire_sight_cm: Cm(250_000),
@@ -1276,6 +1311,17 @@ impl Default for ValleyConfig {
             hut_days: 180,
             bark_hut_days: 360,
             post_house_days: 900,
+            hut_fall_per_mille: PerMille(500),
+            grave_minutes: 240,
+            grave_bare_hands_per_mille: PerMille(2_000),
+            grave_cover_minutes: 120,
+            grave_cover_wood: Kg(40),
+            grave_away_cm: Cm(4_000),
+            body_near_cm: Cm(6_000),
+            body_minutes_per_day: 60,
+            mourning_days: 7,
+            graveside_minutes: 30,
+            hut_mend_minutes: 30,
             hut_cover_days: 200,
             bed_kg_days: 3,
             leisure_walk_days: 7,
@@ -1410,6 +1456,24 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 100_000,
         default: 1_440,
         get: |c| c.kin_goodwill_minutes.0,
+    },
+    TimingSpec {
+        name: "said_goodwill_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 10_000,
+        default: 120,
+        get: |c| c.said_goodwill_minutes.0,
+    },
+    TimingSpec {
+        name: "tale_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 2,
+        max: 60,
+        default: 12,
+        get: |c| c.tale_minutes.0,
     },
     TimingSpec {
         name: "refusal_grievance_minutes",
@@ -1644,6 +1708,60 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 200_000,
         default: 300,
         get: |c| i64::from(c.craft_half_hours),
+    },
+    TimingSpec {
+        name: "hut_mend_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 240,
+        default: 30,
+        get: |c| i64::from(c.hut_mend_minutes),
+    },
+    TimingSpec {
+        name: "grave_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 30,
+        max: 2000,
+        default: 240,
+        get: |c| i64::from(c.grave_minutes),
+    },
+    TimingSpec {
+        name: "grave_cover_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 10,
+        max: 1000,
+        default: 120,
+        get: |c| i64::from(c.grave_cover_minutes),
+    },
+    TimingSpec {
+        name: "body_minutes_per_day",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 480,
+        default: 60,
+        get: |c| i64::from(c.body_minutes_per_day),
+    },
+    TimingSpec {
+        name: "mourning_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 7,
+        get: |c| i64::from(c.mourning_days),
+    },
+    TimingSpec {
+        name: "graveside_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 240,
+        default: 30,
+        get: |c| i64::from(c.graveside_minutes),
     },
     TimingSpec {
         name: "hut_days",
@@ -2624,6 +2742,16 @@ impl ValleyConfig {
             ("bow_cord_cm", self.bow_cord_cm.0, 150, 3_000),
             ("bow_lasts_shots", self.bow_lasts_shots, 1, 100_000),
             (
+                "grave_bare_hands_per_mille",
+                self.grave_bare_hands_per_mille.0,
+                1_000,
+                5_000,
+            ),
+            ("grave_cover_wood", self.grave_cover_wood.0, 1, 200),
+            ("grave_away_cm", self.grave_away_cm.0, 500, 20_000),
+            ("body_near_cm", self.body_near_cm.0, 500, 50_000),
+            ("hut_fall_per_mille", self.hut_fall_per_mille.0, 100, 900),
+            (
                 "shelter_seen_per_mille",
                 self.shelter_seen_per_mille.0,
                 0,
@@ -3152,6 +3280,15 @@ impl ValleyConfig {
         }
         if self.ties_remembered == 0 || self.ties_remembered > 10_000 {
             errors.push("ties_remembered must be in 1..=10,000".to_string());
+        }
+        if self.tales_remembered == 0 || self.tales_remembered > 1_000 {
+            errors.push("tales_remembered must be in 1..=1,000".to_string());
+        }
+        if !(0..=1_000).contains(&self.hearsay_trust_per_mille.0) {
+            errors.push("hearsay_trust_per_mille must be in 0..=1,000".to_string());
+        }
+        if !(0..=100_000).contains(&self.earshot_cm.0) {
+            errors.push("earshot_cm must be in 0..=100,000".to_string());
         }
     }
 

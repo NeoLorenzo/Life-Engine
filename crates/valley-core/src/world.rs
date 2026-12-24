@@ -32,7 +32,7 @@ use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
 use crate::store_tiers::think_of_stores;
 use crate::stores::spoil_store;
-use crate::tasks::RateChange;
+use crate::tasks::{ActionReason, RateChange};
 use crate::tidy::lose_damp_wood;
 use crate::ties::fade_ties;
 use crate::traps::{age_traps, catch_ahead};
@@ -217,8 +217,24 @@ pub(crate) fn world_wake_with_workspace(
 
     // Shared group campfires.
     let drowned = drowned_groups(state);
+    let dark: Vec<usize> = state
+        .groups
+        .iter()
+        .filter(|g| !g.fire_lit)
+        .map(|g| g.id)
+        .collect();
     let fires = burn_fires(&state.config, &mut state.groups, minute, &drowned);
     for fire in fires {
+        if fire.lit && dark.contains(&fire.group_id) {
+            // Whoever sits up sees that there is a fire to go to.
+            for id in 0..state.foragers.len() {
+                let p = &state.foragers[id];
+                let up = (p.task.as_ref()).is_some_and(|t| t.reason == ActionReason::ByTheFire);
+                if p.group_id == Some(fire.group_id) && up {
+                    address(state, id, minute);
+                }
+            }
+        }
         state.totals.burned_wood += i64::from(fire.burned.0);
         state.today.burned_wood += i64::from(fire.burned.0);
         events.push(ValleyEvent::Fire(fire));

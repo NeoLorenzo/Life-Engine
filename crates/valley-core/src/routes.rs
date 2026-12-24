@@ -3023,6 +3023,22 @@ pub fn nearest_frontier_scratch(
     if let Some(&saved) = cache.frontier_cache.get(&key) {
         return saved;
     }
+    let best = frontier_toward(nav, knowledge, wade, from, from, cache, shared)?;
+    cache.frontier_cache.insert(key, best);
+    best
+}
+
+/// The edge of what they know nearest to `toward` that they can reach from `from`. The outer
+/// `None` if they stand nowhere.
+pub fn frontier_toward(
+    nav: &NavMap,
+    knowledge: &Knowledge,
+    wade: u8,
+    from: PointCm,
+    toward: PointCm,
+    cache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+) -> Option<Option<PointCm>> {
     let first = standing_triangle_scratch(nav, knowledge, wade, from, shared)?;
     let components = known_components_ref(nav, knowledge, wade, cache);
     let label = components.component_of(first);
@@ -3034,15 +3050,14 @@ pub fn nearest_frontier_scratch(
             continue;
         }
         let p = triangle_point(&nav.mesh, t);
-        let sq = distance_sq(p, from);
-        if sq > 0 && (sq < best_sq || (sq == best_sq && t < best_id)) {
+        let sq = distance_sq(p, toward);
+        if p != from && (sq < best_sq || (sq == best_sq && t < best_id)) {
             best_sq = sq;
             best_id = t;
             best = Some(p);
         }
     }
-    cache.frontier_cache.insert(key, best);
-    best
+    Some(best)
 }
 
 /// Nearest reachable known walkable triangle adjacent to an unknown triangle.

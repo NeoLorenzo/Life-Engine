@@ -1,8 +1,8 @@
 //! Better shelters: what each tier takes and gives, who comes to know it, and who builds it.
 
 use crate::common::{
-    HOUR, books_balance, days, forget, give_shelter, idea, one_hearth, people, run, spring, teach,
-    walk_past,
+    HOUR, books_balance, days, forget, give_shelter, grow_old, idea, make_it, one_hearth, people,
+    run, spring, teach, walk_past,
 };
 use valley_core::axes::Axe;
 use valley_core::calendar::run_day_of;
@@ -130,8 +130,7 @@ fn nobody_closes_a_shelter_without_knowing_how_or_when_no_bark_peels() {
 fn sleeping_under(tier: Tier) -> i32 {
     let mut s = people(1, spring(), false);
     let hut = give_shelter(&mut s, 0, 1);
-    s.huts[hut].tier = tier;
-    s.huts[hut].becomes = tier;
+    make_it(&mut s, hut, tier);
     run(&mut s, 14 * HOUR);
     s.foragers[0].wood = Kg(0);
     run(&mut s, 5 * HOUR);
@@ -156,15 +155,15 @@ fn leaves_under_bark_do_not_rot() {
     let mut s = people(2, early, false);
     give_shelter(&mut s, 0, 1);
     give_shelter(&mut s, 1, 1);
-    s.huts[1].tier = Tier::BarkHut;
-    s.huts[1].becomes = Tier::BarkHut;
+    make_it(&mut s, 1, Tier::BarkHut);
     s.huts[1].leaves.0 -= 10;
     s.totals.rotted_leaves += 10;
     let before = [s.huts[0].leaves.0, s.huts[1].leaves.0];
     days(&mut s, 12);
     assert!(s.huts[0].leaves.0 < before[0]);
     assert_eq!(s.huts[1].leaves.0, before[1]);
-    assert_eq!(cover_of(&s.config, &s.huts[1]), PerMille(1_000));
+    // Its bark and poles wear a little in twelve days.
+    assert!(cover_of(&s.config, &s.huts[1]).0 > 980);
 }
 
 #[test]
@@ -193,8 +192,7 @@ fn whoever_peels_bark_may_think_of_a_hut_of_it() {
 fn whoever_makes_an_axe_may_think_of_a_house_of_posts() {
     let mut s = people(1, spring(), false);
     let hut = give_shelter(&mut s, 0, 1);
-    s.huts[hut].tier = Tier::BarkHut;
-    s.huts[hut].becomes = Tier::BarkHut;
+    make_it(&mut s, hut, Tier::BarkHut);
     idea(&mut s, Skill::PostHouse, PerMille(1_000));
     s.foragers[0].nature.openness_invent = PerMille(1_000);
     teach(&mut s.foragers[0], Skill::BarkHut);
@@ -209,8 +207,7 @@ fn whoever_makes_an_axe_may_think_of_a_house_of_posts() {
 fn a_better_shelter_is_learned_by_seeing_it_more_than_once() {
     let mut s = people(2, spring(), true);
     let hut = give_shelter(&mut s, 0, 1);
-    s.huts[hut].tier = Tier::BarkHut;
-    s.huts[hut].becomes = Tier::BarkHut;
+    make_it(&mut s, hut, Tier::BarkHut);
     teach(&mut s.foragers[0], Skill::BarkHut);
     let at = s.huts[hut].position;
     let past = [(PointCm::new(Cm(at.x.0 + 6_000), at.y), 0), (at, 60_000)];
@@ -303,14 +300,11 @@ fn a_fallen_hut_leaves_nothing_unaccounted_for() {
     let mut s = ready_for_a_house(true);
     s.huts[0].logs = 2;
     s.totals.initial_logs += 2;
-    let days_of_bark = i64::from(stand_days(&s.config, Tier::BarkHut));
-    s.huts[0].begun_minute = Minute(s.minute.0 - days_of_bark * MINUTES_PER_DAY + HOUR);
+    let last = i64::from(stand_days(&s.config, Tier::BarkHut)) - 1;
+    grow_old(&mut s, 0, last);
     s.foragers[0].nature.work_per_mille = PerMille(0);
     run(&mut s, 18 * HOUR);
-    assert_eq!(
-        (s.huts[0].sleeps, s.huts[0].bark, s.huts[0].logs),
-        (0, Cm(0), 0)
-    );
+    assert!(!s.huts[0].stands() && s.huts[0].ruined());
     books_balance(&s);
 }
 
@@ -319,8 +313,7 @@ fn a_new_sleeper_beside_a_closed_hut_gets_a_lean_to_of_their_own() {
     let mut s = people(2, spring(), true);
     one_hearth(&mut s, &[0, 1]);
     let hut = give_shelter(&mut s, 0, 1);
-    s.huts[hut].tier = Tier::BarkHut;
-    s.huts[hut].becomes = Tier::BarkHut;
+    make_it(&mut s, hut, Tier::BarkHut);
     run(&mut s, 12 * HOUR);
     assert_eq!(s.huts.len(), 2);
     assert_eq!((s.huts[1].tier, s.huts[1].sleeps), (Tier::LeanTo, 1));

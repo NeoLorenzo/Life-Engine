@@ -22,6 +22,7 @@ use valley_core::weather::SkyNews;
 
 use crate::badges::skill_icon;
 use crate::camera::Camera;
+use crate::evening::told_of;
 use crate::icons::Icon;
 use crate::season::crop_name;
 use crate::snapshot::{death_cause_label, reason_label};
@@ -342,6 +343,30 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
             forager_id: Some(e.forager_id),
             at: None,
         },
+        ValleyEvent::Buried(e) => {
+            let mut text = Vec::new();
+            for (i, &id) in e.by.iter().enumerate() {
+                match i {
+                    0 => {}
+                    _ if i + 1 == e.by.len() => text.push(say(" and ")),
+                    _ => text.push(say(", ")),
+                }
+                text.push(who(id));
+            }
+            text.extend([say(" buried "), who(e.person)]);
+            let camps = camps_of(homes, &e.by);
+            Told {
+                icon: Icon::Grave,
+                text,
+                camps,
+                forager_id: e.by.first().copied(),
+                at: state
+                    .dead
+                    .iter()
+                    .find(|d| d.person == e.person)
+                    .map(|d| d.at),
+            }
+        }
         ValleyEvent::Skill(e) if e.how == How::Invented && e.first => Told {
             icon: skill_icon(e.skill),
             text: vec![
@@ -447,7 +472,7 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::Drinking | R::SeekingWater => Icon::Water,
         R::GoingHome => Icon::Hut,
         R::Sleepy | R::GoingHomeToRest => Icon::Moon,
-        R::ByTheFire | R::WarmingUp | R::GoingHomeToWarmUp => Icon::Fire,
+        R::ByTheFire | R::GoingToTheFire | R::WarmingUp | R::GoingHomeToWarmUp => Icon::Fire,
         R::OutOfTheRain => Icon::Rain,
         R::Foraging
         | R::FillingALoad
@@ -486,10 +511,21 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::FetchingAStoneToPractise
         | R::FetchingAStoneForFlakes
         | R::StrikingAFlake => Icon::Stone,
-        R::PeelingBark | R::PeelingSheets | R::TakingBarkHome | R::FetchingPolesToImprove(_) => {
-            Icon::Wood
-        }
-        R::ImprovingAShelter(_) | R::GoingHomeToImprove(_) => Icon::Hut,
+        R::PeelingBark
+        | R::PeelingSheets
+        | R::TakingBarkHome
+        | R::FetchingPolesToImprove(_)
+        | R::FetchingPolesToMend(_) => Icon::Wood,
+        R::ImprovingAShelter(_)
+        | R::GoingHomeToImprove(_)
+        | R::MendingAShelter(_)
+        | R::GoingHomeToMend(_) => Icon::Hut,
+        R::GoingToBuryTheDead
+        | R::CarryingTheDead
+        | R::DiggingAGrave
+        | R::CoveringTheDead
+        | R::GoingToAGrave
+        | R::StandingAtAGrave => Icon::Grave,
         R::CuttingNettles | R::TwistingCord | R::GoingHomeToTwistCord => Icon::Leaf,
         R::EatingFromTheStore | R::GoingHomeToEatFromTheStore => Icon::Store,
         R::FetchingAChild | R::WaitingToBeCarried | R::Carried => Icon::Baby,
@@ -700,6 +736,20 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             text.extend(from);
             told(skill_icon(e.skill), &[e.forager_id], text)
         }
+        ValleyEvent::Told(e) => {
+            let mut text = vec![who(e.forager_id), say(" told ")];
+            match e.listeners[..] {
+                [one] => text.push(who(one)),
+                [a, b] => text.extend([who(a), say(" and "), who(b)]),
+                _ => text.push(say(format!("{} others", e.listeners.len()))),
+            }
+            text.push(say(" by the fire of "));
+            text.extend(told_of(state, &e.tale, e.minute));
+            if let Some(from) = e.from {
+                text.extend([say(", as heard from "), who(from)]);
+            }
+            told(Icon::People, &[e.forager_id], text)
+        }
         ValleyEvent::Trap(e) => {
             let (icon, text) = match e.news {
                 TrapNews::Built => (Icon::Trap, " built a trap for hares"),
@@ -722,6 +772,14 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             let line = vec![who(e.forager_id), say(text)];
             told(Icon::Hut, &[e.forager_id], line)
         }
+        ValleyEvent::Mended(e) => Told {
+            at: state.huts.get(e.hut_id).map(|h| h.position),
+            ..told(
+                Icon::Hut,
+                &[e.forager_id],
+                vec![who(e.forager_id), say(" mended their shelter")],
+            )
+        },
         ValleyEvent::Hunt(e) => {
             let (icon, text) = match e.news {
                 // Told when they find it.
@@ -922,10 +980,13 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Made(e) => e.minute,
         ValleyEvent::Sale(e) => e.minute,
         ValleyEvent::Skill(e) => e.minute,
+        ValleyEvent::Told(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
         ValleyEvent::Clothes(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,
+        ValleyEvent::Mended(e) => e.minute,
+        ValleyEvent::Buried(e) => e.minute,
         ValleyEvent::Hunt(e) => e.minute,
         _ => state.minute,
     }

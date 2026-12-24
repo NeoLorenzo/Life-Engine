@@ -14,7 +14,7 @@ use valley_core::social::{choose_camp_flag, new_group};
 use valley_core::ties::{NO_TIE, Tie};
 use valley_core::units::{Cm, Kcal, Kg, Minute, PerMille, PointCm};
 
-use crate::common::{give_shelter, teach};
+use crate::common::{give_shelter, make_it, teach};
 
 const EVENING: i64 = 1_440 + 1_200;
 const NEXT_NIGHT: i64 = 2 * 1_440 + 1_300;
@@ -189,7 +189,10 @@ fn someone_who_resents_their_camp_goes_to_live_with_friends() {
     }
     let next = step_valley(&s, Minute(NEXT_NIGHT));
     assert_eq!(camp_of(&next, 0), Some(1));
-    assert_eq!(next.foragers[0].position, next.foragers[0].hearth);
+    assert!(
+        next.foragers[0].position == next.foragers[0].hearth
+            || next.foragers[0].position == next.groups[1].flag
+    );
     assert!(distance(next.foragers[0].hearth, next.groups[1].flag).0 < 4_000);
     assert!([1, 2, 3].iter().all(|&id| camp_of(&next, id) == Some(0)));
     books_balance(&next);
@@ -284,8 +287,7 @@ fn good_houses_do_not_hold_a_camp_to_empty_water_when_no_bark_peels() {
     fish_out(&mut s, 340_000);
     for id in 0..8 {
         let hut = give_shelter(&mut s, id, 1);
-        s.huts[hut].tier = Tier::PostHouse;
-        s.huts[hut].becomes = Tier::PostHouse;
+        make_it(&mut s, hut, Tier::PostHouse);
         teach(&mut s.foragers[id], Skill::LeanTo);
         teach(&mut s.foragers[id], Skill::BarkHut);
         teach(&mut s.foragers[id], Skill::PostHouse);

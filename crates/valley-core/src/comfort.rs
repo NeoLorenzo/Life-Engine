@@ -9,7 +9,7 @@ use crate::body::heat_made;
 use crate::config::ValleyConfig;
 use crate::engine::{Forager, ValleyState};
 use crate::forager::at_hearth;
-use crate::huts::{Hut, Tier, hut_over, parts};
+use crate::huts::{Hut, Tier, hut_over, parts, wind_kcal_per_hour};
 use crate::kin::can_walk;
 use crate::leaves::{bed_parts, cover_of, for_body};
 use crate::nature::trait_factor;
@@ -199,6 +199,20 @@ pub fn of_a_better_roof(state: &ValleyState, id: usize, tier: Tier) -> i64 {
     }
     sleepers_in(state, hut)
         .map(|p| worth(config, p, gain))
+        .sum()
+}
+
+/// What it is worth in comfort to all who sleep under `hut` that it keeps out `gain` more of the
+/// wind, as [`worth`] has it.
+pub(crate) fn of_a_mended_roof(state: &ValleyState, hut: &Hut, gain: PerMille) -> i64 {
+    let config = &state.config;
+    let cover = roof_part(Some((hut.tier, gain)), Some(0));
+    sleepers_in(state, hut)
+        .map(|p| {
+            let warm =
+                warmer(config, wind_kcal_per_hour(&state.felt, p)) * i64::from(gain.0) / 1_000;
+            worth(config, p, cover + warm)
+        })
         .sum()
 }
 

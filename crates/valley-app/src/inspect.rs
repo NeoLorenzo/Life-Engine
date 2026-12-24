@@ -1,6 +1,7 @@
 //! The things of a camp under the pointer: which one it is, and what is in it.
 
 use glam::{Vec2, Vec3};
+use valley_core::burial::Offering;
 use valley_core::food::FoodKind;
 use valley_core::huts::Tier;
 use valley_core::store_tiers::StoreTier;
@@ -12,6 +13,7 @@ use crate::goods::{Flesh, food_hanging};
 use crate::ground::Ground;
 use crate::pick::Drawn;
 use crate::plants::{PlantKind, PlantState};
+use crate::ruin::{BARK, LOGS, POLES, TIES};
 use crate::shelter;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 use crate::traps::TrapSnap;
@@ -64,6 +66,8 @@ pub enum Found {
     Skins(usize),
     /// A hare trap, by its place in centimetres.
     Trap(i32, i32),
+    /// Someone dead, or their grave.
+    Grave(usize),
 }
 
 impl Found {
@@ -107,6 +111,15 @@ fn part(plot: &Plot, z: f32, half: Vec2) -> Plot {
         mid: plot.at(0.0, z),
         way: plot.way,
         half,
+    }
+}
+
+/// How long ago something was, in whole days.
+fn days_ago(days: f32) -> String {
+    match days as i32 {
+        ..=0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        n => format!("{n} days ago"),
     }
 }
 
@@ -258,6 +271,15 @@ impl Scene<'_> {
                 };
                 (plot, 0.5)
             }
+            Found::Grave(person) => {
+                let grave = self.snap.graves.iter().find(|g| g.person == person)?;
+                let plot = Plot {
+                    mid: grave.shown(self.camps)?,
+                    way: grave.along(),
+                    half: grave.half(),
+                };
+                (plot, grave.high())
+            }
         })
     }
 
@@ -283,6 +305,7 @@ impl Scene<'_> {
         all.extend(self.snap.traps.iter().map(|t| Found::trap(t.at)));
         let fallen = self.snap.hunt.carcasses.iter();
         all.extend(fallen.map(|c| Found::Carcass(c.carcass.deer)));
+        all.extend(self.snap.graves.iter().map(|g| Found::Grave(g.person)));
         all.extend(self.world.plants.near_index(near, 12.0).filter_map(|i| {
             let kind = self.world.plants.get(i)?.kind;
             (kind == PlantKind::WoodPile).then_some(Found::Pile(i))
@@ -583,7 +606,43 @@ impl Scene<'_> {
                     line("Cover", leaves(share * hut.cover_kg as f32));
                     line("Covered", format!("{:.0}%", share * 100.0));
                 }
+                if let Some(ruin) = hut.ruin {
+                    line("Came down", days_ago(ruin.days));
+                    line("Poles left", kilos(hut.wood_kg as f32));
+                    if hut.whole[0] > 0.0 {
+                        line("Bark left", format!("{:.0} m²", hut.bark_m2));
+                    }
+                    if hut.whole[1] > 0.0 {
+                        line("Logs left", hut.logs.to_string());
+                    }
+                    line("Built by", of(hut.builder_id));
+                    return Some(Facts {
+                        title: format!("Fallen {}", kind_name(hut.tier).to_lowercase()),
+                        short: days_ago(ruin.days),
+                        lines,
+                    });
+                }
                 let (now, will) = (hut.now(), hut.will());
+                if now.is_some() {
+                    let wear = &hut.wear;
+                    for (what, k, there) in [
+                        ("Poles gone bad", POLES, true),
+                        ("Ties gone loose", TIES, true),
+                        ("Bark split", BARK, hut.whole[0] > 0.0),
+                        ("Posts rotted", LOGS, hut.whole[1] > 0.0),
+                    ] {
+                        if there {
+                            line(what, format!("{:.0}%", wear.bad[k] * 100.0));
+                        }
+                    }
+                    if let Some(up) = wear.mending {
+                        line("Being mended", format!("{:.0}% done", up * 100.0));
+                    }
+                    let new = wear.renewed.into_iter().fold(0.0, f32::max);
+                    if new > 0.0 {
+                        line("Mended so far", format!("{:.0}% new parts", new * 100.0));
+                    }
+                }
                 if hut.becomes != hut.tier {
                     line("Becomes", kind_name(will.tier).to_string());
                 }
@@ -613,6 +672,53 @@ impl Scene<'_> {
                     format!("for {}, frame {:.0}% done", hut.planned, hut.up * 100.0)
                 };
                 (kind_name(now.unwrap_or(will).tier), short)
+            }
+            Found::Grave(person) => {
+                let g = self.snap.graves.iter().find(|g| g.person == person)?;
+                let names = |ids: Vec<usize>| {
+                    let all: Vec<String> = ids.into_iter().map(of).collect();
+                    all.join(", ")
+                };
+                line(
+                    "Who",
+                    format!("{}, {:.0} years old", of(person), g.age_years.floor()),
+                );
+                line("Died", days_ago(g.days_dead));
+                match g.buried {
+                    Some((days, _)) => {
+                        line("Buried", days_ago(days));
+                        line("By", names(g.hands.iter().map(|h| h.0).collect()));
+                        let minutes: i64 = g.hands.iter().map(|h| h.1).sum();
+                        line("Work", format!("{:.1} hours", minutes as f32 / 60.0));
+                        for (giver, gift) in &g.gifts {
+                            let what = match gift {
+                                Offering::Antler => "a pair of antlers",
+                                Offering::Axe(_) => "an axe",
+                            };
+                            line("Laid in", format!("{what}, by {}", of(*giver)));
+                        }
+                        if g.stood > 0 {
+                            line("Stood here", count(g.stood, "person", "people"));
+                        }
+                    }
+                    None if g.way.is_some() => {
+                        line(
+                            "Being buried by",
+                            names(g.hands.iter().map(|h| h.0).collect()),
+                        );
+                        line("Grave", format!("{:.0}% done", g.done * 100.0));
+                    }
+                    None => line("Buried", "not yet".to_string()),
+                }
+                if g.wood_kg > 0 {
+                    line("Branches over it", kilos(g.wood_kg as f32));
+                }
+                let title = if g.way.is_some() {
+                    "Grave"
+                } else {
+                    "Someone dead"
+                };
+                (title, of(person))
             }
             Found::Fire(x, z) => {
                 let fire = self.camps.fires.iter().find(|f| key_of(f.at) == (x, z))?;
@@ -846,6 +952,78 @@ mod tests {
     }
 
     #[test]
+    fn a_grave_can_be_pointed_at_and_tells_who_lies_there() {
+        let settings = crate::settings::RunSettings {
+            world_km: 2,
+            founders: 12,
+            ..Default::default()
+        };
+        let cfg = settings.to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = valley_core::engine::create_valley_with_shore(cfg, true).expect("valley");
+        let bed = crate::snapshot::take_bed(&mut state);
+        let world = crate::snapshot::extract_static_world(1, &state, bed);
+        let mut seen = crate::plants::PlantsSeen::new(&state);
+        let history = &mut crate::snapshot::HistoryCache::default();
+        let mut snap =
+            crate::snapshot::extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+        let home = plan(Vec3::from_array(snap.persons[0].world_pos));
+        let at = home + Vec2::new(40.0, 0.0);
+        snap.graves = vec![crate::graves::GraveSnap {
+            person: 4,
+            group_id: None,
+            height_cm: 165,
+            weight_kg: 60,
+            age_years: 31.4,
+            at,
+            days_dead: 200.0,
+            carrier: None,
+            way: Some(valley_core::burial::Way::Pit),
+            done: 1.0,
+            wood_kg: 0,
+            buried: Some((199.0, 2.2)),
+            hands: vec![(0, 90), (2, 150)],
+            gifts: vec![(2, Offering::Antler)],
+            stood: 3,
+        }];
+        let mut camps = Camps::default();
+        camps.update(&world, &snap);
+        let works = Works::default();
+        let scene = Scene {
+            world: &world,
+            snap: &snap,
+            camps: &camps,
+            works: &works,
+            second: snap.minute as f64 * 60.0,
+        };
+        let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+        let foot = Ground::new(&world.nav.mesh, half_cm).height(at.x, at.y);
+        camera.target = Vec3::new(at.x, foot + 0.1, at.y);
+        (camera.distance, camera.pitch) = (8.0, 1.3);
+        let size = Vec2::new(1_200.0, 800.0);
+        let (px, _) = camera
+            .project_to_screen(camera.target, size)
+            .expect("in view");
+        assert_eq!(scene.under(&camera, px, size), Some(Found::Grave(4)));
+        let facts = scene.facts(Found::Grave(4)).expect("facts");
+        let told = |what: &str| {
+            let line = facts.lines.iter().find(|(name, _)| name == what);
+            line.map_or("", |(_, said)| said.as_str())
+        };
+        assert!(told("Who").ends_with("31 years old"), "{facts:?}");
+        assert!(
+            told("By").contains('1') && told("By").contains('3'),
+            "{facts:?}"
+        );
+        assert_eq!(told("Work"), "4.0 hours");
+        assert!(
+            told("Laid in").starts_with("a pair of antlers"),
+            "{facts:?}"
+        );
+        assert_eq!(told("Stood here"), "3 people");
+    }
+
+    #[test]
     fn a_roof_hides_who_is_under_it_from_behind_and_not_from_the_open_front() {
         let settings = crate::settings::RunSettings {
             world_km: 2,
@@ -857,7 +1035,8 @@ mod tests {
         let mut state = valley_core::engine::create_valley_with_shore(cfg, true).expect("valley");
         let bed = crate::snapshot::take_bed(&mut state);
         let mut workspace = valley_core::engine::ValleyWorkspace::for_valley(&state);
-        let noon = valley_core::units::Minute(3 * 1_440 + 720);
+        // Later they have closed all their shelters, or used the poles of the open ones again.
+        let noon = valley_core::units::Minute(1_440 + 720);
         valley_core::engine::advance_valley_with_cache(&mut state, noon, &mut workspace);
         let world = crate::snapshot::extract_static_world(1, &state, bed);
         let mut seen = crate::plants::PlantsSeen::new(&state);

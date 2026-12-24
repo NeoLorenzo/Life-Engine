@@ -2,6 +2,7 @@
 //! Whoever knows of it can cut meat off it with a flake and carry it home, with its hide, antlers,
 //! sinews and some bones.
 
+use crate::burial::antlers_in_graves;
 use crate::config::ValleyConfig;
 use crate::cord::cut;
 use crate::deer::{Antlers, Deer, Species, shoulder_mm};
@@ -338,6 +339,7 @@ pub(crate) fn faults(state: &ValleyState) -> Vec<String> {
     let used = &state.clothes_used;
     let used = [used.hides, 0, used.bone_grams, used.sinew_grams];
     owned.iter_mut().zip(used).for_each(|(a, b)| *a += b);
+    owned[1] += antlers_in_graves(state);
     for i in 0..4 {
         if c.had[i] != c.taken[i] + c.wasted[i] + lying[i] || c.taken[i] != owned[i] {
             faults.push(format!(

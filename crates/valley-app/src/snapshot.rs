@@ -33,7 +33,9 @@ use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
+use crate::evening::{EveningDetail, lap_of};
 use crate::fibre::Fibre;
+use crate::graves::{GraveSnap, graves_of};
 use crate::ground::Ground;
 use crate::hunt::HuntSnap;
 use crate::inspect::bed_name;
@@ -41,6 +43,7 @@ use crate::landscape::{Land, build_land};
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
 use crate::people::Carrying;
 use crate::plants::{PlantScene, PlantState, PlantsSeen, drawn_plants};
+use crate::ruin::{Ruin, Wear};
 use crate::season::SkyParams;
 use crate::shelter::Shape;
 use crate::sky_look::{SkyLook, lake_ids};
@@ -133,6 +136,8 @@ pub struct PersonSnap {
     pub height_cm: i32,
     pub weight_kg: i32,
     pub carried_by: Option<usize>,
+    /// Whose lap they sleep on.
+    pub on_lap_of: Option<usize>,
     pub walking: bool,
     /// The plant or stone being worked at.
     pub plant: Option<usize>,
@@ -144,6 +149,8 @@ pub struct PersonSnap {
     pub goods: Goods,
     /// Who keeps the stock of their household.
     pub household: usize,
+    /// Whether they dig a grave or stand at one.
+    pub at_grave: bool,
     /// The shelter they have a place in, and the one they are building.
     pub roof: Option<usize>,
     pub frame: Option<usize>,
@@ -189,6 +196,9 @@ pub struct HutSnap {
     pub cover_kg: i32,
     /// Nobody lives there any more.
     pub abandoned: bool,
+    pub wear: Wear,
+    /// It came down.
+    pub ruin: Option<Ruin>,
 }
 
 impl HutSnap {
@@ -199,7 +209,8 @@ impl HutSnap {
 
     /// What it will be when the work on it is done.
     pub fn will(&self) -> Shape {
-        Shape::new(self.becomes, self.sleeps.max(self.planned))
+        let fell = self.ruin.map_or(0, |r| r.places);
+        Shape::new(self.becomes, self.sleeps.max(self.planned).max(fell))
     }
 }
 
@@ -300,6 +311,7 @@ pub struct FollowedDetail {
     pub total_ties: usize,
     pub close_ties: usize,
     pub top_ties: Vec<TieSummary>,
+    pub evening: EveningDetail,
     pub active_route_line: Vec<[f32; 3]>,
     pub remembered_ways: Vec<Vec<[f32; 3]>>,
 }
@@ -417,6 +429,8 @@ pub struct LiveSnapshot {
     pub hares: Hares,
     pub deer: Deers,
     pub traps: Vec<TrapSnap>,
+    /// Everyone who died.
+    pub graves: Vec<GraveSnap>,
     pub hunt: HuntSnap,
     pub fibre: Fibre,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
@@ -976,6 +990,7 @@ pub fn extract_live_snapshot(
             height_cm: p.nature.height_cm.0,
             weight_kg: p.nature.weight_kg.0,
             carried_by,
+            on_lap_of: lap_of(state, p),
             walking,
             plant: plant_at_work(state, p.id, state.minute).or_else(|| tree_picked(state, p)),
             carrying: carrying_of(state, p, &goods),
@@ -984,6 +999,10 @@ pub fn extract_live_snapshot(
             store_kcal: share_kcal(state, p.id),
             goods,
             household: p.household,
+            at_grave: p
+                .task
+                .as_ref()
+                .is_some_and(|t| t.reason.is_burial() && t.kind != TaskKind::Walk),
             roof: hut_over(state, p.id),
             frame: p
                 .task
@@ -1077,10 +1096,12 @@ pub fn extract_live_snapshot(
         let raw_dir = Vec3::new(way.x, 0.0, way.y);
         let proj = raw_dir - n_vec * raw_dir.dot(n_vec);
         let door_dir = proj.normalize_or(Vec3::Z).to_array();
+        let places = h.fallen.map_or(h.sleeps, |f| f.sleeps);
         let frames = [
-            parts(&state.config, h.tier, h.sleeps),
-            parts(&state.config, h.becomes, h.planned.max(h.sleeps)),
+            parts(&state.config, h.tier, places),
+            parts(&state.config, h.becomes, h.planned.max(places)),
         ];
+        let up = frame_up(state, h);
         let sheets = |bark: Cm| bark.0 as f32 * 0.01 * STRIP_WIDE_M;
         huts.push(HutSnap {
             builder_id: h.builder_id,
@@ -1097,10 +1118,12 @@ pub fn extract_live_snapshot(
             bark_m2: sheets(h.bark),
             logs: h.logs.max(0) as usize,
             whole: [sheets(frames[1].bark), frames[1].logs as f32],
-            up: frame_up(state, h),
+            up,
             covered: h.leaves.0 as f32 / h.full_cover(&state.config).0.max(1) as f32,
             cover_kg: h.full_cover(&state.config).0,
             abandoned,
+            wear: Wear::of(state, h, up),
+            ruin: Ruin::of(state, h),
         });
     }
 
@@ -1165,6 +1188,7 @@ pub fn extract_live_snapshot(
         hares: state.hares.clone(),
         deer: state.deer.clone(),
         traps: traps_of(state, half_cm),
+        graves: graves_of(state, half_cm),
         hunt: HuntSnap::of(state, half_cm),
         fibre: Fibre::of(state, plants_seen),
         plant_changes,
@@ -1354,6 +1378,7 @@ fn extract_followed_detail(
         total_ties,
         close_ties,
         top_ties: ties_vec,
+        evening: EveningDetail::of(state, p),
         active_route_line,
         remembered_ways,
     }
@@ -1414,6 +1439,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::WarmingUp) => "Warming up",
         Some(ActionReason::GoingHomeToWarmUp) => "Going home to warm up",
         Some(ActionReason::OutOfTheRain) => "Sheltering from the rain",
+        Some(ActionReason::GoingToTheFire) => "Going to sit by the fire",
         Some(ActionReason::FillingALoad) => "Filling a load",
         Some(ActionReason::Satiated) => "Satiated",
         Some(ActionReason::WaitingToSwap) => "Waiting to swap",
@@ -1492,6 +1518,15 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingHomeToImprove(_)) => "Going to close their shelter",
         Some(ActionReason::FetchingPolesToImprove(Tier::PostHouse)) => "Fetching poles for a house",
         Some(ActionReason::FetchingPolesToImprove(_)) => "Fetching poles for a bark hut",
+        Some(ActionReason::MendingAShelter(_)) => "Mending their shelter",
+        Some(ActionReason::GoingHomeToMend(_)) => "Going home to mend their shelter",
+        Some(ActionReason::FetchingPolesToMend(_)) => "Fetching poles to mend their shelter",
+        Some(ActionReason::GoingToBuryTheDead) => "Going to bury someone",
+        Some(ActionReason::CarryingTheDead) => "Carrying someone to their grave",
+        Some(ActionReason::DiggingAGrave) => "Digging a grave",
+        Some(ActionReason::CoveringTheDead) => "Covering someone with branches and earth",
+        Some(ActionReason::GoingToAGrave) => "Going to a grave",
+        Some(ActionReason::StandingAtAGrave) => "Standing at a grave",
         Some(ActionReason::PeelingBark) => "Peeling bark to tie with",
         Some(ActionReason::CuttingNettles) => "Cutting nettles for cord",
         Some(ActionReason::TwistingCord) => "Twisting cord",

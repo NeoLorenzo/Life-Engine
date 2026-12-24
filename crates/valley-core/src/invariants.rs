@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::cooking::built_wood;
 use crate::engine::{DeathCause, Forager, ValleyEvent, ValleyState};
+use crate::evenings::talk_violations;
 use crate::food::carried_kcal;
 use crate::gathering::Picking;
 use crate::geometry::distance;
@@ -16,12 +17,13 @@ use crate::household::holds_stock;
 use crate::kin::are_kin_foragers;
 use crate::lifecycle::{age_of, body_age, fate_draws};
 use crate::lore::lore_violations;
-use crate::nature::{derive_nature, nature_violations};
+use crate::nature::{PersonNature, derive_nature, nature_violations};
 use crate::nursing::milk_only;
 use crate::skills::{MakingCheck, skill_violations};
 use crate::spear::held;
 use crate::store_tiers::overfull;
 use crate::stores::store_kcal;
+use crate::tales::tale_violations;
 use crate::tasks::TaskKind;
 use crate::ties::tie_violations;
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
@@ -389,7 +391,10 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             format!("valley spears do not add up: {spears:?}"),
         ));
     }
-    for err in lore_violations(state) {
+    let told = tale_violations(state)
+        .into_iter()
+        .chain(talk_violations(state));
+    for err in lore_violations(state).into_iter().chain(told) {
         violations.push(InvariantViolation::new(
             InvariantKind::StructuralBounds,
             err,
@@ -471,7 +476,11 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         ));
     }
     let hunting = crate::weapons::faults(state);
-    for fault in hunting.into_iter().chain(crate::carcass::faults(state)) {
+    for fault in hunting
+        .into_iter()
+        .chain(crate::carcass::faults(state))
+        .chain(crate::burial::faults(state))
+    {
         violations.push(InvariantViolation::new(
             InvariantKind::HuntingConservation,
             fault,
@@ -566,7 +575,13 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             let mut draw = person.nature.body_draw();
             draw.age_milli = expected_age;
             draw.pregnant = person.pregnancy.is_some();
-            if person.nature != derive_nature(config, &draw) {
+            // Snow slows them down for as long as they stand in it.
+            let pace = person.nature.pace;
+            let grown = PersonNature {
+                pace,
+                ..derive_nature(config, &draw)
+            };
+            if person.nature != grown || !(1..=1_000).contains(&pace.0) {
                 violations.push(InvariantViolation::new(
                     InvariantKind::GenerationConsistency,
                     format!("person {} grown body differs", person.id),

@@ -35,6 +35,8 @@ fn camp(founders: i32, seed: u32, day: i64, hour: i64) -> ValleyState {
     let mut cfg = ValleyConfig::default().sized(Cm(300_000)).skilled();
     cfg.founders = founders;
     cfg.seed = seed;
+    // What people do about the cold has tests of its own, and leaves less time for hunting.
+    cfg.weather = false;
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = start;
     s.queue = WakeQueue::new();

@@ -22,6 +22,7 @@ use valley_core::units::PointCm;
 use valley_core::view::PlaceKind;
 
 use crate::camp::{Camps, Goods, Hung, Item, Piece, plan, right_of, skins_carried, tied_m};
+use crate::evening::Sitting;
 use crate::fibre::cut_spot;
 use crate::flora;
 use crate::goods::{Flesh, hung_at, loose_at};
@@ -187,7 +188,11 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         low: matches!(
             goods.building,
             Some((Structure::Floor | Structure::Crib, _))
-        ),
+        ) || doing(ActionReason::DiggingAGrave)
+            || doing(ActionReason::CoveringTheDead),
+        body: state.dead.iter().any(|d| d.carrier == Some(p.id)),
+        antler: doing(ActionReason::DiggingAGrave)
+            && p.hunting.bag.antlers + p.hunting.kept.antlers > 0,
         high: false,
         fallen: false,
         axe: p.axe.is_some(),
@@ -202,6 +207,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         fruit_up: None,
         thrust: None,
         act: Act::of(state, p),
+        sitting: Sitting::of(state, p),
         throwing: None,
         with_bow: false,
         spears: if goods.spears > 0 {
@@ -1322,7 +1328,7 @@ mod tests {
                 for p in before
                     .persons
                     .iter()
-                    .filter(|p| p.task == Some(TaskKind::Gather))
+                    .filter(|p| p.task == Some(TaskKind::Gather) && p.work.is_some())
                 {
                     let doing = works.of(p.id).expect("shown");
                     let more = doing.with.sticks - first[&p.id];

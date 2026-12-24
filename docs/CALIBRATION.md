@@ -870,7 +870,7 @@ Measured before this step was joined with the others of the day; the chances of 
 | `post_house_logs`, `post_house_place_logs` | 7, and 1 a sleeper | Corner and ridge posts, ridge and wall beams | Derived |
 | `post_house_place_dm2` | 1.8 m² a sleeper | Near the 20 square feet a person that Cook and Heizer (1965) are cited for [145]; their own formula was not checked | Second-hand |
 | `post_house_minutes_per_m2` | 300 minutes | A reconstructed Mesolithic house at Howick went up in a fortnight [146]; one dug into the ground at Toruń took about 64 person-days with a ground stone axe [147]. Those are larger and heavier. This one is not dug in and has no turf | **Estimate, on the low side** |
-| `post_house_days` | 900 days | Howick stood about eight years [146]; Toruń was still sound after four with slight repair [147]. Nobody here repairs | Estimate |
+| `post_house_days` | 900 days | Howick stood about eight years [146]; Toruń was still sound after four with slight repair [147]. This is how long one stands that nobody mends | Estimate |
 | Lean-to: chance of the idea, per mille | 200 a night in the open | An easy idea, as the owner asked | Judgment |
 | Bark hut: the same | 50 each time they peel bark, and up to 50 a night under a lean-to, by how uncomfortable they are | Need or related work | Judgment |
 | Post house: the same | 100 each time they work with an axe or on one | Related work | Judgment |
@@ -1158,6 +1158,133 @@ Sources added for step 19.17:
 145. Lewis, 2019: sharing pleasures, on the Mbendjele. https://discovery.ucl.ac.uk/10177703/1/Lewis%202019%20Sharing_Pleasures_ch7.pdf
 146. Krisciunas and Carona, 2015: at what distance can the human eye detect a candle flame? Read as a search summary. https://arxiv.org/abs/1507.06270
 
+## Wear, mending and burial, 2026-12-23
+
+What it does is in the [spec](DELTA_SPEC_WEAR_AND_BURIAL.md). The lifetimes themselves (`hut_days`, `bark_hut_days`, `post_house_days`, `hut_cover_days`) are not changed here.
+
+| Setting | Default | Basis | Quality |
+|---|---|---|---|
+| `hut_fall_per_mille` | 500 | A shelter comes down once fewer than half its poles or ties are sound. Roofs sag and fall when the posts that hold them rot ([Friesem et al. 2014](https://edisciplinas.usp.br/pluginfile.php/4936226/mod_resource/content/1/Where%20are%20the%20roofs%20%28Friesem%20et%20al%202014%29.pdf)); no source gives a share | Estimate |
+| Loss a day | So that an untouched shelter falls on the last day of its lifetime | Untreated stakes in the ground last one to four years ([Springer](https://link.springer.com/article/10.1186/s10086-021-01976-6), [US Forest Service](https://research.fs.usda.gov/treesearch/33204)), so half a year for a lean-to is short and 900 days for a house is inside the range | Derived |
+| Poles, ties, bark and logs go at one pace | | No source separates them for a hut | Judgment |
+| Loss of a ruin | The same pace | A birch log on the forest floor loses about 6.6% of what is left each year (Shorohova 2008), so thick wood lies far longer than this. Thin poles, sticks and bark go faster | Estimate, **too fast for the logs of a house** |
+| `hut_mend_minutes` | 30 minutes | To look it over and get at the bad parts, besides the work on each part | Estimate |
+| `grave_minutes` | 240 minutes | A shallow pit for a grown body of 60 kg, and filling it, with an antler. **No source found** for how deep these graves were dug or how fast people dig with antler | Estimate |
+| `grave_bare_hands_per_mille` | 2,000 | Twice as long without an antler. Red deer antler works as a mattock in replication ([study](https://www.researchgate.net/publication/367617837)) | Estimate |
+| `grave_cover_minutes`, `grave_cover_wood` | 120 minutes, 40 kg | Branches and earth over a grown body | Estimate |
+| `grave_away_cm`, `body_near_cm` | 40 m, 60 m | Early forager burials lie under or beside a camp ([review](https://pmc.ncbi.nlm.nih.gov/articles/PMC6971134)); Skateholm's 87 graves lie beside a settlement | Estimate |
+| `body_minutes_per_day` | 60 minutes | As much as a whole life of comfort is worth to someone who has none | Judgment |
+| `mourning_days` | 7 days | Grief brings tiredness and withdrawal ([study of people today](https://pmc.ncbi.nlm.nih.gov/articles/PMC3384448/table/T1)); no figure for foragers | Estimate |
+| `graveside_minutes` | 30 minutes | | Estimate |
+| A mound sinks in 2 years and is green in 1; leaves hide an unburied body in 60 days | Drawing only | | Estimate |
+
+Sources were read as search extracts or in part, not in full.
+
+Measured with wear and mending (`cargo run --release -p valley-cli --example wear`, wall times on a busy machine, no burial yet):
+
+| Seed | Days | Alive (starved / deaths) | Build h | Mend h | Standing [L, B, H] | Empty [L, B, H] | Roofed | Wall s |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 90 | 43 (1 / 2) | 38 | 4 | [0, 5, 0] | [0, 0, 0] | 13 / 43 | 40.5 |
+| 2 | 90 | 43 (0 / 0) | 63 | 1 | [1, 9, 0] | [0, 0, 0] | 30 / 43 | 41.7 |
+| 3 | 90 | 41 (0 / 1) | 19 | 1 | [4, 1, 0] | [3, 0, 0] | 13 / 41 | 69.8 |
+| 4 | 90 | 43 (0 / 0) | 118 | 10 | [0, 10, 0] | [0, 4, 0] | 31 / 43 | 153.8 |
+| 5 | 90 | 42 (1 / 1) | 54 | 3 | [0, 8, 0] | [0, 0, 0] | 25 / 42 | 91.1 |
+| 6 | 90 | 41 (1 / 1) | 30 | 2 | [1, 4, 0] | [0, 0, 0] | 12 / 41 | 61.6 |
+| 1 | 270 | 55 (1 / 5) | 629 | 55 | [2, 8, 6] | [21, 16, 2] | 54 / 55 | 337.0 |
+| 2 | 270 | 48 (0 / 7) | 239 | 55 | [0, 13, 0] | [7, 9, 0] | 39 / 48 | 333.0 |
+
+Mending stays a small share of building hours (21 h against 322 h over 90 days across seeds 1 to 6; 55 h against 629 h and 239 h over 270 days in seeds 1 and 2).
+
+Building takes off around day 80 to 90, so how many have a roof on day 90 hangs on a few days and says little. Over
+120 days in the joined valley, with wear and with next to none (`hut_fall_per_mille` at 999), the same build:
+
+| Seed | Person-days under a roof, wear | none | Roofed on day 120, wear | none |
+|---|---|---|---|---|
+| 1 | 355 ‰ | 264 ‰ | 43 / 49 | 25 / 49 |
+| 2 | 249 ‰ | 321 ‰ | 23 / 46 | 42 / 46 |
+| 3 | 194 ‰ | 594 ‰ | 41 / 44 | 41 / 44 |
+| 4 | 440 ‰ | 486 ‰ | 45 / 50 | 44 / 50 |
+| 5 | 248 ‰ | 189 ‰ | 27 / 49 | 22 / 49 |
+| 6 | 226 ‰ | 183 ‰ | 37 / 49 | 17 / 48 |
+
+More in three valleys and fewer in three: six valleys show no lasting loss of roofs to wear, only that small
+changes send a valley another way.
+
+Five years of 90 days, seeds 1 to 3, with wear (joined at f24920c) and before it:
+
+| Seed | Alive, wear | before | Starved, wear | before | Died, wear | before |
+|---|---|---|---|---|---|---|
+| 1 | 57 | 60 | 3 | 1 | 7 | 6 |
+| 2 | 52 | 52 | 0 | 1 | 12 | 15 |
+| 3 | 53 | 51 | 0 | 2 | 13 | 14 |
+
+With burial as well (`--example wear`, 2026-12-24):
+
+| Seed | Days | Alive (starved / deaths) | Build h | Mend h | Bury h | Roofed | Dead: buried, just died, never found | Median days to burial |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 90 | 44 (0 / 1) | 70 | 3 | 0 | 32 / 44 | 0, 1, 0 | |
+| 2 | 90 | 43 (0 / 0) | 63 | 1 | 0 | 30 / 43 | | |
+| 3 | 90 | 41 (0 / 1) | 38 | 4 | 9 | 13 / 41 | 1, 0, 0 | 0.3 |
+| 4 | 90 | 43 (0 / 0) | 118 | 10 | 0 | 31 / 43 | | |
+| 5 | 90 | 43 (0 / 0) | 41 | 1 | 0 | 23 / 43 | | |
+| 6 | 90 | 41 (1 / 1) | 37 | 2 | 0 | 14 / 41 | 0, 0, 1 | |
+| 1 | 450 | 58 (3 / 12) | 512 | 109 | 115 | 55 / 58 | 12, 0, 0 | 0.4 |
+| 2 | 450 | 53 (0 / 12) | 555 | 138 | 111 | 41 / 53 | 12, 0, 0 | 0.4 |
+| 3 | 450 | 53 (1 / 15) | 492 | 113 | 123 | 52 / 53 | 15, 0, 0 | 0.3 |
+
+Within five years someone had buried every one of the 39 dead, always in a pit. Branches are only used by
+whoever has 40 kg of wood to spare and would have less work that way; so far that happened in the tests only, and
+which of the two was missing in the valleys was not measured. That everybody is buried is more than the finds
+suggest (loose bones in the waste at Vedbæk). A burial takes nine hours of work in all. About as many people live
+and starve as with wear alone.
+
+Speed: the first year of seed 2, twice each, took 16.4 s and 23.4 s with wear alone (f24920c) and 22.1 s and 18.4 s with burial, on a busy
+machine: no difference that can be told from the noise. Nobody died in that year. Speed before wear is not
+compared.
+
+## Evenings by the fire, 2026-12-24
+
+After dark people go and sit at one fire, their own camp's or another's, and tell each other what happened ([spec](DELTA_SPEC_EVENINGS.md)). Wiessner's paper itself was not read (it is behind a check for robots): her figures come from the press release and a review [147, 148].
+
+| Quantity | Value | Source and range | Basis |
+| --- | --- | --- | --- |
+| Who sits together | Families keep their hearth; whoever likes the company at another fire better goes there | Ju/'hoansi hearths are one for each family, and people often gathered at one of them at night, up to 15 on most nights [147] | Read; how strongly company draws is a judgment |
+| What is told at night | See below | Stories 81%, complaints and gossip 7%, economic matters 4%; by day 6%, 34% and 31% [147] | Read |
+| Whom stories are about | People they know, living and dead | Mostly known people: hunts, marriages, births, getting lost, disputes, travels; told by men and women [147, 148] | Read |
+| When people go to sleep | As before this step: 459 minutes asleep | 5.7 to 7.1 hours asleep, from about 3.3 hours after sunset (sources of step 17.3) | Read |
+| How much there is to tell, and for how many days it is news | Death 100, 360 days; birth 100, 120; hunt 100, 30; journey 60, 20; gave or refused 40, 20; new skill 20, 10; catch 10, 3; picking 8, 2 | Set until people outweigh food, as above | Judgment |
+| `tale_minutes` | 12, half to one and a half times | None found; Wiessner counted only talks of more than 20 to 30 minutes, which may hold several tales | Judgment |
+| `hearsay_trust_per_mille` | 700, again for each further mouth | None found | Judgment |
+| `tales_remembered`; what a good or bad word is worth | 60; 120 minutes of acquaintance | None found | Judgment |
+
+Agta camps with more good storytellers cooperate more, and good storytellers are named nearly twice as often as people to live with [149]. Nothing in the simulation says so: it is something to look for.
+
+**Six valleys (seeds 1 to 6), without evenings (`4694c8b`) and with them:**
+
+| | 90 days, without | 90 days, with | 3 years, without | 3 years, with |
+| --- | --- | --- | --- | --- |
+| Alive, all six | 256 | 254 | 148 | 138 |
+| Starved, all six | 0 | 1 | 253 | 253 |
+| Minutes asleep; awake in the dark | 459; 288 | 458; 288 | 460; 280 | 460; 281 |
+| Minutes in the dark with four or more others within 3 m | 0 | 63 | 20 | 118 |
+| Skills of a grown-up | 12.5 | 10.5 | 21.0 | 20.7 |
+| People a grown-up has spent over 5 days with | 9.3 | 11.7 | 53.9 | 46.3 |
+| Wakes, all six | 2.16 million | 3.31 million | 54.0 million | 66.3 million |
+| Processor time, all six | 262 s | 225 s | 5,575 s | 5,603 s |
+| Peak memory, three valleys at once | 1,446 MB | 1,447 MB | 1,496 MB | 1,482 MB |
+
+- **Lives:** no difference that six valleys can show. Single valleys swing by up to 18 people either way.
+- **Skills spread a little slower at first.** People used to teach each other after dark from hearth to hearth, up to 20 m apart. Now they must sit at the same fire. With the old rule kept beside the gatherings a grown-up has 11.9 skills after 90 days. After three years there is no difference. The spread between valleys is wide (7 to 18 skills), so take these as rough.
+- **What is told over three years:** births, deaths, hunts, skills and journeys 72%, who gave or refused 17%, food 7%. In the first 90 days, when little has happened yet, it is about 40%, 31% and 26%. Gossip stays above Wiessner's 7%: there are no marriages, disputes or adventures to tell of, and no jokes.
+- **Stories outlive people:** after three years grown-ups hold tales of people now dead, passed on through up to seven mouths.
+- **Processor time** was measured on a busy computer: trust the wakes, not the seconds. How fast places with food become known was not measured.
+
+Sources added for this step:
+
+147. University of Utah on Wiessner, 2014, Embers of society: firelight talk among the Ju/'hoansi Bushmen. https://www.eurekalert.org/news-releases/518005 ; the paper, not read: https://doi.org/10.1073/pnas.1404212111
+148. Peaceful Societies, review of the same paper. https://peacefulsocieties.uncg.edu/?p=1001
+149. Smith et al., 2017: cooperation and the evolution of hunter-gatherer storytelling. https://pmc.ncbi.nlm.nih.gov/articles/PMC5717173
+
 ## Step 19.16: weather, and what cold and wet do to people, 2026-12-24
 
 The figures, with their sources numbered 1 to 16, stand in the [spec](DELTA_SPEC_WEATHER.md): the climate in section 1,
@@ -1189,4 +1316,29 @@ Three valleys over four winters (360 days), alive at day 90, 180 and 360:
 Nearly all who freeze do so between days 33 and 60 of a year, naked, by a lit fire, in wind at 1 to 6 °C, and most of them
 without a roof. A naked body there loses more than shivering makes, as the sources say. What was open to them: a bed, somebody
 to lie beside, the fire, wood, and for whoever had found out how, a lean-to or a bark hut. Nobody could dress: these valleys
-have no clothes yet. The weather was not softened for this.
+had no clothes yet. The weather was not softened for this.
+
+**With clothes** (sources 17 to 21 of the spec) the same six valleys had 22, 36, 26, 27, 12 and 15 alive after 90 days: next to
+no difference. Nobody knows clothes in the first winter, and later few have them. Most learn of the cape, but a valley takes only
+45 to 59 deer in ten years, a cape of hare skins has to be sewn, and in most valleys only a few people wear one.
+
+**Ten years of 90 days**, joined with burial, wear and evenings by the fire (`67dae83`), with weather and clothes:
+
+| Year | Seed 1: alive (frozen, starved, thirst, other) | Seed 2 | Seed 3 |
+| --- | --- | --- | --- |
+| 1 | 23 (20, 0, 0, 0) | 24 (17, 0, 0, 0) | 28 (13, 0, 0, 1) |
+| 2 | 28 (0, 1, 0, 1) | 27 (0, 0, 0, 3) | 29 (0, 4, 0, 1) |
+| 3 | 28 (0, 0, 0, 1) | 31 (0, 1, 0, 1) | 1 (10, 12, 3, 4) |
+| 4 | 17 (2, 7, 1, 2) | 30 (0, 0, 0, 2) | 1 |
+| 5 | 16 (0, 0, 0, 1) | 17 (0, 11, 2, 3) | 1 |
+| 6 | 15 (2, 0, 0, 1) | 18 (1, 0, 0, 0) | 1 |
+| 7 | 13 (1, 1, 0, 1) | 18 (0, 0, 0, 2) | 1 |
+| 8 | 13 (1, 0, 0, 0) | 16 (3, 0, 0, 1) | 1 |
+| 9 | 8 (1, 4, 0, 0) | 17 (0, 0, 0, 0) | 1 |
+| 10 | 8 (0, 0, 0, 0) | 10 (3, 2, 2, 2) | 1 |
+| All | 27, 13, 1, 7 | 24, 14, 4, 14 | 23, 16, 3, 6 |
+| `67dae83`, without weather | 29 alive | 44 alive | 57 alive |
+
+Without weather 65 starved in the three valleys together; with it 43 starved and 74 froze. Of the 74, 69 froze between days 40
+and 69 of a year and 50 in the first winter. In seed 3 the third winter took nearly everybody within four weeks: cold and hunger
+came together. Three valleys show how large the toll is, not which year it falls in.

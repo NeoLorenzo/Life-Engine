@@ -10,6 +10,7 @@ use crate::calendar::{is_daylight, window_day_index};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::config::ValleyConfig;
 use crate::engine::{Forager, ValleyState};
+use crate::evenings::fire_away_burns;
 use crate::forager::at_hearth;
 use crate::huts::{Tier, hut_over};
 use crate::kin::{can_walk, fire_warms};
@@ -208,11 +209,13 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
     let still = task.is_none_or(|task| !matches!(task.kind, TaskKind::Walk | TaskKind::Carried));
     let home = still && at_hearth(person);
     let roof = home.then_some(id).and_then(|id| hut_over(state, id));
-    let mut fire = if home && fire_warms(&state.foragers, &state.groups, person) {
-        FIRE
-    } else {
-        0
-    };
+    let guest = || fire_away_burns(&state.foragers, &state.groups, person).is_some();
+    let mut fire =
+        if still && (home || guest()) && fire_warms(&state.foragers, &state.groups, person) {
+            FIRE
+        } else {
+            0
+        };
     if let Some(hut) = roof {
         let hut = &state.huts[hut];
         let cover = i64::from(cover_of(config, hut).0);

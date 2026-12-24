@@ -10,6 +10,7 @@ use crate::axes::{
     WornEvent,
 };
 use crate::body::{BodyRoute, energy_at_map, water_at_map};
+use crate::burial::{duty_of, mourns};
 use crate::calendar::{day_of, minute_of_day, year_of};
 use crate::carcass::Carcasses;
 use crate::clock::{WakeKind, WakePhase, WakeQueue};
@@ -66,6 +67,7 @@ use crate::view::PlaceKind;
 use crate::wake::{arrival, person_wake_with_workspace};
 use crate::water::WaterBodyKind;
 use crate::ways::{WalkPlan, WayMemory};
+use crate::wear::{mend_of, old_poles};
 use crate::world::world_wake_with_workspace;
 
 /// Active pregnancy state recorded on a woman at conception.
@@ -295,6 +297,8 @@ pub enum ValleyEvent {
     HelpPaid(HelpPaidEvent),
     Abandon(AbandonEvent),
     Fall(FallEvent),
+    Mended(crate::wear::MendedEvent),
+    Buried(crate::burial::BuriedEvent),
     Stored(StoredEvent),
     FromStore {
         minute: Minute,
@@ -310,6 +314,7 @@ pub enum ValleyEvent {
     Born(BornEvent),
     Fed(FedEvent),
     Carried(CarriedEvent),
+    Told(crate::evenings::ToldEvent),
 }
 
 impl ValleyEvent {
@@ -355,6 +360,8 @@ impl ValleyEvent {
             Self::HelpPaid(e) => Some(e.helper_id),
             Self::Abandon(e) => Some(e.forager_id),
             Self::Fall(e) => Some(e.builder_id),
+            Self::Mended(e) => Some(e.forager_id),
+            Self::Buried(e) => e.by.first().copied(),
             Self::Stored(e) => Some(e.forager_id),
             Self::FromStore { forager_id, .. } => Some(*forager_id),
             Self::StoreSpoiled(e) => Some(e.forager_id),
@@ -362,6 +369,7 @@ impl ValleyEvent {
             Self::Born(e) => Some(e.forager_id),
             Self::Fed(e) => Some(e.forager_id),
             Self::Carried(e) => Some(e.forager_id),
+            Self::Told(e) => Some(e.forager_id),
             _ => None,
         }
     }
@@ -741,6 +749,9 @@ pub struct Forager {
     pub clothes: crate::clothes::Clothes,
     pub weapons: crate::weapons::Weapons,
     pub hunting: crate::hunting::Hunting,
+    /// What they lived through and what others told them.
+    pub tales: crate::tales::Tales,
+    pub evening: crate::evenings::EveningSoFar,
     /// Leaves they are carrying.
     pub leaves: Kg,
     /// The bed they lie on at home.
@@ -965,6 +976,8 @@ impl Forager {
             asks_strangers: false,
             feeds_asker: false,
             asker_first: false,
+            regards_asker: 0,
+            regarded_by_asker: 0,
             wood: self.wood,
             wood_stock_target: self.nature.wood_stock_target,
             forage_rate: self.skills.forage_rate,
@@ -1052,10 +1065,14 @@ pub struct ValleyState {
     pub traps: Traps,
     /// Deer that people killed, where they fell.
     pub carcasses: Carcasses,
+    /// People who died, in that order, and their graves.
+    pub dead: Vec<crate::burial::Dead>,
     /// Spears and arrows, and what they were thrown or shot at.
     pub arms: crate::weapons::Arms,
     /// Hides, bone, sinew and skins that went into clothes.
     pub clothes_used: crate::clothes::Used,
+    /// What is being told at the fires.
+    pub talks: Vec<crate::evenings::Talk>,
     pub stocks: PlaceStocks,
     pub foragers: Vec<Forager>,
     pub groups: Vec<Group>,
@@ -1497,8 +1514,12 @@ impl ValleyState {
         .with_skin_work(skin_work(self, id, firelight))
         .with_clothes_work(crate::clothes::clothes_work(self, id, firelight))
         .with_roof(roof_of(self, id, minute))
+        .with_wear(mend_of(self, id, minute), old_poles(self, id))
+        .with_the_dead(duty_of(self, id, minute), mourns(self, id, minute))
         .with_hunt(crate::hunting::hunt_seen(self, id, minute))
         .with_feel(crate::warming::feel_of(self, id, minute))
+        .with_evening(crate::evenings::evening_of(self, id, minute))
+        .with_hearsay(crate::tales::Hearsay::of(&self.config, person))
         .with_help_near(crate::asking::help_near(self, id, minute))
     }
 
@@ -2108,8 +2129,10 @@ fn settle_valley(
         deer,
         traps: Traps::default(),
         carcasses: Carcasses::default(),
+        dead: Vec::new(),
         arms: crate::weapons::Arms::default(),
         clothes_used: crate::clothes::Used::default(),
+        talks: Vec::new(),
         stocks,
         foragers,
         groups,
@@ -2952,12 +2975,19 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(hut.becomes as i32);
         combined_h.write_i32(hut.bark.0);
         combined_h.write_i32(hut.logs);
+        let worn = hut.worn;
+        for part in [worn.wood.0, worn.ties.0, worn.bark.0, worn.logs] {
+            combined_h.write_i32(part);
+        }
+        combined_h.write_opt_i64(hut.mending.map(|m| m.minutes));
+        combined_h.write_opt_i64(hut.fallen.map(|f| f.minute.0));
     }
     state.hares.digest(&mut |v| combined_h.write_i64(v));
     state.deer.digest(&mut |v| combined_h.write_i64(v));
     state.traps.digest(&mut |v| combined_h.write_i64(v));
     state.arms.digest(&mut |v| combined_h.write_i64(v));
     state.carcasses.digest(&mut |v| combined_h.write_i64(v));
+    crate::burial::digest(state, &mut |v| combined_h.write_i64(v));
     for person in &state.foragers {
         person.skins.digest(&mut |v| combined_h.write_i64(v));
         person.clothes.digest(&mut |v| combined_h.write_i64(v));

@@ -20,6 +20,7 @@ use valley_core::terrain::{Terrain, height_at};
 use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
 use crate::deer::{DeerView, draw_deer};
+use crate::evening::{LAP_M, look, on_lap, seat};
 use crate::fibre::{draw_fibre, draw_wound};
 use crate::flora;
 use crate::geometry::{
@@ -28,14 +29,16 @@ use crate::geometry::{
     push_line_segment, terrain_basis,
 };
 use crate::goods::{THINGS, Thing, bed_lift, draw_camps, draw_roast, thing_meshes};
+use crate::graves::{self, Body, draw_graves};
 use crate::ground::Ground;
 use crate::hares::{HareView, coat, draw_hares};
 use crate::hunt::draw_hunt;
 use crate::inspect::Found;
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
-    Animator, Figure, Goal, PARTS, Part, Tick, asleep_at, chop_reach_m, ease, half_lying, lie_down,
-    part_mesh, place_parts, roast_turn, spell, step_m, work_spot,
+    Animator, Carrying, Figure, Goal, Motion, PARTS, Part, Tick, asleep_at, chop_reach_m, ease,
+    half_lying, lie_down, limp, part_mesh, place_parts, pose_for, roast_turn, spell, step_m,
+    work_spot,
 };
 use crate::pick::Drawn;
 use crate::plants::{
@@ -354,12 +357,26 @@ impl FrameScratch {
         if person.carried_by.is_some() {
             return goal;
         }
+        if let Some(lap) = person.on_lap_of.and_then(|id| self.animator.get(id))
+            && !lap.motion.moving
+        {
+            (goal.pos, goal.facing) = on_lap(lap.pos, lap.facing());
+            return goal;
+        }
         if let Some(route) = &person.route {
             let here = route.sample(display_minute).filter(|_| allow_smooth);
             goal.pos = here.map_or(base, Vec3::from_array);
             goal.facing = route.heading(display_minute).unwrap_or(facing);
             goal.walking = person.walking;
             return goal;
+        }
+        if person.at_grave {
+            let k = self.seats.get(&person.id).map_or(0, |s| s.1);
+            if let Some((at, face)) = graves::work_place(&snap.graves, plan(base), k) {
+                goal.pos = Vec3::new(at.x, base.y, at.y);
+                goal.facing = Vec3::new(face.x, 0.0, face.y);
+                return goal;
+            }
         }
         if let Some((at, face)) = doing.stand {
             goal.pos = Vec3::new(at.x, base.y, at.y);
@@ -406,6 +423,10 @@ impl FrameScratch {
                 goal.pos = flat(bed.unwrap_or_else(|| home.bed(k)).mid);
                 let roof = if own { self.camps.roof(person) } else { None };
                 goal.hut = roof.map(|(mid, open)| (flat(mid), flat(open) - Vec3::Y * base.y));
+            } else if goal.with.sitting.is_some_and(|s| s.company)
+                && (self.camps.fires.iter()).any(|f| f.at == home.fire && f.camp.is_none())
+            {
+                self.sit_down(&mut goal, flat(home.fire), k, person.id);
             } else if let Some((at, face)) = self.camps.work_place(person, home) {
                 goal.pos = flat(at);
                 goal.facing = flat(face) - Vec3::Y * base.y;
@@ -442,6 +463,12 @@ impl FrameScratch {
             .iter()
             .map(|g| Vec3::from_array(g.flag_pos))
             .find(|f| f.distance_squared(base) < 1.5 * 1.5);
+        if let Some(fire) = hearth
+            && goal.with.sitting.is_some()
+        {
+            self.sit_down(&mut goal, fire, k, person.id);
+            return goal;
+        }
         if let Some(fire) = hearth {
             let a = k as f32 * 2.4;
             let out = Vec3::new(a.sin(), 0.0, a.cos());
@@ -451,6 +478,18 @@ impl FrameScratch {
         }
         goal.pos = base + across(facing) * side * 0.95;
         goal
+    }
+}
+
+impl FrameScratch {
+    /// Gives someone place `k` round `fire`, looking at whoever talks.
+    fn sit_down(&self, goal: &mut Goal, fire: Vec3, k: usize, id: usize) {
+        (goal.pos, goal.facing) = seat(fire, k, id);
+        if let Some(sitting) = &mut goal.with.sitting
+            && let Some(teller) = sitting.teller.and_then(|t| self.animator.get(t))
+        {
+            sitting.look = look(goal.pos, goal.facing, teller.pos);
+        }
     }
 }
 
@@ -1926,6 +1965,9 @@ pub fn build_frame_data(
     draw_traps(snap, &hares, &mut ground, |thing, m, c| {
         push_thing(buckets, thing, m, c);
     });
+    draw_graves(snap, &scratch.camps, eye, &mut ground, |thing, m, c| {
+        push_thing(buckets, thing, m, c);
+    });
     let year = year_fraction(world.sky, display_minute);
     let water = Shallows::of(world);
     let depth = |at: Vec2| water.depth_m(at.x, at.y);
@@ -2012,7 +2054,10 @@ pub fn build_frame_data(
             let lying = lie_down(Quat::from_mat3(&terrain_basis(n, facing)));
             let own = person.goods.in_bed_of.unwrap_or(person.id);
             let bed = snap.persons.iter().find(|p| p.id == own);
-            let soft = bed.map_or(0.0, |p| bed_lift(p.goods.bed_share));
+            let soft = match person.on_lap_of {
+                Some(_) => LAP_M * person_visual_boost,
+                None => bed.map_or(0.0, |p| bed_lift(p.goods.bed_share)),
+            };
             let down = asleep_at(draw_pos, n, lying, [w_scale, h_scale], soft);
             let size = Vec3::new(w_scale, h_scale, w_scale);
             root = half_lying(&figure, (yaw, draw_pos), (lying, down), n, size, soft);
@@ -2065,6 +2110,74 @@ pub fn build_frame_data(
                 let slot = MeshSlot::Person as usize + part as usize;
                 push_instance(&mut buckets[slot], m, col, -1.0);
                 drawn.put_part(person.id, part, m);
+            },
+        );
+    }
+
+    // The dead lie still, or over the shoulders of whoever carries them.
+    for grave in &snap.graves {
+        let Some(body) = grave.body(&scratch.camps) else {
+            continue;
+        };
+        let up = (grave.height_cm as f32 / 170.0).clamp(0.30, 1.16) * person_visual_boost;
+        let build =
+            (grave.weight_kg as f32 / 64.0).sqrt() / (grave.height_cm as f32 / 170.0).sqrt();
+        let wide = up * build.clamp(0.78, 1.20);
+        let scale = Mat4::from_scale(Vec3::new(wide, up, wide));
+        let still = Motion::default();
+        let (root, pose) = match body {
+            Body::Lying(at) => {
+                let along = grave.along();
+                let n = ground.normal(at.x, at.y, 0.8);
+                let facing = Vec3::new(along.x, 0.0, along.y);
+                let lying = lie_down(Quat::from_mat3(&terrain_basis(n, facing)));
+                let at = Vec3::new(at.x, ground.height(at.x, at.y), at.y);
+                let feet = asleep_at(at, n, lying, [wide, up], 0.0);
+                let asleep = pose_for(
+                    Some(TaskKind::Sleep),
+                    still,
+                    grave.person,
+                    &Carrying::default(),
+                );
+                (Mat4::from_rotation_translation(lying, feet), asleep)
+            }
+            Body::On(carrier) => {
+                let slot = scratch.person_slot_by_id.get(carrier).copied();
+                let Some(slot) = slot.filter(|&s| s != usize::MAX) else {
+                    continue;
+                };
+                let Some(figure) = scratch.animator.get(carrier) else {
+                    continue;
+                };
+                let facing = figure.facing();
+                let high = snap.persons[slot].height_cm as f32 / 170.0 * person_visual_boost;
+                let at =
+                    scratch.person_pos[slot] + Vec3::Y * (1.50 * high) + facing * (0.06 * high);
+                let turn = Quat::from_rotation_y(facing.x.atan2(facing.z))
+                    * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)
+                    * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+                let feet = at - turn * (Vec3::Y * (1.02 * up));
+                (Mat4::from_rotation_translation(turn, feet), limp())
+            }
+        };
+        let head = 1.0 + 0.55 * (1.0 - grave.height_cm as f32 / 160.0).clamp(0.0, 0.6);
+        let color = group_rgb_f32(grave.group_id);
+        let nothing = Carrying::default();
+        let buckets = &mut scratch.buckets;
+        place_parts(
+            &pose,
+            root * scale,
+            None,
+            still,
+            &nothing,
+            head,
+            |part, m| {
+                push_instance(
+                    &mut buckets[MeshSlot::Person as usize + part as usize],
+                    m,
+                    color,
+                    -1.0,
+                );
             },
         );
     }
@@ -2343,6 +2456,7 @@ mod tests {
     use crate::goods::Flesh;
     use crate::hares::{Stance, lying_dead, place_hare};
     use crate::plants::{PlantState, PlantsSeen, plant_states};
+    use crate::ruin::{Ruin, Wear};
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
     use crate::traps::TrapSnap;
@@ -4572,6 +4686,8 @@ mod tests {
             covered: 1.0,
             cover_kg: hut_leaves(config, sleeps.max(1)).0,
             abandoned: false,
+            wear: Wear::default(),
+            ruin: None,
         }
     }
 
@@ -4680,6 +4796,243 @@ mod tests {
         }
     }
 
+    /// Pictures of a shelter of each kind as it wears, is mended, and lies there after it came down,
+    /// saved as `target/pictures/wear-*.png`. They are put there for the picture only.
+    /// `cargo test --release -p valley-app wear_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn wear_pictures() {
+        use valley_core::huts::Tier::{BarkHut, LeanTo, PostHouse};
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let config = state.config.clone();
+        let bed = take_bed(&mut state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+        snap.minute = 11 * 60;
+        let from = right_of(Vec2::Y) * 0.6 + Vec2::Y;
+        // Nothing may grow where it stands or before the camera.
+        let bare = |p: &&PersonSnap| {
+            let at = plan(Vec3::from_array(p.hearth_pos));
+            let plants = |at: Vec2, far: f32| world.plants.near(at, far).count();
+            plants(at, 2.5) + plants(at + from * 3.5, 3.0) * 3 + plants(at + from * 6.5, 2.0) * 3
+        };
+        let hearth = snap
+            .persons
+            .iter()
+            .min_by_key(bare)
+            .expect("people")
+            .hearth_pos;
+        snap.persons.clear();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        let all = |v: f32| [v; 4];
+        let bad = |v: f32| Wear {
+            bad: all(v),
+            ..Wear::default()
+        };
+        let shown = [
+            ("0-new", bad(0.0), 1.0, None),
+            ("1-worn", bad(0.2), 0.75, None),
+            ("2-old", bad(0.45), 0.35, None),
+            (
+                "3-mending",
+                Wear {
+                    gone: all(0.2),
+                    renewed: all(0.0),
+                    mending: Some(0.5),
+                    ..Wear::default()
+                },
+                0.5,
+                None,
+            ),
+            (
+                "4-mended",
+                Wear {
+                    renewed: all(0.4),
+                    ..Wear::default()
+                },
+                1.0,
+                None,
+            ),
+            ("5-fell", bad(0.5), 0.0, Some(0.0)),
+            ("6-ruin", bad(0.5), 0.0, Some(0.4)),
+            ("7-gone", bad(0.5), 0.0, Some(0.8)),
+        ];
+        for (kind, tier) in [("lean-to", LeanTo), ("bark", BarkHut), ("house", PostHouse)] {
+            for (name, wear, covered, rotted) in &shown {
+                let hut = hut_for_a_picture(&config, (tier, 2), (tier, 2));
+                let left = 1.0 - rotted.unwrap_or(0.0);
+                let mut wear = *wear;
+                if let Some(rotted) = rotted {
+                    wear.gone = all(*rotted);
+                }
+                snap.huts = vec![HutSnap {
+                    world_pos: hearth,
+                    covered: *covered,
+                    wear,
+                    ruin: rotted.map(|r| Ruin {
+                        places: 2,
+                        days: r * 100.0,
+                    }),
+                    sleeps: if rotted.is_some() { 0 } else { 2 },
+                    wood_kg: (hut.wood_kg as f32 * left) as i32,
+                    ..hut
+                }];
+                studio.scratch = FrameScratch::default();
+                studio.scratch.camps.update(&world, &snap);
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                camera.target = Vec3::from_array(hearth) + Vec3::Y * 0.5;
+                let far = if tier == LeanTo { 5.2 } else { 6.4 };
+                (camera.distance, camera.pitch) = (far, 0.32);
+                camera.yaw = from.x.atan2(from.y);
+                studio.frame(&mut world, &snap, &camera, 0.0);
+                let path = dir.join(format!("wear-{kind}-{name}.png"));
+                let all = studio.picture();
+                image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8)
+                    .expect("saved");
+            }
+        }
+    }
+
+    /// Someone dies and their friends bury them, as it happens in the valley, saved as
+    /// `target/pictures/burial-*.png`. Only the death and the friendships are made up.
+    /// `cargo test --release -p valley-app burial_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn burial_pictures() {
+        use valley_core::ties::{NO_TIE, Tie};
+        use valley_core::units::MINUTES_PER_DAY;
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        // Somebody grown with three others at their hearth.
+        let grown = state.foragers.iter().filter(|p| p.nature.weight_kg.0 > 40);
+        let grown: Vec<usize> = grown.map(|p| p.id).take(4).collect();
+        let (dead, friends) = (grown[0], &grown[1..]);
+        let (hearth, group_id) = (state.foragers[dead].hearth, state.foragers[dead].group_id);
+        for &id in friends {
+            let p = &mut state.foragers[id];
+            (p.hearth, p.position, p.group_id) = (hearth, hearth, group_id);
+        }
+        advance_valley_with_cache(&mut state, Minute(8 * 60), &mut workspace);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+
+        println!("{dead} dies, friends {friends:?}");
+        for &id in friends {
+            let tie = Tie {
+                familiarity: 30_000,
+                ..NO_TIE
+            };
+            state.foragers[id].ties.insert(dead, tie);
+            state.foragers[dead].ties.insert(id, tie);
+        }
+
+        let p = &mut state.foragers[dead];
+        p.water_deficit_ml.0 += 20_000;
+        if let Some(task) = &mut p.task {
+            task.start_water_ml.0 += 20_000;
+        }
+
+        let mut taken: Vec<&str> = Vec::new();
+        let mut last = None;
+        for minute in 8 * 60..6 * MINUTES_PER_DAY {
+            advance_valley_with_cache(&mut state, Minute(minute), &mut workspace);
+            let Some(d) = state.dead.iter().find(|d| d.person == dead) else {
+                continue;
+            };
+            let share = d.way.map_or(0, |w| {
+                let kg = state.foragers[dead].nature.weight_kg;
+                d.worked * 100 / d.work(&state.config, kg, w).max(1)
+            });
+            let stage = match (d.buried, d.carrier, d.way) {
+                (Some(m), ..) if minute < m.0 + 10 => "4-standing",
+                (Some(_), ..) => "5-new-mound",
+                (_, Some(_), _) => "1-carried",
+                (_, _, Some(_)) if share >= 70 => "3-laid-in",
+                (_, _, Some(_)) if share >= 25 => "2-digging",
+                (_, _, Some(_)) => continue,
+                _ => "0-lying",
+            };
+            let hour = minute % MINUTES_PER_DAY / 60;
+            if taken.contains(&stage) || !(7..19).contains(&hour) {
+                continue;
+            }
+            taken.push(stage);
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            println!("{stage} at {minute}: {:?}, by {:?}", d.way, d.hands);
+            burial_picture(&mut studio, &mut world, &snap, dead, &dir, stage);
+            last = Some(snap);
+            if stage == "5-new-mound" {
+                break;
+            }
+        }
+        let mut snap = last.expect("they died");
+        let i = (snap.graves.iter().position(|g| g.person == dead)).expect("a grave");
+        for (name, years, wood) in [
+            ("6-half-a-year", 0.5, 0),
+            ("7-three-years", 3.0, 0),
+            ("8-branches", 0.01, 40),
+            ("9-old-branches", 2.5, 40),
+        ] {
+            snap.graves[i].buried = Some((years * 90.0, years));
+            snap.graves[i].wood_kg = wood;
+            snap.graves[i].done = 1.0;
+            burial_picture(&mut studio, &mut world, &snap, dead, &dir, name);
+        }
+        assert!(taken.contains(&"5-new-mound"), "{taken:?}");
+    }
+
+    fn burial_picture(
+        studio: &mut Studio,
+        world: &mut StaticWorld,
+        snap: &LiveSnapshot,
+        dead: usize,
+        dir: &Path,
+        name: &str,
+    ) {
+        studio.scratch = FrameScratch::default();
+        studio.scratch.camps.update(world, snap);
+        let grave = snap.graves.iter().find(|g| g.person == dead).expect("dead");
+        let at = match grave.body(&studio.scratch.camps) {
+            Some(graves::Body::On(carrier)) => {
+                let by = snap.persons.iter().find(|p| p.id == carrier);
+                plan(Vec3::from_array(by.expect("them").world_pos))
+            }
+            Some(graves::Body::Lying(at)) => at,
+            None => grave.at,
+        };
+        let half_cm = world.valley_size_m * 50.0;
+        let y = Ground::new(&world.nav.mesh, half_cm).height(at.x, at.y);
+        let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+        camera.target = Vec3::new(at.x, y + 0.5, at.y);
+        (camera.distance, camera.pitch) = (5.5, 0.50);
+        // From where the fewest plants stand in the way.
+        let from = (0..16)
+            .map(|k| Vec2::from_angle(k as f32 * std::f32::consts::TAU / 16.0))
+            .min_by_key(|&way| {
+                let plants = |m: f32| world.plants.near(at + way * m, 1.4).count();
+                plants(1.5) + plants(3.0) + plants(4.5) + plants(6.0)
+            })
+            .expect("a side");
+        camera.yaw = from.x.atan2(from.y);
+        studio.frame(world, snap, &camera, 0.0);
+        let path = dir.join(format!("burial-{name}.png"));
+        let all = studio.picture();
+        image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8).expect("saved");
+    }
+
     /// Pictures of each kind of bed, empty and slept on, saved as `target/pictures/beds-*.png`.
     /// `cargo test --release -p valley-app bed_pictures -- --ignored --nocapture`
     #[test]
@@ -4755,6 +5108,81 @@ mod tests {
 
     /// Pictures of sticks, logs, stones, a camp and people on steep ground, saved as
     /// `target/slope-*.png`. The camp is moved there and the trees felled for the picture only.
+    /// `cargo test --release -p valley-app evening_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn evening_pictures() {
+        use crate::evening::told_of;
+        use valley_core::evenings::sitting_at;
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        state.record_events = true;
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        let mut wishes = vec![("small", 2..4), ("large", 6..99)];
+        for step in 1..=90 * 1440 / 5 {
+            advance_valley_with_cache(&mut state, Minute(step * 5), &mut workspace);
+            let sits = |t: &valley_core::evenings::Talk| sitting_at(&state, t.fire).len();
+            let Some((k, talk)) = (state.talks.iter())
+                .find_map(|t| Some((wishes.iter().position(|w| w.1.contains(&sits(t)))?, t)))
+            else {
+                continue;
+            };
+            let (name, _) = wishes.remove(k);
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            println!(
+                "{name}: day {}, minute {}, {} sit there, {} tells {:?}",
+                day_of(state.minute),
+                snap.minute % 1440,
+                sits(talk),
+                talk.teller,
+                told_of(&state, &talk.tale, state.minute)
+            );
+            studio.scratch = FrameScratch::default();
+            studio.scratch.camps.update(&world, &snap);
+            let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+            studio.frame(&mut world, &snap, &camera, 0.0);
+            studio.frame(&mut world, &snap, &camera, 0.0);
+            let around: Vec<Vec3> = sitting_at(&state, talk.fire)
+                .iter()
+                .filter_map(|&id| studio.scratch.animator.get(id))
+                .map(|f| f.pos)
+                .collect();
+            camera.target = around.iter().sum::<Vec3>() / around.len() as f32 + Vec3::Y * 0.5;
+            for (shot, distance, pitch, yaw) in [
+                ("round", 8.5, 0.62, 0.4),
+                ("close", 5.0, 0.22, 2.2),
+                ("camp", 24.0, 0.45, 1.2),
+            ] {
+                (camera.distance, camera.pitch, camera.yaw) = (distance, pitch, yaw);
+                let frames = if shot == "camp" { 1 } else { 3 };
+                for k in 0..frames {
+                    for _ in 0..60 {
+                        studio.frame(&mut world, &snap, &camera, 1.0 / 40.0);
+                    }
+                    let path = dir.join(format!("evening-{name}-{shot}-{k}.png"));
+                    let all = studio.picture();
+                    image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8)
+                        .expect("saved");
+                }
+            }
+            if wishes.is_empty() {
+                return;
+            }
+        }
+        panic!("no such evening: {wishes:?}");
+    }
+
     /// `cargo test --release -p valley-app slope_pictures -- --ignored --nocapture`
     #[test]
     #[ignore = "pictures to look at; needs a graphics card"]

@@ -75,12 +75,14 @@ pub enum ActionReason {
     NoKnownRoute,
     GoingHome,
     Sleepy,
-    /// Awake at home in the dark.
+    /// Awake in the dark, at home or at a fire where others sit.
     ByTheFire,
     /// Awake in their bed at home, or at the fire if they have none, because of the cold.
     WarmingUp,
     GoingHomeToWarmUp,
     OutOfTheRain,
+    /// On the way to a fire to sit with whoever is there.
+    GoingToTheFire,
     FillingALoad,
     Satiated,
     WaitingToSwap,
@@ -162,6 +164,17 @@ pub enum ActionReason {
     ImprovingAShelter(Tier),
     GoingHomeToImprove(Tier),
     FetchingPolesToImprove(Tier),
+    /// Putting new poles, ties or bark in the shelter they have.
+    MendingAShelter(Tier),
+    GoingHomeToMend(Tier),
+    FetchingPolesToMend(Tier),
+    /// What people do for their dead.
+    GoingToBuryTheDead,
+    CarryingTheDead,
+    DiggingAGrave,
+    CoveringTheDead,
+    GoingToAGrave,
+    StandingAtAGrave,
     CuttingNettles,
     TwistingCord,
     GoingHomeToTwistCord,
@@ -195,6 +208,18 @@ pub enum ActionReason {
 
 impl ActionReason {
     /// Whether somebody does this to get at animals with a weapon.
+    pub const fn is_burial(self) -> bool {
+        matches!(
+            self,
+            Self::GoingToBuryTheDead
+                | Self::CarryingTheDead
+                | Self::DiggingAGrave
+                | Self::CoveringTheDead
+                | Self::GoingToAGrave
+                | Self::StandingAtAGrave
+        )
+    }
+
     pub const fn is_hunting(self) -> bool {
         matches!(
             self,

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::iter::successors;
 
 use crate::asking::{Guest, Host, PleaEvent, PleaNews, hunger_of, tried};
+use crate::burial::bodies_near;
 use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
 use crate::comfort::of_leaving;
 use crate::cooking::{abandon_building, inherit_spits};
@@ -355,7 +356,13 @@ impl Evening<'_> {
         let wood_rate = i64::from(state.foragers[home.heads[0]].skills.wood_rate).max(1);
         let burn = i64::from(state.config.campfire_wood_per_hour.0) * i64::from(NIGHT_HOURS);
         let fire = burn * 60 / wood_rate / (hearths_of(state, living_there) + 1);
-        company - toil * (1_000 + hunger) / 1_000 - fire
+        let bodies: i64 = home
+            .heads
+            .iter()
+            .map(|&id| bodies_near(state, id, place))
+            .sum();
+        let bodies = bodies * i64::from(state.config.body_minutes_per_day);
+        company - toil * (1_000 + hunger) / 1_000 - fire - bodies
     }
 
     /// What it costs `home` to leave for `place`, spread over the days they look ahead.

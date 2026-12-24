@@ -19,6 +19,7 @@ use valley_core::engine::{Forager, ValleyState};
 use valley_core::tasks::{ActionReason, TaskKind};
 
 use crate::camp::Piece;
+use crate::evening::{self, Sitting};
 use crate::fibre::push_nettle;
 use crate::geometry::{MODEL_FLOATS_PER_VERT, ModelMeshData};
 use crate::goods::{
@@ -244,6 +245,10 @@ const CROSS_LEGGED: Pose = Pose {
 };
 
 impl Pose {
+    pub const fn cross_legged() -> Self {
+        CROSS_LEGGED
+    }
+
     fn mix(&self, to: &Pose, t: f32) -> Pose {
         let l = |a: f32, b: f32| a + (b - a) * t;
         let p = |a: [f32; 2], b: [f32; 2]| [l(a[0], b[0]), l(a[1], b[1])];
@@ -399,6 +404,10 @@ pub struct Carrying {
     /// Those of them slung on the back.
     pub on_back: usize,
     pub log: bool,
+    /// Someone dead over the shoulders.
+    pub body: bool,
+    /// Digs with an antler.
+    pub antler: bool,
     /// Sheets of bark, rolled up.
     pub bark: bool,
     pub berries_kg: f32,
@@ -445,6 +454,8 @@ pub struct Carrying {
     /// How far through driving the spear down at a fish.
     pub thrust: Option<f32>,
     pub act: Act,
+    /// How they sit by the fire of an evening.
+    pub sitting: Option<Sitting>,
     /// Seconds since they let go of a spear or an arrow, or before that until they do, below 0.
     pub throwing: Option<f32>,
     /// Whether that is an arrow.
@@ -570,7 +581,7 @@ pub fn ease(t: f32) -> f32 {
 }
 
 /// 0 to 1 and back over `from..to`, flat at 1 for the middle of it.
-fn pulse(t: f32, from: f32, to: f32) -> f32 {
+pub fn pulse(t: f32, from: f32, to: f32) -> f32 {
     let ramp = (to - from) * 0.35;
     ease((t - from) / ramp) * ease((to - t) / ramp)
 }
@@ -632,7 +643,15 @@ fn walking(m: Motion, carrying: &Carrying) -> Pose {
         elbow: [0.35 - 0.15 * s, 0.35 + 0.15 * s],
         ..STANDING
     };
-    if carrying.log || carrying.bark {
+    if carrying.body {
+        // Bent under it, holding an arm and a leg of it in front.
+        p.lean = 0.22;
+        p.head_pitch = -0.05;
+        p.twist = 0.0;
+        p.shoulder = [0.75, 0.75];
+        p.elbow = [1.75, 1.75];
+        p.arm_out = [0.25, 0.25];
+    } else if carrying.log || carrying.bark {
         p.lean = 0.12;
         p.shoulder[1] = 1.15;
         p.elbow[1] = 2.1;
@@ -859,7 +878,7 @@ fn seat_style(c: f32, id: usize) -> u32 {
     (visual_hash01((id as u32 * 7_919) ^ (spell * 104_729)) * 3.0) as u32
 }
 
-fn resting(c: f32, id: usize) -> Pose {
+pub fn resting(c: f32, id: usize) -> Pose {
     let a = c * TAU;
     let breath = 0.02 * (a * 5.0).sin();
     let look = 0.5 * a.sin();
@@ -1536,6 +1555,20 @@ fn carried(c: f32) -> Pose {
     }
 }
 
+/// Hanging down on either side of the shoulders that carry them.
+pub fn limp() -> Pose {
+    Pose {
+        hips: Some(THIGH + SHIN),
+        lean: 0.55,
+        head_pitch: 0.9,
+        hip: [0.75, 0.70],
+        knee: [0.45, 0.40],
+        shoulder: [1.75, 1.65],
+        elbow: [0.25, 0.30],
+        ..STANDING
+    }
+}
+
 /// How often a task's movement repeats in life, a second, and how lively it may look when sped up,
 /// where 1 is hard work and someone sitting still stays the calmest.
 fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
@@ -1610,7 +1643,10 @@ fn pose_in_fair_weather(task: Option<TaskKind>, m: Motion, id: usize, with: &Car
     let c = m.cycle;
     match task {
         Some(TaskKind::Sleep) => sleeping(c),
-        Some(TaskKind::Rest) => resting(c, id),
+        Some(TaskKind::Rest) => match &with.sitting {
+            Some(sitting) => evening::pose(c, id, sitting),
+            None => resting(c, id),
+        },
         Some(TaskKind::Pick) => picking(c, id, with.fruit_up),
         Some(TaskKind::Nuts | TaskKind::Store) => nutting(c, with.fruit_up),
         Some(TaskKind::Fish) if with.spear => spear_fishing(c, with.thrust),
@@ -1728,6 +1764,10 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
             }
             _ => out.push(Held::RightHand(Part::Flake)),
         },
+        Some(TaskKind::Build) if working && with.antler => {
+            out.push(Held::RightHand(Part::Antlers));
+        }
+        Some(TaskKind::Walk) if with.body => {}
         Some(TaskKind::Walk) => {
             if with.skins && !with.armful() {
                 out.push(Held::Below(0, Part::Pelt, 1.0));
@@ -2411,7 +2451,10 @@ impl Figure {
 
     fn key(&self, id: usize) -> (Option<TaskKind>, bool, u32) {
         let style = match self.task {
-            Some(TaskKind::Rest) => seat_style(self.motion.cycle, id),
+            Some(TaskKind::Rest) => {
+                let sitting = self.with.sitting.map_or(0, |s| 1 + s.style());
+                seat_style(self.motion.cycle, id) + 3 * sitting
+            }
             _ => {
                 u32::from(self.motion.pause)
                     + 2 * u32::from(self.with.skinning)

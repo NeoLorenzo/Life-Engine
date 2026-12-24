@@ -819,6 +819,10 @@ mod tests {
             leaves: Kg(24),
             begun_minute: Minute::ZERO,
             abandoned_minute: None,
+            worn: crate::wear::Stuff::default(),
+            mending: None,
+            renewed: crate::wear::Stuff::default(),
+            fallen: None,
         };
         // Where the first two live once they have met, with `who` living at `home`.
         let settle = |huts: &[Hut], who: usize, home: Option<PointCm>| {

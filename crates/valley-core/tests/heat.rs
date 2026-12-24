@@ -7,10 +7,12 @@ use valley_core::engine::{
     valley_digest,
 };
 use valley_core::heat::{Place, heat_need};
+use valley_core::invariants::check_valley_invariants;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::underfoot::pace_in_snow;
 use valley_core::units::{Minute, PerMille};
 use valley_core::warming::{Feel, away_from_the_weather};
+use valley_core::weather::Snow;
 
 const HOUR: i64 = 60;
 const DAY: i64 = 1_440;
@@ -125,6 +127,25 @@ fn the_weather_is_the_same_however_the_valley_is_stepped() {
         }
     }
     assert_eq!(valley_digest(&whole), valley_digest(&pieces));
+}
+
+#[test]
+fn the_books_balance_in_snow() {
+    // There is no water on this land, so nobody lives there for long.
+    let mut state = after(land(JANUARY), 1);
+    let deep = Snow {
+        water: 40_000,
+        depth: 300_000,
+    };
+    state.sky.snow = [deep, deep];
+    let mut workspace = ValleyWorkspace::for_valley(&state);
+    let mut snowed = false;
+    for hour in 1..=5 * 24 {
+        advance_valley_with_cache(&mut state, Minute(DAY + hour * HOUR), &mut workspace);
+        snowed |= (state.foragers.iter()).any(|p| p.alive && p.nature.pace < PerMille(1_000));
+        assert_eq!(check_valley_invariants(&state), Ok(()), "hour {hour}");
+    }
+    assert!(snowed, "nobody walked in snow");
 }
 
 #[test]

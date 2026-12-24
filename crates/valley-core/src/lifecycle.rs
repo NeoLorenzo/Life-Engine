@@ -245,6 +245,8 @@ pub fn new_person(
         clothes: crate::clothes::Clothes::default(),
         weapons: crate::weapons::Weapons::default(),
         hunting: crate::hunting::Hunting::default(),
+        tales: crate::tales::Tales::default(),
+        evening: crate::evenings::EveningSoFar::default(),
         fire_given: 0,
         warm_by_fire_minutes: 0,
         swap_totals: crate::trade::SwapTotals::default(),

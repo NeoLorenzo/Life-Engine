@@ -29,6 +29,8 @@ const FISH_STREAM_SALT: u32 = 0x4649_5348;
 const FISH_SIZE_STREAM_SALT: u32 = 0x4653_495a;
 const IDEA_STREAM_SALT: u32 = 0x4944_4541;
 const LESSON_STREAM_SALT: u32 = 0x4c45_5353;
+const EVENING_STREAM_SALT: u32 = 0x4556_454e;
+const TALK_STREAM_SALT: u32 = 0x5441_4c4b;
 const SHELTER_SEEN_STREAM_SALT: u32 = 0x5348_4944;
 const SHOT_STREAM_SALT: u32 = 0x5348_4f54;
 const WOUND_STREAM_SALT: u32 = 0x574f_554e;
@@ -190,6 +192,16 @@ pub enum StreamKind {
         pupil_id: u32,
         teacher_id: u32,
     },
+    /// How much someone feels like company on one evening.
+    Evening {
+        day: u32,
+        forager_id: u32,
+    },
+    /// What someone at a fire would tell, how keen they are to and how long it would take.
+    Talk {
+        minute: Minute,
+        forager_id: u32,
+    },
     /// Whether someone who passes a shelter sees how it is made.
     ShelterSeen {
         minute: Minute,
@@ -303,6 +315,13 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         } => {
             let who = mix_seed(minute_person_tag(minute, pupil_id));
             mix_seed(root ^ LESSON_STREAM_SALT ^ mix_seed(who ^ teacher_id.wrapping_add(1)))
+        }
+        StreamKind::Evening { day, forager_id } => {
+            let inner = mix_seed(mix_seed(day.wrapping_add(1)) ^ forager_id.wrapping_add(1));
+            mix_seed(root ^ EVENING_STREAM_SALT ^ inner)
+        }
+        StreamKind::Talk { minute, forager_id } => {
+            mix_seed(root ^ TALK_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
         }
         StreamKind::ShelterSeen { minute, forager_id } => {
             let tag = mix_seed(minute_person_tag(minute, forager_id));
@@ -605,6 +624,14 @@ mod tests {
                     minute: Minute(0),
                     pupil_id: 0,
                     teacher_id: 0,
+                },
+                StreamKind::Evening {
+                    day: 0,
+                    forager_id: 0,
+                },
+                StreamKind::Talk {
+                    minute: Minute(0),
+                    forager_id: 0,
                 },
             ];
             let unique: BTreeSet<u32> = kinds

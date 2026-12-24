@@ -135,6 +135,9 @@ The weighing of minutes and food stays as it is; weather only changes the prices
 - Whoever would freeze in a night like the last ones without a fire sees to bed and roof before they eat, as long
   as a quarter of their fat is left.
 - Whoever goes on cooling in bed or by the fire faster than they would at work gets up and works.
+- Whoever shivers in the dark with no fire and no wood at home goes to the nearest fire where they are welcome, for the
+  warmth as much as for the company, and may stay there while its people sleep. With a bed at home, the bed comes first, and nobody leaves a fire of their own in
+  bitter cold.
 - Nobody moves camp in bitter cold: a move leaves bed, roof and fire behind.
 - The worth of a roof, a bed, a cover and firewood comes from how cold their own last nights were.
   As nights grow colder they gather more. The careful and the worried do it sooner, by the traits

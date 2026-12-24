@@ -285,6 +285,8 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
             hazel_kcal_per_year: Kcal::ZERO,
             // Nor is fish worth drying: how much people store depends on the length of the winter.
             dried_fish_shelf_life_per_mille: PerMille(1),
+            // Nor is the weather the same: a year of 8 days runs through its seasons at once.
+            weather: false,
             // A year of 8 days starts on a slightly different date, with a slightly longer day.
             daylight_swing_per_mille: PerMille::ZERO,
             skill_rules: SKILL_RULES.map(|rule| SkillRule {
