@@ -270,6 +270,32 @@ fn the_hungry_dig_roots_in_winter_and_roast_them() {
     assert!(end.today.eaten.eaten_roots_kcal > 0);
 }
 
+/// Where others have dug everything out, whoever finds one place after another empty expects less of
+/// the next, as with berries and nuts, and does not walk from place to place all day.
+#[test]
+fn whoever_finds_place_after_place_dug_out_stops_looking_for_roots() {
+    let mut start = digger(800, &[]);
+    let places = std::sync::Arc::clone(&start.layout.places);
+    for id in 0..places.count {
+        if ROOTS.contains(&places.kind[id]) {
+            start.stocks.set_food(&places, id, 0);
+        }
+    }
+    balance(&mut start);
+    let mut walks = std::collections::BTreeSet::new();
+    let end = hours(start, 10, |s| {
+        if let Some(task) = &s.foragers[0].task
+            && task.kind == TaskKind::Walk
+            && task.reason == ActionReason::DiggingRoots
+        {
+            walks.insert(task.start_minute.0);
+        }
+    });
+    let found = ROOTS.map(|kind| end.foragers[0].memory.crops[kind as usize]);
+    assert!(found.iter().any(|crop| crop.places > 0 && crop.seen == 0));
+    assert!(walks.len() <= 12, "set out for roots {} times", walks.len());
+}
+
 #[test]
 fn a_stick_digs_burdock_four_times_as_fast_as_the_hands_until_it_is_worn_out() {
     let mut s = digger(800, &[Skill::DiggingStick]);

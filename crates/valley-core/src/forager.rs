@@ -523,6 +523,8 @@ struct StockExpecter {
     delta_today: i64,
     wd_day: i64,
     start_minute: i64,
+    /// From when on what they found counts towards what they expect elsewhere.
+    counted_from: i64,
     today: i64,
     today_start_minute: i64,
     /// Millionths lost in a day of the valley with the fewest natural days, and in one with one more.
@@ -566,6 +568,7 @@ impl StockExpecter {
             delta_today: 0,
             wd_day,
             start_minute,
+            counted_from: start_minute,
             today: minute.day(),
             today_start_minute: minute.day() * MINUTES_PER_DAY,
             losses: [0, 1].map(|more| {
@@ -594,6 +597,7 @@ impl StockExpecter {
             delta_today: 0,
             wd_day: 0,
             start_minute: i64::MIN,
+            counted_from: crate::calendar::year_start_minute(config, minute).0,
             today: minute.day(),
             today_start_minute: minute.day() * MINUTES_PER_DAY,
             losses: [0; 2],
@@ -614,10 +618,10 @@ impl StockExpecter {
         Self::new(config, kind, minute).learned(person.memory.crops[kind as usize])
     }
 
-    /// Scales a normal harvest by the one found so far, where a normal year counts as one more
+    /// Scales a normal harvest, or what stands all year, by what they found so far, where a normal year counts as one more
     /// thicket seen.
     fn learned(mut self, crop: CropSeen) -> Self {
-        if crop.season.0 != self.start_minute || crop.places == 0 {
+        if crop.season.0 != self.counted_from || crop.places == 0 {
             return self;
         }
         let prior = i128::from((crop.expected / crop.places).max(1));

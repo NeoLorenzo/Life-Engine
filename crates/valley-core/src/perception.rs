@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::bank_search::BankMemorySet;
-use crate::calendar::last_window_start_minute;
+use crate::calendar::{last_window_start_minute, year_start_minute};
 use crate::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
 use crate::forager::expected_food_stock;
@@ -540,18 +540,27 @@ pub fn observe_at_scratch(
             leaves_gone,
             fibre_gone,
         };
-        if let Some(rule) = crop_rule(ctx.config, kind) {
+        let rule = crop_rule(ctx.config, kind);
+        if rule.is_some() || kind.is_root() {
             let crop = &mut memory.crops[kind as usize];
-            let start = last_window_start_minute(ctx.config, rule.season, minute);
+            // Roots have no season: what was found of them counts for the year.
+            let start = match &rule {
+                Some(rule) => last_window_start_minute(ctx.config, rule.season, minute),
+                None => year_start_minute(ctx.config, minute),
+            };
             if crop.season != start {
                 *crop = CropSeen {
                     season: start,
                     ..CropSeen::default()
                 };
                 // Last season's bushes say nothing about this one's.
-                checked.retain(|_, c| c.minute >= start.0);
+                if rule.is_some() {
+                    checked.retain(|_, c| c.minute >= start.0);
+                }
             }
-            if checked.upsert(place_id as u32, entry) {
+            let before = checked.get(&(place_id as u32)).map(|c| c.minute);
+            checked.upsert(place_id as u32, entry);
+            if before.is_none_or(|minute| minute < start.0) {
                 let plants = ctx.places.plant_count(place_id);
                 let normal =
                     expected_food_stock(ctx.config, kind, plants, None, PerMille::ONE, minute);

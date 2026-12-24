@@ -182,6 +182,12 @@ pub const fn last_window_start_minute(
     Minute(run_day_of(config, year, start) * MINUTES_PER_DAY)
 }
 
+/// First minute of the calendar year that `minute` is in (negative if before run start).
+#[inline]
+pub const fn year_start_minute(config: &ValleyConfig, minute: Minute) -> Minute {
+    Minute(run_day_of(config, year_of(config, minute), 0) * MINUTES_PER_DAY)
+}
+
 /// Exact integer daily slice of an annual quantity so summing over `0..days_per_year` equals `amount_per_year`.
 #[inline]
 pub const fn daily_share(amount_per_year: i64, day: i64, days_per_year: i64) -> i64 {
