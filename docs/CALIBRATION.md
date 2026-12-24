@@ -1193,7 +1193,7 @@ Measured with wear and mending (`cargo run --release -p valley-cli --example wea
 | 1 | 270 | 55 (1 / 5) | 629 | 55 | [2, 8, 6] | [21, 16, 2] | 54 / 55 | 337.0 |
 | 2 | 270 | 48 (0 / 7) | 239 | 55 | [0, 13, 0] | [7, 9, 0] | 39 / 48 | 333.0 |
 
-Mending stays a small share of building hours (21 h against 322 h over 90 days across seeds 1 to 6; 55 h against 629 h and 239 h over 270 days in seeds 1 and 2). Side-by-side speed is not measured yet.
+Mending stays a small share of building hours (21 h against 322 h over 90 days across seeds 1 to 6; 55 h against 629 h and 239 h over 270 days in seeds 1 and 2).
 
 Building takes off around day 80 to 90, so how many have a roof on day 90 hangs on a few days and says little. Over
 120 days in the joined valley, with wear and with next to none (`hut_fall_per_mille` at 999), the same build:
@@ -1217,3 +1217,27 @@ Five years of 90 days, seeds 1 to 3, with wear (joined at f24920c) and before it
 | 1 | 57 | 60 | 3 | 1 | 7 | 6 |
 | 2 | 52 | 52 | 0 | 1 | 12 | 15 |
 | 3 | 53 | 51 | 0 | 2 | 13 | 14 |
+
+With burial as well (`--example wear`, 2026-12-24):
+
+| Seed | Days | Alive (starved / deaths) | Build h | Mend h | Bury h | Roofed | Dead: buried, just died, never found | Median days to burial |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 90 | 44 (0 / 1) | 70 | 3 | 0 | 32 / 44 | 0, 1, 0 | |
+| 2 | 90 | 43 (0 / 0) | 63 | 1 | 0 | 30 / 43 | | |
+| 3 | 90 | 41 (0 / 1) | 38 | 4 | 9 | 13 / 41 | 1, 0, 0 | 0.3 |
+| 4 | 90 | 43 (0 / 0) | 118 | 10 | 0 | 31 / 43 | | |
+| 5 | 90 | 43 (0 / 0) | 41 | 1 | 0 | 23 / 43 | | |
+| 6 | 90 | 41 (1 / 1) | 37 | 2 | 0 | 14 / 41 | 0, 0, 1 | |
+| 1 | 450 | 58 (3 / 12) | 512 | 109 | 115 | 55 / 58 | 12, 0, 0 | 0.4 |
+| 2 | 450 | 53 (0 / 12) | 555 | 138 | 111 | 41 / 53 | 12, 0, 0 | 0.4 |
+| 3 | 450 | 53 (1 / 15) | 492 | 113 | 123 | 52 / 53 | 15, 0, 0 | 0.3 |
+
+Within five years someone had buried every one of the 39 dead, always in a pit. Branches are only used by
+whoever has 40 kg of wood to spare and would have less work that way; so far that happened in the tests only, and
+which of the two was missing in the valleys was not measured. That everybody is buried is more than the finds
+suggest (loose bones in the waste at Vedbæk). A burial takes nine hours of work in all. About as many people live
+and starve as with wear alone.
+
+Speed: the first year of seed 2, twice each, took 16.4 s and 23.4 s with wear alone (f24920c) and 22.1 s and 18.4 s with burial, on a busy
+machine: no difference that can be told from the noise. Nobody died in that year. Speed before wear is not
+compared.

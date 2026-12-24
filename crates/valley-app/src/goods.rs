@@ -106,7 +106,7 @@ pub enum Thing {
     Sheet,
     Axe,
     Stone,
-    /// A heap of nuts from afar.
+    /// A heap of nuts from afar, or of earth.
     Dome,
     HareBody,
     HareHead,
@@ -801,7 +801,7 @@ fn push_nut(m: &mut ModelMeshData, at: Vec3, up: Vec3, r: f32, i: usize) {
 
 fn dome_mesh() -> ModelMeshData {
     let mut m = ModelMeshData::default();
-    m.push_blob(Vec3::ZERO, 1.0, 0.92, 1.0, 9, 6, NUT, 0.0);
+    m.push_blob(Vec3::ZERO, 1.0, 0.92, 1.0, 9, 6, WHITE, TINTED);
     m
 }
 
@@ -1479,7 +1479,7 @@ fn draw_store(
             put(Thing::Nuts(size), at * Mat4::from_scale(s), WHITE);
         } else {
             let half = nut_heap_shape(NUT_HEAP_KG[size]).0;
-            put(Thing::Dome, at * Mat4::from_scale(half * s), WHITE);
+            put(Thing::Dome, at * Mat4::from_scale(half * s), NUT);
         }
     }
     if !goods.dried.is_empty() {

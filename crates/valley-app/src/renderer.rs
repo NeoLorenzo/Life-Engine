@@ -4704,6 +4704,15 @@ mod tests {
         let mut state = create_valley_with_shore(cfg, true).expect("valley");
         let bed = take_bed(&mut state);
         let mut workspace = ValleyWorkspace::for_valley(&state);
+        // Somebody grown with three others at their hearth.
+        let grown = state.foragers.iter().filter(|p| p.nature.weight_kg.0 > 40);
+        let grown: Vec<usize> = grown.map(|p| p.id).take(4).collect();
+        let (dead, friends) = (grown[0], &grown[1..]);
+        let (hearth, group_id) = (state.foragers[dead].hearth, state.foragers[dead].group_id);
+        for &id in friends {
+            let p = &mut state.foragers[id];
+            (p.hearth, p.position, p.group_id) = (hearth, hearth, group_id);
+        }
         advance_valley_with_cache(&mut state, Minute(8 * 60), &mut workspace);
         let mut world = extract_static_world(1, &state, bed);
         let mut seen = PlantsSeen::new(&state);
@@ -4712,25 +4721,8 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
         std::fs::create_dir_all(&dir).expect("folder");
 
-        // Somebody grown with three others at their hearth.
-        let grown = |state: &ValleyState, id: usize| {
-            let p = &state.foragers[id];
-            p.alive && p.nature.weight_kg.0 > 40
-        };
-        let beside = |state: &ValleyState, id: usize| -> Vec<usize> {
-            let hearth = state.foragers[id].hearth;
-            (0..state.foragers.len())
-                .filter(|&k| k != id && grown(state, k) && state.foragers[k].hearth == hearth)
-                .take(3)
-                .collect()
-        };
-        let dead = (0..state.foragers.len())
-            .filter(|&id| grown(&state, id))
-            .max_by_key(|&id| beside(&state, id).len())
-            .expect("people");
-        let friends = beside(&state, dead);
         println!("{dead} dies, friends {friends:?}");
-        for &id in &friends {
+        for &id in friends {
             let tie = Tie {
                 familiarity: 30_000,
                 ..NO_TIE

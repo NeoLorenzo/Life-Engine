@@ -107,7 +107,8 @@ down as a custom. People go back to a grave they know because it is a known, qui
 
 Shelters drawn from what is in them now: gaps, missing sheets, a frame that sags, then a heap that
 shrinks. Mending, digging, carrying and standing at a grave use poses that exist. A body lies still
-under a cover; it is never drawn decaying. Leaves slowly hide one that nobody buries, within 60 days,
+on its side, as if asleep; it is never drawn decaying. The ground of the viewer cannot be hollowed,
+so an open pit is a dark patch with the earth from it beside it. Leaves slowly hide one that nobody buries, within 60 days,
 which only the drawing knows. A grave is a low mound that sinks and grows over. Clicking
 it tells who lies there, who buried them and what they laid in.
 
