@@ -692,6 +692,11 @@ pub fn pass_by(
             })
             .min()
     };
+    // Whatever lies outside this is further than `reach` from every part of the way.
+    let near = |p: PointCm, reach: i64| {
+        let (x, y, reach) = (i64::from(p.x.0), i64::from(p.y.0), reach + 2);
+        x + reach >= low.0 && x - reach <= high.0 && y + reach >= low.1 && y - reach <= high.1
+    };
     let who = walker.map_or(0, |id| id as i64 + 1);
     for (s, stretch) in land.stretches.iter().enumerate() {
         let reach = stretch.reach + SEEN_CM;
@@ -700,6 +705,7 @@ pub fn pass_by(
             continue;
         }
         let mut in_sight = None;
+        let mut closest = None;
         for i in 0..state.ducks.list.len() {
             let duck = &state.ducks.list[i];
             if usize::from(duck.stretch) != s {
@@ -707,11 +713,12 @@ pub fn pass_by(
             }
             // They move little while somebody goes by, so where they are when the way comes
             // closest to their shore is where they are met.
-            let Some((_, about)) = nearest(stretch.bank) else {
+            let Some((_, about)) = *closest.get_or_insert_with(|| nearest(stretch.bank)) else {
                 continue;
             };
             let at = |second| state.ducks.pose(&state.config, duck, second);
-            let Some((off, second)) = at(about).and_then(|p| nearest(p.point)) else {
+            let there = at(about).filter(|p| near(p.point, SEEN_CM));
+            let Some((off, second)) = there.and_then(|p| nearest(p.point)) else {
                 continue;
             };
             let Some(pose) = at(second) else { continue };
@@ -762,7 +769,7 @@ pub fn pass_by(
             .ducks
             .nests
             .iter()
-            .filter(|n| usize::from(n.stretch) == s)
+            .filter(|n| usize::from(n.stretch) == s && near(n.at, NEST_SEEN_CM))
         {
             if let Some((off, second)) = nearest(nest.at)
                 && off <= NEST_SEEN_CM

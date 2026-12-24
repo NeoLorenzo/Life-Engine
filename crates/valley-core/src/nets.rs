@@ -503,8 +503,16 @@ pub fn notice_sets(
         return;
     }
     let passes = |at: PointCm| {
-        way.windows(2)
-            .any(|w| away_from_line(at, w[0].0, w[1].0).0 <= SEEN_CM)
+        way.windows(2).any(|w| {
+            let (a, b) = (w[0].0, w[1].0);
+            let beside = |at: Cm, a: Cm, b: Cm| {
+                let (at, reach) = (i64::from(at.0), SEEN_CM + 2);
+                at >= i64::from(a.0.min(b.0)) - reach && at <= i64::from(a.0.max(b.0)) + reach
+            };
+            beside(at.x, a.x, b.x)
+                && beside(at.y, a.y, b.y)
+                && away_from_line(at, a, b).0 <= SEEN_CM
+        })
     };
     let others = state.sets.list.iter().filter(|s| s.owner != id);
     let mut seen: Vec<(SetKind, usize)> = others
