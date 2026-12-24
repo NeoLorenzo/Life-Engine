@@ -2578,6 +2578,7 @@ fn food_goal_body(
         if most <= pick_cost || memory.known_places[kind as usize] == 0 {
             continue;
         }
+        let cap = i64::from(thicket_capacity(view.config, kind).0);
         let most_there = (cap * i64::from(places.most_plants[kind as usize])) as i32;
         places.patches_outwards(
             person.position.x.0,
