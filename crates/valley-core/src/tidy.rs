@@ -36,27 +36,44 @@ fn shares_camp(person: &Forager, other: &Forager) -> bool {
 /// The mess `id` sees. Away from camp they see none of it.
 pub(crate) fn mess_seen(state: &ValleyState, id: usize) -> Mess {
     let person = &state.foragers[id];
-    let camp = || {
-        state
-            .foragers
-            .iter()
-            .filter(|o| o.alive && shares_camp(person, o))
-    };
-    if person.on_the_move || !camp().any(|o| o.hearth == person.position) {
+    if person.on_the_move {
+        return Mess::default();
+    }
+    let mut at_hearth = false;
+    let mut any_tidy = false;
+    for o in &state.foragers {
+        if !o.alive || !shares_camp(person, o) {
+            continue;
+        }
+        if o.hearth == person.position {
+            at_hearth = true;
+        }
+        if o.id != id && o.task.as_ref().is_some_and(|t| t.kind == TaskKind::Tidy) {
+            any_tidy = true;
+        }
+    }
+    if !at_hearth {
         return Mess::default();
     }
     let mut mess = Mess::default();
     let mut nearest = u64::MAX;
-    for other in camp() {
+    for other in &state.foragers {
+        if !other.alive || !shares_camp(person, other) {
+            continue;
+        }
         let loose = loose_wood(other);
-        let taken_on = || {
-            camp().any(|o| {
-                o.id != id
+        if loose.0 == 0 {
+            continue;
+        }
+        if any_tidy
+            && state.foragers.iter().any(|o| {
+                o.alive
+                    && shares_camp(person, o)
+                    && o.id != id
                     && o.position == other.hearth
                     && o.task.as_ref().is_some_and(|t| t.kind == TaskKind::Tidy)
             })
-        };
-        if loose.0 == 0 || taken_on() {
+        {
             continue;
         }
         mess.loose.0 += loose.0;

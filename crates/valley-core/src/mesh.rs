@@ -6,7 +6,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::banks::{
-    BankGeometry, bank_water_height, cross_xy, point_segment_dist_sq_le, round_div_half_up,
+    BankGeometry, ShoreSegment, bank_water_height, cross_xy, point_segment_dist_sq_le,
+    round_div_half_up,
 };
 use crate::config::ValleyConfig;
 use crate::terrain::{Terrain, height_at};
@@ -268,54 +269,72 @@ struct ShorePoint {
 }
 
 struct Chain {
-    keys: Vec<u64>,
+    /// Which points it goes through, one after another.
+    points: Vec<usize>,
     edges: Vec<usize>,
     looped: bool,
 }
 
-fn chain_shores(
-    shore: &BankGeometry,
-    size_cm: i32,
-) -> (BTreeMap<u64, ShorePoint>, Vec<Chain>, Vec<i32>) {
+/// The points of all shores from south to north and west to east, the chains through them and the
+/// water beside each edge.
+fn chain_shores(shore: &BankGeometry, size_cm: i32) -> (Vec<ShorePoint>, Vec<Chain>, Vec<i32>) {
     let stride = u64::try_from(size_cm + 1).expect("positive valley size");
     let key = |x: i32, y: i32| {
         u64::try_from(y).expect("y >= 0") * stride + u64::try_from(x).expect("x >= 0")
     };
-    let mut points: BTreeMap<u64, ShorePoint> = BTreeMap::new();
-    let mut links: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
-    let mut pairs: BTreeSet<(u64, u64)> = BTreeSet::new();
-    let mut edges: Vec<(u64, u64)> = Vec::new();
-    let mut bodies: Vec<i32> = Vec::new();
-
-    for segment in shore.segments.values() {
+    let segments: Vec<&ShoreSegment> = shore.segments.values().collect();
+    // The first of the segments between the same two points stands for them all.
+    let mut pairs: Vec<(u64, u64, usize)> = Vec::with_capacity(segments.len());
+    for (s, segment) in segments.iter().enumerate() {
         let ka = key(segment.a.x, segment.a.y);
         let kb = key(segment.b.x, segment.b.y);
-        if ka == kb {
-            continue;
+        if ka != kb {
+            pairs.push((ka.min(kb), ka.max(kb), s));
         }
-        let pair = if ka < kb { (ka, kb) } else { (kb, ka) };
-        if !pairs.insert(pair) {
-            continue;
-        }
-        for p in [&segment.a, &segment.b] {
-            let k = key(p.x, p.y);
-            points.entry(k).or_insert(ShorePoint {
+    }
+    pairs.sort_unstable();
+    pairs.dedup_by_key(|&mut (low, high, _)| (low, high));
+    let mut taken: Vec<usize> = pairs.into_iter().map(|(_, _, s)| s).collect();
+    taken.sort_unstable();
+
+    // Both ends of every edge, those at the same point together and in the order of their edges.
+    let mut ends: Vec<(u64, usize)> = Vec::with_capacity(2 * taken.len());
+    for (id, &s) in taken.iter().enumerate() {
+        ends.push((key(segments[s].a.x, segments[s].a.y), 2 * id));
+        ends.push((key(segments[s].b.x, segments[s].b.y), 2 * id + 1));
+    }
+    ends.sort_unstable();
+    let bodies: Vec<i32> = taken.iter().map(|&s| segments[s].body).collect();
+    let mut points: Vec<ShorePoint> = Vec::new();
+    let mut edges = vec![(0usize, 0usize); taken.len()];
+    let mut links: Vec<usize> = Vec::with_capacity(ends.len());
+    // Where the edges of each point start in `links`.
+    let mut starts: Vec<usize> = Vec::new();
+    let mut last = None;
+    for &(k, end) in &ends {
+        let (id, second) = (end / 2, end % 2 == 1);
+        if last != Some(k) {
+            last = Some(k);
+            let segment = segments[taken[id]];
+            let p = if second { &segment.b } else { &segment.a };
+            points.push(ShorePoint {
                 x: p.x,
                 y: p.y,
                 level: p.level,
             });
+            starts.push(links.len());
         }
-        let id = edges.len();
-        edges.push((ka, kb));
-        bodies.push(segment.body);
-        links.entry(ka).or_default().push(id);
-        links.entry(kb).or_default().push(id);
+        links.push(id);
+        let edge = &mut edges[id];
+        *(if second { &mut edge.1 } else { &mut edge.0 }) = points.len() - 1;
     }
+    starts.push(links.len());
+    let links_of = |point: usize| &links[starts[point]..starts[point + 1]];
 
     let mut used = vec![false; edges.len()];
     let mut chains = Vec::new();
-    let walk = |start: u64, mut edge: usize, used: &mut [bool]| -> (Vec<u64>, Vec<usize>) {
-        let mut keys = vec![start];
+    let walk = |start: usize, mut edge: usize, used: &mut [bool]| -> (Vec<usize>, Vec<usize>) {
+        let mut walked = vec![start];
         let mut path = Vec::new();
         let mut at = start;
         while !used[edge] {
@@ -323,23 +342,24 @@ fn chain_shores(
             path.push(edge);
             let (a, b) = edges[edge];
             at = if a == at { b } else { a };
-            keys.push(at);
-            let next = &links[&at];
+            walked.push(at);
+            let next = links_of(at);
             if next.len() != 2 {
                 break;
             }
             edge = if next[0] == edge { next[1] } else { next[0] };
         }
-        (keys, path)
+        (walked, path)
     };
 
-    for (&k, list) in &links {
+    for start in 0..points.len() {
+        let list = links_of(start);
         if list.len() != 2 {
             for &edge in list {
                 if !used[edge] {
-                    let (keys, path) = walk(k, edge, &mut used);
+                    let (points, path) = walk(start, edge, &mut used);
                     chains.push(Chain {
-                        keys,
+                        points,
                         edges: path,
                         looped: false,
                     });
@@ -351,22 +371,22 @@ fn chain_shores(
         if used[edge] {
             continue;
         }
-        let (loop_keys, path) = walk(edges[edge].0, edge, &mut used);
+        let (ring, path) = walk(edges[edge].0, edge, &mut used);
         let mut lowest = 0usize;
-        for i in 1..(loop_keys.len() - 1) {
-            if loop_keys[i] < loop_keys[lowest] {
+        for i in 1..(ring.len() - 1) {
+            if ring[i] < ring[lowest] {
                 lowest = i;
             }
         }
-        let mut keys = Vec::with_capacity(loop_keys.len());
-        keys.extend_from_slice(&loop_keys[lowest..(loop_keys.len() - 1)]);
-        keys.extend_from_slice(&loop_keys[..lowest]);
-        keys.push(loop_keys[lowest]);
+        let mut rotated = Vec::with_capacity(ring.len());
+        rotated.extend_from_slice(&ring[lowest..(ring.len() - 1)]);
+        rotated.extend_from_slice(&ring[..lowest]);
+        rotated.push(ring[lowest]);
         let mut rotated_edges = Vec::with_capacity(path.len());
         rotated_edges.extend_from_slice(&path[lowest..]);
         rotated_edges.extend_from_slice(&path[..lowest]);
         chains.push(Chain {
-            keys,
+            points: rotated,
             edges: rotated_edges,
             looped: true,
         });
@@ -377,14 +397,10 @@ fn chain_shores(
 
 type SimplifiedShores = (Vec<(usize, usize, usize)>, Vec<[i32; 4]>);
 
-fn simplify_shores(
-    points: &BTreeMap<u64, ShorePoint>,
-    chains: &[Chain],
-    tolerance_cm: i32,
-) -> SimplifiedShores {
+fn simplify_shores(points: &[ShorePoint], chains: &[Chain], tolerance_cm: i32) -> SimplifiedShores {
     let tol_sq = (i128::from(tolerance_cm) * i128::from(tolerance_cm)) as u128;
-    let mut keep: Vec<Vec<bool>> = chains.iter().map(|c| vec![false; c.keys.len()]).collect();
-    let at = |c: usize, i: usize| points[&chains[c].keys[i]];
+    let mut keep: Vec<Vec<bool>> = chains.iter().map(|c| vec![false; c.points.len()]).collect();
+    let at = |c: usize, i: usize| points[chains[c].points[i]];
 
     let farthest = |c: usize, i: usize, j: usize| -> (Option<usize>, (u128, u128)) {
         let a = at(c, i);
@@ -420,7 +436,7 @@ fn simplify_shores(
     };
 
     for (c, chain) in chains.iter().enumerate() {
-        let n = chain.keys.len();
+        let n = chain.points.len();
         keep[c][0] = true;
         keep[c][n - 1] = true;
         if chain.looped {
@@ -456,7 +472,7 @@ fn simplify_shores(
         let mut spans: Vec<(usize, usize, usize)> = Vec::new();
         for (c, chain) in chains.iter().enumerate() {
             let mut prev = 0usize;
-            for (k, &is_kept) in keep[c].iter().enumerate().take(chain.keys.len()).skip(1) {
+            for (k, &is_kept) in keep[c].iter().enumerate().take(chain.points.len()).skip(1) {
                 if is_kept {
                     spans.push((c, prev, k));
                     prev = k;
@@ -1399,10 +1415,10 @@ pub fn build_mesh(terrain: &Terrain, settings: &MeshSettings) -> GroundMesh {
             bank_water_height(shore_geo, PointCm::new(Cm(x), Cm(y)), Some(&water.level)).is_some()
         };
         for &(c, i, j) in &spans {
-            for &k in &[chains[c].keys[i], chains[c].keys[j]] {
-                let p = points[&k];
+            for point in [chains[c].points[i], chains[c].points[j]] {
+                let p = points[point];
                 kept.insert(
-                    k,
+                    vertex_key(p.x, p.y),
                     KeptVertex {
                         x: p.x,
                         y: p.y,
@@ -1413,8 +1429,8 @@ pub fn build_mesh(terrain: &Terrain, settings: &MeshSettings) -> GroundMesh {
             }
             let mut vote = 0i128;
             for k in i..j {
-                let a = points[&chains[c].keys[k]];
-                let b = points[&chains[c].keys[k + 1]];
+                let a = points[chains[c].points[k]];
+                let b = points[chains[c].points[k + 1]];
                 let dx = i128::from(b.x - a.x);
                 let dy = i128::from(b.y - a.y);
                 let len = ((dx * dx + dy * dy) as u128).isqrt() as i128;

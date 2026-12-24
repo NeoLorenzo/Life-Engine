@@ -8,7 +8,7 @@ use valley_core::layout::LayoutError;
 
 type Built = Arc<OnceLock<Result<Land, LayoutError>>>;
 
-/// How many lands to keep for the next test. A 7 km one takes about half a gigabyte.
+/// How many lands to keep for the next test. A 7 km one takes about 120 MB.
 const KEPT: usize = 4;
 
 /// The lands used last, the latest at the end.

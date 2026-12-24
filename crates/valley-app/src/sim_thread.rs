@@ -22,6 +22,10 @@ use crate::snapshot::{
 /// Simulated minutes per second when the valley runs at the speed of life.
 pub const REAL_TIME: f64 = 1.0 / 60.0;
 
+/// How long to simulate before looking at the buttons and the picture again.
+const SLICE: Duration = Duration::from_millis(14);
+const SLICE_STEP_MIN: i64 = 30;
+
 #[derive(Debug, Clone)]
 pub enum SimCommand {
     Start(RunSettings),
@@ -110,6 +114,16 @@ impl ActiveSim {
     fn advance(&mut self, target: Minute) {
         advance_valley_with_cache(&mut self.state, target, &mut self.workspace);
         self.reporter.read(&self.state, self.half_cm);
+    }
+
+    /// Goes on for `minutes`, or as far as it gets in one slice of time, so that pictures and
+    /// buttons do not wait for a whole day.
+    fn advance_a_slice(&mut self, minutes: i64) {
+        let start = Instant::now();
+        let end = self.state.minute.0.saturating_add(minutes);
+        while self.state.minute.0 < end && start.elapsed() < SLICE {
+            self.advance(Minute(end.min(self.state.minute.0 + SLICE_STEP_MIN)));
+        }
     }
 }
 
@@ -326,28 +340,16 @@ fn sim_worker_loop(
             let step_start = Instant::now();
             let before_min = active.state.minute.0;
             if speed_min_per_sec.is_infinite() {
-                // Max mode: run ~14 ms slices so UI controls remain instantly responsive.
-                let chunk_min = 120i64;
-                while step_start.elapsed() < Duration::from_millis(14) {
-                    let target = Minute(active.state.minute.0 + chunk_min);
-                    active.advance(target);
-                }
+                active.advance_a_slice(i64::MAX);
             } else {
                 minute_accum += dt * speed_min_per_sec;
                 let whole = minute_accum.floor() as i64;
                 if whole >= 1 {
-                    let max_chunk = if speed_min_per_sec >= MINUTES_PER_DAY as f64 {
-                        MINUTES_PER_DAY
-                    } else {
-                        180
-                    };
-                    let do_min = whole.min(max_chunk);
-                    minute_accum -= do_min as f64;
-                    let target = Minute(active.state.minute.0 + do_min);
-                    active.advance(target);
+                    active.advance_a_slice(whole);
+                    minute_accum -= (active.state.minute.0 - before_min) as f64;
                     // Avoid runaway backlog if simulation can't keep up with requested speed.
-                    if step_start.elapsed() > Duration::from_millis(20) {
-                        minute_accum = minute_accum.min(2.0);
+                    if step_start.elapsed() > SLICE {
+                        minute_accum = minute_accum.min((speed_min_per_sec * 0.1).max(2.0));
                     }
                 }
             }

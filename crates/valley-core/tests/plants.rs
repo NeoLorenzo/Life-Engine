@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::shared_land::create_valley;
 use valley_core::config::ValleyConfig;
-use valley_core::engine::{ValleyState, plant_at_work, step_valley};
+use valley_core::engine::{ValleyState, ValleyWorkspace, advance_valley_with_cache, plant_at_work};
 use valley_core::geometry::distance_sq_xy;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::layout::generate_layout;
@@ -220,9 +220,10 @@ fn people_work_at_real_plants_and_patch_totals_stay_the_sum_of_their_plants() {
         ..moraine()
     };
     let mut state = create_valley(cfg).expect("valley");
+    let mut workspace = ValleyWorkspace::new();
     let mut seen = 0usize;
     for hour in 1..=(20 * 24) {
-        state = step_valley(&state, Minute(hour * 60 + 7));
+        advance_valley_with_cache(&mut state, Minute(hour * 60 + 7), &mut workspace);
         for id in working(&state) {
             let place = state.foragers[id].task.as_ref().unwrap().place_id.unwrap();
             let plant = plant_at_work(&state, id, state.minute).expect("a plant to work at");
