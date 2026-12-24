@@ -93,6 +93,9 @@ fn config_for(kind: ScenarioKind, seed: u32, days_per_year: i32) -> ValleyConfig
     };
     cfg.seed = seed;
     cfg.days_per_year = days_per_year;
+    // Forty days end in midwinter. With so few people the cold leaves no stores and no camps to look
+    // for, so only the valleys of forty have weather.
+    cfg.weather = kind == ScenarioKind::Forty;
     cfg
 }
 
@@ -340,7 +343,7 @@ fingerprint_test!(
         ScenarioKind::Flat,
         20_260_813,
         90,
-        0x63b73a6170105723,
+        0xf82785f83a95b823,
         0xbcc572ec9eb3737c,
         false,
         false,
@@ -355,7 +358,7 @@ fingerprint_test!(
         ScenarioKind::Flat,
         1,
         90,
-        0xf94bdd065fee78c1,
+        0x6b5adeea55765741,
         0x1459f86ee8cc4ea2,
         false,
         false,
@@ -370,7 +373,7 @@ fingerprint_test!(
         ScenarioKind::Flat,
         2,
         90,
-        0xad99c3a79fc58d4e,
+        0x2a82e5421654eece,
         0xde8bcc7eb573b4b9,
         false,
         false,
@@ -393,7 +396,7 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         20_260_813,
         90,
-        0x903fb26e217c1c4c,
+        0xc4b89ce3c6233bcc,
         0x24db97e800f9c4bb,
         true,
         true,
@@ -408,7 +411,7 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         1,
         90,
-        0xf93381849ffbba2c,
+        0x476161ebcbfe65ac,
         0x088ffaff3cb20fad,
         true,
         true,
@@ -423,7 +426,7 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         2,
         90,
-        0xe0f5b44328095553,
+        0x29be18a1528b1e53,
         0x455106015565726d,
         true,
         true,
@@ -438,7 +441,7 @@ fingerprint_test!(
         ScenarioKind::Together,
         20_260_813,
         90,
-        0x4f758caf578ad390,
+        0x79ee1fa495b23490,
         0xda44ade9d3954c30,
         true,
         true,
@@ -453,7 +456,7 @@ fingerprint_test!(
         ScenarioKind::Together,
         1,
         90,
-        0xb5ad7f55c43ad486,
+        0xe2e0ba5d56ba5706,
         0xf2a6ac7df7fb45fa,
         true,
         true,
@@ -468,7 +471,7 @@ fingerprint_test!(
         ScenarioKind::Together,
         2,
         90,
-        0xb339954e24cc2f85,
+        0x70fafe9e78432a85,
         0x05dc895b192242f2,
         true,
         true,
@@ -483,7 +486,7 @@ fingerprint_test!(
         ScenarioKind::Spread,
         20_260_813,
         90,
-        0xd9ede766831e8738,
+        0x3be2dee88d0e7db8,
         0xd4b002e40bb6596b,
         true,
         true,
@@ -498,7 +501,7 @@ fingerprint_test!(
         ScenarioKind::Spread,
         1,
         90,
-        0xe38b0eea3db2c2cd,
+        0x1f32d7835067264d,
         0xe341fe0fef1b5cf8,
         true,
         true,
@@ -513,7 +516,7 @@ fingerprint_test!(
         ScenarioKind::Spread,
         2,
         90,
-        0xd9d01e2f378ef497,
+        0xdd4b0a48a6033c17,
         0xee6ec4e60b1df78d,
         true,
         true,
@@ -528,7 +531,7 @@ fingerprint_test!(
         ScenarioKind::Talent,
         20_260_813,
         90,
-        0xc7ba5ff9d901d07d,
+        0x93d524ef0a8388fd,
         0x81b751386e746af0,
         true,
         true,
@@ -543,7 +546,7 @@ fingerprint_test!(
         ScenarioKind::Talent,
         1,
         90,
-        0x02eda544e0d3b285,
+        0x2769aa9c0bc10c05,
         0x7c64b8530a717044,
         true,
         true,
@@ -558,7 +561,7 @@ fingerprint_test!(
         ScenarioKind::Talent,
         2,
         90,
-        0x942363149eb7d1f5,
+        0x771752299abadef5,
         0xb80f3a699d78610e,
         true,
         true,
@@ -573,7 +576,7 @@ fingerprint_test!(
         ScenarioKind::Twelve,
         20_260_813,
         90,
-        0x20d4667b98b329ab,
+        0x53b84b27817be6ab,
         0xe5e9388633a879fd,
         true,
         true,
@@ -588,7 +591,7 @@ fingerprint_test!(
         ScenarioKind::Twelve,
         1,
         90,
-        0x8648048992057f99,
+        0x9be577aaeca69899,
         0xa378debfc830040f,
         true,
         true,
@@ -603,7 +606,7 @@ fingerprint_test!(
         ScenarioKind::Twelve,
         2,
         90,
-        0x98ecb6807fc254cc,
+        0x44fc2a8e510f34cc,
         0xa9201250c4212a40,
         true,
         true,
@@ -618,7 +621,7 @@ fingerprint_test!(
         ScenarioKind::Alike,
         20_260_813,
         90,
-        0x01438c669656b625,
+        0x27a55732e4a08025,
         0x0529340fcd216cec,
         true,
         true,
@@ -633,7 +636,7 @@ fingerprint_test!(
         ScenarioKind::Alike,
         1,
         90,
-        0xf9baa2c2ed032291,
+        0xbcd8601aef03b611,
         0xdcbd7a96720ea394,
         true,
         true,
@@ -648,7 +651,7 @@ fingerprint_test!(
         ScenarioKind::Alike,
         2,
         90,
-        0xee7b77e7f1792a07,
+        0xf523129d3dd53707,
         0x338e96f583775bd2,
         true,
         true,
@@ -663,8 +666,8 @@ fingerprint_test!(
         ScenarioKind::Forty,
         20_260_813,
         90,
-        0x7cc9aa253e84f234,
-        0x83e4e0602ce75106,
+        0x2f015e472ec90c00,
+        0x6acdfbcc531e45eb,
         true,
         true,
         false, // Wood is so easy to pick up that the first trade comes after day 90
@@ -678,8 +681,8 @@ fingerprint_test!(
         ScenarioKind::Forty,
         3,
         90,
-        0x14c4a2db6301e065,
-        0x68905f946a256cfb,
+        0x3315953c4a966e8b,
+        0x70f29494fd449e02,
         true,
         true,
         false,
@@ -690,12 +693,16 @@ fingerprint_test!(
 
 /// Forty people spread over 7 km trade now and then: in one valley within 40 days, in another not
 /// within 90. Over a season and three valleys it does not hang on a chance meeting. The same goes
-/// for the first axe. They know how to make one: to think of it takes most people longer.
+/// for the first axe. They know how to make one: to think of it takes most people longer. In the cold
+/// people keep their wood for themselves, so this is without weather.
 #[test]
 #[ignore = "four valleys of 90 days; run in release with --include-ignored"]
 fn people_make_axes_and_trade_wood_within_a_season() {
     let season = |kind: ScenarioKind, seed: u32| {
-        let cfg = config_for(kind, seed, 90).skilled();
+        let cfg = ValleyConfig {
+            weather: false,
+            ..config_for(kind, seed, 90).skilled()
+        };
         let run = run_valley(cfg, &format!("{kind:?}"), 90, false);
         (run.8, run.9)
     };
@@ -721,7 +728,7 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         20_260_813,
         8,
-        0x304870c3c7456441,
+        0x8a0a312580fbd341,
         0x8b2b3cb53537f45b,
         true,
         true,
@@ -736,7 +743,7 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         2,
         8,
-        0xdb418ff1729ce569,
+        0x01fd1f7cce2871e9,
         0x575e8c289a24ce66,
         true,
         true,
@@ -751,7 +758,7 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         20_260_813,
         365,
-        0x50e0ed575a137fe7,
+        0x6c65aee0dea510e7,
         0x854ae8fca824c5a3,
         true,
         false,
