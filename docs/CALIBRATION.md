@@ -1381,10 +1381,11 @@ colder weeks, after 6 to 16 hours of their last day "warming up", two of them wi
 now fetches wood by day, with or without a bed; before, a bed was enough to lie down in. And the wood they want before a freezing
 night counts what the fire burns until dark as well as until dawn, by the fire's own rate.
 
-*A cape can be put off for weeks.* Read from the code, not counted. With a deer hide it takes five hours at home: four to scrape it, one
-to cut it. By day it comes after nearly everything: only for those neither hungry nor short of wood, and after leaves, the roof, the
-dead, tools, traps, the hunt, gear, the food store, company and visits. In the evening it needs firelight, and whoever shivers and has
-a bed goes to bed instead. In freezing nights wood, bed and roof come before food, but a cape does not.
+*A cape was put off for weeks; mended after these counts*, not counted again. Read from the code: with a deer hide it takes five hours
+at home, four to scrape it and one to cut it, but by day it came after nearly everything, and in the evening whoever shivered and had
+a bed lay down instead. Now whoever would freeze in the night, has more than a quarter of their fat and can make a cape does so after
+wood and bed, before the roof (which takes days) and before food. Whoever shivers does it instead of lying down if the fire is warm
+enough: sitting there they lose no more than the 250 kcal an hour that shivering can make, and they are not chilled through.
 
 **Hides in ten years** (seeds 1 to 3). Of 13, 81 and 13 deer hides 10, 59 and 7 were taken, and 3, 22 and 6 rotted with the carcass. 3, 55
 and 6 were sewn or lost with their owner, and 7, 4 and 1 were still kept. None became bedding; only hare skins do. On 23 frosty
