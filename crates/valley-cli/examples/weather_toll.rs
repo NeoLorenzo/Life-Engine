@@ -2,10 +2,11 @@
 //!
 //! `cargo run --release -p valley-cli --example weather_toll -- [calm] <days> <seed> <seed> ...`
 //!
-//! With `calm` there is no weather, for comparison.
+//! Clothes are counted as capes, leggings, shoes and tunics. With `calm` there is no weather, for comparison.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use valley_core::clothes::Garment;
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyWorkspace, advance_valley_with_cache, create_valley};
 use valley_core::growth::{age_milli, age_years};
@@ -88,9 +89,12 @@ fn toll(seed: i64, days: i64, weather: bool) -> String {
         for hut in state.huts.iter().filter(|h| h.sleeps > 0) {
             *huts.entry(format!("{:?}", hut.tier)).or_default() += 1;
         }
+        let living = || state.foragers.iter().filter(|p| p.alive);
+        let clothes = Garment::ALL.map(|g| living().filter(|p| p.clothes.has(g)).count());
+        let knowers = Garment::ALL.map(|g| living().filter(|p| p.knows(g.skill())).count());
         writeln!(
             out,
-                "  day {day}: alive {} of {} | dead {causes:?} | wood burned {} | shelters {huts:?} | {:.0} s",
+                "  day {day}: alive {} of {} | dead {causes:?} | wood burned {} | shelters {huts:?} | clothes {clothes:?} of {knowers:?} who know | {:.0} s",
                 state.foragers.iter().filter(|p| p.alive).count(),
                 state.foragers.len(),
                 state.totals.burned_wood,

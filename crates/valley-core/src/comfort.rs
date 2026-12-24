@@ -80,10 +80,9 @@ fn bed_part(leaves: PerMille, skins: PerMille) -> i64 {
     (LEAVES * i64::from(leaves.0) + SKINS * i64::from(skins.0)) / FULL
 }
 
-/// Warmth that what someone wears adds to their nights. Nobody wears anything yet: clothes belong
-/// here.
-const fn worn(_person: &Forager) -> i32 {
-    0
+/// Warmth that what someone wears adds to their nights, reckoned as a bed that keeps in as much.
+fn worn(person: &Forager) -> i32 {
+    person.worn_clo() * (LEAVES + SKINS) as i32 / crate::heat::BED_CLO as i32
 }
 
 impl Forager {

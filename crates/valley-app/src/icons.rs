@@ -73,6 +73,13 @@ pub enum Icon {
     Arrow,
     Shooting,
     Deer,
+    Cape,
+    Awl,
+    Sinew,
+    Leggings,
+    Shoes,
+    Needle,
+    Tunic,
 }
 
 /// Draws on a 16 by 16 grid laid over a square of the screen.
@@ -495,6 +502,73 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             pen.line(&[(3.6, 4.8), (1.4, 3.4)]);
             pen.line(&[(9.8, 7.6), (12.4, 4.8), (12.0, 1.4)]);
             pen.line(&[(12.4, 4.8), (14.6, 3.4)]);
+        }
+        Icon::Cape => {
+            // Tied at the neck, open in front.
+            pen.outline(&[
+                (6.0, 2.4),
+                (10.0, 2.4),
+                (12.6, 5.6),
+                (14.2, 13.8),
+                (9.2, 13.0),
+                (8.0, 5.0),
+                (6.8, 13.0),
+                (1.8, 13.8),
+                (3.4, 5.6),
+            ]);
+        }
+        Icon::Awl => {
+            // A splinter of bone, thick at one end.
+            pen.outline(&[(2.0, 11.0), (5.0, 14.0), (14.2, 1.8)]);
+            pen.line(&[(4.2, 8.8), (7.2, 11.4)]);
+        }
+        Icon::Sinew => {
+            // Fibres that split at the end.
+            pen.line(&[(1.8, 14.2), (8.0, 8.0), (12.0, 1.8)]);
+            pen.line(&[(8.0, 8.0), (14.2, 4.0)]);
+            pen.line(&[(8.0, 8.0), (14.2, 8.6)]);
+        }
+        Icon::Leggings => {
+            pen.outline(&[
+                (4.0, 1.8),
+                (12.0, 1.8),
+                (13.2, 14.2),
+                (9.4, 14.2),
+                (8.0, 6.0),
+                (6.6, 14.2),
+                (2.8, 14.2),
+            ]);
+        }
+        Icon::Shoes => {
+            // A low shoe, its opening drawn together.
+            pen.outline(&[
+                (2.0, 5.0),
+                (6.4, 5.0),
+                (9.0, 8.4),
+                (13.0, 9.6),
+                (14.4, 12.6),
+                (2.0, 12.6),
+            ]);
+            pen.line(&[(6.4, 8.6), (8.4, 6.8)]);
+        }
+        Icon::Needle => {
+            // The eye, and the thread through it.
+            pen.outline(&[(1.8, 14.2), (10.4, 3.6), (12.4, 5.6)]);
+            pen.line(&[(11.0, 5.0), (14.2, 2.0), (14.2, 8.0), (10.6, 11.0)]);
+        }
+        Icon::Tunic => {
+            pen.outline(&[
+                (5.8, 2.0),
+                (10.2, 2.0),
+                (14.6, 5.4),
+                (12.8, 8.0),
+                (11.4, 7.0),
+                (12.0, 14.0),
+                (4.0, 14.0),
+                (4.6, 7.0),
+                (3.2, 8.0),
+                (1.4, 5.4),
+            ]);
         }
         Icon::Skin => {
             pen.outline(&[

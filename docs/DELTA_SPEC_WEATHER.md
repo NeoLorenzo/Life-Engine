@@ -151,9 +151,28 @@ or open, frost of −12 °C, heat of 28 °C, 20 mm of rain in a day and a gale (
 
 ## 6. Clothes (second part, after the weather)
 
-Skills in order: **cape** (a hide over the shoulders), **soft hides** (there already), **awl** of bone,
-**needle** and **sinew thread**, then **leggings**, **tunic**, **shoes**. Each is learned like every other
-skill, made of real hides, takes real hours, wears out, and gives clo to the balance above.
+Nobody knows any of it at the start. Each step is learned like every other skill: found out by somebody who has
+what it takes and a reason, or watched. **Cape** (a hide over the shoulders), **soft hides** (there already), **awl** of
+bone, **sinew thread**, then **leggings** and **shoes** sewn with an awl, the **needle** of bone, and the **tunic**.
+
+| Garment | Hide of a deer, dm² | Warmth, clo | Hours to cut and to sew with an awl | Worn hours it lasts |
+|---|---|---|---|---|
+| Cape | 100 | 0.5 | 1 and 6 (of hare skins; one deer hide needs no seam) | 5,000 |
+| Leggings | 90 | 0.3 | 1 and 7 | 4,000 |
+| Shoes | 20 | 0.1 | 0.5 and 2.5 | 500 |
+| Tunic | 150 | 0.7 | 1.5 and 15 | 5,000 |
+
+- **Hides** come from the hares and deer people kill. Two deer hides made an outfit for a year among the Indians of
+  Texas, and moccasins wore out faster [17]; one careful count comes to 3.5 hides a person a year [18]. A blanket of rabbit
+  skins took 40 [19], a robe about 100 [20].
+- **Warmth**: clo of skin clothes is an *estimate* from tables of cloth [8]; loose capes against sewn, fitted clothes after
+  Gilligan 2010 [21], as are the hours.
+- **Worn** when the air is below 18 °C (*estimate*); the rest of the time they lie at home and do not wear.
+- **Deciding**: whoever is at home, knows how and finds it so cold that out of doors they burn twice what rest takes works on
+  the first garment that somebody of their household lacks and that there is hide for. It is a plain rule, not a weighing
+  of the hours against the food saved. Hides are softened in the evening by the fire.
+- **Clocks**: hours of work and hours of wear are real hours.
+- **Left out**: fur turned in or out, hats and mittens, tanning in bark, dressing up, trading clothes with other camps.
 
 ## Left out
 
@@ -184,3 +203,8 @@ swimming animals; sunstroke; wind direction. Deer and hares keep the winters the
     Biological Reviews 85, as later papers on huddling cite it; read as a search summary, not the paper itself.
 16. Christensson 1996, *Fathers can effectively achieve heat conservation in healthy newborn infants*,
     Acta Paediatrica: read as an abstract.
+17. texasbeyondhistory.net/waco/images/deer_page.html.
+18. Gramly 1977, through a thesis at minds.wisc.edu/items/74aca639-8f00-4f47-9f38-76923d2e23ca.
+19. National Park Service, nps.gov/pisp/historyculture/rabbit-blanket.htm.
+20. Virgin Valley Heritage Museum, hub.catalogit.app/virgin-valley-heritage-museum/folder/entry/robe-1.
+21. Gilligan 2010, *The prehistoric development of clothing*, doi 10.1007/s10816-009-9076-x.

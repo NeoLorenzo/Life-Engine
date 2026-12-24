@@ -16,6 +16,7 @@ use crate::bank_search::{
 use crate::body::water_thresholds;
 use crate::calendar::{day_of_year, days_to_window, dusk_minute, is_warm_half, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
+use crate::clothes::Making;
 use crate::config::ValleyConfig;
 use crate::cooking::{
     HomeFire, SPITS_ROUND_A_FIRE, Structure, by_hand_per_hour, cooks_later, on_spit_per_hour,
@@ -184,6 +185,7 @@ pub struct ForagerView<'a> {
     mess: Mess,
     traps: Vec<OwnTrap>,
     skin_work: Option<SkinWork>,
+    clothes_work: Option<Making>,
     household_day_kcal: i64,
     wood_target: Kg,
     /// Whether somebody they live with is building at the store, and at a rack.
@@ -233,6 +235,7 @@ impl<'a> ForagerView<'a> {
             mess: Mess::default(),
             traps: Vec::new(),
             skin_work: None,
+            clothes_work: None,
             household_day_kcal: day_kcal(config, person.nature.weight_kg) + family_day_kcal,
             wood_target: person.nature.wood_stock_target,
             others_build: [false; 2],
@@ -311,6 +314,11 @@ impl<'a> ForagerView<'a> {
     }
 
     /// What they could do with a skin at home now.
+    pub fn with_clothes_work(mut self, work: Option<Making>) -> Self {
+        self.clothes_work = work;
+        self
+    }
+
     pub fn with_skin_work(mut self, work: Option<SkinWork>) -> Self {
         self.skin_work = work;
         self
@@ -3597,15 +3605,17 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
     TaskChoice::rest(ActionReason::ByTheFire)
 }
 
-/// Working on a skin the household has a use for, with nothing better to do.
+/// Working on clothes, or on a skin the household has a use for, with nothing better to do.
 fn work_on_skins(view: &ForagerView<'_>) -> Option<TaskChoice> {
-    if !view.person.knows(Skill::SoftSkins) {
-        return None;
-    }
-    let reason = match view.skin_work? {
+    let known = view.person.knows(Skill::SoftSkins);
+    let skin = view.skin_work.filter(|_| known).map(|work| match work {
         SkinWork::Scraping => ActionReason::ScrapingASkin,
         SkinWork::Softening => ActionReason::SofteningASkin,
-    };
+    });
+    let reason = view
+        .clothes_work
+        .map(ActionReason::MakingClothes)
+        .or(skin)?;
     Some(TaskChoice {
         kind: TaskKind::Skins,
         ..TaskChoice::rest(reason)

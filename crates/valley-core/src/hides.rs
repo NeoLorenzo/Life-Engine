@@ -93,7 +93,7 @@ impl SkinWork {
 
 /// Everybody at `person`'s home whose bed they see to: themselves, their partner and their
 /// children, except those who still sleep beside a parent.
-fn sleepers(state: &ValleyState, person: &Forager) -> Vec<usize> {
+pub(crate) fn sleepers(state: &ValleyState, person: &Forager) -> Vec<usize> {
     let partner = person.partner_id.filter(|&pid| {
         let partner = &state.foragers[pid];
         partner.alive && partner.hearth == person.hearth

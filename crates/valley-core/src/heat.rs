@@ -27,7 +27,7 @@ const PER_DEGREE: i64 = 9_600;
 /// Flesh and skin with the blood drawn in, in thousandths of a clo.
 const FLESH_CLO: i64 = 900;
 /// A whole bed of dry leaves, and what bare ground takes away.
-const BED_CLO: i64 = 800;
+pub(crate) const BED_CLO: i64 = 800;
 const BARE_CLO: i64 = 200;
 /// Heat that a body lying close on one side saves, in per mille. What animals in a huddle use falls
 /// with their number to the power -0.33 (after Gilbert and others 2010): 30 % less for three.
@@ -261,9 +261,9 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
 }
 
 impl Forager {
-    /// What they wear, in thousandths of a clo. Nobody wears anything yet: clothes belong here.
+    /// What they wear, in thousandths of a clo.
     pub fn worn_clo(&self) -> i32 {
-        0
+        self.clothes.clo()
     }
 
     /// Water on them, in ml.

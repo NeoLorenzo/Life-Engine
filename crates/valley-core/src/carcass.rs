@@ -333,7 +333,11 @@ pub(crate) fn faults(state: &ValleyState) -> Vec<String> {
     for p in &state.foragers {
         let all = p.hunting.bag.plus(p.hunting.kept).all();
         owned.iter_mut().zip(all).for_each(|(a, b)| *a += b);
+        owned[0] += i64::from(p.clothes.clean_hides + p.clothes.soft_hides);
     }
+    let used = &state.clothes_used;
+    let used = [used.hides, 0, used.bone_grams, used.sinew_grams];
+    owned.iter_mut().zip(used).for_each(|(a, b)| *a += b);
     for i in 0..4 {
         if c.had[i] != c.taken[i] + c.wasted[i] + lying[i] || c.taken[i] != owned[i] {
             faults.push(format!(

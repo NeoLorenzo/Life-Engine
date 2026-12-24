@@ -992,6 +992,7 @@ const fn can_wait(kind: TaskKind, reason: ActionReason) -> bool {
             | ActionReason::FishingToDry
             | ActionReason::ScrapingASkin
             | ActionReason::SofteningASkin
+            | ActionReason::MakingClothes(_)
     ) || matches!(kind, TaskKind::Store)
 }
 

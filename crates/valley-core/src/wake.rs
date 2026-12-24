@@ -11,6 +11,7 @@ use crate::body::{energy_at_map, water_at_map, water_thresholds};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::carcass::{cut_up, cutting_left};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
+use crate::clothes;
 use crate::comfort::feel_the_night;
 use crate::config::ValleyConfig;
 use crate::cooking::{
@@ -623,6 +624,9 @@ fn schedule_task(
     if let Some(work) = skin_work_of(choice.reason) {
         end = minute.0 + skin_work_left(&state.config, &state.foragers[id].skins, work);
     }
+    if let Some(making) = clothes::making_of(choice.reason) {
+        end = minute.0 + clothes::making_left(state, id, making);
+    }
     if choice.kind == TaskKind::Cook {
         let burns = light_fire(state, id, minute, &mut before_events);
         assert!(burns, "a cook has a fire or the wood for one");
@@ -1141,6 +1145,15 @@ fn credit_task(
             work,
         }));
     }
+    if let Some(making) = clothes::making_of(task.reason)
+        && let Some(news) = clothes::work_on_clothes(state, id, making, elapsed)
+    {
+        events.push(ValleyEvent::Clothes(clothes::ClothesEvent {
+            minute,
+            forager_id: id,
+            news,
+        }));
+    }
     if task.reason == ActionReason::CuttingUpADeer && elapsed > 0 {
         produced.kcal = cut_up(state, id, elapsed);
         let kcal = produced.kcal;
@@ -1628,6 +1641,7 @@ fn leave_home_to_family(
     pass_on_gear(state, id, heir);
     pass_on_spear(state, id, heir);
     pass_on_weapons(state, id, heir);
+    clothes::pass_on_clothes(state, id, heir);
     drop_leaves(state, id);
     drop_parts(state, id);
     let Some(heir) = heir else { return };

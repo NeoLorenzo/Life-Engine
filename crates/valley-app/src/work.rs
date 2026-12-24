@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use glam::{Vec2, Vec3};
+use valley_core::clothes::{Garment, Making, put_on};
 use valley_core::cooking::Structure;
 use valley_core::engine::{Forager, PlantShare, ValleyState, task_takes};
 use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal, take_raw};
@@ -170,7 +171,16 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
             .map_or_else(Vec::new, |c| c.food.clone()),
         skins: skins_carried(state, p) > 0,
         skinning: doing(ActionReason::SkinningAHare),
-        rubbing: doing(ActionReason::SofteningASkin),
+        worn: Garment::ALL.map(|garment| {
+            let on = p.clothes.has(garment) && put_on(i64::from(state.sky.now.air));
+            on.then(|| p.clothes.is_of_hare(garment))
+        }),
+        rubbing: p.task.as_ref().is_some_and(|t| {
+            !matches!(
+                t.reason,
+                ActionReason::ScrapingASkin | ActionReason::MakingClothes(Making::CleanHide)
+            ) && t.kind == TaskKind::Skins
+        }),
         leaves_kg: load.leaves.0 as f32,
         stone: p.stone > 0,
         spit: goods.cooking.as_ref().is_some_and(|c| c.on_spit),

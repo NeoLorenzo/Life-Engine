@@ -152,6 +152,7 @@ pub enum ActionReason {
     SkinningAHare,
     ScrapingASkin,
     SofteningASkin,
+    MakingClothes(crate::clothes::Making),
     StrikingAFlake,
     FetchingAStoneForFlakes,
     PeelingBark,

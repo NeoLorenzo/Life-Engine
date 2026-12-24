@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
+use valley_core::clothes::{Garment, Making};
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
 use valley_core::cord::Gear;
@@ -1514,6 +1515,17 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::SkinningAHare) => "Skinning a hare",
         Some(ActionReason::ScrapingASkin) => "Scraping a skin clean",
         Some(ActionReason::SofteningASkin) => "Rubbing a skin soft",
+        Some(ActionReason::MakingClothes(making)) => match making {
+            Making::CleanHide => "Scraping a deer hide clean",
+            Making::SoftHide => "Rubbing a deer hide soft",
+            Making::Awl => "Grinding an awl out of bone",
+            Making::Needle => "Making a needle out of bone",
+            Making::Thread => "Rolling thread out of sinew",
+            Making::Sew(Garment::Cape, _) => "Making a cape",
+            Making::Sew(Garment::Leggings, _) => "Sewing leggings",
+            Making::Sew(Garment::Shoes, _) => "Sewing shoes",
+            Making::Sew(Garment::Tunic, _) => "Sewing a tunic",
+        },
         Some(ActionReason::GatheringLeaves) => "Picking leaves for a bed or a shelter",
         Some(ActionReason::TakingLeavesHome) => "Taking leaves home",
         Some(ActionReason::StackingWood) => "Stacking the wood lying about",

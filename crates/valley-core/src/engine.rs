@@ -270,6 +270,7 @@ pub enum ValleyEvent {
     Trap(TrapEvent),
     Better(BetterEvent),
     Skin(SkinEvent),
+    Clothes(crate::clothes::ClothesEvent),
     Hunt(crate::hunting::HuntEvent),
     Gear(crate::cord::GearEvent),
     Together(TogetherEvent),
@@ -333,6 +334,7 @@ impl ValleyEvent {
             Self::Hung(e) => Some(e.forager_id),
             Self::Trap(e) => Some(e.forager_id),
             Self::Skin(e) => Some(e.forager_id),
+            Self::Clothes(e) => Some(e.forager_id),
             Self::Hunt(e) => Some(e.forager_id),
             Self::Gear(e) => Some(e.giver_id),
             Self::Together(e) => Some(e.forager_id),
@@ -736,6 +738,7 @@ pub struct Forager {
     /// How comfortable the last nights were, in millionths. `None` until they have slept once.
     pub comfort: Option<i32>,
     pub skins: Skins,
+    pub clothes: crate::clothes::Clothes,
     pub weapons: crate::weapons::Weapons,
     pub hunting: crate::hunting::Hunting,
     /// Leaves they are carrying.
@@ -1051,6 +1054,8 @@ pub struct ValleyState {
     pub carcasses: Carcasses,
     /// Spears and arrows, and what they were thrown or shot at.
     pub arms: crate::weapons::Arms,
+    /// Hides, bone, sinew and skins that went into clothes.
+    pub clothes_used: crate::clothes::Used,
     pub stocks: PlaceStocks,
     pub foragers: Vec<Forager>,
     pub groups: Vec<Group>,
@@ -1490,6 +1495,7 @@ impl ValleyState {
         .with_company_coming(company_comes)
         .with_traps(own_traps(self, id, minute))
         .with_skin_work(skin_work(self, id, firelight))
+        .with_clothes_work(crate::clothes::clothes_work(self, id, firelight))
         .with_roof(roof_of(self, id, minute))
         .with_hunt(crate::hunting::hunt_seen(self, id, minute))
         .with_feel(crate::warming::feel_of(self, id, minute))
@@ -2103,6 +2109,7 @@ fn settle_valley(
         traps: Traps::default(),
         carcasses: Carcasses::default(),
         arms: crate::weapons::Arms::default(),
+        clothes_used: crate::clothes::Used::default(),
         stocks,
         foragers,
         groups,
@@ -2953,6 +2960,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     state.carcasses.digest(&mut |v| combined_h.write_i64(v));
     for person in &state.foragers {
         person.skins.digest(&mut |v| combined_h.write_i64(v));
+        person.clothes.digest(&mut |v| combined_h.write_i64(v));
         person.lore.digest(&mut |v| combined_h.write_i64(v));
         combined_h.write_opt_i64(person.spear.map(|s| s.used));
     }

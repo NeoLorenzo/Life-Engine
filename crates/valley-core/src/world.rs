@@ -6,6 +6,7 @@ use crate::body::first_threshold_minute_for_nature_map;
 use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
 use crate::carcass::age_carcasses;
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
+use crate::clothes::wear;
 use crate::cooking::{cooks_at, light_fire};
 use crate::cord::wear_gear;
 use crate::deer::deer_look_about;
@@ -84,6 +85,7 @@ pub(crate) fn world_wake_with_workspace(
     age_traps(state, minute);
     age_arms(state, minute);
     age_carcasses(state, minute);
+    wear(state, minute, &mut events);
     age_skins(state, minute);
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.

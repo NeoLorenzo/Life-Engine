@@ -11,6 +11,7 @@ pub mod body;
 pub mod calendar;
 pub mod carcass;
 pub mod clock;
+pub mod clothes;
 pub mod comfort;
 pub mod config;
 pub mod cooking;

@@ -14,13 +14,16 @@ use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use valley_core::carcass::Remains;
+use valley_core::clothes::Garment;
 use valley_core::engine::{Forager, ValleyState};
 use valley_core::tasks::{ActionReason, TaskKind};
 
 use crate::camp::Piece;
 use crate::fibre::push_nettle;
-use crate::geometry::ModelMeshData;
-use crate::goods::{FUR, Flesh, INNER_BARK, SHEET_BARK, TIE, coil_turn, push_leaf, skin_mesh};
+use crate::geometry::{MODEL_FLOATS_PER_VERT, ModelMeshData};
+use crate::goods::{
+    FUR, Flesh, INNER_BARK, SHEET_BARK, TIE, coil_turn, push_leaf, shade, skin_mesh,
+};
 use crate::hunt::{
     BRACED_M, DRAWN_M, HALF_ARROW_M, antlers_mesh, arrow_mesh, bow_mesh, bow_pieces, joint_mesh,
     limb_mesh, lying_bow, rolled_hide_mesh, spear_mesh, stave_mesh, string_mesh,
@@ -108,8 +111,21 @@ pub enum Part {
     Limb,
     BowString,
     Stave,
+    /// What people wear, of the hide of deer and of the skins of hares.
+    Tunic,
+    Sleeve,
+    Cape,
+    Trouser,
+    Gaiter,
+    Shoe,
+    TunicOfHare,
+    SleeveOfHare,
+    CapeOfHare,
+    TrouserOfHare,
+    GaiterOfHare,
+    ShoeOfHare,
 }
-pub const PARTS: [Part; 42] = [
+pub const PARTS: [Part; 54] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -152,6 +168,18 @@ pub const PARTS: [Part; 42] = [
     Part::Limb,
     Part::BowString,
     Part::Stave,
+    Part::Tunic,
+    Part::Sleeve,
+    Part::Cape,
+    Part::Trouser,
+    Part::Gaiter,
+    Part::Shoe,
+    Part::TunicOfHare,
+    Part::SleeveOfHare,
+    Part::CapeOfHare,
+    Part::TrouserOfHare,
+    Part::GaiterOfHare,
+    Part::ShoeOfHare,
 ];
 
 /// Joint angles in radians. Positive swings a limb forward or folds a joint shut. Pairs are
@@ -384,6 +412,8 @@ pub struct Carrying {
     pub venison_kg: f32,
     /// Raw skins on the way home.
     pub skins: bool,
+    /// What they wear, and whether it is of the skins of hares.
+    pub worn: [Option<bool>; Garment::COUNT],
     /// Takes the skin off a hare.
     pub skinning: bool,
     /// Rubs a skin soft.
@@ -2130,6 +2160,22 @@ pub fn place_parts(
     let hips = root * at(Vec3::new(pose.sway, pose.hip_height(), 0.0));
     let torso = hips * Mat4::from_rotation_y(pose.twist) * Mat4::from_rotation_x(pose.lean);
     put(Part::Torso, torso);
+    let wears = |garment: Garment, hide: Part, fur: Part| {
+        with.worn[garment as usize].map(|of_hare| if of_hare { fur } else { hide })
+    };
+    let sleeve = wears(Garment::Tunic, Part::Sleeve, Part::SleeveOfHare);
+    let shoe = wears(Garment::Shoes, Part::Shoe, Part::ShoeOfHare);
+    let trouser = wears(Garment::Leggings, Part::Trouser, Part::TrouserOfHare);
+    let gaiter = wears(Garment::Leggings, Part::Gaiter, Part::GaiterOfHare);
+    for part in [
+        wears(Garment::Tunic, Part::Tunic, Part::TunicOfHare),
+        wears(Garment::Cape, Part::Cape, Part::CapeOfHare),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        put(part, torso);
+    }
     let neck = torso * at(Vec3::new(0.0, SPINE + 0.06, 0.0));
     let head_turn = Mat4::from_rotation_y(pose.head_yaw)
         * Mat4::from_rotation_x(pose.head_pitch - pose.lean * 0.6);
@@ -2139,15 +2185,25 @@ pub fn place_parts(
     );
     let hands = [0, 1].map(|i| {
         let side = if i == 0 { 1.0 } else { -1.0 };
-        for (part, m) in [Part::Thigh, Part::Shin, Part::Foot]
-            .into_iter()
-            .zip(pose.leg(i))
+        for ((part, on), m) in [
+            (Part::Thigh, trouser),
+            (Part::Shin, gaiter),
+            (Part::Foot, shoe),
+        ]
+        .into_iter()
+        .zip(pose.leg(i))
         {
             put(part, hips * m);
+            if let Some(on) = on {
+                put(on, hips * m);
+            }
         }
         let [upper, fore, hand] = pose.arm(i);
         let clear = torso * elbow_out(side, [upper, fore, hand].map(|m| m.w_axis.truncate()));
         put(Part::UpperArm, clear * upper);
+        if let Some(sleeve) = sleeve {
+            put(sleeve, clear * upper);
+        }
         put(Part::Forearm, clear * fore);
         torso * hand
     });
@@ -2748,6 +2804,23 @@ fn push_catch(
 
 /// Unit mesh for a part. People wear nothing yet: clothes will be meshes of kind 3.0, which take the
 /// colour of the instance. With its joint at the origin and limbs hanging down -Y.
+/// `limb` a little thicker, about the line `middle` metres up from its joint where it is flat.
+fn round_the(limb: Part, [wide, high]: [f32; 2], middle: f32, color: [f32; 3]) -> ModelMeshData {
+    let mut m = part_mesh(limb);
+    for v in m.floats.as_chunks_mut::<MODEL_FLOATS_PER_VERT>().0 {
+        v[0] *= wide;
+        v[1] = middle + (v[1] - middle) * high;
+        v[2] *= wide;
+        let worn = 0.92 + 0.16 * visual_hash01((v[1] * 9_000.0) as i32 as u32);
+        v[6..9].copy_from_slice(&color.map(|c| c * worn));
+    }
+    m
+}
+
+/// Smoked hide, and the fur of hares.
+const WORN_HIDE: [f32; 3] = [0.43, 0.29, 0.16];
+const WORN_FUR: [f32; 3] = [0.55, 0.49, 0.40];
+
 pub fn part_mesh(part: Part) -> ModelMeshData {
     let mut m = ModelMeshData::default();
     let v = Vec3::new;
@@ -2774,6 +2847,61 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 [0.625, 0.020, 0.020],
             ];
             m.push_tube(&BODY.map(ring), 14, SKIN_TONE);
+        }
+        Part::Tunic | Part::TunicOfHare => {
+            const TUNIC: [[f32; 3]; 11] = [
+                [-0.150, 0.100, 0.080],
+                [-0.160, 0.196, 0.150],
+                [-0.070, 0.196, 0.146],
+                [0.035, 0.190, 0.136],
+                [0.120, 0.168, 0.124],
+                [0.220, 0.170, 0.126],
+                [0.320, 0.192, 0.132],
+                [0.400, 0.206, 0.126],
+                [0.455, 0.198, 0.106],
+                [0.490, 0.160, 0.086],
+                [0.512, 0.095, 0.066],
+            ];
+            let of_hare = part == Part::TunicOfHare;
+            let color = if of_hare { WORN_FUR } else { WORN_HIDE };
+            m.push_tube(&TUNIC.map(ring), 14, color);
+        }
+        Part::Cape | Part::CapeOfHare => {
+            const CAPE: [[f32; 3]; 9] = [
+                [0.090, 0.120, 0.080],
+                [0.070, 0.245, 0.176],
+                [0.160, 0.238, 0.170],
+                [0.260, 0.236, 0.160],
+                [0.360, 0.240, 0.152],
+                [0.430, 0.234, 0.136],
+                [0.480, 0.190, 0.108],
+                [0.520, 0.110, 0.080],
+                [0.540, 0.072, 0.066],
+            ];
+            let of_hare = part == Part::CapeOfHare;
+            let color = if of_hare {
+                WORN_FUR
+            } else {
+                shade(WORN_HIDE, 0.85)
+            };
+            m.push_tube(&CAPE.map(ring), 14, color);
+        }
+        Part::Sleeve => return round_the(Part::UpperArm, [1.20, 1.0], 0.0, WORN_HIDE),
+        Part::SleeveOfHare => return round_the(Part::UpperArm, [1.24, 1.0], 0.0, WORN_FUR),
+        Part::Trouser => return round_the(Part::Thigh, [1.13, 1.0], 0.0, WORN_HIDE),
+        Part::TrouserOfHare => return round_the(Part::Thigh, [1.16, 1.0], 0.0, WORN_FUR),
+        Part::Gaiter => return round_the(Part::Shin, [1.20, 1.0], 0.0, WORN_HIDE),
+        Part::GaiterOfHare => return round_the(Part::Shin, [1.24, 1.0], 0.0, WORN_FUR),
+        Part::Shoe => {
+            return round_the(
+                Part::Foot,
+                [1.10, 1.14],
+                0.02 - ANKLE,
+                shade(WORN_HIDE, 0.75),
+            );
+        }
+        Part::ShoeOfHare => {
+            return round_the(Part::Foot, [1.12, 1.18], 0.02 - ANKLE, WORN_FUR);
         }
         Part::Head => {
             m.push_blob(

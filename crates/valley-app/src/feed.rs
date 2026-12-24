@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use glam::Vec3;
 use valley_core::asking::{PleaEvent, PleaNews};
 use valley_core::calendar::{season_of, year_of};
+use valley_core::clothes::{ClothesNews, Making};
 use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
 use valley_core::hides::SkinWork;
@@ -462,7 +463,7 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::HangingFish => Icon::Rack,
         R::GoingToBuildATrap | R::BuildingATrap | R::CheckingTraps | R::SettingATrap => Icon::Trap,
         R::SkinningAHare => Icon::Hare,
-        R::ScrapingASkin | R::SofteningASkin => Icon::Skin,
+        R::ScrapingASkin | R::SofteningASkin | R::MakingClothes(_) => Icon::Skin,
         R::StackingWood | R::GoingToStackWood => Icon::Wood,
         R::GatheringLeaves | R::TakingLeavesHome | R::MakingABed | R::CoveringTheHut => Icon::Leaf,
         R::Building(what) | R::GoingHomeToBuild(what) | R::FetchingWoodToBuild(what) => {
@@ -752,6 +753,29 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
                 }),
             ],
         ),
+        ValleyEvent::Clothes(e) => {
+            let mut words = vec![who(e.forager_id)];
+            let mut people = vec![e.forager_id];
+            match e.news {
+                ClothesNews::Made(making) => words.push(say(match making {
+                    Making::CleanHide => " scraped a deer hide clean".to_string(),
+                    Making::SoftHide => " rubbed a deer hide soft and smoked it".to_string(),
+                    Making::Awl => " ground an awl out of bone".to_string(),
+                    Making::Needle => " made a needle out of bone".to_string(),
+                    Making::Thread => " rolled thread out of sinew".to_string(),
+                    Making::Sew(garment, _) => format!(" made themselves {}", garment.name()),
+                })),
+                ClothesNews::MadeFor(garment, wearer) => {
+                    words.push(say(format!(" made {} for ", garment.name())));
+                    words.push(who(wearer));
+                    people.push(wearer);
+                }
+                ClothesNews::WoreOut(garment) => {
+                    words.push(say(format!(" wore out {}", garment.name())));
+                }
+            }
+            told(Icon::Skin, &people, words)
+        }
         _ => return None,
     })
 }
@@ -900,6 +924,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Skill(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
+        ValleyEvent::Clothes(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,
         ValleyEvent::Hunt(e) => e.minute,
         _ => state.minute,

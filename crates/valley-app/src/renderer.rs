@@ -3931,6 +3931,81 @@ mod tests {
         assert!(taken[0] > 0 && taken[1] > 0, "{taken:?}");
     }
 
+    /// Pictures of dressed people, saved as `target/pictures/clothes-*.png`: founders at work on a
+    /// spring day, dressed by hand, from a cape alone to everything there is.
+    ///
+    /// `cargo test --release -p valley-app clothes_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn clothes_pictures() {
+        /// Cape, leggings, shoes and tunic, and whether they are of hares' skins.
+        const WORN: [([i64; 4], u8); 6] = [
+            ([500, 0, 0, 0], 0),
+            ([500, 0, 0, 0], 1),
+            ([500, 500, 500, 0], 0),
+            ([0, 500, 500, 500], 0),
+            ([0, 500, 500, 500], 8),
+            ([500, 500, 500, 500], 0),
+        ];
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        let mut shown = std::collections::BTreeSet::new();
+        for minute in (1_440 + 9 * 60)..(3 * 1_440) {
+            advance_valley_with_cache(&mut state, Minute(minute), &mut workspace);
+            let air = state.sky.now.air;
+            state.sky.now.air = 200;
+            let people = state
+                .foragers
+                .iter_mut()
+                .filter(|p| p.nature.weight_kg.0 > 40);
+            for (p, (hours, of_hare)) in people.zip(WORN) {
+                (p.clothes.hours, p.clothes.of_hare) = (hours, of_hare);
+            }
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            state.sky.now.air = air;
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            let dressed = state.foragers.iter().filter(|p| p.clothes.hours != [0; 4]);
+            for (look, person) in dressed.enumerate() {
+                let p = &snap.persons[person.id];
+                let way = match p.route.as_ref().filter(|_| p.walking) {
+                    Some(route) => route.heading(minute as f64).unwrap_or(Vec3::X),
+                    None => continue,
+                };
+                if !shown.insert(look) {
+                    continue;
+                }
+                let route = p.route.as_ref().expect("walking");
+                let at = Vec3::from_array(route.sample(minute as f64).expect("there"));
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                camera.target = at + Vec3::Y * 0.8;
+                (camera.pitch, camera.distance) = (0.18, 4.0);
+                for (view, turn) in [("side", 0.3), ("back", 1.9)] {
+                    camera.yaw = (-way.z).atan2(way.x) + turn;
+                    studio.frame(&mut world, &snap, &camera, 0.0);
+                    let path = dir.join(format!("clothes-{look}-{view}.png"));
+                    let rows = studio.picture();
+                    image::save_buffer(&path, &rows, WIDTH, HEIGHT, image::ColorType::Rgba8)
+                        .expect("saved");
+                }
+            }
+            if shown.len() == WORN.len() {
+                break;
+            }
+        }
+        assert_eq!(shown.len(), WORN.len(), "all of them seen walking");
+    }
+
     /// Pictures of hares, saved as `target/pictures/hare-*.png`: every way they hold themselves in a
     /// row, in summer and in winter coat, and real ones by day, at dusk and running from somebody.
     /// `cargo test --release -p valley-app hare_pictures -- --ignored --nocapture`

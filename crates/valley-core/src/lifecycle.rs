@@ -242,6 +242,7 @@ pub fn new_person(
         trapping: crate::traps::Trapping::default(),
         comfort: None,
         skins: crate::hides::Skins::default(),
+        clothes: crate::clothes::Clothes::default(),
         weapons: crate::weapons::Weapons::default(),
         hunting: crate::hunting::Hunting::default(),
         fire_given: 0,
