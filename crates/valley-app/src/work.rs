@@ -956,9 +956,11 @@ mod tests {
     use crate::plants::PlantsSeen;
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
+    use std::sync::{Arc, OnceLock};
     use valley_core::engine::{
         ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
     };
+    use valley_core::terrain::Terrain;
     use valley_core::units::Minute;
 
     /// Two days in a small valley, seen just before each minute is over.
@@ -969,20 +971,35 @@ mod tests {
     /// The same after so many days.
     fn watch_from(
         days: i64,
-        mut see: impl FnMut(&mut Works, &StaticWorld, &Camps, &LiveSnapshot, &LiveSnapshot),
+        see: impl FnMut(&mut Works, &StaticWorld, &Camps, &LiveSnapshot, &LiveSnapshot),
     ) {
+        let (mut state, bed) = small_valley();
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        advance_valley_with_cache(&mut state, Minute(days * 1_440), &mut workspace);
+        watch_on((state, bed), see);
+    }
+
+    /// The valley, and the bed of its lakes.
+    fn small_valley() -> (ValleyState, Terrain) {
         let settings = RunSettings {
             world_km: 2,
             founders: 12,
             ..RunSettings::default()
         };
         let cfg = settings.to_valley_config().expect("valid").skilled();
-        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
         let mut state = create_valley_with_shore(cfg, true).expect("valley");
         let bed = take_bed(&mut state);
+        (state, bed)
+    }
+
+    /// Two days of a valley from now on.
+    fn watch_on(
+        (mut state, bed): (ValleyState, Terrain),
+        mut see: impl FnMut(&mut Works, &StaticWorld, &Camps, &LiveSnapshot, &LiveSnapshot),
+    ) {
+        let half_cm = state.config.valley_size_cm.0 as f32 * 0.5;
+        let from = state.minute.0;
         let mut workspace = ValleyWorkspace::for_valley(&state);
-        let from = days * 1_440;
-        advance_valley_with_cache(&mut state, Minute(from), &mut workspace);
         let mut world = extract_static_world(1, &state, bed);
         let mut seen = PlantsSeen::new(&state);
         let history = &mut HistoryCache::default();
@@ -1155,14 +1172,53 @@ mod tests {
         }
     }
 
-    /// Days from which on people pick berries, eat nuts and store them, and dig reedmace.
-    const RIPE: [i64; 10] = [9, 18, 20, 22, 60, 104, 106, 108, 110, 112];
+    /// The small valley before each way of getting food, whatever days it falls on: for each task
+    /// and what it is done at, the two days of the first two years with most of it.
+    fn ripe() -> impl Iterator<Item = (ValleyState, Terrain)> {
+        static RIPE: OnceLock<(Vec<ValleyState>, Terrain)> = OnceLock::new();
+        let (starts, bed) = RIPE.get_or_init(|| {
+            let (mut state, bed) = small_valley();
+            let mut workspace = ValleyWorkspace::for_valley(&state);
+            let mut most: BTreeMap<String, (usize, Arc<ValleyState>)> = BTreeMap::new();
+            for _ in 0..state.config.days_per_year {
+                let start = Arc::new(state.clone());
+                let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+                for _ in 0..2 * 144 {
+                    let next = Minute(state.minute.0 + 10);
+                    advance_valley_with_cache(&mut state, next, &mut workspace);
+                    for task in state.foragers.iter().filter_map(|p| p.task.as_ref()) {
+                        // Fish are not at a place of the land.
+                        let at = match task.place_id {
+                            Some(id) if picks(Some(task.kind)) => {
+                                format!("{:?}", state.layout.places.kind[id])
+                            }
+                            _ if task.kind == TaskKind::Fish => "water".to_string(),
+                            _ => continue,
+                        };
+                        *seen.entry(format!("{:?} at {at}", task.kind)).or_default() += 1;
+                    }
+                }
+                for (what, n) in seen {
+                    if most.get(&what).is_none_or(|best| n > best.0) {
+                        most.insert(what, (n, Arc::clone(&start)));
+                    }
+                }
+            }
+            for (what, (n, start)) in &most {
+                println!("{what}: {n} from day {}", start.minute.0 / 1_440);
+            }
+            let starts: BTreeMap<i64, &ValleyState> =
+                most.values().map(|(_, s)| (s.minute.0, &**s)).collect();
+            (starts.into_values().cloned().collect(), bed)
+        });
+        starts.iter().map(|start| (start.clone(), bed.clone()))
+    }
 
     #[test]
     fn hands_fill_as_the_engine_says_minute_by_minute() {
         let mut checked: BTreeMap<String, usize> = BTreeMap::new();
-        for day in RIPE {
-            watch_from(day, |works, world, camps, before, after| {
+        for start in ripe() {
+            watch_on(start, |works, world, camps, before, after| {
                 let end = after.minute;
                 works.update(world, before, camps, end as f64, 1.0);
                 let early = before.persons.iter().filter_map(|p| {
@@ -1230,8 +1286,8 @@ mod tests {
     fn what_is_in_the_hands_is_gone_from_the_bushes() {
         let mut shared = 0;
         let mut checked = 0;
-        for day in RIPE {
-            watch_from(day, |works, world, camps, before, _| {
+        for start in ripe() {
+            watch_on(start, |works, world, camps, before, _| {
                 let now = before.minute as f64 + 0.37;
                 works.update(world, before, camps, now, 1.0);
                 let (mut held, mut holds) = (0.0, BTreeMap::new());
@@ -1291,8 +1347,8 @@ mod tests {
     #[test]
     fn hands_go_to_fruit_that_is_there() {
         let mut checked: BTreeMap<String, usize> = BTreeMap::new();
-        for day in RIPE {
-            watch_from(day, |works, world, camps, before, _| {
+        for start in ripe() {
+            watch_on(start, |works, world, camps, before, _| {
                 let now = before.minute as f64 + 0.61;
                 works.update(world, before, camps, now, 1.0);
                 let at_it = |p: &&PersonSnap| picks(p.task) && p.work.is_some();
