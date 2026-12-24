@@ -37,7 +37,7 @@ use crate::leaves::{Bedding, LeafPlace, leaf_load, leaves_of_a_tree, leaves_pay}
 use crate::lore::Skill;
 use crate::nature::{PersonNature, trait_factor, wood_armful};
 use crate::perception::{Checked, CropSeen};
-use crate::places::{PlaceTable, capacity_of, crop_of, thicket_capacity};
+use crate::places::{PlaceTable, crop_of, laden_bush, pick_rate, thicket_capacity};
 use crate::routes::{
     KnowledgeCache, NavMap, SharedNavScratch, cached_height, estimate_minutes,
     known_components_ref, nearest_frontier_scratch, route_triangle_scratch,
@@ -1247,10 +1247,10 @@ pub fn food_sources(
         if !expect.in_window {
             continue;
         }
-        let each = i64::from(capacity_of(config, kind)).max(1);
+        let laden = laden_bush(config, kind);
         let checked = &memory.checked[kind as usize];
         let side = places.patches.div_ceil(SOURCE_PATCHES);
-        // Stock, room and a place to walk to in each square.
+        // Stock, bushes and a place to walk to in each square.
         let mut squares: Vec<(i64, i64, Option<usize>)> = vec![(0, 0, None); side * side];
         let mut visit_patch = |patch: usize| {
             let (col, row) = (patch % places.patches, patch / places.patches);
@@ -1258,7 +1258,7 @@ pub fn food_sources(
             for id in places.places_of(patch, kind) {
                 let plants = places.plant_count(id);
                 square.0 += i64::from(expect.expected(plants, checked.get(&(id as u32)), share));
-                square.1 += each * i64::from(plants);
+                square.1 += i64::from(plants);
                 square.2 = square.2.or(Some(id));
             }
         };
@@ -1290,13 +1290,13 @@ pub fn food_sources(
                 visit_patch(base + j);
             }
         }
-        for (stock, room, place) in squares {
+        for (stock, plants, place) in squares {
             if let Some(id) = place
                 && stock > 0
             {
                 out.push(FoodSource {
                     at: PointCm::new(Cm(places.x[id]), Cm(places.y[id])),
-                    rate: i64::from(full) * stock / room.max(1),
+                    rate: i64::from(pick_rate(full, stock, plants, laden)),
                     stock_kcal: stock,
                     body_id: None,
                 });
@@ -1456,7 +1456,7 @@ impl BushSearch<'_, '_> {
         id: usize,
         kind: PlaceKind,
         plants: i32,
-        cap_per_plant: i64,
+        laden: i64,
         stock: i32,
         full_rate: i32,
         best: &mut BestBushes,
@@ -1467,8 +1467,7 @@ impl BushSearch<'_, '_> {
         if stock <= 0 {
             return;
         }
-        let capacity = (i64::from(plants) * cap_per_plant).max(1);
-        let rate = (i64::from(full_rate) * i64::from(stock) / capacity) as i32;
+        let rate = pick_rate(full_rate, i64::from(stock), i64::from(plants), laden);
         if rate <= self.pick_cost {
             return;
         }
@@ -2427,7 +2426,7 @@ fn food_goal_body(
             continue;
         }
         let expect = StockExpecter::for_person(view.config, person, kind, view.minute);
-        let cap = i64::from(capacity_of(view.config, kind)).max(1);
+        let laden = laden_bush(view.config, kind);
         let checked = &memory.checked[kind as usize];
         let in_window = expect.in_window;
         for &(id_u32, ref seen) in checked.as_slice() {
@@ -2438,8 +2437,7 @@ fn food_goal_body(
                     }
                     let id = id_u32 as usize;
                     let plants = places.plant_count(id);
-                    let capacity = (i64::from(plants) * cap).max(1);
-                    let max_rate = (i64::from(full) * i64::from(seen.stock) / capacity) as i32;
+                    let max_rate = pick_rate(full, i64::from(seen.stock), i64::from(plants), laden);
                     if max_rate <= pick_cost
                         || Score::whole(i64::from(max_rate)).lt(bush_floor.max(found.score))
                     {
@@ -2447,14 +2445,14 @@ fn food_goal_body(
                     }
                     let stock = expect.expected_checked(plants, seen);
                     search.weigh(
-                        id, kind, plants, cap, stock, full, &mut found, kcache, shared, first_tri,
+                        id, kind, plants, laden, stock, full, &mut found, kcache, shared, first_tri,
                     );
                 } else {
                     let id = id_u32 as usize;
                     let plants = places.plant_count(id);
                     let stock = expect.expected_checked(plants, seen);
                     search.weigh(
-                        id, kind, plants, cap, stock, full, &mut found, kcache, shared, first_tri,
+                        id, kind, plants, laden, stock, full, &mut found, kcache, shared, first_tri,
                     );
                 }
             }
@@ -2462,7 +2460,8 @@ fn food_goal_body(
         // Bushes not checked this season are all expected to be equally full, so the search can stop
         // once walking further costs more than any of them could bring.
         let each = i64::from(expect.unchecked_stock(1_000, share));
-        let most = ceil_div(i128::from(full) * i128::from(each), i128::from(cap) * 1_000) as i32;
+        let most = ceil_div(i128::from(full) * i128::from(each), i128::from(laden));
+        let most = most.min(i64::from(full)) as i32;
         if most <= pick_cost || memory.known_places[kind as usize] == 0 {
             continue;
         }
@@ -2486,7 +2485,7 @@ fn food_goal_body(
                             let plants = places.plant_count(id);
                             let stock = expect.unchecked_stock(plants, share);
                             search.weigh(
-                                id, kind, plants, cap, stock, full, &mut found, kcache, shared,
+                                id, kind, plants, laden, stock, full, &mut found, kcache, shared,
                                 first_tri,
                             );
                         }

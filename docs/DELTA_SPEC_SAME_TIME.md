@@ -145,7 +145,7 @@ of food.
 | Seed 3 | Year 1, good | Year 2, normal | Year 3, poor |
 |---|---|---|---|
 | Nuts grown, Mcal | 144,800 | 90,400 | 27,100 |
-| Most on the bushes at once | 48,700 | 30,300 | 9,300 |
+| Still on the bushes when the season ends | 48,700 | 30,300 | 9,300 |
 | Kcal an hour, late in the season | 1,050 | 680 | 250 |
 | Picked, until 60‰ of a year after the season | 3,210 | 2,370 | 220 |
 | In store at the season's end | 1,090 | 550 | 0 |
@@ -155,10 +155,10 @@ Famine follows normal years too: in seeds 1 and 2 nothing worse than a normal ye
 
 **Why picking is slow.** The rate falls with how full a bush is, and full means the whole crop of a good
 year hanging at once (`thicket_capacity`). That never happens. The crop ripens evenly over 47 real days
-while 4.8% of what is there is lost on each of them, so the most a bush ever holds is 34% of a good
-crop in a good year, 21% in a normal one and 6% in a poor one. Nobody can ever pick at the 3,500 kcal an
-hour that [the sources](CALIBRATION.md) give for a full bush; the best there is, is 730 in a normal
-year. Berries work the same way.
+while 4.8% of what is there is lost on each of them, so the most a bush ever holds, on the last
+day of the season, is 42% of a good crop in a good year, 26% in a normal one and 8% in a poor one. Nobody can ever pick at the 3,500 kcal an
+hour that [the sources](CALIBRATION.md) give for a full bush; the best there is, is about 900 in a
+normal year. Berries work the same way.
 
 **What this fix did to it.** Before, the same 4.8% was lost each game day, 12 times in a season instead of
 47, so a bush held up to about 77% of its crop. The loss is right by the year now, and that made picking
@@ -176,6 +176,40 @@ too. The mistake is in what the rate is measured against, not in the loss.
 - *Lakes fished out near the camps:* no. Great and small lakes alike mostly stand at 40 to 60% by the
   third year. Fishing then brings about half as much an hour, and all lakes together can grow at most
   about 2,200 Mcal a year, food for ten people. In the short days people catch less than they burn.
+
+### Picking measured against a laden bush
+
+Corrected on 2026-12-24. The rate is now measured against the most that ever hangs on a bush at once, at
+the peak of a good year (`laden_bush`). It is worked out from the crop, the season and the daily loss, so
+there is no new number, and it holds at every length of the year. The rates, crops and losses of the
+sources are as they were. At the peak a normal year gives 62% of the full rate and a poor one 19%, as
+their crops do, and a picked-over bush is still slow. A test checks this at 90, 180 and 365 days.
+
+Fish never had this mistake: lakes begin full, so their full rate is one people do meet. Nothing else is
+gathered at a rate that falls with what is left.
+
+Five years of 90 days, before and after this correction, with `examples/seasons_food.rs`:
+
+| | Seed 1 | Seed 2 | Seed 3 |
+|---|---|---|---|
+| Nut years | normal ×3, poor, normal | normal ×2, good ×2, poor | good, normal, poor, normal ×2 |
+| Nuts picked in the season, first two years, Mcal | 4,200 → 7,700 | 4,300 → 7,700 | 4,800 → 8,300 |
+| Days of food in store at the season's end, each year | 6, 6, 1, 0, – → 14, 24, 14, 0, 60 | 7, 6, 8, 7, 0 → 17, 22, 38, 42, 0 | 12, 6, 0, 2, 13 → 23, 23, 2, 17, 16 |
+| Starved by the spring before the first poor nut year | 34 → 26 | 28 → 0 | 10 → 0 |
+| Starved in all | 45 → 49 | 40 → 42 | 36 → 33 |
+| Alive at the end, of about 40 | 0 → 1 | 2 → 2 | 8 → 11 |
+
+The 60 days in seed 1 are those of the one person left. In seeds 2 and 3 famine now begins with a
+poor nut year (in seed 2 the first 4 starve in the summer before those nuts are ripe), as in the desktop
+version, whose famines are in years 9 and 10, poor nut years too. It does not end there: in seed 3 another
+6 of 19 starve two years later, after a normal season. In seed 1 it still begins after a normal one. A poor year still kills most people: there are then 27,000 Mcal of nuts for
+40 to 50 people, but at 19% of the full rate nobody can pick much more than they eat, the stores hold 0 to
+2 days, and the lakes are down to a third or half. The stores of the best year held 42 days.
+
+**Room is the next limit, but not the only one.** When the first season ends 11 to 13 of about 30
+household stores are full, later 2 to 12 of 20 to 30, and in good and normal seasons some 500 to 1,800
+kcal spoil for each person and day while more than 20 people live there. Left alone
+here: bigger stores are a step of their own.
 
 ## All timings
 
@@ -243,8 +277,7 @@ A row says "kept" where nothing changes.
 
 ### Neither
 
-`days_per_year` itself, and `EVENT_HISTORY_DAYS`, which only says how long records are kept for the
-screen.
+`days_per_year` itself.
 
 ## Checks
 

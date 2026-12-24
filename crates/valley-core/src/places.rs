@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::calendar::{
-    arrival_day, daily_share, day_of_year, window_day_index, year_of, years_to_days,
+    arrival_day, daily_share, day_of_year, run_day_of, window_day_index, window_days, year_of,
+    years_to_days,
 };
 use crate::config::ValleyConfig;
 use crate::gathering::Picking;
@@ -697,6 +698,34 @@ pub fn thicket_capacity(config: &ValleyConfig, kind: PlaceKind) -> Kcal {
     Kcal(crop_of(config, kind, good).0.max(1))
 }
 
+/// The most that ever hangs on one bush at once, in thousandths of a kcal: at the peak of a good year,
+/// with the crop ripening day by day while rot and animals take their share.
+pub fn laden_bush(config: &ValleyConfig, kind: PlaceKind) -> i64 {
+    let (window, loss) = if kind == PlaceKind::BerryThicket {
+        (config.berry_season, config.berry_loss_per_mille_per_day)
+    } else {
+        (config.nut_season, config.nut_loss_per_mille_per_day)
+    };
+    let (start, end) = window_days(config.days_per_year, window);
+    let ripens = i64::from(thicket_capacity(config, kind).0) * 1_000 / (end - start).max(1);
+    let (mut hangs, mut most) = (0, 1);
+    for day in start..end {
+        let minute = Minute::from_days(run_day_of(config, 1, day));
+        hangs -= hangs * daily_loss(config, minute, i64::from(loss.0) * 1_000) / MILLION;
+        hangs += ripens;
+        most = most.max(hangs);
+    }
+    most
+}
+
+/// What someone picks in an hour where `plants` bushes hold `stock` kcal, if they pick `full` at
+/// bushes as laden as they ever are ([`laden_bush`]).
+#[inline]
+pub fn pick_rate(full: i32, stock: i64, plants: i64, laden: i64) -> i32 {
+    let most = (plants * laden).max(1);
+    (i128::from(full) * i128::from((stock * 1_000).min(most)) / i128::from(most)) as i32
+}
+
 /// The most one plant holds: kcal of food, kg of fallen wood under a tree, or the stone itself.
 #[inline]
 pub fn capacity_of(config: &ValleyConfig, kind: PlaceKind) -> i32 {
@@ -906,6 +935,88 @@ mod tests {
             crop_of(&cfg, PlaceKind::BerryThicket, cfg.berry_year_factors.good)
         );
         assert!(stocks.mismatches(&cfg, &layout.places).is_empty());
+    }
+
+    /// The most that hangs on the bushes of `kind` in `year` if nobody picks, against [`laden_bush`],
+    /// as what someone who picks `full` an hour at laden bushes picks there.
+    fn best_rate(cfg: &ValleyConfig, kind: PlaceKind, year: i64, full: i32) -> i32 {
+        let layout = generate_layout(cfg).expect("flat layout");
+        let mut stocks = PlaceStocks::untouched(cfg, &layout.places);
+        let ids = || (0..layout.places.count).filter(|&id| layout.places.kind[id] == kind);
+        let plants = ids()
+            .map(|id| i64::from(layout.places.plant_count(id)))
+            .sum();
+        stocks.food.fill(0);
+        stocks.food_stock.fill(0);
+        let first = run_day_of(cfg, year, 0);
+        let days = first..first + i64::from(cfg.days_per_year);
+        let most = days.map(|day| {
+            regrow_places(
+                cfg,
+                &layout.places,
+                &mut stocks,
+                Minute::from_days(day),
+                None,
+            );
+            ids()
+                .map(|id| i64::from(stocks.food_stock[id]))
+                .sum::<i64>()
+        });
+        let laden = laden_bush(cfg, kind);
+        pick_rate(full, most.max().expect("a year"), plants, laden)
+    }
+
+    #[test]
+    fn picking_reaches_the_known_rate_at_the_peak_of_a_good_year() {
+        for dpy in [90, 180, 365] {
+            let cfg = ValleyConfig {
+                days_per_year: dpy,
+                ..ValleyConfig::flat_land()
+            };
+            for (kind, full) in [
+                (PlaceKind::HazelThicket, cfg.nut_kcal_per_hour.0),
+                (PlaceKind::BerryThicket, cfg.berry_kcal_per_hour.0),
+            ] {
+                let of = |class| {
+                    let year = (1..100).find(|&y| {
+                        let harvest = harvest_of(&cfg, y);
+                        class
+                            == if kind == PlaceKind::HazelThicket {
+                                harvest.hazel
+                            } else {
+                                harvest.berries
+                            }
+                    });
+                    best_rate(&cfg, kind, year.expect("such a year"), full)
+                };
+                let good = of(CropClass::Good);
+                assert!(
+                    (full * 97 / 100..=full).contains(&good),
+                    "{dpy} {kind:?} {good}"
+                );
+                // The other years stay as much worse as their crops are.
+                for class in [CropClass::Normal, CropClass::Poor] {
+                    let share = |class| crop_factor(&cfg, kind, class).0;
+                    let due = full * share(class) / share(CropClass::Good);
+                    assert!(
+                        (of(class) - due).abs() <= full * 3 / 100,
+                        "{dpy} {kind:?} {class:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn picking_slows_as_the_bushes_empty() {
+        let laden = laden_bush(&ValleyConfig::default(), PlaceKind::HazelThicket);
+        let stock = 4 * laden / 1_000;
+        let rate = |stock| pick_rate(3_500, stock, 4, laden);
+        assert!((3_490..=3_500).contains(&rate(stock)));
+        assert!((1_740..=1_750).contains(&rate(stock / 2)));
+        assert_eq!(rate(0), 0);
+        // Nobody picks faster than that.
+        assert_eq!(rate(stock * 2), 3_500);
     }
 
     #[test]

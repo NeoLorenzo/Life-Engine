@@ -3,10 +3,8 @@
 
 use crate::calendar::is_warm_half;
 use crate::config::ValleyConfig;
-use crate::places::thicket_capacity;
 pub use crate::tasks::food_kg;
 use crate::units::{Kcal, Minute};
-use crate::view::PlaceKind;
 use crate::year::share_of_year;
 
 /// The foods: berries from bushes, hazelnuts from hazels, and fish from water bodies, hares and
@@ -185,27 +183,6 @@ pub const fn food_of_source(bush_count: usize, source: i32) -> FoodKind {
         FoodKind::Berries
     } else {
         FoodKind::Nuts
-    }
-}
-
-/// Maximum kilocalories a berry or hazel thicket holds (`Fish` requires a specific water body).
-#[inline]
-pub fn capacity_of(config: &ValleyConfig, food: FoodKind) -> Kcal {
-    match food {
-        FoodKind::Berries => thicket_capacity(config, PlaceKind::BerryThicket),
-        FoodKind::Nuts => thicket_capacity(config, PlaceKind::HazelThicket),
-        _ => panic!("{food:?} does not grow in a thicket"),
-    }
-}
-
-/// Hourly harvest rate at a thicket holding `stock`, rounded down against its full capacity.
-#[inline]
-pub fn rate_at_stock(config: &ValleyConfig, full: i32, food: FoodKind, stock: i32) -> i32 {
-    let capacity = capacity_of(config, food).0;
-    if capacity > 0 {
-        ((i128::from(full) * i128::from(stock)).div_euclid(i128::from(capacity))) as i32
-    } else {
-        0
     }
 }
 
@@ -489,19 +466,8 @@ mod tests {
     }
 
     #[test]
-    fn retains_stock_dependent_thicket_slowdown_and_fish_rate() {
+    fn fishing_slows_with_the_stock() {
         let config = ValleyConfig::flat_land();
-        let berries = thicket_capacity(&config, PlaceKind::BerryThicket).0;
-        let nuts = thicket_capacity(&config, PlaceKind::HazelThicket).0;
-        assert_eq!(
-            rate_at_stock(&config, 1_200, FoodKind::Berries, berries),
-            1_200
-        );
-        assert_eq!(
-            rate_at_stock(&config, berries * 10, FoodKind::Berries, 3),
-            30
-        );
-        assert_eq!(rate_at_stock(&config, 3_500, FoodKind::Nuts, nuts), 3_500);
         assert_eq!(fish_rate(600, 900_000, 1_800_000), 300);
         assert!(!worth_working(&config, 110));
         assert!(worth_working(&config, 111));

@@ -171,7 +171,6 @@ const CONSTANTS: &[(&str, &str, Clock)] = &[
     ("deer.rs", "DRINK_SECONDS", Day),
     ("deer.rs", "CALM_SECONDS", Day),
     ("deer.rs", "WARY_SECONDS", Day),
-    ("engine.rs", "EVENT_HISTORY_DAYS", No),
     ("forager.rs", "EVENING_MINUTES", Day),
     ("forager.rs", "TRAP_NIGHTS", Day),
     ("forager.rs", "WORK_IN_A_DAY", Day),
