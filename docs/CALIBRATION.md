@@ -119,7 +119,7 @@ Added in Life 9.7, after every forager starved in Life 9.6's valley of berries a
 | `nutKcalPerKg` | 2,500 kcal a kg of nuts in their shells | Hazelnut kernels 628 kcal per 100 g [27]; about 250 per 100 g weighed with shells [28], the kernel being 35 to 45% of the weight | Measured |
 | `hazelRegrowthKcalPerYear` | 3,750, 1.5 kg of nuts in their shells | Wild woodland hazel about 400 kg a hectare [30]; varieties in trials 126 to 448 kg a hectare [30]; garden bushes 2 to 5 kg, alternating heavy and light years [31] | Measured, then derived: 40 bushes on a thicket 20 m in radius are 318 a hectare, giving 477 kg a hectare, at the top of the wild range |
 | `hazelCapacityKcal` | 1,875, half a year's nuts | Fallen nuts lie for months, but rodents take many | Estimate |
-| `nutKcalPerHour` | 3,500 at a full bush | Hand collection from the ground 4.5 to 8 kg an hour in orchards [33]; wild bushes are sparser, and the nuts must be cracked. About 1.4 kg in their shells an hour, gathered and cracked. Nuts for the store are gathered only, and cracked when they are eaten: 1 / (1/3,500 − 1/6,000) = 8,400 kcal, 3.4 kg in their shells, an hour, still below the orchards | Derived from orchard rates, then estimate. A full bush is one as laden as it ever is, at the peak of a good year, not one with a whole year's crop on it ([why](DELTA_SPEC_SAME_TIME.md#picking-measured-against-a-laden-bush)); berries likewise |
+| `nutKcalPerHour` | 3,500 at a full bush | Hand collection from the ground 4.5 to 8 kg an hour in orchards [33]; wild bushes are sparser, and the nuts must be cracked. About 1.4 kg in their shells an hour, gathered and cracked. Nuts for the store are gathered only, and cracked when they are eaten: 1 / (1/3,500 − 1/6,000) = 8,400 kcal, 3.4 kg in their shells, an hour, still below the orchards. On a thinner bush only the picking slows down, the cracking takes the same time | Derived from orchard rates, then estimate. A full bush is one as laden as it ever is, at the peak of a good year, not one with a whole year's crop on it ([why](DELTA_SPEC_SAME_TIME.md#picking-measured-against-a-laden-bush)); berries likewise |
 | `nutShelfLifeHours` | 4,380, half a year | Dry hazelnuts in their shells keep for months | Estimate |
 | `fishKgPerHectare` | 100 kg a hectare, 1,800,000 kcal for the lake | Perch alone 16 to 44 kg a hectare in a Finnish lake [34]; a whole fish community up to about 540 kg a hectare in a rich reservoir [34] | Measured, then estimate |
 | Fish yield | `fishGrowthPercentPerYear` 40: at most 10 kg a hectare a year, at half the stock | 166 northern Finnish lakes yielded 0.2 to 43 kg a hectare a year [29] | Measured, then derived |
@@ -1200,7 +1200,7 @@ and set in the water, and what it catches, goes by the day.
 | Basket trap | 8 h, lasts 60 days, 500 g of fish a day in a full lake | Finds at Bergschenhoek of 170 by 70 cm [168] | Size known, work and catch estimated |
 | `net_cord`, `net_knot_minutes` | 48 m of cord and 150 min for each m² | Counted from a mesh of 6 cm, as in the Antrea net [169] | Worked out |
 | `net_most_m2` | 12 m² | Antrea about 27 to 30 by 1.3 to 1.5 m [169] | A net one person can make |
-| `net_grams_per_m2_day` | 92 g for each m² in a full lake | Gillnets took 123 to 681 g of perch a night, about twice that of roach [170] | Measured on modern nets, scaled |
+| `net_grams_per_m2_day` | 92 g for each m² in a full lake | Gillnets took 123 to 681 g of perch a night in small lakes, and about twice as much roach [170]: 0.4 to 2 kg a net. One of 12 m² takes 1.1 kg | Measured on modern nets, scaled |
 | Net lasts | 120 days in the water for each m² | | Estimate |
 | Nooses | 9.6 m of cord, 45 min, 30 days, 1 duck in 10 days | | Estimate |
 
@@ -1213,24 +1213,80 @@ Measured with `cargo run --release -p valley-cli --example diet -- 90 1 2 3 4 5 
 
 | First year, seeds 1–6 | Berries | Nuts | Store | Fish | Hare | Venison | Roots | Acorns | Mushrooms | Duck | Eggs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Spring | 0.0 | 0.0 | 8.6 | 70.2 | 2.8 | 0.6 | 16.4 | 0.3 | 0.0 | 0.2 | 0.8 |
-| Summer | 13.5 | 22.2 | 1.9 | 42.7 | 5.4 | 0.4 | 12.8 | 0.0 | 0.2 | 0.1 | 1.0 |
-| Autumn | 0.0 | 36.7 | 20.6 | 6.9 | 16.1 | 0.2 | 0.7 | 18.7 | 0.0 | 0.1 | 0.0 |
-| Winter | 0.0 | 0.2 | 40.0 | 31.0 | 6.9 | 0.4 | 18.4 | 3.1 | 0.0 | 0.0 | 0.0 |
+| Spring | 0.0 | 0.3 | 18.9 | 59.1 | 1.6 | 2.7 | 16.4 | 0.0 | 0.0 | 0.2 | 0.8 |
+| Summer | 13.4 | 22.4 | 3.6 | 39.2 | 5.4 | 1.2 | 13.5 | 0.0 | 0.2 | 0.1 | 0.9 |
+| Autumn | 0.0 | 45.1 | 18.1 | 7.2 | 14.6 | 0.0 | 0.8 | 14.0 | 0.0 | 0.1 | 0.0 |
+| Winter | 0.0 | 1.5 | 45.9 | 28.7 | 4.0 | 1.3 | 15.3 | 3.3 | 0.0 | 0.0 | 0.0 |
 
 | Ten years, seeds 1–3 | Berries | Nuts | Store | Fish | Hare | Venison | Roots | Acorns | Mushrooms | Duck | Eggs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Spring | 0.0 | 0.2 | 16.0 | 62.9 | 1.0 | 0.4 | 17.8 | 0.1 | 0.0 | 0.0 | 1.5 |
-| Summer | 15.3 | 25.4 | 7.0 | 32.0 | 1.1 | 0.6 | 17.1 | 0.0 | 0.9 | 0.0 | 0.7 |
-| Autumn | 0.0 | 47.0 | 17.9 | 12.5 | 3.8 | 0.2 | 1.1 | 17.4 | 0.1 | 0.0 | 0.0 |
-| Winter | 0.0 | 0.4 | 41.2 | 45.6 | 2.1 | 0.4 | 8.6 | 1.7 | 0.0 | 0.0 | 0.0 |
+| Spring | 0.0 | 0.3 | 23.0 | 55.0 | 1.3 | 1.4 | 17.6 | 0.1 | 0.0 | 0.0 | 1.3 |
+| Summer | 14.9 | 27.1 | 11.9 | 27.7 | 0.7 | 0.6 | 15.9 | 0.0 | 0.5 | 0.0 | 0.7 |
+| Autumn | 0.0 | 52.5 | 18.5 | 11.0 | 3.1 | 0.9 | 1.0 | 13.1 | 0.0 | 0.0 | 0.0 |
+| Winter | 0.0 | 1.2 | 45.8 | 41.4 | 1.4 | 0.9 | 7.7 | 1.6 | 0.0 | 0.0 | 0.0 |
 
 - **Rarely used.** Mushrooms hold little energy and three patches in ten are harmful. Ducks and eggs
   are few for each kilometre of shore. Nooses caught next to nothing.
-- **Basket traps** caught 19% of the fish of ten years, **nets** 0.2%: a net costs far more hours of
+- **Basket traps** caught 20% of the fish of ten years, **nets** 1%: a net costs far more hours of
   cord and knotting for each fish than a basket does.
-- **The lakes** as a whole hold 77 to 86% of their fish after one year and 51 to 70% after ten. The
-  poorest are fished out in every valley.
+- **The lakes** as a whole hold 75 to 91% of their fish after one year and 44 to 59% after ten. The
+  poorest are fished out in every valley. Before nuts were cracked once it was 51 to 70% after ten
+  years, with half as many people left to fish.
+- **Simulating a day** takes 321 to 625 ms over the first year and 571 to 823 ms over ten, with other
+  programs running.
+
+### Work counted twice, and work slowed by a thin bush, 2026-12-24
+
+The time that food takes after it is picked does not depend on how full the bush or patch was. Four
+places got that wrong; each now has a test.
+
+| What | Before | Now |
+|---|---|---|
+| Nuts for the store | Cracked at the bush and again when eaten | Picked at 8,400 kcal/h, cracked at 6,000 when eaten |
+| Nuts on a thin bush | Picking and cracking both slowed | Only the picking slows; a full bush stays at 3,500 |
+| Nuts eaten while picking for the store | Eaten without cracking | Cracked at 6,000 kcal/h, taken off the picking |
+| Roots in a thin patch, when choosing | At a third of a patch and roasted by hand, 200 kcal/h | 300 kcal/h; the digging itself was right |
+
+People also learn now that their traps catch nothing and try again the next year, and expect the last
+nuts on bushes they have not looked at as they do on those they have.
+
+Alive at the end of each of ten years, and starved in it. P is a poor year for hazel:
+
+| Seed | Before these four | With them |
+|---|---|---|
+| 1 | 40, 49, 54, P 15 (33), 9 (6), 10, 8, 10, P 8 (3), 8 | 40, 48 (2), 53, P 49 (3), 15 (29), 19, 19, 19, P 19 (1), 17 (5) |
+| 2 | 40, 44 (1), 50, 49, P 18 (29), 10 (6), 12, 10 (1), 10, P 7 (2) | 40, 44, 48 (1), 49, P 50 (3), 22 (24), 24, 24, 25, P 26 |
+| 3 | 39, 47, P 46, 49, 47 (5), 23 (22), 23 (1), 22, 23 (1), 21 (1) | 39, 47, P 46, 49, 51 (1), 30 (18), 33, 30 (3), 31, 31 |
+
+After ten years 74 people live in the three valleys instead of 36, and 90 starved instead of 111. The
+great hunger of seeds 1 and 2 now comes at the end of the winter after the poor harvest and in the spring.
+
+What is in store when the nuts are over, of what people want:
+
+| Seed | Year 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| 1 | 24% | 39% | 41% | P 4% | 53% |
+| 2 | 23% | 32% | G 59% | G 54% | P 8% |
+| 3 | G 46% | 40% | P 10% | 38% | 22% |
+
+G is a good year. In year 5 of seed 1 there are few people left to store for.
+
+Adults hungry, as a share of their daylight in summer, autumn and winter of a poor year:
+
+| Poor year | Before | With them |
+|---|---|---|
+| Seed 1, year 4 | 91, 87, 98% | 41, 20, 92% |
+| Seed 1, year 9 | 18, 32, 97% | 36, 15, 43% |
+| Seed 2, year 5 | 67, 79, 94% | 36, 18, 76% |
+| Seed 2, year 10 | 30, 33, 61% | 22, 8, 67% |
+| Seed 3, year 3 | 11, 4, 17% | 19, 5, 20% |
+
+**The first poor year of seeds 1 and 2.** It begins with 1,900 and 2,800 Mcal in store, where people want
+about 8,600: food for some 12 and 20 days. By the nut season nearly all of it is eaten. The poor harvest
+leaves 350 and 770 Mcal. An hour of the best food, with the walk, gives half the grown people less than
+340 to 480 kcal in spring and summer, 310 to 380 after the nuts, and 195 to 230 late in the next spring,
+when the near lakes and patches are thin. In the nut season itself it is 590 to 760, and 1,650 to 2,900 in
+that of the next year.
 
 Sources added for step 19.16:
 

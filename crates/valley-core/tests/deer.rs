@@ -12,6 +12,7 @@ use valley_core::invariants::check_valley_invariants;
 use valley_core::lore::{Skill, SkillSet};
 use valley_core::mesh::{mesh_height, plane_height, triangle_at, walkable_at};
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
+use valley_core::view::PlaceKind;
 
 /// Dry flat land 3 km across, with one couple of founders.
 fn meadow() -> ValleyState {
@@ -290,6 +291,28 @@ fn no_deer_stands_in_deep_water_in_a_plant_or_in_a_hut() {
     .expect("create valley");
     let mut workspace = ValleyWorkspace::new();
     let mut huts = 0;
+    // What a deer goes round. It walks through burdock, reedmace, acorns and mushrooms.
+    let places = s.layout.places.clone();
+    let stands = [
+        PlaceKind::WoodStand,
+        PlaceKind::HazelThicket,
+        PlaceKind::BerryThicket,
+        PlaceKind::StoneOutcrop,
+    ];
+    let clear = |p: PointCm| {
+        [(-40, -40), (40, -40), (-40, 40), (40, 40)]
+            .into_iter()
+            .flat_map(|(x, y)| places.places_in(places.patch_at(p.x.0 + x, p.y.0 + y)))
+            .filter(|&id| stands.contains(&places.kind[id]))
+            .flat_map(|id| places.plants(id))
+            .all(|q| {
+                distance(
+                    PointCm::new(Cm(places.plant_x[q]), Cm(places.plant_y[q])),
+                    p,
+                )
+                .0 >= 40
+            })
+    };
     for _ in 0..12 {
         go_on(&mut s, &mut workspace, 1);
         huts = huts.max(s.huts.len());
@@ -311,11 +334,7 @@ fn no_deer_stands_in_deep_water_in_a_plant_or_in_a_hut() {
                     deer.id,
                     pose.doing
                 );
-                assert!(
-                    s.layout.places.is_clear(here, 40),
-                    "deer {} in a plant at {here:?}",
-                    deer.id
-                );
+                assert!(clear(here), "deer {} in a plant at {here:?}", deer.id);
                 for hut in s.huts.iter().filter(|h| h.begun_minute.0 < minute) {
                     let off = distance(hut.position, here).0;
                     assert!(off > 400, "deer {} {off} cm from a hut", deer.id);

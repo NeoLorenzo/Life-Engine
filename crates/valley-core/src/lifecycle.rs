@@ -232,6 +232,7 @@ pub fn new_person(
         seconds_worked: no_task_seconds(),
         heard_terms: None,
         pick_remainder: 0,
+        to_crack: 0,
         gather_remainder: 0,
         fire_hour: None,
         warm: false,

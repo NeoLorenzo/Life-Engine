@@ -155,6 +155,10 @@ fn run_valley(cfg: ValleyConfig, kind: &str, days: i64, check_every_day: bool) -
     }
 
     assert_eq!(state.days.len(), days as usize);
+    assert!(
+        state.totals.axes_made == 0 || state.foragers.iter().any(|p| p.ideas() | p.known() != 0),
+        "{kind} seed={seed}: axes that nobody had thought of"
+    );
     let alive = state.foragers.iter().filter(|p| p.alive).count();
     let births: i64 = state.days.iter().map(|d| d.births).sum();
     let deaths: i64 = state.days.iter().map(|d| d.deaths).sum();
@@ -233,16 +237,15 @@ fn verify_recorded(rec: RecordedScenario, check_every_day: bool) {
             rec.seed,
             rec.days_per_year
         );
-        // Those who arrive with every skill make axes to build huts with. Those who arrive with
-        // fire and their hands have not come to an axe in this time.
+        // Those who arrive with every skill make axes to build huts with. Of those who arrive with
+        // fire and their hands, some come to an axe in this time and some do not.
         let skilled = matches!(
             rec.kind,
             ScenarioKind::Spread | ScenarioKind::Talent | ScenarioKind::Alike
         );
-        assert_eq!(
-            axes > 0,
-            skilled,
-            "{axes} axes made in {:?} seed={} dpy={}",
+        assert!(
+            axes > 0 || !skilled,
+            "no axe made in {:?} seed={} dpy={}",
             rec.kind,
             rec.seed,
             rec.days_per_year

@@ -73,6 +73,10 @@ fn plants_are_scattered_over_the_whole_land_and_never_on_top_of_each_other() {
                         .into_iter()
                         .flatten()
                     {
+                        // The ground where acorns fall is the ground under its own oak.
+                        if places.oak_over(o) == Some(plant) || places.oak_over(plant) == Some(o) {
+                            continue;
+                        }
                         let d = distance_sq_xy(x, y, places.plant_x[o], places.plant_y[o]);
                         assert!(d >= 200 * 200, "plants {o} and {plant} overlap");
                     }

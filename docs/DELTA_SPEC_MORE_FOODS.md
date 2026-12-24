@@ -127,6 +127,11 @@ Reported, never tuned to:
   nests.
 - With nets, lakes fall sooner and not less far.
 
+Measured on 2026-12-24 ([numbers](CALIBRATION.md#what-people-eat-with-all-the-new-foods-2026-12-24)):
+reedmace, eggs, ducks and mushrooms stay a small part. Nets hardly matter, since almost nobody finds
+the hours to make one that is big enough; the basket traps take a fifth of the fish. The lakes hold 44
+to 59% of their fish after ten years.
+
 ## Explicitly Left Out
 
 - Two people hauling a net round, which would need a shared task.

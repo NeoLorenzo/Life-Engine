@@ -151,7 +151,9 @@ pub(crate) fn settle_on_fruit(state: &mut ValleyState, id: usize, task: &mut Tas
     }
     let (minute, rate) = (task.start_minute, task.production_per_hour);
     let place = task.place_id.expect("forage requires place id");
-    let person = &state.foragers[id];
+    let person = &mut state.foragers[id];
+    let cracks = i64::from(state.config.store_kcal_per_hour.0);
+    person.pick_remainder -= std::mem::take(&mut person.to_crack) * 60 * i64::from(rate) / cracks;
     let order = state.layout.places.plants_from(place, person.position);
     let pickers = &mut state.stocks.pickers;
     let mut mine = Picking {
@@ -238,10 +240,11 @@ pub(crate) fn settle_picked(state: &mut ValleyState, id: usize, minute: Minute) 
     }
     let stock = &mut state.stocks.food_stock[picking.place];
     *stock -= taken.amount;
-    state.foragers[id].pick_remainder = if *stock > 0 {
-        picking.worked(minute).rem_euclid(60)
+    let worked = picking.worked(minute);
+    state.foragers[id].pick_remainder = if *stock > 0 && worked >= 0 {
+        worked % 60
     } else {
-        0
+        worked.min(0)
     };
     taken
 }
