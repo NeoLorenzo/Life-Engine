@@ -92,7 +92,8 @@ pub struct Picking {
     start: Minute,
     /// In kcal an hour.
     pub rate: i32,
-    /// Sixtieths of a kcal left over from the last time they picked.
+    /// Sixtieths of a kcal left over from the last time they picked, or below 0 for what they could
+    /// pick in the time it takes to crack what they ate.
     pub left_over: i64,
     /// The bushes they go to one after the other, and the kcal they take from each.
     pub picks: Vec<(usize, i32)>,
@@ -241,11 +242,14 @@ pub(crate) fn settle_picked(state: &mut ValleyState, id: usize, minute: Minute) 
     let stock = &mut state.stocks.food_stock[picking.place];
     *stock -= taken.amount;
     let worked = picking.worked(minute);
-    state.foragers[id].pick_remainder = if *stock > 0 && worked >= 0 {
-        worked % 60
-    } else {
-        worked.min(0)
-    };
+    let person = &mut state.foragers[id];
+    if worked < 0 {
+        // The nuts still to crack take as long whatever they pick next.
+        let cracks = i64::from(state.config.store_kcal_per_hour.0);
+        let hour = 60 * i64::from(picking.rate.max(1));
+        person.to_crack += ceil_div((-worked * cracks).into(), hour.into());
+    }
+    person.pick_remainder = if *stock > 0 { worked.max(0) % 60 } else { 0 };
     taken
 }
 

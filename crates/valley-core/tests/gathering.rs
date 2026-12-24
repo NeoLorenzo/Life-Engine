@@ -391,7 +391,11 @@ fn whoever_stops_picking_has_what_is_gone_from_the_bushes() {
                     continue;
                 }
                 let takes: i32 = shares.iter().map(|s| s.takes).sum();
-                assert!(takes > 0);
+                // Whoever has only had time to crack what they ate has nothing yet.
+                let picking = &state.stocks.pickers[&id];
+                let worked =
+                    picking.left_over + i64::from(picking.rate) * (stop.0 - state.minute.0);
+                assert!(takes > 0 || worked < 60, "{kind:?} of {id}: {worked}");
                 assert_eq!(had.produced.kcal, i64::from(takes));
                 for s in shares {
                     let others: i32 = (pickers(state).filter(|&(o, _)| o != id))

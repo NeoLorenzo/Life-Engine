@@ -444,6 +444,40 @@ fn whoever_eats_nuts_while_picking_for_the_store_cracks_them_first() {
 }
 
 #[test]
+fn what_is_left_to_crack_takes_as_long_whatever_they_pick_next() {
+    let mut s = beside_a_hazel();
+    let p = &mut s.foragers[0];
+    p.store_trip = true;
+    p.energy_kcal.0 -= 600;
+    p.carried = vec![FoodLot::new(FoodKind::Nuts, Kcal(600), s.minute)];
+    let mut s = step_valley(&s, Minute(s.minute.0 + 1));
+    let p = &mut s.foragers[0];
+    assert_eq!(carried_kcal(&p.carried), 0);
+    // Halfway through the six minutes that those nuts take to crack they begin to pick for themselves.
+    let task = p.task.as_mut().unwrap();
+    assert_eq!(task.kind, TaskKind::Store);
+    let (stop, fast) = (Minute(task.start_minute.0 + 3), task.production_per_hour);
+    p.energy_kcal = Kcal(p.nature.hungry_below_kcal.0 - 500);
+    task.start_energy_kcal = p.energy_kcal;
+    p.hungry = true;
+    s.queue.schedule(WakeEntry::new(
+        stop,
+        WakePhase::Person,
+        0,
+        WakeKind::Threshold,
+    ));
+    let s = step_valley(&s, stop);
+    let task = s.foragers[0].task.as_ref().unwrap();
+    assert_eq!((task.kind, task.start_minute), (TaskKind::Nuts, stop));
+    let rate = i64::from(task.production_per_hour);
+    assert!(rate < i64::from(fast) * 3 / 4, "{rate} after {fast}");
+    let has: i64 = (picked(&s, 0, Minute(stop.0 + 10)).iter())
+        .map(|share| i64::from(share.takes))
+        .sum();
+    assert!((has - rate * 7 / 60).abs() <= 1, "{has} at {rate} an hour");
+}
+
+#[test]
 fn a_thin_bush_slows_the_picking_of_nuts_and_not_the_cracking() {
     let full = beside_a_hazel();
     let mut thin = full.clone();
