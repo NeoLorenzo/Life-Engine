@@ -1326,19 +1326,36 @@ no difference. Nobody knows clothes in the first winter, and later few have them
 
 | Year | Seed 1: alive (frozen, starved, thirst, other) | Seed 2 | Seed 3 |
 | --- | --- | --- | --- |
-| 1 | 23 (20, 0, 0, 0) | 24 (17, 0, 0, 0) | 28 (13, 0, 0, 1) |
-| 2 | 28 (0, 1, 0, 1) | 27 (0, 0, 0, 3) | 29 (0, 4, 0, 1) |
-| 3 | 28 (0, 0, 0, 1) | 31 (0, 1, 0, 1) | 1 (10, 12, 3, 4) |
-| 4 | 17 (2, 7, 1, 2) | 30 (0, 0, 0, 2) | 1 |
-| 5 | 16 (0, 0, 0, 1) | 17 (0, 11, 2, 3) | 1 |
-| 6 | 15 (2, 0, 0, 1) | 18 (1, 0, 0, 0) | 1 |
-| 7 | 13 (1, 1, 0, 1) | 18 (0, 0, 0, 2) | 1 |
-| 8 | 13 (1, 0, 0, 0) | 16 (3, 0, 0, 1) | 1 |
-| 9 | 8 (1, 4, 0, 0) | 17 (0, 0, 0, 0) | 1 |
-| 10 | 8 (0, 0, 0, 0) | 10 (3, 2, 2, 2) | 1 |
-| All | 27, 13, 1, 7 | 24, 14, 4, 14 | 23, 16, 3, 6 |
+| 1 | 35 (10, 0, 0, 0) | 27 (13, 1, 0, 0) | 39 (5, 0, 0, 1) |
+| 2 | 38 (2, 0, 1, 0) | 31 (0, 0, 0, 2) | 34 (6, 1, 1, 3) |
+| 3 | 31 (4, 2, 0, 1) | 37 (0, 0, 0, 2) | 5 (12, 12, 3, 2) |
+| 4 | 6 (17, 4, 4, 1) | 35 (0, 0, 0, 4) | 5 (0, 0, 0, 0) |
+| 5 | 6 (0, 0, 0, 0) | 39 (1, 0, 0, 2) | 6 (0, 0, 0, 0) |
+| 6 | 7 (0, 0, 0, 0) | 40 (1, 0, 0, 1) | 6 (0, 0, 0, 0) |
+| 7 | 6 (0, 0, 0, 1) | 42 (0, 0, 0, 3) | 6 (0, 0, 0, 0) |
+| 8 | 6 (2, 0, 0, 0) | 37 (10, 0, 1, 0) | 4 (2, 1, 0, 0) |
+| 9 | 6 (1, 0, 0, 0) | 37 (3, 0, 0, 1) | 3 (0, 0, 0, 1) |
+| 10 | 8 (0, 0, 0, 0) | 3 (20, 10, 7, 1) | 4 (0, 0, 0, 0) |
+| All | 36, 6, 5, 3 | 48, 11, 8, 16 | 25, 14, 4, 7 |
 | `67dae83`, without weather | 29 alive | 44 alive | 57 alive |
 
-Without weather 65 starved in the three valleys together; with it 43 starved and 74 froze. Of the 74, 69 froze between days 40
-and 69 of a year and 50 in the first winter. In seed 3 the third winter took nearly everybody within four weeks: cold and hunger
-came together. Three valleys show how large the toll is, not which year it falls in.
+Without weather 65 starved in the three valleys together; with it 31 starved and 109 froze. Of the 109, 95 froze between days 40
+and 69 of a year and 28 in the first winter. Each valley lost most of its people in one bad winter (the fourth, the tenth and the
+third), when cold, hunger and thirst came together.
+Three valleys show how large the toll is, not which year it falls in.
+
+**A small camp until midwinter** (8 founders, seeds 1 to 4, 40 days, no births): 8, 7, 8 and 8 alive. Everybody had a bed and,
+in a camp, a fire; nobody had clothes or a roof. By day 20 they had 120,000 to 174,000 kcal of nuts. In the frost they burn 32,000
+to 38,000 kcal a day together, against 19,000 without weather (seed 1), so in three of the four the store was empty by day 40, with 79% or
+65% of their fat left. Of the daylight from day 15 to 27 grown-ups spent a third to over half on nuts for the store and 15 to 25%
+at rest and full (seeds 1 and 2); from day 28 on a third by the fire and the rest mostly on fishing and late nuts. The one who died
+lived alone, hungry and without wood: they picked nuts two days running, 9 hours a day, and lay down on a thin bed at 9 °C with no
+fire. It rained that night. Eating comes before wood, and people judge their bed by how cold and windy the last nights were, not
+how wet. That is how people choose here, and it was left as it is.
+
+**What it costs to run.** A person's day takes about as long to simulate as before: 90 days took 25, 33 and 16 s with weather
+(23 to 28 people) and 23, 27 and 22 s without (42 to 44). Drawing a frame takes 1.7 to 4.9 ms, by view; it was not measured
+against a build without weather.
+
+In `tests/fingerprints.rs` only the valleys of forty have weather. The small ones run without it, as their checks need camps and
+stores that last to day 40.
