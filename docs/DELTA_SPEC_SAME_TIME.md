@@ -19,10 +19,10 @@ Every timing belongs to one of five groups.
 
 | Group | What belongs to it | What it keeps to | Ratio that stays right |
 |---|---|---|---|
-| **Body and work** | Meals, sleep, walking, making things, wear by use, fresh food going off, favours | The day | Food and work a person needs in a day |
+| **Body and work** | Meals, sleep, walking, making things, wear by use, fresh food going off, favours, getting to know someone | The day | Food and work a person needs in a day |
 | **Nature's clock** | Growing, breeding, ageing, rotting and losses over a season, how long shelters and nuts last | The year | Generations of hares in a childhood, winters a hut stands, share of the autumn store left in spring |
 | **Yearly amounts used up by the day** | Berries, hazelnuts, fish, fallen wood | The amount of a real year × days per year / 365, both what grows and what stands there, with the yearly rate of growth unchanged | Food for each person and day; years to fish a lake down and years until it is full again |
-| **Learning and getting to know** | Experience, ideas, lessons, knowing someone | An hour counts for 365 / days-per-year hours | What somebody of a given age has learned, whom they know |
+| **Learning** | Experience, ideas, lessons | An hour counts for 365 / days-per-year hours | What somebody of a given age has learned |
 | **Animals and plants met one by one** | Trees, bushes, deer, hares | Numbers never thinned; they live by the year | Food for an hour's hunting; generations and recovery |
 
 **How it is written down.** A setting always holds the real-life number with its real-life source: a
@@ -50,7 +50,7 @@ real year.
 | Years a lean-to, a bark hut, a post house stand | 0.5, 1, 2.5 | 2, 4, 10 | 0.5, 1, 2.5 | year |
 | Hours of practice by a given age | set by the skill | right | right | × 365 / D |
 | Ideas and lessons by a given age | set by the skill | a quarter | right | × 365 / D |
-| Time until two people who meet daily know each other well | months | years | months | × 365 / D |
+| Days and hours together until two people are a couple | weeks, 100 to 200 hours | 10 to 15 days, about 170 hours | the same | day |
 
 ## Do children arrive four times too fast for the food?
 
@@ -165,7 +165,7 @@ A row says "kept" where nothing changes.
 | `tree_deadfall_kg_per_year` 2, `tree_wood_kg` 16 | full | × D / 365 | Fires burn by the night; what lies there is eight years of fall, as before |
 | `leaf_kg_per_year`, `logs_per_tree`, `bark_cm_per_tree`, `nettles_per_bush`, `fell_wood` | full | kept | What one tree offers whoever comes to it; see [What no choice keeps](#what-no-choice-keeps) |
 
-### Learning and getting to know
+### Learning, and getting to know someone
 
 | Setting or code | Was | Now | Why |
 |---|---|---|---|
@@ -173,8 +173,9 @@ A row says "kept" where nothing changes.
 | `invent_per_million_per_hour` | × 365 / D | kept | |
 | `skill_rules`: ideas (`idea_per_million`) | an hour, night or occasion | × 365 / D | As with the line above |
 | `skill_rules`: seen and shown (`seen_`, `shown_per_mille`), `trap_idea_per_mille`, `shelter_seen_per_mille` | an hour or occasion | × 365 / D | Known by the same age |
-| Familiarity: minutes together, and its part of `tie_fade_per_million_per_day` | a game day | × 365 / D, fading each natural day | Two people who meet daily end up knowing each other as well as in life, after the same part of a year |
-| `pair_familiarity_minutes` | minutes | kept | A mark on that scale |
+| Familiarity: minutes together, and `tie_fade_per_million_per_day` | a day | kept | Decided by the owner on 2026-12-24. People live their hours together by the day. A casual friend takes about 50 hours together and a close one 200 (Hall 2018), and the owner sees those days pass. Counted by the year, couples formed after two or three days and 44 hours. What fades must keep to the same clock as what grows, or two people who spend an hour a day together would end up a quarter as close |
+| `pair_familiarity_minutes` 168 h, `welcome_minutes` | minutes | kept | Marks on that scale |
+| `help_watch_days`, `help_again_days`, `guest_days` | day | kept | Going hungry and being fed go by the day |
 
 ### Neither
 

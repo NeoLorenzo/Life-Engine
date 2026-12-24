@@ -11,7 +11,7 @@
 //! | Nature's clock: how long something takes or lasts | [`minutes_by_year`], [`days_by_year`], [`nature_age`] |
 //! | Nature's clock: what happens to it each day | [`natural_days`], once for each, or [`in_a_day`] and [`daily_loss`] |
 //! | A yearly amount that people use up by the day | [`share_of_year`] |
-//! | Learning and getting to know | [`learned_between`], and chances by [`in_a_day`] |
+//! | Learning | [`in_a_day`] |
 
 use std::ops::Range;
 
@@ -98,14 +98,6 @@ pub const fn in_a_day(config: &ValleyConfig, amount: i64) -> i64 {
     amount * REAL_DAYS / config.days_per_year as i64
 }
 
-/// Minutes of learning or company that the time between two minutes counts for. Many short whiles
-/// come to exactly as much as one long one.
-#[inline]
-pub const fn learned_between(config: &ValleyConfig, from: Minute, to: Minute) -> i64 {
-    let year = config.days_per_year as i64;
-    (to.0 * REAL_DAYS).div_euclid(year) - (from.0 * REAL_DAYS).div_euclid(year)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,15 +150,5 @@ mod tests {
         assert_eq!(daily_loss(&c, at(17), 48_000), 48_000);
         assert_eq!(in_a_day(&c, 77), 77);
         assert_eq!(nature_age(&c, 3 * MINUTES_PER_DAY - 1), 2);
-        assert_eq!(learned_between(&c, Minute(5), Minute(12)), 7);
-    }
-
-    #[test]
-    fn short_whiles_together_count_as_much_as_one_long_one() {
-        let c = valley(90);
-        let short: i64 = (0..90)
-            .map(|m| learned_between(&c, Minute(m), Minute(m + 1)))
-            .sum();
-        assert_eq!(short, 365);
     }
 }
