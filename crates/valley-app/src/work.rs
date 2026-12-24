@@ -12,7 +12,7 @@ use valley_core::engine::{Forager, PlantShare, ValleyState, task_takes};
 use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal, take_raw};
 use valley_core::gathering::catches;
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
-use valley_core::places::{capacity_of, fallen_wood};
+use valley_core::places::capacity_of;
 use valley_core::shots::Missile;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
 use valley_core::units::Cm;
@@ -118,7 +118,7 @@ impl Work {
                         (TaskKind::Leaves, _) => config.leaf_kg_per_year.0,
                         (TaskKind::Strip, PlaceKind::BerryThicket) => config.nettles_per_bush,
                         (TaskKind::Strip, _) => config.bark_cm_per_tree.0,
-                        (_, PlaceKind::WoodStand) => fallen_wood(config).0,
+                        (_, PlaceKind::WoodStand) => config.tree_wood_kg.0,
                         (_, PlaceKind::StoneOutcrop) => 1,
                         _ => capacity_of(config, place),
                     },

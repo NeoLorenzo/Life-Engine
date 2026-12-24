@@ -19,10 +19,8 @@ enum Clock {
     Amount,
     /// Learning: an hour counts for more in a short year.
     Learning,
-    /// Not a timing, whatever it is called.
-    None,
 }
-use Clock::{Amount, Day, Learning, None as No, Year};
+use Clock::{Amount, Day, Learning, Year};
 
 /// Settings without a number of their own in `TIMING_SPECS`.
 const SETTINGS: &[(&str, Clock)] = &[

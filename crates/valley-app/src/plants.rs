@@ -11,7 +11,7 @@ use glam::{Vec2, Vec3, Vec4};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::mesh::mesh_height;
-use valley_core::places::{TreeKind, TreeState, capacity_of, fallen_wood, whole_tree};
+use valley_core::places::{TreeKind, TreeState, capacity_of, whole_tree};
 use valley_core::view::PlaceKind;
 
 use crate::camera::Camera;
@@ -139,7 +139,7 @@ fn standing_state(config: &ValleyConfig, tree: &TreeState) -> PlantState {
 }
 
 fn pile_state(config: &ValleyConfig, tree: &TreeState) -> PlantState {
-    stock(tree.wood, fallen_wood(config).0)
+    stock(tree.wood, config.tree_wood_kg.0)
 }
 
 /// The indices of all plants of one kind, which follow each other.
@@ -930,7 +930,13 @@ mod tests {
         for hazel in hazels.clone() {
             assert_eq!(changes[&(hazel as u32)], PlantState::Stock(0));
         }
-        assert_eq!(changes.len(), hazels.len() + 2, "nothing else changed");
+        // The branches of the felled tree lie on the pile under it.
+        let pile = places.plant_x.len() + tree - all_of(&state, PlaceKind::WoodStand).start;
+        let lies = state.stocks.tree(&config, tree).wood;
+        assert!(lies > whole_tree(&config).wood);
+        let shown = stock(lies, STICKS as i32);
+        assert_eq!(changes[&(pile as u32)], shown);
+        assert_eq!(changes.len(), hazels.len() + 3, "nothing else changed");
 
         // Wood gathered under another tree thins the pile under that tree.
         let first = trees(&state).next().expect("tree");

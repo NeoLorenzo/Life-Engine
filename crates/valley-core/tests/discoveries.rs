@@ -144,6 +144,9 @@ fn the_hungry_fish_by_hand_even_when_it_is_slow() {
     let mut config = ValleyConfig::default().sized(Cm(300_000));
     config.founders = 1;
     config.trap_idea_per_mille = PerMille(0);
+    // Fish is all there is to eat.
+    config.berry_kcal_per_year = Kcal::ZERO;
+    config.hazel_kcal_per_year = Kcal::ZERO;
     config.hand_fish_kcal_per_hour = Kcal(170);
     for rule in &mut config.skill_rules {
         rule.idea_per_million = 0;
