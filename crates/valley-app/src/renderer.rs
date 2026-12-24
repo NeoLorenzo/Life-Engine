@@ -39,7 +39,6 @@ use crate::people::{
 use crate::plants::{
     PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, is_felled, plant_meshes,
 };
-use crate::ruin::{Ruin, Wear};
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01, year_fraction};
 use crate::shelter::draw_hut;
 use crate::snapshot::{HutSnap, LiveSnapshot, PersonSnap, StaticWorld};
@@ -2206,6 +2205,7 @@ mod tests {
     use crate::goods::Flesh;
     use crate::hares::{Stance, lying_dead, place_hare};
     use crate::plants::{PlantState, PlantsSeen, plant_states};
+    use crate::ruin::{Ruin, Wear};
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
     use crate::traps::TrapSnap;

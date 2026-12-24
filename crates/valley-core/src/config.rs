@@ -1627,7 +1627,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     TimingSpec {
         name: "hut_mend_minutes",
         anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        scale: TimingScale::FixedMinutes,
         min: 0,
         max: 240,
         default: 30,

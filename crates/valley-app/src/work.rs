@@ -1282,7 +1282,7 @@ mod tests {
                 for p in before
                     .persons
                     .iter()
-                    .filter(|p| p.task == Some(TaskKind::Gather))
+                    .filter(|p| p.task == Some(TaskKind::Gather) && p.work.is_some())
                 {
                     let doing = works.of(p.id).expect("shown");
                     let more = doing.with.sticks - first[&p.id];

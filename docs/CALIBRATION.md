@@ -1145,3 +1145,18 @@ What it does is in the [spec](DELTA_SPEC_WEAR_AND_BURIAL.md). The lifetimes them
 | A mound sinks in 2 years and is green in 1; leaves hide an unburied body in 60 days | Drawing only | | Estimate |
 
 Sources were read as search extracts or in part, not in full.
+
+Measured with wear and mending (`cargo run --release -p valley-cli --example wear`, wall times on a busy machine, no burial yet):
+
+| Seed | Days | Alive (starved / deaths) | Build h | Mend h | Standing [L, B, H] | Empty [L, B, H] | Roofed | Wall s |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 90 | 43 (1 / 2) | 38 | 4 | [0, 5, 0] | [0, 0, 0] | 13 / 43 | 40.5 |
+| 2 | 90 | 43 (0 / 0) | 63 | 1 | [1, 9, 0] | [0, 0, 0] | 30 / 43 | 41.7 |
+| 3 | 90 | 41 (0 / 1) | 19 | 1 | [4, 1, 0] | [3, 0, 0] | 13 / 41 | 69.8 |
+| 4 | 90 | 43 (0 / 0) | 118 | 10 | [0, 10, 0] | [0, 4, 0] | 31 / 43 | 153.8 |
+| 5 | 90 | 42 (1 / 1) | 54 | 3 | [0, 8, 0] | [0, 0, 0] | 25 / 42 | 91.1 |
+| 6 | 90 | 41 (1 / 1) | 30 | 2 | [1, 4, 0] | [0, 0, 0] | 12 / 41 | 61.6 |
+| 1 | 270 | 55 (1 / 5) | 629 | 55 | [2, 8, 6] | [21, 16, 2] | 54 / 55 | 337.0 |
+| 2 | 270 | 48 (0 / 7) | 239 | 55 | [0, 13, 0] | [7, 9, 0] | 39 / 48 | 333.0 |
+
+Mending stays a small share of building hours (21 h against 322 h over 90 days across seeds 1 to 6; 55 h against 629 h and 239 h over 270 days in seeds 1 and 2). Side-by-side before/after 10-year and speed comparisons are not run yet.
