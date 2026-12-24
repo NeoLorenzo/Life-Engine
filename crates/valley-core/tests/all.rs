@@ -2,6 +2,7 @@
 //! share the lands they start on. Run one file with `cargo test --release --test all hares::`.
 
 mod architecture_rules;
+mod asking;
 mod better_shelters;
 mod comfort;
 mod common;

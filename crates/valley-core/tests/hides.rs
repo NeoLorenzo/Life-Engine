@@ -5,7 +5,9 @@ use crate::common::give_shelter;
 use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
-use valley_core::engine::{ValleyState, advance_valley};
+use valley_core::engine::{
+    ValleyState, ValleyWorkspace, advance_valley, advance_valley_with_cache,
+};
 use valley_core::food::{FoodKind, FoodLot};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;
@@ -67,9 +69,10 @@ fn broken(s: &ValleyState) -> Vec<String> {
 }
 
 fn days_on(s: &mut ValleyState, days: i64) {
+    let mut workspace = ValleyWorkspace::new();
     for _ in 0..days {
         let next = s.minute.0 + MINUTES_PER_DAY;
-        advance_valley(s, Minute(next));
+        advance_valley_with_cache(s, Minute(next), &mut workspace);
         assert_eq!(broken(s), Vec::<String>::new());
     }
 }

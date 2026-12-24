@@ -13,19 +13,14 @@ use crate::camp::plan;
 use crate::geometry::ModelMeshData;
 use crate::goods::{Thing, push_leaf};
 use crate::ground::Ground;
-use crate::plants::{DrawnPlant, PlantKind, is_felled};
+use crate::plants::{DrawnPlant, PlantKind, PlantsSeen, is_felled};
 use crate::season::visual_hash01;
 use crate::snapshot::StaticWorld;
+use crate::wound::{Bare, Trunk};
 
 /// Nettles thin out to nothing between these.
 const NETTLES_M: [f32; 2] = [45.0, 60.0];
 const SCARS_M: f32 = 120.0;
-/// Length and width of one strip on the trunk, and the height it begins at.
-pub const STRIP_CM: i32 = 200;
-pub const STRIP_WIDE_M: f32 = 0.055;
-const STRIP_FROM_M: f32 = 0.20;
-/// A broad-leaved trunk at the foot and 3.7 m up, from half a metre under the ground.
-const TRUNK_M: [f32; 2] = [0.36, 0.26];
 /// Stems in the mesh of a bunch.
 const BUNCH: usize = 5;
 
@@ -35,6 +30,9 @@ pub struct Fibre {
     /// By plant: strip in cm peeled off a tree where the wound is open, or stems of nettle cut at a clump
     /// this year.
     pub taken: BTreeMap<usize, i32>,
+    /// By tree: cm of strip that were off it, and in which minute the last of them came off.
+    pub peeled: BTreeMap<usize, Vec<(i32, i64)>>,
+    pub days_per_year: i64,
     /// Height of the nettles against full-grown ones.
     pub grown: f32,
     /// Last year's stalks, without leaves.
@@ -45,7 +43,7 @@ pub struct Fibre {
 }
 
 impl Fibre {
-    pub fn of(state: &ValleyState) -> Self {
+    pub fn of(state: &ValleyState, seen: &mut PlantsSeen) -> Self {
         let config = &state.config;
         let day = day_of_year(config, state.minute);
         let days = config.days_per_year;
@@ -57,6 +55,8 @@ impl Fibre {
         let cut = stocks.nettles_cut.iter().map(|(&i, &n)| (i as usize, n));
         Self {
             taken: bark.chain(cut).collect(),
+            peeled: seen.peeled(state).clone(),
+            days_per_year: days.into(),
             grown: if (leaf..tall).contains(&day) {
                 (day - leaf + 1) as f32 / (tall - leaf + 1) as f32
             } else {
@@ -71,23 +71,6 @@ impl Fibre {
 
 fn roll(plant: usize, k: u32) -> f32 {
     visual_hash01((plant as u32).wrapping_mul(7_919) ^ k.wrapping_mul(104_729))
-}
-
-fn trunk_m(up: f32) -> f32 {
-    TRUNK_M[0] + (TRUNK_M[1] - TRUNK_M[0]) * (up + 0.5) / 3.7
-}
-
-/// The way strip `i` of a tree faces, side by side round the trunk.
-fn strip_way(tree: usize, i: i32) -> f32 {
-    roll(tree, 1) * TAU + i as f32 * STRIP_WIDE_M / trunk_m(1.2)
-}
-
-/// Where someone stands to peel the next strip off a tree that has `taken` cm off it.
-pub fn peel_spot(tree: usize, plant: &DrawnPlant, taken: i32) -> (Vec2, Vec2) {
-    let a = strip_way(tree, taken / STRIP_CM);
-    let out = Vec2::new(a.sin(), a.cos());
-    let reach = trunk_m(1.0) * plant.size + 0.42;
-    (plan(plant.pos) + out * reach, -out)
 }
 
 /// The middle of bunch `k` of the nettles round a clump, and how it is turned.
@@ -115,12 +98,36 @@ pub fn cut_spot(clump: usize, plant: &DrawnPlant, taken: i32, per_bush: i32) -> 
     (at + out * 0.50, -out)
 }
 
-/// Calls `put` with the bare strips on trees and the nettles near `eye`. `midway` has what those
-/// someone is at work on have lost by now.
+/// Calls `put` with the strips that are off tree `i`, if they can be seen from `eye`.
+pub fn draw_wound(
+    world: &StaticWorld,
+    fibre: &Fibre,
+    (i, bare): (usize, Bare),
+    now: f64,
+    eye: Vec3,
+    mut put: impl FnMut(Thing, Mat4, [f32; 3]),
+) {
+    let Some(tree) = world.plants.get(i) else {
+        return;
+    };
+    if tree.kind != PlantKind::Tree || is_felled(tree.state) || tree.pos.distance(eye) > SCARS_M {
+        return;
+    }
+    let ages = fibre.peeled.get(&i).map_or(&[][..], Vec::as_slice);
+    Trunk::of(i, tree).wound(bare, ages, (now, fibre.days_per_year), |m, c| {
+        put(Thing::Scar, m, c);
+    });
+}
+
+/// Calls `put` with the bare strips on trees and the nettles near `eye`. `midway` has what clumps
+/// someone is at work on have lost by now; the trees in `working` are left out.
+#[expect(clippy::too_many_arguments)]
 pub fn draw_fibre(
     world: &StaticWorld,
     fibre: &Fibre,
     midway: &BTreeMap<usize, i32>,
+    working: &BTreeMap<usize, Bare>,
+    now: f64,
     ground: &mut Ground<'_>,
     eye: Vec3,
     mut put: impl FnMut(Thing, Mat4, [f32; 3]),
@@ -129,29 +136,9 @@ pub fn draw_fibre(
         let now = midway.get(&i).or_else(|| fibre.taken.get(&i));
         now.copied().unwrap_or(0)
     };
-    let peeled = midway
-        .keys()
-        .chain(fibre.taken.keys().filter(|i| !midway.contains_key(i)));
-    for &i in peeled {
-        let Some(tree) = world.plants.get(i) else {
-            continue;
-        };
-        if tree.kind != PlantKind::Tree || is_felled(tree.state) {
-            continue;
-        }
-        if tree.pos.distance(eye) > SCARS_M {
-            continue;
-        }
-        let cm = taken(i);
-        for k in 0..(cm + STRIP_CM - 1) / STRIP_CM {
-            // It tears off from the bottom up.
-            let long = (cm - k * STRIP_CM).min(STRIP_CM) as f32 / STRIP_CM as f32;
-            let m = Mat4::from_translation(tree.pos)
-                * Mat4::from_rotation_y(strip_way(i, k))
-                * Mat4::from_scale(Vec3::new(1.0, long, tree.size))
-                * Mat4::from_translation(Vec3::Y * STRIP_FROM_M);
-            let c = 0.92 + 0.12 * roll(i, 40 + k as u32);
-            put(Thing::Scar, m, [c; 3]);
+    for (&i, &cm) in &fibre.taken {
+        if !working.contains_key(&i) {
+            draw_wound(world, fibre, (i, Bare::still(cm)), now, eye, &mut put);
         }
     }
     if fibre.grown <= 0.0 {
@@ -184,25 +171,6 @@ pub fn draw_fibre(
             put(Thing::Nettles(left - 1, fibre.dry), m, [c; 3]);
         }
     }
-}
-
-/// A bare strip on a trunk of size 1, 2 m long, on its +z side.
-pub fn scar_mesh() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    let v = Vec3::new;
-    let half = STRIP_WIDE_M * 0.47;
-    let (low, high) = (0.0, STRIP_CM as f32 * 0.01);
-    let z = |up: f32| trunk_m(up + STRIP_FROM_M) + 0.006;
-    let wood = [0.80, 0.66, 0.43];
-    m.push_quad(
-        v(-half, low, z(low)),
-        v(half, low, z(low)),
-        v(half * 0.7, high, z(high)),
-        v(-half * 0.7, high, z(high)),
-        wood,
-        3.0,
-    );
-    m
 }
 
 /// One nettle of about a metre at the origin.
@@ -263,17 +231,6 @@ mod tests {
             tree: TreeKind::Broadleaf,
             size: 1.0,
             state: PlantState::Standing,
-        }
-    }
-
-    #[test]
-    fn a_peeler_stands_within_arms_reach_of_the_strip() {
-        let tree = plant(PlantKind::Tree);
-        for taken in [0, 150, 900, 1_999] {
-            let (at, face) = peel_spot(7, &tree, taken);
-            let gap = at.distance(plan(tree.pos)) - trunk_m(1.0);
-            assert!((0.3..0.6).contains(&gap), "{gap}");
-            assert!((face + (at - plan(tree.pos)).normalize()).length() < 0.01);
         }
     }
 

@@ -11,7 +11,7 @@ use crate::food::{add_lots, ready_kcal, take_oldest};
 use crate::forager::{at_hearth, ceil_div};
 use crate::geometry::distance_sq;
 use crate::growth::age_milli;
-use crate::kin::{can_walk, carrier_of, closeness, parents_at_hearth};
+use crate::kin::{can_walk, carrier_of, closeness};
 use crate::leaves::for_body;
 use crate::mesh::circle_walkable;
 use crate::nature::trait_factor;
@@ -416,8 +416,13 @@ pub fn hut_over(state: &ValleyState, id: usize) -> Option<usize> {
     if can_walk(&state.config, person) {
         return place_of(id);
     }
-    parents_at_hearth(&state.foragers, person)
+    [person.mother_id, person.father_id]
         .into_iter()
+        .flatten()
+        .filter(|&pid| {
+            let parent = &state.foragers[pid];
+            parent.alive && parent.hearth == person.hearth
+        })
         .find_map(place_of)
         .or_else(|| carrier_of(&state.config, &state.foragers, person).and_then(place_of))
 }
@@ -502,6 +507,9 @@ pub(crate) fn leave_places(state: &mut ValleyState, minute: Minute, events: &mut
         let mut huts = state.huts.iter();
         huts.any(|hut| hut.abandoned_minute.is_some() && hut.hearth == hearth && hut.stands())
     };
+    if state.huts.iter().all(|hut| hut.abandoned_minute.is_none()) {
+        return;
+    }
     let without = state
         .foragers
         .iter()

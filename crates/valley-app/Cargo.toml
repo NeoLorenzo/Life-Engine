@@ -16,6 +16,7 @@ eframe = "0.38.1"
 egui_plot = "0.39.0"
 glam = "0.34.3"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+kira = { version = "0.12.6", default-features = false, features = ["cpal", "ogg", "vorbis"] }
 valley-core = { path = "../valley-core" }
 
 [dev-dependencies]

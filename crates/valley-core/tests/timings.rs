@@ -66,6 +66,7 @@ const SETTINGS: &[(&str, Clock)] = &[
     ("bow_lasts_shots", Day),
     ("trap_catch_per_mille", Day),
     ("walk_cm_per_second", Day),
+    ("welcome_minutes", Day),
     ("drink_ml_per_second", Day),
     ("hand_fish_kcal_per_hour", Day),
     ("night_fire_rule", Day),
@@ -155,6 +156,8 @@ const TIME_WORDS: &[&str] = &[
 
 /// Constants in the code that hold a time or a rate, by file.
 const CONSTANTS: &[(&str, &str, Clock)] = &[
+    ("asking.rs", "SETS_OUT_FROM", Day),
+    ("asking.rs", "WAITS_AFTER_DUSK", Day),
     ("comfort.rs", "NIGHTS", Day),
     ("comfort.rs", "NIGHT_MINUTES", Day),
     ("comfort.rs", "WORTH_MINUTES", Day),

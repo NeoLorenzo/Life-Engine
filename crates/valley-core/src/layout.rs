@@ -396,22 +396,51 @@ fn grow_plants(
         }
     }
     let clear = config.trunk_clearance_cm.0;
-    let cell = |p: PointCm| {
-        let [x, y] = [p.x.0, p.y.0].map(|v| v.div_euclid(clear.max(1)));
-        (x, y)
-    };
-    let mut stands: BTreeMap<(i32, i32), Vec<PointCm>> = BTreeMap::new();
-    for p in bank_points(config, terrain, mesh) {
-        stands.entry(cell(p)).or_default().push(p);
+    let clear_sq = u64::from(clear.unsigned_abs()).pow(2);
+    let bpoints = bank_points(config, terrain, mesh);
+    if !bpoints.is_empty() && clear > 0 {
+        // Flat CSR grid over 20 m cells replaces ~1.8M BTreeMap lookups on 7 km valleys.
+        const STAND_CELL_CM: i32 = 2_000;
+        let across = (size / STAND_CELL_CM + 2).max(1);
+        let cell_of = |v: i32| v.div_euclid(STAND_CELL_CM).clamp(0, across - 1);
+        let total = (across * across) as usize;
+        let mut counts = vec![0u32; total];
+        for &p in &bpoints {
+            let idx = (cell_of(p.y.0) * across + cell_of(p.x.0)) as usize;
+            counts[idx] += 1;
+        }
+        let mut starts = vec![0u32; total + 1];
+        for i in 0..total {
+            starts[i + 1] = starts[i] + counts[i];
+        }
+        let mut write = starts[..total].to_vec();
+        let mut pts = vec![PointCm::new(Cm(0), Cm(0)); bpoints.len()];
+        for p in bpoints {
+            let idx = (cell_of(p.y.0) * across + cell_of(p.x.0)) as usize;
+            pts[write[idx] as usize] = p;
+            write[idx] += 1;
+        }
+        plants[2].retain(|&tree| {
+            let c0 = cell_of(tree.x.0 - clear);
+            let c1 = cell_of(tree.x.0 + clear);
+            let r0 = cell_of(tree.y.0 - clear);
+            let r1 = cell_of(tree.y.0 + clear);
+            for r in r0..=r1 {
+                let row = (r * across) as usize;
+                for c in c0..=c1 {
+                    let cell = row + c as usize;
+                    let s = starts[cell] as usize;
+                    let e = starts[cell + 1] as usize;
+                    for &p in &pts[s..e] {
+                        if distance_sq(p, tree) < clear_sq {
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        });
     }
-    plants[2].retain(|&tree| {
-        let (x, y) = cell(tree);
-        let mut near = (x - 1..=x + 1)
-            .flat_map(|x| (y - 1..=y + 1).map(move |y| (x, y)))
-            .filter_map(|c| stands.get(&c))
-            .flatten();
-        !near.any(|&p| distance_sq(p, tree) < u64::from(clear.unsigned_abs()).pow(2))
-    });
     let (split, banks) = patch_banks(mesh, config.valley_size_cm);
     let mut places = build_places(
         config.valley_size_cm,

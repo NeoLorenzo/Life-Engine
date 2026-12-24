@@ -9,7 +9,7 @@ use crate::banks::{cross_xy, point_segment_dist_sq_le};
 pub use crate::body::TIME_UNITS_PER_MINUTE;
 use crate::body::{BodyRoute, BodyRouteSegment};
 use crate::config::ValleyConfig;
-use crate::geometry::{distance, distance_sq};
+use crate::geometry::{distance, distance_sq, isqrt_u64};
 use crate::layout::ValleyLayout;
 use crate::mesh::{
     ChunkLinks, GROUND_AREA, GroundMesh, MeshSettings, NEAR_CM, build_chunk_links, build_mesh,
@@ -21,7 +21,7 @@ use crate::tasks::{RoutePath, RoutePathSegment, speed_for_load};
 use crate::terrain::{DEEPER, SHALLOWS, Terrain, terrain_percent_of};
 use crate::units::{Cm, Kcal, Kg, Minute, PointCm};
 use crate::wading::{LAND, SHALLOW, wade_classes};
-use crate::water::CellHeap;
+use crate::water::{CellHeap, FastHeap};
 
 /// Integer fixed-point multiplier used inside A* Euclidean distance steps (`1/2048 cm` precision
 /// when applied to half-centimetre coordinates).
@@ -80,6 +80,8 @@ pub struct NavMap {
     pub opp_edge: Vec<u8>,
     /// Exact `scaled_dist_ceil` between midpoint pairs `(0,1), (0,2), (1,2)` of each triangle.
     pub tri_mid_step: Vec<u32>,
+    /// Each triangle as the search for a ford looks at it.
+    pub(crate) fords: Vec<crate::wading::FordTriangle>,
 }
 
 /// Bitset of seen triangles plus lazily allocated chunk completion flags.
@@ -292,38 +294,47 @@ pub struct PieceFilter<'a> {
     pub id: i32,
 }
 
-/// Reusable integer search arrays (SoA) shared by triangle A* and coarse piece-chain A*.
-/// Separate `seen`/`closed` arrays keep inner-loop rejection checks densely packed in L1 cache.
+/// What a search has found out about one triangle, or one piece of known ground. All of it is looked
+/// at together, so it lies together.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SearchNode {
+    pub(crate) cost: i64,
+    /// Where the search for a ford enters the triangle, in half centimetres.
+    pub(crate) point: (i32, i32),
+    pub(crate) parent: i32,
+    pub(crate) seen: u32,
+    pub(crate) closed: u32,
+    in_edge: u8,
+}
+
+const UNSEEN: SearchNode = SearchNode {
+    cost: 0,
+    point: (0, 0),
+    parent: -1,
+    seen: 0,
+    closed: 0,
+    in_edge: 3,
+};
+
+/// Reusable integer search nodes shared by triangle A* and coarse piece-chain A*.
 #[derive(Debug, Clone, Default)]
 pub struct SearchBuffers {
-    pub(crate) costs: Vec<i64>,
-    pub(crate) parents: Vec<i32>,
-    pub(crate) in_edge: Vec<u8>,
-    /// Where the search for a ford enters each triangle, in half centimetres.
-    pub(crate) points: Vec<(i64, i64)>,
-    pub(crate) seen: Vec<u32>,
-    pub(crate) closed: Vec<u32>,
+    pub(crate) nodes: Vec<SearchNode>,
     pub(crate) heap: CellHeap,
+    pub(crate) fast_heap: FastHeap,
     stamp: u32,
 }
 
 impl SearchBuffers {
     pub(crate) fn prepare(&mut self, count: usize) -> u32 {
-        if self.costs.len() != count {
-            self.costs.resize(count, 0);
-            self.parents.resize(count, -1);
-            self.in_edge.resize(count, 3);
-            self.seen.resize(count, 0);
-            self.closed.resize(count, 0);
-            self.stamp = 0;
-        }
-        if self.stamp == u32::MAX {
-            self.seen.fill(0);
-            self.closed.fill(0);
+        if self.nodes.len() != count || self.stamp == u32::MAX {
+            self.nodes.clear();
+            self.nodes.resize(count, UNSEEN);
             self.stamp = 0;
         }
         self.stamp += 1;
         self.heap.clear();
+        self.fast_heap.clear();
         self.stamp
     }
 }
@@ -423,6 +434,7 @@ pub struct KnowledgeCache {
     pub views_revision: u64,
     pub views_seen: BTreeSet<(i32, i32, i32)>,
     pub bank_query: crate::bank_search::BankQueryCache,
+    pub(crate) found_ways: crate::wading::FoundWays,
     /// Fallback scratch used only by standalone callers that omit a [`SharedNavScratch`].
     pub(crate) local_scratch: Option<Box<SharedNavScratch>>,
 }
@@ -504,17 +516,22 @@ fn scaled_dist_sq(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> u128 {
 
 #[inline]
 fn isqrt_ceil_u64(n: u64) -> u64 {
-    let root = n.isqrt();
+    let root = isqrt_u64(n);
     if root * root == n { root } else { root + 1 }
 }
 
 #[inline]
 pub(crate) fn scaled_dist_floor(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
-    let dx = (bx2 - ax2).wrapping_mul(ASTAR_SCALE as i64);
-    let dy = (by2 - ay2).wrapping_mul(ASTAR_SCALE as i64);
-    if (bx2 - ax2).unsigned_abs() < 2_900_000 && (by2 - ay2).unsigned_abs() < 2_900_000 {
+    let raw_dx = bx2 - ax2;
+    let raw_dy = by2 - ay2;
+    if raw_dx == 0 && raw_dy == 0 {
+        return 0;
+    }
+    let dx = raw_dx.wrapping_mul(ASTAR_SCALE as i64);
+    let dy = raw_dy.wrapping_mul(ASTAR_SCALE as i64);
+    if raw_dx.unsigned_abs() < 2_900_000 && raw_dy.unsigned_abs() < 2_900_000 {
         let sq = (dx as u64).wrapping_mul(dx as u64) + (dy as u64).wrapping_mul(dy as u64);
-        sq.isqrt() as i64
+        isqrt_u64(sq) as i64
     } else {
         scaled_dist_sq(ax2, ay2, bx2, by2).isqrt() as i64
     }
@@ -522,9 +539,14 @@ pub(crate) fn scaled_dist_floor(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
 
 #[inline]
 pub(crate) fn scaled_dist_ceil(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
-    let dx = (bx2 - ax2).wrapping_mul(ASTAR_SCALE as i64);
-    let dy = (by2 - ay2).wrapping_mul(ASTAR_SCALE as i64);
-    if (bx2 - ax2).unsigned_abs() < 2_900_000 && (by2 - ay2).unsigned_abs() < 2_900_000 {
+    let raw_dx = bx2 - ax2;
+    let raw_dy = by2 - ay2;
+    if raw_dx == 0 && raw_dy == 0 {
+        return 0;
+    }
+    let dx = raw_dx.wrapping_mul(ASTAR_SCALE as i64);
+    let dy = raw_dy.wrapping_mul(ASTAR_SCALE as i64);
+    if raw_dx.unsigned_abs() < 2_900_000 && raw_dy.unsigned_abs() < 2_900_000 {
         let sq = (dx as u64).wrapping_mul(dx as u64) + (dy as u64).wrapping_mul(dy as u64);
         isqrt_ceil_u64(sq) as i64
     } else {
@@ -1016,6 +1038,7 @@ pub fn build_nav_from_mesh(
     let chunk_cells = mesh.chunk_cells;
     let slots = compute_slots(&mesh);
     let wade = wade_classes(config, terrain, &mesh);
+    let fords = crate::wading::ford_triangles(&mesh, &wade);
     let (access_banks, bank_chunks, bank_chunk_slots, bank_slot_by_halfedge) =
         build_access_banks(config, terrain, &mesh, chunk_cm, chunk_cells);
     let mut bank_index = index_banks_with_slots(&access_banks, &mesh, &bank_slot_by_halfedge);
@@ -1101,6 +1124,7 @@ pub fn build_nav_from_mesh(
         edge_my2,
         opp_edge,
         tri_mid_step,
+        fords,
     }
 }
 
@@ -1439,15 +1463,11 @@ fn corridor_of_half_inner<const FILTERED: bool>(
     buffers: &mut SearchBuffers,
 ) -> Option<Vec<usize>> {
     let stamp = buffers.prepare(mesh.triangles);
-    let costs = &mut buffers.costs;
-    let parents = &mut buffers.parents;
-    let in_edge = &mut buffers.in_edge;
-    let seen = &mut buffers.seen;
-    let closed = &mut buffers.closed;
-    seen[first] = stamp;
-    costs[first] = 0;
-    parents[first] = -1;
-    in_edge[first] = 3;
+    let nodes = buffers.nodes.as_mut_slice();
+    nodes[first] = SearchNode {
+        seen: stamp,
+        ..UNSEEN
+    };
     let heap = &mut buffers.heap;
     heap.push(
         first as u32,
@@ -1461,15 +1481,16 @@ fn corridor_of_half_inner<const FILTERED: bool>(
 
     while !heap.is_empty() {
         let t = heap.pop_id() as usize;
-        if closed[t] == stamp {
+        let node = &mut nodes[t];
+        if node.closed == stamp {
             continue;
         }
-        closed[t] = stamp;
+        node.closed = stamp;
         if t == last {
             break;
         }
-        let base_cost = costs[t];
-        let e_in = in_edge[t] as usize;
+        let base_cost = node.cost;
+        let e_in = node.in_edge as usize;
         let tri_base = 3 * t;
         for e in 0..3 {
             let next_i32 = mesh.tn[tri_base + e];
@@ -1477,7 +1498,7 @@ fn corridor_of_half_inner<const FILTERED: bool>(
                 continue;
             }
             let next = next_i32 as usize;
-            if closed[next] == stamp || ((know_bytes[next >> 3] >> (next & 7)) & 1) == 0 {
+            if ((know_bytes[next >> 3] >> (next & 7)) & 1) == 0 || nodes[next].closed == stamp {
                 continue;
             }
             if mesh.area[next] != GROUND_AREA {
@@ -1529,26 +1550,27 @@ fn corridor_of_half_inner<const FILTERED: bool>(
                 (mx2, my2, step, ne)
             };
             let cost = base_cost.saturating_add(step);
-            if seen[next] != stamp
-                || cost < costs[next]
-                || (cost == costs[next] && (t as i32) < parents[next])
+            let node = &mut nodes[next];
+            if node.seen != stamp
+                || cost < node.cost
+                || (cost == node.cost && (t as i32) < node.parent)
             {
-                seen[next] = stamp;
-                costs[next] = cost;
-                parents[next] = t as i32;
-                in_edge[next] = next_in_edge;
+                node.seen = stamp;
+                node.cost = cost;
+                node.parent = t as i32;
+                node.in_edge = next_in_edge;
                 let h = scaled_dist_floor(mx2, my2, to_x2, to_y2);
                 heap.push(next as u32, cost.saturating_add(h));
             }
         }
     }
 
-    if closed[last] != stamp {
+    if nodes[last].closed != stamp {
         return None;
     }
     let mut corridor = vec![last];
     while *corridor.last().expect("non-empty") != first {
-        let prev = parents[*corridor.last().expect("non-empty")];
+        let prev = nodes[*corridor.last().expect("non-empty")].parent;
         corridor.push(prev as usize);
     }
     corridor.reverse();
@@ -2052,30 +2074,28 @@ fn piece_chain_inner(
 
     let buffers = &mut shared.search_buffers;
     let stamp = buffers.prepare(mesh.triangles);
-    let costs = &mut buffers.costs;
-    let parents = &mut buffers.parents;
-    let seen = &mut buffers.seen;
-    let closed = &mut buffers.closed;
+    let nodes = buffers.nodes.as_mut_slice();
     let heap = &mut buffers.heap;
     let from_u = from as usize;
     let to_u = to as usize;
     let goal = mesh.chunk[to_u] as usize;
-    seen[from_u] = stamp;
-    costs[from_u] = 0;
-    parents[from_u] = -1;
+    nodes[from_u] = SearchNode {
+        seen: stamp,
+        ..UNSEEN
+    };
     heap.push(from as u32, gap_floor(mesh.chunk[from_u] as usize, goal));
 
     while !heap.is_empty() {
         let p = heap.pop_id() as usize;
-        if closed[p] == stamp {
+        if nodes[p].closed == stamp {
             continue;
         }
-        closed[p] = stamp;
+        nodes[p].closed = stamp;
         if p == to_u {
             break;
         }
         let c = mesh.chunk[p] as usize;
-        let base_cost = costs[p];
+        let base_cost = nodes[p].cost;
         if pieces.chunk_edges[c].is_none() {
             if pieces.chunks[c].is_none() {
                 pieces.chunks[c] = Some(compute_chunk_pieces(mesh, slots, knowledge, c));
@@ -2121,32 +2141,31 @@ fn piece_chain_inner(
                 break;
             }
             let q_u = q as usize;
-            if closed[q_u] == stamp {
+            let node = &mut nodes[q_u];
+            if node.closed == stamp {
                 continue;
             }
             let n = n_u16 as usize;
             let cost = base_cost.saturating_add(gap_ceil(c, n));
-            if seen[q_u] != stamp
-                || cost < costs[q_u]
-                || (cost == costs[q_u] && p_i32 < parents[q_u])
+            if node.seen != stamp || cost < node.cost || (cost == node.cost && p_i32 < node.parent)
             {
-                seen[q_u] = stamp;
-                costs[q_u] = cost;
-                parents[q_u] = p_i32;
+                node.seen = stamp;
+                node.cost = cost;
+                node.parent = p_i32;
                 let h = gap_floor(n, goal);
                 heap.push(q as u32, cost.saturating_add(h));
             }
         }
     }
 
-    if closed[to_u] != stamp {
+    if nodes[to_u].closed != stamp {
         return None;
     }
     let mut chain = Vec::new();
     let mut cur = to;
     while cur >= 0 {
         chain.push(cur as usize);
-        cur = parents[cur as usize];
+        cur = nodes[cur as usize].parent;
     }
     chain.reverse();
     Some(chain)
@@ -2626,7 +2645,23 @@ pub fn corridor_route_with_rates_scratch(
     to: PointCm,
     shared: &mut SharedNavScratch,
 ) -> Route {
-    corridor_route_with_rates_inner(nav, config, rates, load_kg, corridor, from, to, shared)
+    let speed = loaded_speed(config, load_kg);
+    corridor_route_with_speed_inner(nav, config, rates, speed, corridor, from, to, shared)
+}
+
+/// Funnel-smoothed, slope-timed route along `corridor` with a precomputed walking `speed` (cm/s).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn corridor_route_with_speed_scratch(
+    nav: &NavMap,
+    config: &ValleyConfig,
+    rates: WalkEnergyRates,
+    speed: i32,
+    corridor: &[usize],
+    from: PointCm,
+    to: PointCm,
+    shared: &mut SharedNavScratch,
+) -> Route {
+    corridor_route_with_speed_inner(nav, config, rates, speed, corridor, from, to, shared)
 }
 
 /// Funnel-smoothed, slope-timed route along `corridor` using explicit walking energy rates.
@@ -2653,11 +2688,11 @@ pub fn corridor_route_with_rates(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn corridor_route_with_rates_inner(
+fn corridor_route_with_speed_inner(
     nav: &NavMap,
     config: &ValleyConfig,
     rates: WalkEnergyRates,
-    load_kg: Kg,
+    speed: i32,
     corridor: &[usize],
     from: PointCm,
     to: PointCm,
@@ -2684,7 +2719,6 @@ fn corridor_route_with_rates_inner(
         &shared.funnel_path,
         &mut shared.cut_pieces,
     );
-    let speed = loaded_speed(config, load_kg);
     Route::of(
         shared
             .cut_pieces
@@ -2705,7 +2739,7 @@ pub(crate) fn segment_on(
     let mesh = &nav.mesh;
     let dx = i64::from(piece.x1) - i64::from(piece.x0);
     let dy = i64::from(piece.y1) - i64::from(piece.y0);
-    let length_cm = Cm(((dx * dx + dy * dy) as u64).isqrt() as i32);
+    let length_cm = Cm(isqrt_u64((dx * dx + dy * dy) as u64) as i32);
     if length_cm.0 == 0 {
         return None;
     }

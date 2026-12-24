@@ -20,7 +20,7 @@ use valley_core::terrain::{Terrain, height_at};
 use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
 use crate::deer::{DeerView, draw_deer};
-use crate::fibre::draw_fibre;
+use crate::fibre::{draw_fibre, draw_wound};
 use crate::flora;
 use crate::geometry::{
     INSTANCE_FLOATS, LINE_FLOATS_PER_VERT, MODEL_FLOATS_PER_VERT, ModelMeshData, SharedMesh,
@@ -31,11 +31,13 @@ use crate::goods::{THINGS, Thing, bed_lift, draw_camps, draw_roast, thing_meshes
 use crate::ground::Ground;
 use crate::hares::{HareView, coat, draw_hares};
 use crate::hunt::draw_hunt;
+use crate::inspect::Found;
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
-    Animator, Goal, PARTS, Tick, asleep_at, chop_reach_m, ease, lie_down, part_mesh, place_parts,
-    roast_turn, spell, step_m, work_spot,
+    Animator, Figure, Goal, PARTS, Part, Tick, asleep_at, chop_reach_m, ease, half_lying, lie_down,
+    part_mesh, place_parts, roast_turn, spell, step_m, work_spot,
 };
+use crate::pick::Drawn;
 use crate::plants::{
     PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, is_felled, plant_meshes,
 };
@@ -164,9 +166,21 @@ pub struct FrameScratch {
     /// The things of the camps near `goods_at`, one list per [`Thing::slot`].
     goods: Vec<Vec<f32>>,
     goods_at: Option<(i32, i32)>,
+    /// Who can be pointed at, as they were last drawn.
+    pub drawn: Drawn,
+}
+
+/// Depth of the water at a point, or `None` on land.
+pub fn water_depth_m(world: &StaticWorld, x: f32, z: f32) -> Option<f32> {
+    Shallows::of(world).depth_m(x, z)
 }
 
 impl FrameScratch {
+    /// Everyone as last drawn.
+    pub fn figures(&self) -> impl Iterator<Item = (usize, &Figure)> {
+        self.animator.iter()
+    }
+
     /// Where a person was last drawn, which for someone at work is beside the plant of their place.
     pub fn drawn_pos(&self, id: usize) -> Option<Vec3> {
         let slot = *self.person_slot_by_id.get(id)?;
@@ -523,6 +537,7 @@ impl Default for FrameScratch {
             works: Works::default(),
             goods: vec![Vec::new(); THINGS],
             goods_at: None,
+            drawn: Drawn::default(),
             person_pos: Vec::new(),
             person_slot_by_id: Vec::new(),
             people_run_id: 0,
@@ -1722,6 +1737,7 @@ pub fn build_frame_data(
     for b in &mut scratch.buckets {
         b.clear();
     }
+    scratch.drawn.clear();
     scratch.instances.clear();
     scratch.line_verts.clear();
     scratch.overlay_verts.clear();
@@ -1812,7 +1828,15 @@ pub fn build_frame_data(
         eye,
     };
     let buckets = &mut scratch.buckets[MeshSlot::Things as usize..];
-    draw_hares(&snap.hares, &hares, &mut ground, |thing, m, c| {
+    for (&tree, &bare) in &scratch.works.bare {
+        let wound = (tree, bare);
+        draw_wound(world, &snap.fibre, wound, display_minute, eye, |t, m, c| {
+            push_thing(buckets, t, m, c);
+        });
+    }
+    let drawn = &mut scratch.drawn;
+    draw_hares(&snap.hares, &hares, &mut ground, |id, thing, m, c| {
+        drawn.put_thing(Found::Hare(id), thing, m);
         push_thing(buckets, thing, m, c);
     });
     draw_traps(snap, &hares, &mut ground, |thing, m, c| {
@@ -1842,7 +1866,8 @@ pub fn build_frame_data(
     };
     // They wade with their hooves on the bed.
     let floor = |x: f32, z: f32| ground.height(x, z) - water.depth_m(x, z).unwrap_or(0.0);
-    draw_deer(&snap.deer, &deer, floor, |part, m, c| {
+    draw_deer(&snap.deer, &deer, floor, |id, part, m, c| {
+        drawn.put_thing(Found::Deer(id), Thing::Deer(part), m);
         push_thing(buckets, Thing::Deer(part), m, c);
     });
 
@@ -1901,13 +1926,12 @@ pub fn build_frame_data(
         if figure.lying > 0.0 {
             let n = ground.normal(draw_pos.x, draw_pos.z, 0.8);
             let lying = lie_down(Quat::from_mat3(&terrain_basis(n, facing)));
-            let k = ease(figure.lying);
             let own = person.goods.in_bed_of.unwrap_or(person.id);
             let bed = snap.persons.iter().find(|p| p.id == own);
             let soft = bed.map_or(0.0, |p| bed_lift(p.goods.bed_share));
             let down = asleep_at(draw_pos, n, lying, [w_scale, h_scale], soft);
-            root = Mat4::from_rotation_translation(yaw.slerp(lying, k), draw_pos.lerp(down, k))
-                * scale;
+            let size = Vec3::new(w_scale, h_scale, w_scale);
+            root = half_lying(&figure, (yaw, draw_pos), (lying, down), n, size, soft);
         }
         let with = &figure.with;
         let moving = figure.motion.moving;
@@ -1924,8 +1948,8 @@ pub fn build_frame_data(
         }
         // Children have larger heads for their height.
         let head = 1.0 + 0.55 * (1.0 - person.height_cm as f32 / 160.0).clamp(0.0, 0.6);
-        let buckets = &mut scratch.buckets;
-        let standing = figure.lying == 0.0;
+        let FrameScratch { buckets, drawn, .. } = scratch;
+        let standing = figure.lying == 0.0 && figure.riding == 0.0;
         place_parts(
             &figure.pose,
             root,
@@ -1936,7 +1960,8 @@ pub fn build_frame_data(
             |part, m| {
                 // What has been put down beside someone rests on the ground there, not at their feet.
                 let foot = m.w_axis;
-                let m = if standing && (foot.y - draw_pos.y).abs() < 0.01 {
+                let prop = part as usize > Part::Foot as usize;
+                let m = if standing && prop && (foot.y - draw_pos.y).abs() < 0.01 {
                     let mut turned = m;
                     turned.w_axis = Vec4::W;
                     ground.lay(foot.x, foot.z, 0.15) * turned
@@ -1945,6 +1970,7 @@ pub fn build_frame_data(
                 };
                 let slot = MeshSlot::Person as usize + part as usize;
                 push_instance(&mut buckets[slot], m, col, -1.0);
+                drawn.put_part(person.id, part, m);
             },
         );
     }
@@ -2118,7 +2144,16 @@ impl FrameScratch {
             let hut = HutSnap { covered, ..*hut };
             draw_hut(ground, &hut, &mut put);
         }
-        draw_fibre(world, &snap.fibre, &self.works.fibre, ground, eye, &mut put);
+        draw_fibre(
+            world,
+            &snap.fibre,
+            &self.works.fibre,
+            &self.works.bare,
+            snap.minute as f64,
+            ground,
+            eye,
+            &mut put,
+        );
     }
 
     /// Regrows the small plants round the camera's target when it has moved or the season turned.
@@ -2200,6 +2235,8 @@ fn camp_ring_radius_m(g: &crate::snapshot::GroupSnap, snap: &LiveSnapshot) -> f3
 
 #[cfg(test)]
 mod tests {
+    mod films;
+
     use super::*;
     use crate::camp::{Goods, Item};
     use crate::goods::Flesh;
@@ -2683,7 +2720,7 @@ mod tests {
     fn camp_pictures() {
         use crate::goods::Flesh;
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 60] = [
+        let wishes: [(&str, i64, Wish); 61] = [
             ("pick-berries", 10, |c, s| {
                 let v = at_plant(c, s, TaskKind::Pick)?;
                 Some(View {
@@ -3017,6 +3054,12 @@ mod tests {
                     p.carrying.tray && p.carrying.nuts_kg + p.carrying.berries_kg > 1.0
                 })
             }),
+            ("child", 0, |_, s| {
+                let with_child =
+                    |p: &&PersonSnap| s.persons.iter().any(|c| c.carried_by == Some(p.id));
+                let walks = |p: &&PersonSnap| by_day(s) && p.walking;
+                passing(s, s.persons.iter().filter(walks).find(with_child)?)
+            }),
             ("strap", 1, |_, s| walking(s, |p| p.carrying.on_back > 8)),
             ("cord-at-home", 1, |c, s| {
                 let p = s.persons.iter().find(|p| {
@@ -3073,7 +3116,12 @@ mod tests {
             )
         }
         fn walking(s: &LiveSnapshot, is: fn(&PersonSnap) -> bool) -> Option<View> {
-            let p = s.persons.iter().find(|p| by_day(s) && p.walking && is(p))?;
+            passing(
+                s,
+                s.persons.iter().find(|p| by_day(s) && p.walking && is(p))?,
+            )
+        }
+        fn passing(s: &LiveSnapshot, p: &PersonSnap) -> Option<View> {
             let r = p.route.as_ref()?;
             let at = r.sample(s.minute as f64)?;
             let way = plan(r.heading(s.minute as f64)?);
@@ -3086,7 +3134,7 @@ mod tests {
             )
         }
         /// Pictures in the strip, and frames of a fortieth of a second between them.
-        const STRIPS: [(&str, usize, usize); 31] = [
+        const STRIPS: [(&str, usize, usize); 32] = [
             ("pick-berries", 8, 30),
             ("strip-berries", 8, 1_200),
             ("strip-hazel", 8, 3_000),
@@ -3097,6 +3145,7 @@ mod tests {
             ("twist", 4, 30),
             ("tie-hut", 4, 30),
             ("tray", 4, 8),
+            ("child", 6, 8),
             ("strap", 4, 8),
             ("gather", 8, 60),
             ("spit", 4, 30),
@@ -3352,7 +3401,7 @@ mod tests {
             };
             is(p, R::ShootingAnArrow) && s.arms.log.iter().any(shot)
         }
-        let wishes: [(&str, Wish); 40] = [
+        let wishes: [(&str, Wish); 41] = [
             ("stave", |_, p| is(p, R::CuttingAStave)),
             ("bow-scrape", |_, p| is(p, R::MakingABow)),
             ("shafts", |_, p| is(p, R::CuttingShafts)),
@@ -3457,6 +3506,12 @@ mod tests {
             ("carry", |_, p| {
                 is(p, R::CarryingMeatHome)
                     && p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Walk)
+            }),
+            ("broken", |s, p| {
+                s.arms
+                    .log
+                    .iter()
+                    .any(|l| l.broke && l.who == p.id && l.lands <= s.minute.0 * 6_000)
             }),
             ("roast", |_, p| {
                 p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Cook)
@@ -3618,12 +3673,23 @@ mod tests {
                         from = (0.2, 4.5, 0.55, 0.9);
                         seconds = vec![1.0];
                     }
+                    "broken" => {
+                        let mut log = state.arms.log.iter();
+                        let l = log
+                            .find(|l| l.broke && l.who == id && l.lands <= minute * 6_000)
+                            .expect("it broke");
+                        at = metres(l.to);
+                        from = (0.0, 2.6, 0.75, 0.9);
+                        seconds = vec![1.0];
+                    }
                     "kept" | "bow-kept" => {
                         let plot = studio.scratch.camps.place(Item::Store(id)).copied();
                         at = plot.map_or(at, |p| p.mid);
                         from = (0.1, 5.0, 0.7, 0.9);
                         seconds = vec![1.0];
                     }
+                    // Past the hut behind them.
+                    "roast" => from = (0.6, 3.4, 0.30, 3.6),
                     "throw" | "hit" | "hare-hit" | "hare-throw" | "practice" | "bow-mark"
                     | "bow-shoot" | "bow-hit" => {
                         let l = shot(&state, p).expect("they throw");
@@ -4310,7 +4376,7 @@ mod tests {
     ) -> HutSnap {
         use valley_core::huts::{hut_leaves, parts};
         let frames = [parts(config, tier, sleeps), parts(config, becomes, planned)];
-        let bark_m2 = frames[1].bark.0 as f32 * 0.01 * crate::fibre::STRIP_WIDE_M;
+        let bark_m2 = frames[1].bark.0 as f32 * 0.01 * crate::wound::STRIP_WIDE_M;
         HutSnap {
             builder_id: 7,
             world_pos: [0.0; 3],
