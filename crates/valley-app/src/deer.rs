@@ -563,16 +563,7 @@ pub fn place_deer(
     let turn = Mat4::from_rotation_x;
     let size = look.size;
     let (root, pitch) = lay(at, yaw, size, &mut floor);
-    let base = root.w_axis.y;
-    let lie = ease(0.0, 1.0, stance.lie);
-
-    let beat = stride.phase * TAU;
-    let sink = -0.6 * stride.reach * stride.reach / (HIND_M[0] + HIND_M[1]);
-    // Highest between two steps of a trot, and once in a bound.
-    let hop = stride.bounce * (0.5 - 0.5 * (beat * 2.0 - 1.2).cos());
-    let y = TRUNK_Y + (LYING_Y - TRUNK_Y) * lie + (sink + hop) * stride.amount;
-    let rock = stride.rock * (beat + 0.6).sin() * stride.amount;
-    let body = Mat4::from_translation(Vec3::Y * y) * turn(pitch + stance.tip + rock);
+    let (body, rock) = trunk(pitch, stance, stride);
     let thin = if look.red { 1.0 } else { 0.86 };
     let stout = Mat4::from_scale(Vec3::new(look.bulk, 0.5 + 0.5 * look.bulk, 1.0));
     put(DeerPart::Trunk, root * body * stout, look.coat);
@@ -610,17 +601,7 @@ pub fn place_deer(
             (HIP, HIND_M)
         };
         let from = body.transform_point3(joint * Vec3::new(side * look.bulk, 1.0, 1.0));
-        let apart = if fore { stance.spread } else { 0.045 };
-        let still = side * apart * (1.0 - stride.amount);
-        let foot = stride.foot(leg);
-        let under = Vec3::new(from.x, 0.0, from.z + still + foot.z);
-        let ground = root.transform_point3(under);
-        let height = (floor(ground.x, ground.z) - base) / size + foot.y;
-        let (upper, lower) = bend(under.z - from.z, from.y - height, halves, fore);
-        // Folded, the leg lies forward along the body and back under it.
-        let folded = if fore { (-1.42, 1.50) } else { (-1.36, 1.62) };
-        let mix = |a: f32, b: f32| a + (b - a) * lie;
-        let (upper, lower) = (mix(upper, folded.0), mix(lower, folded.1));
+        let (upper, lower) = leg_turns(root, from, leg, stance, stride, &mut floor);
         let hip = Mat4::from_translation(from) * turn(upper);
         let knee = from + turn(upper).transform_vector3(Vec3::NEG_Y * halves[0]);
         let (above, below) = if fore {
@@ -634,11 +615,67 @@ pub fn place_deer(
     }
 }
 
+/// The trunk above the feet, and how far its stride rocks it forward.
+fn trunk(pitch: f32, stance: &Stance, stride: &Stride) -> (Mat4, f32) {
+    let lie = ease(0.0, 1.0, stance.lie);
+    let beat = stride.phase * TAU;
+    let sink = -0.6 * stride.reach * stride.reach / (HIND_M[0] + HIND_M[1]);
+    // Highest between two steps of a trot, and once in a bound.
+    let hop = stride.bounce * (0.5 - 0.5 * (beat * 2.0 - 1.2).cos());
+    let y = TRUNK_Y + (LYING_Y - TRUNK_Y) * lie + (sink + hop) * stride.amount;
+    let rock = stride.rock * (beat + 0.6).sin() * stride.amount;
+    let tilt = Mat4::from_rotation_x(pitch + stance.tip + rock);
+    (Mat4::from_translation(Vec3::Y * y) * tilt, rock)
+}
+
+/// The turns from upright of the two halves of a leg whose joint is at `from` above the feet at
+/// `root`.
+fn leg_turns(
+    root: Mat4,
+    from: Vec3,
+    leg: usize,
+    stance: &Stance,
+    stride: &Stride,
+    floor: &mut impl FnMut(f32, f32) -> f32,
+) -> (f32, f32) {
+    let fore = leg > 1;
+    let side = if leg.is_multiple_of(2) { 1.0 } else { -1.0 };
+    let halves = if fore { FORE_M } else { HIND_M };
+    let apart = if fore { stance.spread } else { 0.045 };
+    let still = side * apart * (1.0 - stride.amount);
+    let foot = stride.foot(leg);
+    let under = Vec3::new(from.x, 0.0, from.z + still + foot.z);
+    let ground = root.transform_point3(under);
+    let height = (floor(ground.x, ground.z) - root.w_axis.y) / root.y_axis.y + foot.y;
+    let (upper, lower) = bend(under.z - from.z, from.y - height, halves, fore);
+    // Folded, the leg lies forward along the body and back under it.
+    let folded = if fore { (-1.42, 1.50) } else { (-1.36, 1.62) };
+    // The hind knee comes forward first, or the shank would swing through the ground.
+    let t = stance.lie;
+    let (a, b) = if fore {
+        (ease(0.0, 1.0, t), ease(0.0, 1.0, t))
+    } else {
+        (ease(0.0, 0.4, t), ease(0.1, 0.8, t))
+    };
+    (
+        upper + (folded.0 - upper) * a,
+        lower + (folded.1 - lower) * b,
+    )
+}
+
+/// What a deer does that is dead.
+pub const DEAD: Doing = Doing::Dead;
+
+/// Seconds a deer takes to fall.
+const FALLS_S: f32 = 1.6;
+
 /// A deer that is dead, or falls down dead.
 pub struct Dead<'a> {
     pub look: &'a Look,
     /// From 0, on its feet, to 1, on its side.
     pub fallen: f32,
+    /// How it was when it died.
+    pub from: (Stance, Stride),
     pub hide: bool,
     /// Share of its food still on it.
     pub left: f32,
@@ -654,17 +691,29 @@ pub fn place_dead(
     yaw: f32,
     dead: &Dead<'_>,
     mut floor: impl FnMut(f32, f32) -> f32,
-    mut put: impl FnMut(DeerPart, Mat4, [f32; 3]),
+    mut draw: impl FnMut(DeerPart, Mat4, [f32; 3]),
 ) -> Option<Mat4> {
     let turn = Mat4::from_rotation_x;
     let look = dead.look;
+    let mut parts = Vec::with_capacity(16);
+    let mut put = |part, m: Mat4, color| parts.push((part, m, color));
+    // How far the lowest hoof is in the ground.
+    let mut deep = 0.0_f32;
     let (root, pitch) = lay(at, yaw, look.size, &mut floor);
-    let down = ease(0.0, 1.0, dead.fallen);
-    let y = TRUNK_Y + (0.150 * look.bulk - TRUNK_Y) * down;
+    // Its legs give way, it rolls over on its side, and then they and the neck go limp.
+    let limp = ease(0.40, 1.0, dead.fallen);
+    let over = ease(0.32, 0.88, dead.fallen);
+    let (mut stance, mut stride) = dead.from;
+    stance.lie += (1.0 - stance.lie) * (dead.fallen * 2.0).min(1.0);
+    stance.turn *= 1.0 - limp;
+    stride.amount *= 1.0 - ease(0.0, 0.4, dead.fallen);
+    let (up, rock) = trunk(pitch, &stance, &stride);
+    let tilt = pitch + stance.tip * (1.0 - limp) + rock;
+    let y = up.w_axis.y + (0.150 * look.bulk - up.w_axis.y) * over;
     let body = root
         * Mat4::from_translation(Vec3::Y * y)
-        * turn(pitch)
-        * Mat4::from_rotation_z(PI * 0.5 * down);
+        * turn(tilt)
+        * Mat4::from_rotation_z(PI * 0.5 * over);
     let skin = |hair: [f32; 3]| if dead.hide { hair } else { MEAT };
     // Shares of the food at which each piece is gone.
     let bare = dead.left < 0.22;
@@ -681,15 +730,23 @@ pub fn place_dead(
         }
     }
 
-    let limp = Stance::of(Doing::Dead);
-    let neck = body * Mat4::from_translation(NECK_AT) * turn(0.62 + (limp.neck - 0.62) * down);
+    let mix = |a: f32, b: f32| a + (b - a) * limp;
+    let still = Stance::of(Doing::Dead);
+    let (nape, brow) = (mix(stance.neck, still.neck), mix(stance.head, still.head));
+    let neck = body
+        * Mat4::from_translation(NECK_AT)
+        * Mat4::from_rotation_y(stance.turn * 0.65)
+        * turn(nape - rock);
     let thin = if look.red { 1.0 } else { 0.86 };
     let thick = thin * look.mane * if dead.left < 0.34 { 0.55 } else { 1.0 };
     let wide = Mat4::from_scale(Vec3::new(thick, 1.0, thick));
     if dead.left > 0.1 {
         put(DeerPart::Neck, neck * wide, skin(look.neck));
     }
-    let head = neck * Mat4::from_translation(Vec3::Y * NECK_M) * turn(limp.head - limp.neck);
+    let head = neck
+        * Mat4::from_translation(Vec3::Y * NECK_M)
+        * turn(brow - nape)
+        * Mat4::from_rotation_y(stance.turn * 0.35);
     // Nobody skins the head or the shanks.
     put(DeerPart::Head, head, look.coat);
     if let Some((part, scale, color)) = look.antlers {
@@ -711,13 +768,15 @@ pub fn place_dead(
         } else {
             (HIP, HIND_M, (-0.35, 0.30))
         };
-        let (upper, lower) = (
-            (bends.0 + 0.16 * side) * down,
-            (bends.1 + 0.10 * side) * down,
-        );
         let from = joint * Vec3::new(side * look.bulk, 1.0, 1.0);
+        let on = up.transform_point3(from);
+        let (upper, lower) = leg_turns(root, on, leg, &stance, &stride, &mut floor);
+        let (upper, lower) = (
+            mix(upper - tilt, bends.0 + 0.16 * side),
+            mix(lower - tilt, bends.1 + 0.10 * side),
+        );
         // The upper legs sink on the lower ones.
-        let sag = Mat4::from_rotation_z(-0.14 * side.max(0.0) * down);
+        let sag = Mat4::from_rotation_z(-0.14 * side.max(0.0) * limp);
         let hip = body * Mat4::from_translation(from) * sag;
         let (above, below) = if fore {
             (DeerPart::Arm, DeerPart::Cannon)
@@ -728,8 +787,15 @@ pub fn place_dead(
         let knee = turn(upper).transform_vector3(Vec3::NEG_Y * halves[0]);
         let shin = hip * Mat4::from_translation(knee) * turn(lower);
         put(below, shin * slim, look.coat);
+        let hoof = shin.transform_point3(Vec3::NEG_Y * halves[1]);
+        deep = deep.max(floor(hoof.x, hoof.z) - hoof.y);
     }
-    bare.then_some(body)
+    // The legs under it hold it up.
+    let up = Mat4::from_translation(Vec3::Y * (deep - 0.03 * look.size).max(0.0));
+    for (part, m, color) in parts {
+        draw(part, up * m, color);
+    }
+    bare.then_some(up * body)
 }
 
 /// Where a deer `size` metres high stands, and how far the ground there tips it forward.
@@ -865,7 +931,7 @@ pub fn draw_deer(
     deers: &Deers,
     view: &DeerView<'_>,
     mut floor: impl FnMut(f32, f32) -> f32,
-    mut put: impl FnMut(DeerPart, Mat4, [f32; 3]),
+    mut put: impl FnMut(u32, DeerPart, Mat4, [f32; 3]),
 ) {
     let exact = view.display_minute * 60.0;
     let second = exact.floor() as i64;
@@ -875,6 +941,7 @@ pub fn draw_deer(
         |p: PointCm| Vec2::new(p.x.0 as f32 - view.half_cm, p.y.0 as f32 - view.half_cm) * 0.01;
     let eye = Vec2::new(view.eye.x, view.eye.z);
     for deer in &deers.list {
+        let mut put = |part, m, c| put(deer.id, part, m, c);
         let now = deers.pose(deer, second);
         let a = metres(now.point);
         let away = a.distance(eye);
@@ -897,51 +964,95 @@ pub fn draw_deer(
             continue;
         }
 
-        if let Some(dies) = deer
-            .wound
-            .and_then(|w| w.dies)
-            .filter(|_| now.doing == Doing::Dead)
-        {
-            let since = (exact * 100.0 - dies as f64) as f32 * 0.01;
+        let chance = visual_hash01(deer.id.wrapping_mul(977));
+        let time = view.watched + chance * 50.0;
+        // It goes on as it was until the very moment of its death.
+        let dies = deer.wound.and_then(|w| w.dies).map(|cs| cs as f64 * 0.01);
+        let alive = dies.map_or(exact, |dies| exact.min(dies - 0.001));
+        let m = moving(deers, deer, alive, dies, time, &look, metres);
+        if let Some(dies) = dies.filter(|&d| exact >= d) {
             let dead = Dead {
                 look: &look,
-                fallen: since / 1.1,
+                fallen: (exact - dies) as f32 / FALLS_S,
+                from: (m.stance, m.stride),
                 hide: true,
                 left: 1.0,
             };
-            place_dead(a, yaw, &dead, &mut floor, &mut put);
-            continue;
-        }
-
-        // It gets up, lies down, turns and lifts its head over the two seconds round a change.
-        let (before, later) = (deers.pose(deer, second - 1), deers.pose(deer, second + 2));
-        let chance = visual_hash01(deer.id.wrapping_mul(977));
-        let time = view.watched + chance * 50.0;
-        let held = |pose: &Pose| hold(pose, time);
-        let stance = held(&before).mix(held(&next), part).mix(held(&now), 0.5);
-        let lean = |pose: &Pose| (yaw_of(pose) - yaw + PI).rem_euclid(TAU) - PI;
-        let yaw = yaw + 0.5 * (lean(&before) * (1.0 - part) + lean(&next) * part);
-
-        let speed = a.distance(b);
-        let stride = if speed < 0.03 {
-            Stride::STILL
+            place_dead(m.at, m.yaw, &dead, &mut floor, &mut put);
         } else {
-            let start = if metres(before.point).distance(a) < 0.03 {
-                part
-            } else {
-                1.0
-            };
-            let stop = if b.distance(metres(later.point)) < 0.03 {
-                1.0 - part
-            } else {
-                1.0
-            };
-            Stride {
-                amount: start.min(stop),
-                ..Stride::after(now.doing, speed, time, look.size)
-            }
+            place_deer(
+                m.at, m.yaw, &m.stance, &m.stride, &look, &mut floor, &mut put,
+            );
+        }
+    }
+}
+
+/// Where a live deer is and how it moves.
+struct Moving {
+    at: Vec2,
+    yaw: f32,
+    stance: Stance,
+    stride: Stride,
+}
+
+/// A deer `exact` seconds into the run, before it `dies`. `time` sets the pace of its legs.
+fn moving(
+    deers: &Deers,
+    deer: &Deer,
+    exact: f64,
+    dies: Option<f64>,
+    time: f32,
+    look: &Look,
+    metres: impl Fn(PointCm) -> Vec2,
+) -> Moving {
+    let second = exact.floor() as i64;
+    let last = dies.filter(|d| d.floor() as i64 == second || *d == (second + 1) as f64);
+    // It gets to where it dies when it dies, and not at the end of that second.
+    let part = match last {
+        Some(d) => ((exact - second as f64) / (d - second as f64).max(0.01)).min(1.0) as f32,
+        None => (exact - second as f64) as f32,
+    };
+    let now = deers.pose(deer, second);
+    let next = match last {
+        Some(_) => Pose {
+            doing: now.doing,
+            ..deers.pose(deer, second + 1)
+        },
+        None => deers.pose(deer, second + 1),
+    };
+    let (a, b) = (metres(now.point), metres(next.point));
+    // It gets up, lies down, turns and lifts its head over the two seconds round a change.
+    let (before, later) = (deers.pose(deer, second - 1), deers.pose(deer, second + 2));
+    let held = |pose: &Pose| hold(pose, time);
+    let stance = held(&before).mix(held(&next), part).mix(held(&now), 0.5);
+    let yaw = yaw_of(&now);
+    let lean = |pose: &Pose| (yaw_of(pose) - yaw + PI).rem_euclid(TAU) - PI;
+    let yaw = yaw + 0.5 * (lean(&before) * (1.0 - part) + lean(&next) * part);
+
+    let speed = a.distance(b);
+    let stride = if speed < 0.03 {
+        Stride::STILL
+    } else {
+        let start = if metres(before.point).distance(a) < 0.03 {
+            part
+        } else {
+            1.0
         };
-        place_deer(at, yaw, &stance, &stride, &look, &mut floor, &mut put);
+        let stop = if last.is_none() && b.distance(metres(later.point)) < 0.03 {
+            1.0 - part
+        } else {
+            1.0
+        };
+        Stride {
+            amount: start.min(stop),
+            ..Stride::after(now.doing, speed, time, look.size)
+        }
+    };
+    Moving {
+        at: a.lerp(b, part),
+        yaw,
+        stance,
+        stride,
     }
 }
 
@@ -1091,6 +1202,76 @@ mod tests {
             // The body goes forward as far as the hoof goes back under it.
             let slid = MOVED_M - (a.z - b.z);
             assert!(slid.abs() < 0.002, "{doing:?} slides {slid} m");
+        }
+    }
+
+    #[test]
+    fn a_deer_falls_without_a_jump_and_stays_above_the_ground() {
+        for species in Species::ALL {
+            let shot = Look {
+                antlers: None,
+                spotted: false,
+                ..look(5, species, true, 3_000, Antlers::None, 0.3)
+            };
+            for (doing, metres) in [
+                (Doing::Standing, 0.0),
+                (Doing::Feeding, 0.0),
+                (Doing::Watching, 0.0),
+                (Doing::Walking, 1.25),
+                (Doing::Running, 11.0),
+            ] {
+                let stride = if metres > 0.0 {
+                    Stride::at(doing, metres, 0.3, shot.size)
+                } else {
+                    Stride::STILL
+                };
+                let stance = Stance::of(doing);
+                let collect = |fallen: Option<f32>| {
+                    let mut parts = Vec::new();
+                    let put = |part, m, _: [f32; 3]| parts.push((part, m));
+                    match fallen {
+                        None => {
+                            place_deer(Vec2::ZERO, 0.0, &stance, &stride, &shot, |_, _| 0.0, put);
+                        }
+                        Some(fallen) => {
+                            let dead = Dead {
+                                look: &shot,
+                                fallen,
+                                from: (stance, stride),
+                                hide: true,
+                                left: 1.0,
+                            };
+                            place_dead(Vec2::ZERO, 0.0, &dead, |_, _| 0.0, put);
+                        }
+                    }
+                    parts
+                };
+                let mut before = collect(None);
+                // So finely that only a jump is far: a hoof at a run goes 5 m/s.
+                for k in 0..=640 {
+                    let now = collect(Some(k as f32 / 640.0));
+                    assert_eq!(now.len(), before.len());
+                    for ((part, a), (other, b)) in now.iter().zip(&before) {
+                        assert_eq!(part, other);
+                        let went = a.w_axis.distance(b.w_axis);
+                        assert!(went < 0.015, "{doing:?} {k}: {part:?} jumps {went:.3} m");
+                    }
+                    for hoof in hooves(&now) {
+                        assert!(hoof.y > -0.05, "{doing:?} {k}: hoof at {:.3}", hoof.y);
+                    }
+                    before = now;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_hoof_sinks_when_a_deer_lies_down() {
+        for k in 0..=50 {
+            let lies = Stance::of(Doing::Standing).mix(Stance::of(Doing::Lying), k as f32 / 50.0);
+            for hoof in hooves(&parts(&lies, &Stride::STILL, |_, _| 0.0)) {
+                assert!(hoof.y > -0.06, "{k}: hoof at {:.3}", hoof.y);
+            }
         }
     }
 

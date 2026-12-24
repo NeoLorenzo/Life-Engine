@@ -318,6 +318,11 @@ impl BankMemorySet {
 
     /// Visits every remembered bank in ascending `bank.id` order (matching `BTreeMap` iteration).
     pub fn for_each_in(&self, nav: &NavMap, mut f: impl FnMut(&BankMemory)) {
+        self.for_each_slot_in(nav, |_, bank| f(bank));
+    }
+
+    /// The same, with the place of each bank in `nav.access_banks`.
+    pub fn for_each_slot_in(&self, nav: &NavMap, mut f: impl FnMut(usize, &BankMemory)) {
         match &self.storage {
             BankStorage::Bitset { bits, .. } => {
                 for (wi, &word) in bits.iter().enumerate() {
@@ -326,7 +331,7 @@ impl BankMemorySet {
                         let bit = w.trailing_zeros() as usize;
                         let slot = (wi << 6) + bit;
                         if let Some(bank) = nav.access_banks.get(slot) {
-                            f(bank);
+                            f(slot, bank);
                         }
                         w &= w - 1;
                     }
@@ -334,7 +339,7 @@ impl BankMemorySet {
             }
             BankStorage::Map(map) => {
                 for bank in map.values() {
-                    f(bank);
+                    f(nav.bank_slot_by_halfedge[bank.id] as usize, bank);
                 }
             }
         }

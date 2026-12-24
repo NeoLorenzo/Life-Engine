@@ -375,20 +375,65 @@ impl PlaceStocks {
         }
     }
 
+    /// Leaves missing and bark lost for a wood stand in a single range pass over `self.trees`.
+    pub(crate) fn wood_stand_gone(
+        &self,
+        config: &ValleyConfig,
+        places: &PlaceTable,
+        id: usize,
+        per_tree: Kg,
+    ) -> (i32, i32) {
+        if self.trees.is_empty() {
+            return (0, 0);
+        }
+        let plants = places.plants(id);
+        let range = plants.start as u32..plants.end as u32;
+        let full_bark = config.bark_cm_per_tree.0;
+        let mut leaves_gone = 0i32;
+        let mut fibre_gone = 0i32;
+        for (&tree, state) in self.trees.range(range) {
+            leaves_gone += per_tree.0 - state.leaves_left(per_tree);
+            if places.tree_kind(tree as usize) == TreeKind::Broadleaf {
+                let left = if state.felled.is_some() {
+                    0
+                } else {
+                    (full_bark - state.bark_taken).max(0)
+                };
+                fibre_gone += full_bark - left;
+            }
+        }
+        (leaves_gone, fibre_gone)
+    }
+
     /// What has been cut at a place and has not grown back, or is lost with its felled trees.
     pub fn fibre_gone(&self, config: &ValleyConfig, places: &PlaceTable, id: usize) -> i32 {
         let plants = places.plants(id);
         let range = plants.start as u32..plants.end as u32;
         match places.kind[id] {
-            PlaceKind::WoodStand => self
-                .trees
-                .range(range)
-                .filter(|&(&tree, _)| places.tree_kind(tree as usize) == TreeKind::Broadleaf)
-                .map(|(&tree, _)| {
-                    config.bark_cm_per_tree.0 - self.bark_left(config, places, tree as usize)
-                })
-                .sum(),
-            PlaceKind::BerryThicket => self.nettles_cut.range(range).map(|(_, &n)| n).sum(),
+            PlaceKind::WoodStand => {
+                if self.trees.is_empty() {
+                    return 0;
+                }
+                let full_bark = config.bark_cm_per_tree.0;
+                self.trees
+                    .range(range)
+                    .filter(|&(&tree, _)| places.tree_kind(tree as usize) == TreeKind::Broadleaf)
+                    .map(|(_, state)| {
+                        let left = if state.felled.is_some() {
+                            0
+                        } else {
+                            (full_bark - state.bark_taken).max(0)
+                        };
+                        full_bark - left
+                    })
+                    .sum()
+            }
+            PlaceKind::BerryThicket => {
+                if self.nettles_cut.is_empty() {
+                    return 0;
+                }
+                self.nettles_cut.range(range).map(|(_, &n)| n).sum()
+            }
             PlaceKind::HazelThicket | PlaceKind::StoneOutcrop => 0,
         }
     }

@@ -1,4 +1,4 @@
-//! Orbit/pan/zoom 3D camera, coordinate conversion, and screen-space picking.
+//! Orbit/pan/zoom 3D camera, coordinate conversion, and the line of sight through a pixel.
 //!
 //! World space is right-handed Y-up in **metres**, centered on the valley:
 //! - `+X` = East = `(x_cm - half_cm) / 100.0`
@@ -151,39 +151,6 @@ impl Camera {
         (eye, (far.truncate() / far.w - eye).normalize())
     }
 
-    /// Pick the closest entity in screen space within `max_radius_px`.
-    pub fn pick_nearest_screen<I>(
-        &self,
-        click_px: Vec2,
-        viewport_size: Vec2,
-        max_radius_px: f32,
-        candidates: I,
-    ) -> Option<usize>
-    where
-        I: IntoIterator<Item = (usize, Vec3)>,
-    {
-        let r2 = max_radius_px * max_radius_px;
-        let mut best: Option<(usize, f32, f32)> = None;
-        for (id, pos) in candidates {
-            let Some((sp, depth)) = self.project_to_screen(pos, viewport_size) else {
-                continue;
-            };
-            let d2 = (sp - click_px).length_squared();
-            if d2 <= r2 {
-                let replace = match best {
-                    None => true,
-                    Some((_, best_d2, best_depth)) => {
-                        d2 < best_d2 - 4.0 || ((d2 - best_d2).abs() <= 4.0 && depth < best_depth)
-                    }
-                };
-                if replace {
-                    best = Some((id, d2, depth));
-                }
-            }
-        }
-        best.map(|(id, _, _)| id)
-    }
-
     /// Map valley centimetre coordinates `(x_cm, h_cm, y_cm)` to centered 3D metres.
     #[inline]
     pub fn cm_to_world(x_cm: i32, h_cm: i32, y_cm: i32, half_cm: f32) -> Vec3 {
@@ -241,29 +208,5 @@ mod tests {
         assert!((cam.distance - MIN_DISTANCE).abs() < 1e-6);
         cam.zoom(10_000.0);
         assert!((cam.distance - cam.max_distance).abs() < 1e-6);
-    }
-
-    #[test]
-    fn picking_selects_closest_projected_person() {
-        let cam = Camera::for_valley(4_000.0, 0.0);
-        let vp = Vec2::new(1000.0, 800.0);
-        let pick = cam.pick_nearest_screen(
-            Vec2::new(500.0, 400.0),
-            vp,
-            24.0,
-            [
-                (7, Vec3::new(0.0, 0.0, 0.0)),
-                (9, Vec3::new(400.0, 0.0, -200.0)),
-            ],
-        );
-        assert_eq!(pick, Some(7));
-
-        let miss = cam.pick_nearest_screen(
-            Vec2::new(10.0, 10.0),
-            vp,
-            12.0,
-            [(7, Vec3::new(0.0, 0.0, 0.0))],
-        );
-        assert_eq!(miss, None);
     }
 }

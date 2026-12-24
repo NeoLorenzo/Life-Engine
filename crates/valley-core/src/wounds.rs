@@ -7,6 +7,7 @@ use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::deer::{BESIDE_MOTHER, Deers, Gait, What};
 use crate::engine::ValleyState;
 use crate::geometry::distance;
+use crate::hunting::{HuntEvent, HuntNews};
 use crate::rng::{RngStream, StreamKind};
 use crate::shots::{Missile, Part};
 use crate::units::{Minute, PointCm};
@@ -194,16 +195,13 @@ impl Deers {
 }
 
 /// A hurt deer that is dead by `minute` becomes a carcass.
-pub(crate) fn fall(state: &mut ValleyState, id: u32, minute: Minute) {
+pub(crate) fn fall(state: &mut ValleyState, id: u32, minute: Minute) -> Option<HuntEvent> {
     let ValleyState { deer, config, .. } = state;
-    let Some((wound, dies)) = deer
+    let (wound, dies) = deer
         .get(id)
         .and_then(|d| d.wound)
         .and_then(|w| Some((w, w.dies?)))
-        .filter(|(_, dies)| *dies <= minute.0 * MINUTE)
-    else {
-        return;
-    };
+        .filter(|(_, dies)| *dies <= minute.0 * MINUTE)?;
     let body = deer.get(id).expect("it was there").clone();
     let pose = deer.pose_cs(&body, dies);
     let trail = deer.trail(id, wound.cs, dies);
@@ -211,8 +209,20 @@ pub(crate) fn fall(state: &mut ValleyState, id: u32, minute: Minute) {
     let mut carcass = Carcass::of(config, &body, died, pose.point, pose.facing, trail);
     carcass.by.push(wound.by);
     carcass.missile = wound.missile;
-    carcass.by.extend(state.foragers[wound.by].hunting.hit_with);
+    let with = state.foragers[wound.by].hunting.hit_with;
+    carcass.by.extend(with);
     deer.remove(config, minute, &[id]);
     deer.killed[body.species as usize] += 1;
     state.carcasses.add(carcass);
+    Some(HuntEvent {
+        minute,
+        forager_id: wound.by,
+        news: HuntNews::Killed {
+            species: body.species,
+            female: body.female,
+            missile: wound.missile,
+            at: pose.point,
+            with,
+        },
+    })
 }

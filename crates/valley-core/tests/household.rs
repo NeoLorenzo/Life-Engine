@@ -504,6 +504,7 @@ fn a_grown_child_who_moves_away_leaves_the_rest_to_their_parents() {
     };
     let day = MORNING.div_euclid(1_440);
     s.foragers[2].move_to = Some(MovePlan {
+        host: None,
         proposer: 2,
         day,
         group_id: None,

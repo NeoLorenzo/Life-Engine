@@ -12,7 +12,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use glam::{Mat4, Quat, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use valley_core::carcass::Remains;
 use valley_core::engine::{Forager, ValleyState};
 use valley_core::tasks::{ActionReason, TaskKind};
@@ -20,7 +20,7 @@ use valley_core::tasks::{ActionReason, TaskKind};
 use crate::camp::Piece;
 use crate::fibre::push_nettle;
 use crate::geometry::ModelMeshData;
-use crate::goods::{FUR, Flesh, SHEET_BARK, coil_turn, push_leaf, skin_mesh};
+use crate::goods::{FUR, Flesh, INNER_BARK, SHEET_BARK, TIE, coil_turn, push_leaf, skin_mesh};
 use crate::hunt::{
     BRACED_M, DRAWN_M, HALF_ARROW_M, antlers_mesh, arrow_mesh, bow_mesh, bow_pieces, joint_mesh,
     limb_mesh, lying_bow, rolled_hide_mesh, spear_mesh, stave_mesh, string_mesh,
@@ -28,12 +28,15 @@ use crate::hunt::{
 use crate::season::{
     BERRY_RED, HAIR_DARK, HUT_LOG, NUT_BROWN, ROCK_GREY, SKIN_TONE, TRUNK_BROWN, visual_hash01,
 };
+use crate::wound::{FRESH, PEEL_M, RIND, gathered, gripped, pulled};
 use valley_core::weapons::Craft;
 
 /// Wood hardened in the fire.
 const CHARRED: [f32; 3] = [0.10, 0.085, 0.075];
 const THIGH: f32 = 0.43;
 const SHIN: f32 = 0.45;
+/// The ankle above the sole.
+const ANKLE: f32 = 0.065;
 const UPPER_ARM: f32 = 0.29;
 const FOREARM: f32 = 0.28;
 const SPINE: f32 = 0.50;
@@ -48,6 +51,7 @@ pub enum Part {
     Forearm,
     Thigh,
     Shin,
+    Foot,
     Axe,
     Spear,
     /// One stick of firewood, along x.
@@ -105,13 +109,14 @@ pub enum Part {
     BowString,
     Stave,
 }
-pub const PARTS: [Part; 41] = [
+pub const PARTS: [Part; 42] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
     Part::Forearm,
     Part::Thigh,
     Part::Shin,
+    Part::Foot,
     Part::Axe,
     Part::Spear,
     Part::Stick,
@@ -153,14 +158,19 @@ pub const PARTS: [Part; 41] = [
 /// `[left, right]`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
-    /// Height of the hips above the ground for a 1.70 m person, or `None` to stand on the lower foot.
+    /// Height of the hips above the ground for a 1.70 m person, or `None` to rest on whatever is
+    /// lowest.
     pub hips: Option<f32>,
+    /// How far they stand over to the left.
+    pub sway: f32,
     pub lean: f32,
     pub twist: f32,
     pub head_pitch: f32,
     pub head_yaw: f32,
     pub hip: [f32; 2],
     pub hip_out: [f32; 2],
+    /// How far each knee is turned out, to sit with the legs crossed.
+    pub hip_turn: [f32; 2],
     pub knee: [f32; 2],
     pub shoulder: [f32; 2],
     pub arm_out: [f32; 2],
@@ -171,12 +181,14 @@ pub struct Pose {
 
 const STANDING: Pose = Pose {
     hips: None,
+    sway: 0.0,
     lean: 0.02,
     twist: 0.0,
     head_pitch: 0.0,
     head_yaw: 0.0,
     hip: [0.03, 0.03],
     hip_out: [0.06, 0.06],
+    hip_turn: [0.0, 0.0],
     knee: [0.06, 0.06],
     shoulder: [0.05, 0.05],
     arm_out: [0.14, 0.14],
@@ -185,18 +197,19 @@ const STANDING: Pose = Pose {
 };
 
 const KNEELING: Pose = Pose {
-    hips: Some(0.46),
-    hip: [0.10, 1.35],
-    knee: [1.60, 1.40],
+    hip: [0.10, 1.49],
+    // The shin and the top of the foot lie on the ground.
+    knee: [1.68, 1.49],
     ..STANDING
 };
 
 const CROSS_LEGGED: Pose = Pose {
-    hips: Some(0.13),
     lean: 0.12,
-    hip: [1.38, 1.38],
-    hip_out: [0.85, 0.85],
-    knee: [2.25, 2.25],
+    hip: [1.50, 1.46],
+    // The right shin over the left one.
+    hip_out: [-1.38, -1.60],
+    hip_turn: [0.80, 0.80],
+    knee: [2.35, 2.30],
     shoulder: [0.55, 0.55],
     elbow: [0.85, 0.85],
     ..STANDING
@@ -206,30 +219,86 @@ impl Pose {
     fn mix(&self, to: &Pose, t: f32) -> Pose {
         let l = |a: f32, b: f32| a + (b - a) * t;
         let p = |a: [f32; 2], b: [f32; 2]| [l(a[0], b[0]), l(a[1], b[1])];
-        Pose {
-            hips: Some(l(self.hip_height(), to.hip_height())),
+        let mut mixed = Pose {
+            hips: None,
+            sway: l(self.sway, to.sway),
             lean: l(self.lean, to.lean),
             twist: l(self.twist, to.twist),
             head_pitch: l(self.head_pitch, to.head_pitch),
             head_yaw: l(self.head_yaw, to.head_yaw),
             hip: p(self.hip, to.hip),
             hip_out: p(self.hip_out, to.hip_out),
+            hip_turn: p(self.hip_turn, to.hip_turn),
             knee: p(self.knee, to.knee),
             shoulder: p(self.shoulder, to.shoulder),
             arm_out: p(self.arm_out, to.arm_out),
             arm_in: p(self.arm_in, to.arm_in),
             elbow: p(self.elbow, to.elbow),
-        }
+        };
+        // On the ground all the way when they are at both ends.
+        let off = |p: &Pose| p.hips.map_or(0.0, |up| up + p.low());
+        mixed.hips = Some(l(off(self), off(to)) - mixed.low());
+        mixed
+    }
+
+    /// Thigh, shin and foot of leg `i`, from the hips.
+    fn leg(&self, i: usize) -> [Mat4; 3] {
+        let side = if i == 0 { 1.0 } else { -1.0 };
+        let thigh = Mat4::from_translation(Vec3::X * side * HIP_HALF)
+            * Mat4::from_rotation_y(side * self.hip_turn[i])
+            * Mat4::from_rotation_z(side * self.hip_out[i])
+            * Mat4::from_rotation_x(-self.hip[i]);
+        let shin =
+            thigh * Mat4::from_translation(Vec3::Y * -THIGH) * Mat4::from_rotation_x(self.knee[i]);
+        // Flat on the ground as far as an ankle bends, and stretched when the shin lies down.
+        let back = self.knee[i] - self.hip[i];
+        let flat = (-back).clamp(-0.45, 0.90);
+        let bend = flat + (1.20 - flat) * ease((back - 0.70) / 0.80);
+        let foot =
+            shin * Mat4::from_translation(Vec3::Y * (ANKLE - SHIN)) * Mat4::from_rotation_x(bend);
+        [thigh, shin, foot]
+    }
+
+    /// Upper arm, forearm and hand of arm `i`, from the hips along the spine.
+    fn arm(&self, i: usize) -> [Mat4; 3] {
+        let side = if i == 0 { 1.0 } else { -1.0 };
+        let down = |m: f32| Mat4::from_translation(Vec3::Y * -m);
+        let upper = Mat4::from_translation(Vec3::new(side * SHOULDER_HALF, SPINE - 0.03, 0.0))
+            * Mat4::from_rotation_y(-side * self.arm_in[i])
+            * Mat4::from_rotation_z(side * self.arm_out[i])
+            * Mat4::from_rotation_x(-self.shoulder[i]);
+        let fore = upper * down(UPPER_ARM) * Mat4::from_rotation_x(-self.elbow[i]);
+        [upper, fore, fore * down(FOREARM)]
+    }
+
+    /// The lowest they reach, from the hips.
+    fn low(&self) -> f32 {
+        const SEAT: f32 = -0.115;
+        let feet = [
+            Vec3::new(0.0, -ANKLE, -0.05),
+            Vec3::new(0.0, -ANKLE, 0.15),
+            Vec3::new(0.0, -0.04, 0.16),
+        ];
+        (0..2).fold(SEAT, |low, i| {
+            let [_, shin, foot] = self.leg(i);
+            let sole = feet.map(|p| foot.transform_point3(p).y);
+            sole.into_iter()
+                .fold(low, f32::min)
+                .min(shin.w_axis.y - 0.05)
+        })
     }
 
     fn hip_height(&self) -> f32 {
-        self.hips.unwrap_or_else(|| {
-            let reach = |i: usize| {
-                let down = THIGH * self.hip[i].cos() + SHIN * (self.hip[i] - self.knee[i]).cos();
-                down * self.hip_out[i].cos()
-            };
-            reach(0).max(reach(1))
-        })
+        self.hips.unwrap_or_else(|| -self.low())
+    }
+
+    /// Stands over to the left by `m` with the feet where they are.
+    fn swayed(mut self, m: f32) -> Self {
+        self.sway = m;
+        for (i, side) in [1.0, -1.0].into_iter().enumerate() {
+            self.hip_out[i] -= side * m / (THIGH + SHIN - ANKLE);
+        }
+        self
     }
 
     /// Bends arm `i` so that its hand is `z` in front of the hips and `y` above the ground, or as
@@ -264,6 +333,31 @@ impl Pose {
         self.arm_out[i] = side * dx.atan2(-along);
         let along = -dx.hypot(along);
         self.hand(i, along * s + front * c + sz, along * c - front * s + sy)
+    }
+
+    /// As `reach`, but turning the arm in at the shoulder and not letting it hang, for what is in
+    /// front of the chest or higher. For a body that is not twisted.
+    fn grab(self, i: usize, (x, z, y): Spot) -> Self {
+        let (s, c) = self.lean.sin_cos();
+        let (dz, dy) = (z, y - self.hip_height());
+        let up = dy * c + dz * s;
+        let front = dz * c - dy * s;
+        self.hold(i, Vec3::new(x, up, front))
+    }
+
+    /// Puts hand `i` at `to`, measured from the hips along the spine.
+    fn hold(mut self, i: usize, to: Vec3) -> Self {
+        let side = if i == 0 { 1.0 } else { -1.0 };
+        let (up, front) = (to.y - (SPINE - 0.03), to.z);
+        let aside = to.x - side * SHOULDER_HALF;
+        let ahead = front.hypot(aside);
+        let far = ahead.hypot(up).clamp(0.12, UPPER_ARM + FOREARM - 0.01);
+        let cos = |a: f32, b: f32, c: f32| ((a * a + b * b - c * c) / (2.0 * a * b)).acos();
+        self.arm_out[i] = 0.0;
+        self.arm_in[i] = (-side * aside).atan2(front);
+        self.elbow[i] = PI - cos(UPPER_ARM, FOREARM, far);
+        self.shoulder[i] = ahead.atan2(-up) - cos(UPPER_ARM, far, FOREARM);
+        self
     }
 }
 
@@ -312,6 +406,8 @@ pub struct Carrying {
     pub tied_m: f32,
     /// Metres of strip hanging from the hands, coming off a tree.
     pub peeled_m: f32,
+    /// How they are peeling it, when it is known to the hand's breadth.
+    pub peel: Option<Peel>,
     /// Metres of the cord they are twisting.
     pub twisted_m: f32,
     /// How high the fruit they are picking hangs, against a height of 1.70 m, when it is known.
@@ -329,6 +425,17 @@ pub struct Carrying {
     pub arrows: usize,
     /// What they have of a deer besides its meat.
     pub bag: Remains,
+}
+
+/// A strip of bark coming off a trunk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Peel {
+    /// Where it is still fast, in the world, and how high that is for someone of 1.70 m.
+    pub tear: Vec3,
+    pub up: f32,
+    /// Which pull at it this is, and how far through they are.
+    pub pull: i32,
+    pub through: f32,
 }
 
 /// How somebody moves on a hunt and at the work for it.
@@ -407,6 +514,15 @@ impl Carrying {
         self.in_arms() > 0 || self.food_kg() > 0.0 || self.leaves_kg > 0.0
     }
 
+    /// Legs and shoulders of deer, as few as can be carried.
+    fn joints(&self) -> usize {
+        if self.venison_kg > 0.05 {
+            (self.venison_kg / 12.0).ceil().min(3.0) as usize
+        } else {
+            0
+        }
+    }
+
     /// Sticks on the forearms, with the one in the hand.
     fn in_arms(&self) -> usize {
         self.sticks.saturating_sub(self.on_back)
@@ -443,9 +559,10 @@ pub struct Motion {
     pub pause: bool,
 }
 
-/// Hip and knee angles that put the foot `z` in front of the hip with the knee bent by `knee`.
+/// Hip and knee angles that put the ankle `z` in front of the hip with the knee bent by `knee`.
 fn leg_to(z: f32, knee: f32) -> [f32; 2] {
-    let (down, back) = (THIGH + SHIN * knee.cos(), SHIN * knee.sin());
+    const TO_ANKLE: f32 = SHIN - ANKLE;
+    let (down, back) = (THIGH + TO_ANKLE * knee.cos(), TO_ANKLE * knee.sin());
     [(z / down.hypot(back)).asin() + back.atan2(down), knee]
 }
 
@@ -499,6 +616,17 @@ fn walking(m: Motion, carrying: &Carrying) -> Pose {
         p.lean = -0.04;
         p.arm_out = [0.10, 0.10];
         p = p.hand(0, 0.36, 1.02).hand(1, 0.36, 1.02);
+    }
+    let joints = carrying.joints();
+    if joints > 0 && !carrying.armful() && !carrying.log && !carrying.bark {
+        // A hand on the shank of each that lies over a shoulder, unless it holds a weapon.
+        let shank = |side: f32| Vec3::new(side * 0.20, SPINE + 0.04, 0.15);
+        if carrying.bows + carrying.arrows == 0 {
+            p = p.hold(0, shank(1.0));
+        }
+        if joints > 1 && carrying.spears == 0 {
+            p = p.hold(1, shank(-1.0));
+        }
     }
     match carrying.act {
         Act::Stalk => {
@@ -626,6 +754,11 @@ fn throwing(t: f32) -> Pose {
     p
 }
 
+/// How far the bow is on its way from hanging level by the side to standing up in front.
+fn bow_up(t: f32) -> f32 {
+    ease((t + DRAWS_S) / 0.45) * (1.0 - ease((t - 0.4) / (EASES_S - 0.4)))
+}
+
 /// How far behind the grip the string is, `t` seconds after an arrow is let go.
 fn drawn(t: f32) -> f32 {
     if t >= 0.0 {
@@ -637,7 +770,7 @@ fn drawn(t: f32) -> f32 {
 /// Shooting: the left shoulder goes forward and the bow up, the right hand draws the string to the
 /// cheek and holds it there until it lets go. `t` counts from that moment.
 fn shooting(t: f32) -> Pose {
-    let up = ease((t + DRAWS_S) / 0.45) * (1.0 - ease((t - 0.4) / (EASES_S - 0.4)));
+    let up = bow_up(t);
     let mix = |low: f32, high: f32| low + (high - low) * up;
     let turned = mix(0.0, -SIDEWAYS);
     let pose = Pose {
@@ -649,7 +782,7 @@ fn shooting(t: f32) -> Pose {
         knee: [0.06, 0.08],
         ..STANDING
     };
-    let grip = Vec3::new(mix(0.24, 0.06), mix(0.95, BOW_UP_M), mix(0.22, 0.60));
+    let grip = Vec3::new(mix(0.20, 0.06), mix(0.95, BOW_UP_M), mix(0.38, 0.60));
     // After the shot the hand goes back a little, off the string.
     let back = if t < 0.0 {
         drawn(t)
@@ -685,6 +818,7 @@ fn standing(c: f32) -> Pose {
         elbow: [0.30, 0.22 + 0.1 * shift],
         ..STANDING
     }
+    .swayed(0.035 * shift)
 }
 
 /// How someone at rest sits, which they change every few minutes.
@@ -704,10 +838,12 @@ fn resting(c: f32, id: usize) -> Pose {
             lean: 0.12 + breath,
             head_yaw: look,
             ..CROSS_LEGGED
-        },
+        }
+        // Hands on the knees.
+        .reach(0, (0.33, 0.29, 0.20))
+        .reach(1, (-0.31, 0.30, 0.20)),
         // Squatting, rubbing hands.
         1 => Pose {
-            hips: Some(0.22),
             lean: 0.35 + breath,
             head_pitch: -0.2,
             head_yaw: look * 0.6,
@@ -721,17 +857,15 @@ fn resting(c: f32, id: usize) -> Pose {
         },
         // Sitting with arms round drawn-up knees.
         _ => Pose {
-            hips: Some(0.13),
-            lean: 0.22 + breath,
+            lean: 0.24 + breath,
             head_yaw: look,
-            hip: [2.1, 2.1],
-            hip_out: [0.12, 0.12],
-            knee: [2.15, 2.15],
-            shoulder: [1.15, 1.15],
-            arm_out: [-0.25, -0.25],
-            elbow: [0.45, 0.45],
+            hip: [2.33, 2.30],
+            hip_out: [0.10, 0.10],
+            knee: [2.06, 2.05],
             ..STANDING
-        },
+        }
+        .grab(0, (0.05, 0.44, 0.33))
+        .grab(1, (-0.03, 0.45, 0.30)),
     }
 }
 
@@ -842,19 +976,132 @@ fn stripping(c: f32) -> Pose {
     p.hand(0, l.0, l.1).hand(1, r.0, r.1)
 }
 
-/// Pulling a strip of bark up and off a trunk with both hands, leaning back into it.
-fn peeling(c: f32) -> Pose {
-    let up = pulse(c.fract(), 0.0, 0.9);
+/// Where the hands are on `long` metres of strip that are fast at `up`: just below, and once it is
+/// pulled off further. A short end is held closer.
+fn hold_on(up: f32, long: f32, pulled: f32) -> Vec2 {
+    let s = (long / 0.5).clamp(0.5, 1.0);
+    let low = Vec2::new(PEEL_M - 0.07, (up - 0.11).clamp(0.16, 1.70));
+    let out = Vec2::new(PEEL_M - 0.32 * s, (up - 0.21 * s).clamp(0.16, 1.62));
+    low.lerp(out, pulled)
+}
+
+/// Pulling a strip of bark off a trunk with both hands: they take hold of it close to where it is
+/// still fast, one hand after the other, lean back until it has torn on, and take hold again.
+fn peeling(c: f32, with: &Carrying) -> Pose {
+    let peel = with.peel.unwrap_or(Peel {
+        tear: Vec3::ZERO,
+        up: 0.22 + with.peeled_m,
+        pull: 1,
+        through: c.fract(),
+    });
+    let (n, f) = (peel.pull, peel.through);
+    let (off, up_again) = (pulled(n, f), gathered(n, f));
+    // Where it was fast before this pull.
+    let from = peel.up - off * 0.25;
+    let long = with.peeled_m - off * 0.25;
+    let lap = Vec2::new(0.24, 1.02);
+    let before = if n == 0 {
+        lap
+    } else {
+        hold_on(from, long, 1.0)
+    };
+    let at = |hand: usize| {
+        let held = before.lerp(hold_on(from, long, 0.0), gripped(hand, f));
+        let out = hold_on(from + 0.25, long + 0.25, 1.0);
+        held.lerp(out, off).lerp(lap, up_again)
+    };
+    let (left, right) = (at(0), at(1));
+    let down = ((1.12 - (left.y + right.y) * 0.5) / 0.92).clamp(0.0, 1.0);
+    let still = if n == 0 { 0.0 } else { 1.0 - gripped(1, f) };
+    let back = off.max(still) * (1.0 - up_again);
     let p = Pose {
-        lean: 0.30 - 0.36 * up,
-        head_pitch: 0.15 - 0.25 * up,
-        hip: [0.45 - 0.35 * up, 0.15 - 0.05 * up],
-        knee: [0.55 - 0.40 * up, 0.35 - 0.20 * up],
-        arm_out: [-0.05, -0.05],
+        lean: 0.14 + 0.66 * down - 0.15 * back,
+        head_pitch: 0.10 * down + 0.45 * (1.12 - right.y).min(0.0),
+        // One foot is put forward.
+        hip: [0.26 + 1.34 * down, 0.02 + 1.20 * down],
+        knee: [0.30 + 1.85 * down + 0.10 * back, 0.14 + 2.15 * down],
         ..STANDING
     };
-    let (z, y) = (0.46 - 0.06 * up, 0.62 + 0.72 * up);
-    p.hand(0, z, y).hand(1, z, y + 0.06)
+    let lower = 0.11 * ((long + off * 0.25) / 0.5).clamp(0.5, 1.0);
+    p.grab(0, (0.03, left.x - 0.03, left.y - lower))
+        .grab(1, (-0.015, right.x, right.y))
+}
+
+/// The strip of bark somebody peels: from where it is still fast on the trunk to their right hand,
+/// their left hand and down to the ground, in short straight pieces.
+fn strip_in_hand(
+    peel: &Peel,
+    long: f32,
+    root: Mat4,
+    [left, right]: [Vec3; 2],
+    mut put: impl FnMut(Mat4),
+) {
+    let gathered = gathered(peel.pull, peel.through);
+    let tear = root.inverse().transform_point3(peel.tear);
+    // The end that came off last falls over the hand.
+    let fast = tear.lerp(right + Vec3::new(-0.05, -0.12, 0.06), ease(gathered * 2.5));
+    let out = (fast.z - right.z).max(0.05);
+    // A short end is pulled straight.
+    let spare = (long - right.distance(left)) / fast.distance(right).max(0.01) - 1.0;
+    let slack = (spare * 4.0).clamp(0.0, 1.0);
+    let bend = [
+        Vec3::new(0.0, 0.01, -0.35 * out),
+        Vec3::new(0.0, 0.5 * (fast.y - right.y).abs() + 0.03, 0.30 * out),
+    ];
+    let bend = [
+        fast.lerp(right, 0.33).lerp(fast + bend[0], slack),
+        fast.lerp(right, 0.67).lerp(right + bend[1], slack),
+    ];
+    let mut points = vec![fast];
+    points.extend((1..=8).map(|i| {
+        let t = i as f32 / 8.0;
+        let s = 1.0 - t;
+        fast * (s * s * s)
+            + bend[0] * (3.0 * s * s * t)
+            + bend[1] * (3.0 * s * t * t)
+            + right * (t * t * t)
+    }));
+    points.push(left);
+    let gone: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+    // What is left hangs down and lies in loops by their feet.
+    const PIECE: f32 = 0.09;
+    let (mut at, mut fallen) = (left, 0.0);
+    for i in 0..((long - gone) / PIECE).max(0.0) as usize {
+        let a = i as f32 * 0.55;
+        let hangs = at.y > 0.03;
+        let way = if hangs {
+            // Clear of the trunk.
+            let back = ((0.20 - at.z) * 2.5).clamp(-0.6, 0.2);
+            Vec3::new(0.10 * a.sin(), -1.0, back + 0.06 * (a * 0.7).cos())
+        } else {
+            fallen += 1.0;
+            let a: f32 = 0.6 + fallen * 0.42;
+            Vec3::new(a.sin(), 0.0, a.cos() * 0.7)
+        };
+        at += way.normalize() * PIECE;
+        at.y = at.y.max(0.02);
+        points.push(at);
+    }
+    let mut left_over = long;
+    for (i, pair) in points.windows(2).enumerate() {
+        let (from, to) = (pair[0], pair[1]);
+        let piece = from.distance(to).min(left_over);
+        if piece < 0.004 {
+            break;
+        }
+        left_over -= piece;
+        let y = (from - to).normalize();
+        // It turns over as it hangs.
+        let turn = Quat::from_axis_angle(y, (i as f32 - 9.0).max(0.0) * 0.07);
+        let x = turn * (Vec3::X - y * y.x).normalize_or(Vec3::Z);
+        let at = Mat4::from_cols(
+            x.extend(0.0),
+            (y * piece * 1.05).extend(0.0),
+            x.cross(y).extend(0.0),
+            from.extend(1.0),
+        );
+        put(root * at);
+    }
 }
 
 /// Bent down to cut a nettle at its foot, then drawing the fibre off along the stem.
@@ -905,32 +1152,40 @@ fn gutting(c: f32) -> Pose {
 
 /// A two-handed sideways axe swing into a trunk, with a breather after every dozen strokes.
 fn chopping(c: f32) -> Pose {
-    if c.rem_euclid(15.0) >= 12.0 {
-        return Pose {
-            shoulder: [0.35, 0.45],
-            elbow: [0.9, 0.8],
-            ..standing(c / 6.0)
-        };
-    }
-    let c = c.fract();
+    // Three strokes' rest after every twelve, with the axe held low in both hands.
+    let turn = c.rem_euclid(15.0);
+    let rest = pulse(turn, 12.0, 15.0).min(0.5) * 2.0;
+    let c = if turn < 12.0 { c.fract() } else { 0.0 };
     // Wind up slowly, strike fast, rest the blade a moment.
     let back = if c < 0.58 {
         ease(c / 0.58)
     } else {
         1.0 - ((c - 0.58) / 0.10).clamp(0.0, 1.0).powi(2)
     };
-    Pose {
-        lean: 0.28 - 0.14 * back,
-        twist: 0.30 - 1.15 * back,
+    let chops = Pose {
+        lean: 0.48 - 0.34 * back,
+        twist: -0.85 * back,
         head_yaw: 0.75 * back - 0.2,
         hip: [0.32, 0.02],
         hip_out: [0.20, 0.20],
         knee: [0.40, 0.18 + 0.12 * back],
         shoulder: [1.05 + 0.35 * back, 1.00 + 0.55 * back],
         arm_out: [-0.45, -0.25 + 0.45 * back],
-        elbow: [0.45 + 0.25 * back, 0.50 + 0.75 * back],
+        arm_in: [0.0, 0.52 - 0.37 * back],
+        elbow: [0.45 + 0.25 * back, 0.56 + 0.69 * back],
         ..STANDING
-    }
+    };
+    let rests = Pose {
+        lean: 0.10,
+        shoulder: [0.35, 0.45],
+        elbow: [0.9, 0.8],
+        ..chops
+    };
+    let p = chops.mix(&rests, rest);
+    // The other hand behind the first on the handle, a little nearer to it in the swing.
+    let slides = 0.14 * back * (1.0 - back);
+    let handle = p.arm(1)[2].transform_point3(Vec3::new(0.0, -0.006, slides - 0.07));
+    p.hold(0, handle)
 }
 
 /// Cross-legged, striking a stone core held in the lap. Looks it over after every nine strikes.
@@ -945,8 +1200,8 @@ fn knapping(c: f32) -> Pose {
         arm_in: [0.62, 0.62],
         ..CROSS_LEGGED
     }
-    .hand(0, 0.34, 0.32 + 0.18 * look)
-    .hand(1, 0.34, 0.40 + 0.20 * strike)
+    .hand(0, 0.37, 0.29 + 0.18 * look)
+    .hand(1, 0.37, 0.37 + 0.15 * strike)
 }
 
 /// How far in front of someone of 1.70 m their hand takes berries and nuts.
@@ -1028,7 +1283,6 @@ fn drinking(c: f32) -> Pose {
     let c = c.fract();
     let sip = pulse(c, 0.45, 0.95);
     Pose {
-        hips: Some(0.44),
         lean: 1.00 - 0.60 * sip,
         head_pitch: 0.15 + 0.20 * sip,
         shoulder: [0.95 + 0.15 * sip, 0.95 + 0.15 * sip],
@@ -1075,7 +1329,10 @@ fn cooking(c: f32) -> Pose {
         ..STANDING
     };
     // Both hands on the stick, the right in front.
-    p.hand(0, 0.36, 0.50).hand(1, 0.52, 0.50 + 0.03 * turn)
+    let middle = Vec3::new(0.0, 0.50 + 0.015 * turn, 0.44);
+    let on = |far: f32| (middle + stick_way() * far).to_array();
+    let [[_, low, near], [_, high, far]] = [on(-0.09), on(0.09)];
+    p.grab(0, (0.0, near, low)).grab(1, (0.0, far, high))
 }
 
 /// Taking a fish off the string in the left hand and hanging it over the top pole of a rack.
@@ -1206,16 +1463,29 @@ fn sleeping(c: f32) -> Pose {
         hips: Some(THIGH + SHIN),
         lean: 0.18 + 0.02 * (c * TAU).sin(),
         head_pitch: 0.2,
-        hip: [0.75, 0.55],
+        hip: [0.80, 0.62],
         // On the left side, with the upper leg and arm let down on the lower ones.
-        hip_out: [0.0, -0.26],
-        knee: [1.15, 0.95],
-        // Hands under the chin.
-        shoulder: [0.55, 0.50],
-        arm_out: [0.0, -0.45],
-        elbow: [2.05, 1.85],
+        hip_out: [0.10, -0.22],
+        knee: [1.20, 1.06],
         ..STANDING
     }
+    // Hands under the chin.
+    .grab(0, (0.17, 0.33, 1.36))
+    .grab(1, (0.10, 0.34, 1.30))
+}
+
+/// Sitting on the left hip with the legs to the other side, on the way to lying down and up again.
+fn tucked() -> Pose {
+    Pose {
+        lean: 0.10,
+        twist: 0.15,
+        hip: [1.45, 1.40],
+        hip_out: [-1.42, 1.38],
+        knee: [1.75, 1.90],
+        ..STANDING
+    }
+    .reach(0, (0.40, 0.10, 0.06))
+    .reach(1, (0.10, 0.36, 0.20))
 }
 
 /// Riding on a parent's back.
@@ -1292,7 +1562,7 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -
         Some(TaskKind::Gather) => gathering(c),
         Some(TaskKind::Cut) => chopping(c),
         Some(TaskKind::Make | TaskKind::Knap) => knapping(c),
-        Some(TaskKind::Strip) if with.peeled_m > 0.0 => peeling(c),
+        Some(TaskKind::Strip) if with.peeled_m > 0.0 => peeling(c, with),
         Some(TaskKind::Strip) => cutting_nettles(c),
         Some(TaskKind::Twist) => twisting(c),
         Some(TaskKind::Cook) if with.spit => turning_a_spit(c),
@@ -1345,7 +1615,7 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
             out.push(Held::RightHand(Part::Flake));
         }
         Some(TaskKind::Hang) if working && m.pause => out.push(Held::RightHand(Part::Flake)),
-        Some(TaskKind::Twist) if working => out.push(Held::Between(Part::Twine, Mat4::IDENTITY)),
+        Some(TaskKind::Twist) if working => out.push(Held::FromHandToHand(Part::Twine)),
         Some(TaskKind::Make | TaskKind::Knap) if working => {
             out.push(Held::RightHand(Part::Cobble));
             out.push(Held::LeftHand(Part::Cobble));
@@ -1444,8 +1714,9 @@ fn bow_held(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
     if let Some(t) = shoots.filter(|_| task == Some(TaskKind::Throw)) {
         let drawn = drawn(t);
         let (limbs, halves) = bow_pieces(drawn);
-        let mut out: Vec<Held> = limbs.map(|l| Held::Turned(0, Part::Limb, l)).into();
-        out.extend(halves.map(|s| Held::Turned(0, Part::BowString, s)));
+        let hangs = Mat4::from_rotation_x(PI * 0.5 * (1.0 - bow_up(t)));
+        let mut out: Vec<Held> = limbs.map(|l| Held::Turned(0, Part::Limb, hangs * l)).into();
+        out.extend(halves.map(|s| Held::Turned(0, Part::BowString, hangs * s)));
         let on_string = !(0.0..EASES_S * 0.8).contains(&t) && with.arrows > 0;
         if on_string {
             let nock = at(0.012, 0.01, HALF_ARROW_M - drawn);
@@ -1476,7 +1747,11 @@ fn bow_held(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
         let level = Mat4::from_rotation_x(PI * 0.5);
         return bows
             .map(|i| Held::Turned(0, Part::Bow, at(0.03 * i as f32, 0.0, 0.0) * level))
-            .chain(arrows.map(|i| Held::Turned(0, Part::Arrow, at(0.02, 0.01, 0.0) * bunch(i))))
+            // The first already as far forward as when it is laid on the string.
+            .chain(arrows.map(|i| {
+                let first = at(0.012, 0.01, HALF_ARROW_M - BRACED_M);
+                Held::Turned(0, Part::Arrow, first * bunch(i))
+            }))
             .collect();
     }
     bows.map(|i| {
@@ -1539,6 +1814,8 @@ enum Held {
     LeftHand(Part),
     /// Straight down from hand 0 or 1, at this size.
     Below(usize, Part, f32),
+    /// A metre of it, stretched from the left hand to the right.
+    FromHandToHand(Part),
     /// Midway between the hands, turned as the body is, and from there as given.
     Between(Part, Mat4),
 }
@@ -1625,21 +1902,14 @@ fn loads(
         put(Part::Turn, torso * at(0.0, 0.055 + 0.014 * k, 0.0) * turn);
     }
     if with.peeled_m > 0.0 && !m.moving {
-        // Still on the trunk at the top end, and what is loose hangs from the hand.
-        let hand = right.w_axis.truncate();
-        let held_on = Vec3::new(hand.x, 0.20 + with.peeled_m.min(2.0), 0.42) - hand;
-        let taut = held_on.length().max(0.05);
-        let y = -held_on / taut;
-        let z = Vec3::X.cross(y).normalize_or(Vec3::Z);
-        let x = y.cross(z);
-        let way = |s: f32, x: Vec3, y: Vec3, z: Vec3| {
-            let [x, y, z] = [x, y * s, z].map(|a| a.extend(0.0));
-            root * Mat4::from_cols(x, y, z, hand.extend(1.0))
-        };
-        put(Part::Ribbon, way(taut, x, y, z));
-        let loose = with.peeled_m - taut;
-        if loose > 0.05 {
-            put(Part::Ribbon, way(loose.min(0.8), Vec3::X, Vec3::Y, Vec3::Z));
+        let hands = [left, right].map(|m| m.w_axis.truncate());
+        if let Some(peel) = &with.peel {
+            let long = with.peeled_m / root.y_axis.length();
+            strip_in_hand(peel, long, root, hands, |m| put(Part::Ribbon, m));
+        } else {
+            let hang = Vec3::new(1.0, with.peeled_m.min(hands[1].y / 1.05), 1.0);
+            let m = Mat4::from_translation(hands[1]) * Mat4::from_scale(hang);
+            put(Part::Ribbon, root * m);
         }
     }
     if with.twisted_m > 0.0 && !m.moving {
@@ -1763,9 +2033,9 @@ fn loads(
             put(part, string * m);
         }
     }
-    if with.venison_kg > 0.05 && task != Some(TaskKind::Cook) {
-        // As few pieces as can be carried: over one shoulder, the other, and across the back.
-        let n = (with.venison_kg / 12.0).ceil().min(3.0) as usize;
+    if with.joints() > 0 && task != Some(TaskKind::Cook) {
+        // Over one shoulder, the other, and across the back.
+        let n = with.joints();
         let size = Mat4::from_scale(Vec3::splat((with.venison_kg / n as f32).cbrt()));
         for i in 0..n {
             let seat = match i {
@@ -1830,7 +2100,7 @@ pub fn place_parts(
     mut put: impl FnMut(Part, Mat4),
 ) {
     let at = Mat4::from_translation;
-    let hips = root * at(Vec3::Y * pose.hip_height());
+    let hips = root * at(Vec3::new(pose.sway, pose.hip_height(), 0.0));
     let torso = hips * Mat4::from_rotation_y(pose.twist) * Mat4::from_rotation_x(pose.lean);
     put(Part::Torso, torso);
     let neck = torso * at(Vec3::new(0.0, SPINE + 0.06, 0.0));
@@ -1840,32 +2110,35 @@ pub fn place_parts(
         Part::Head,
         neck * head_turn * Mat4::from_scale(Vec3::splat(head_scale)),
     );
-    let mut hands = [Mat4::IDENTITY; 2];
-    for i in 0..2 {
+    let hands = [0, 1].map(|i| {
         let side = if i == 0 { 1.0 } else { -1.0 };
-        let thigh = hips
-            * at(Vec3::new(side * HIP_HALF, 0.0, 0.0))
-            * Mat4::from_rotation_z(side * pose.hip_out[i])
-            * Mat4::from_rotation_x(-pose.hip[i]);
-        put(Part::Thigh, thigh);
-        let shin = thigh * at(Vec3::Y * -THIGH) * Mat4::from_rotation_x(pose.knee[i]);
-        put(Part::Shin, shin);
-        let upper = torso
-            * at(Vec3::new(side * SHOULDER_HALF, SPINE - 0.03, 0.0))
-            * Mat4::from_rotation_y(-side * pose.arm_in[i])
-            * Mat4::from_rotation_z(side * pose.arm_out[i])
-            * Mat4::from_rotation_x(-pose.shoulder[i]);
-        put(Part::UpperArm, upper);
-        let fore = upper * at(Vec3::Y * -UPPER_ARM) * Mat4::from_rotation_x(-pose.elbow[i]);
-        put(Part::Forearm, fore);
-        hands[i] = fore * at(Vec3::Y * -FOREARM);
-    }
+        for (part, m) in [Part::Thigh, Part::Shin, Part::Foot]
+            .into_iter()
+            .zip(pose.leg(i))
+        {
+            put(part, hips * m);
+        }
+        let [upper, fore, hand] = pose.arm(i);
+        let clear = torso * elbow_out(side, [upper, fore, hand].map(|m| m.w_axis.truncate()));
+        put(Part::UpperArm, clear * upper);
+        put(Part::Forearm, clear * fore);
+        torso * hand
+    });
     let palm = |i: usize| (root.inverse() * hands[i]).transform_point3(Vec3::ZERO);
     let turn = Mat4::from_rotation_y(pose.twist);
     for held in props(task, motion, with) {
         match held {
             Held::Below(i, p, size) => {
                 put(p, root * at(palm(i)) * Mat4::from_scale(Vec3::splat(size)));
+            }
+            Held::FromHandToHand(p) => {
+                let (a, b) = (palm(0), palm(1));
+                let turned = Quat::from_rotation_arc(Vec3::X, (b - a).normalize_or(Vec3::X));
+                let long = Vec3::new(a.distance(b), 1.0, 1.0);
+                put(
+                    p,
+                    root * Mat4::from_scale_rotation_translation(long, turned, a),
+                );
             }
             Held::Between(p, on) => put(p, root * at((palm(0) + palm(1)) * 0.5) * turn * on),
             Held::LeftHand(p) => put(p, hands[0]),
@@ -1893,9 +2166,44 @@ pub fn place_parts(
     );
 }
 
+/// Turns an arm about the line from the shoulder to the hand until its elbow is out of the body. All
+/// from the hips, along the spine.
+fn elbow_out(side: f32, [shoulder, elbow, hand]: [Vec3; 3]) -> Mat4 {
+    let clear = |p: Vec3| {
+        let round = Vec2::new(p.x / 0.215, p.z / 0.155).length();
+        side * p.x > 0.0 && round >= 1.0
+    };
+    let beside = (-0.10..SPINE - 0.03).contains(&elbow.y);
+    let line = (hand - shoulder).normalize_or_zero();
+    if !beside || clear(elbow) || line == Vec3::ZERO {
+        return Mat4::IDENTITY;
+    }
+    let bent = elbow - shoulder;
+    let way = (side * line.cross(bent).x).signum();
+    let turned = |a: f32| Quat::from_axis_angle(line, way * a);
+    let at = |a: f32| shoulder + turned(a) * bent;
+    let Some(far) = (1..=20).map(|k| k as f32 * 0.1).find(|a| clear(at(*a))) else {
+        return Mat4::IDENTITY;
+    };
+    let (mut low, mut high) = (far - 0.1, far);
+    for _ in 0..5 {
+        let mid = (low + high) * 0.5;
+        if clear(at(mid)) {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    Mat4::from_translation(shoulder)
+        * Mat4::from_quat(turned(high))
+        * Mat4::from_translation(-shoulder)
+}
+
 /// Seconds a change of movement takes in life, and the least it takes on screen.
 const BLEND_LIFE_S: f32 = 0.6;
 const BLEND_S: f32 = 0.10;
+/// Seconds it takes to lie down or get up.
+const LIE_DOWN_S: f32 = 2.4;
 /// Walking over to a spot, and hurrying after a route that has already set off, in metres a second.
 const STROLL_MPS: f32 = 1.3;
 const CATCH_UP_MPS: f32 = 1.8;
@@ -1963,6 +2271,8 @@ pub struct Figure {
     key: (Option<TaskKind>, bool, u32),
     from: Pose,
     blend: f32,
+    /// How they would be if they were not lying down or about to.
+    upright: Pose,
 }
 
 fn flat(v: Vec3) -> Vec3 {
@@ -2000,6 +2310,7 @@ impl Figure {
             key: (None, false, 0),
             from: STANDING,
             blend: 1.0,
+            upright: STANDING,
         };
         f.place(id, to);
         f
@@ -2046,6 +2357,11 @@ impl Figure {
         self.riding = f32::from(u8::from(to.carried_by.is_some()));
         self.key = self.key(id);
         self.pose = pose_for(self.task, self.motion, id, &self.with);
+        self.upright = if self.lying > 0.0 {
+            CROSS_LEGGED
+        } else {
+            self.pose
+        };
         self.blend = 1.0;
     }
 
@@ -2075,6 +2391,12 @@ impl Figure {
     fn walk(&mut self, to: &Goal, tick: Tick, fires: &[Vec3]) {
         let s = tick.dt * tick.pace;
         let close_up = s < 0.5;
+        if close_up && self.lying > 0.0 {
+            // Nobody walks off before they are on their feet.
+            self.speed = 0.0;
+            self.motion.moving = false;
+            return;
+        }
         let goal = if close_up {
             self.by_the_door(to)
         } else {
@@ -2175,20 +2497,37 @@ impl Figure {
             (from + if on { step } else { -step }).clamp(0.0, 1.0)
         };
         let still = !self.motion.moving;
-        self.lying = toward(self.lying, still && self.task == Some(TaskKind::Sleep));
+        let sleeps = still && self.task == Some(TaskKind::Sleep);
+        let step = tick.dt / (LIE_DOWN_S / tick.pace).max(BLEND_S * 1.6);
+        self.lying = (self.lying + if sleeps { step } else { -step }).clamp(0.0, 1.0);
         self.riding = toward(self.riding, self.carried_by.is_some());
         let target = pose_for(self.task, self.motion, id, &self.with);
         let key = self.key(id);
         if key != self.key {
             self.key = key;
-            self.from = self.pose;
+            self.from = self.upright;
             self.blend = 0.0;
         }
         self.blend = (self.blend + share).min(1.0);
-        self.pose = if self.blend < 1.0 {
+        if sleeps {
+            // Down onto the seat, and over from there.
+            let (down, over) = (ease(self.lying * 2.0), ease(self.lying * 2.0 - 1.0));
+            self.pose = if over > 0.0 {
+                tucked().mix(&target, over)
+            } else {
+                self.upright.mix(&tucked(), down)
+            };
+            return;
+        }
+        self.upright = if self.blend < 1.0 {
             self.from.mix(&target, ease(self.blend))
         } else {
             target
+        };
+        self.pose = if self.lying > 0.5 {
+            tucked().mix(&sleeping(self.motion.cycle), ease(self.lying * 2.0 - 1.0))
+        } else {
+            self.upright.mix(&tucked(), ease(self.lying * 2.0))
         };
     }
 }
@@ -2208,6 +2547,10 @@ pub struct Animator {
 impl Animator {
     pub fn get(&self, id: usize) -> Option<&Figure> {
         self.people.get(&id)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (usize, &Figure)> {
+        self.people.iter().map(|(&id, f)| (id, f))
     }
 
     /// Start a new picture. `None` when nobody moves in it: while paused, and until the next still
@@ -2299,6 +2642,50 @@ pub fn work_spot(plant: Vec3, reach: f32, id: usize, spell: usize) -> (Vec3, Vec
     (plant + out * reach, -out)
 }
 
+/// Where a figure is on its way down to lying or up again: its feet go from `from` to `to`, turned
+/// from `up` to `lying`, and what is lowest of it rests on something `soft` thick on the ground.
+pub fn half_lying(
+    figure: &Figure,
+    (up, from): (Quat, Vec3),
+    (lying, to): (Quat, Vec3),
+    ground: Vec3,
+    scale: Vec3,
+    soft: f32,
+) -> Mat4 {
+    let k = ease(figure.lying * 2.0 - 1.0);
+    let hips = |p: &Pose| Vec3::Y * p.hip_height() * scale;
+    let (sits, lies) = (hips(&tucked()), hips(&sleeping(0.0)));
+    let middle = (from + up * sits).lerp(to + lying * lies, k);
+    let turned = up.slerp(lying, k);
+    let at = middle - turned * hips(&figure.pose);
+    let m = Mat4::from_rotation_translation(turned, at) * Mat4::from_scale(scale);
+    let mut low = f32::INFINITY;
+    let mut touch = |m: Mat4, p: Vec3, r: f32| {
+        low = low.min((m.transform_point3(p) - from).dot(ground) - r * scale.x);
+    };
+    let (v, still) = (Vec3::new, Motion::default());
+    let put = |part, m| match part {
+        Part::Torso => {
+            touch(m, v(0.0, -0.02, 0.0), 0.10);
+            touch(m, v(0.07, -0.01, 0.0), 0.10);
+            touch(m, v(-0.07, -0.01, 0.0), 0.10);
+            touch(m, v(0.09, 0.42, 0.0), 0.10);
+            touch(m, v(-0.09, 0.42, 0.0), 0.10);
+        }
+        Part::Head => touch(m, v(0.0, 0.12, 0.0), 0.11),
+        Part::Thigh => touch(m, v(0.0, -THIGH, 0.0), 0.052),
+        Part::Shin => touch(m, v(0.0, ANKLE - SHIN, 0.0), 0.032),
+        Part::UpperArm => touch(m, v(0.0, -UPPER_ARM, 0.0), 0.036),
+        Part::Foot => {
+            touch(m, v(0.0, -ANKLE, -0.05), 0.0);
+            touch(m, v(0.0, -ANKLE, 0.15), 0.0);
+        }
+        _ => {}
+    };
+    place_parts(&figure.pose, m, None, still, &Carrying::default(), 1.0, put);
+    Mat4::from_translation(ground * (soft * k - low)) * m
+}
+
 /// Lays a figure built upright down on its side, head along `-forward`.
 pub fn lie_down(ground: Quat) -> Quat {
     ground * Quat::from_rotation_x(-PI * 0.5) * Quat::from_rotation_y(PI * 0.5)
@@ -2312,9 +2699,6 @@ const ASLEEP_MID_M: f32 = 0.10;
 pub fn asleep_at(at: Vec3, up: Vec3, lying: Quat, [wide, tall]: [f32; 2], soft: f32) -> Vec3 {
     at + up * (0.21 * wide + soft) - lying * (Vec3::new(0.0, 0.95, ASLEEP_MID_M) * tall)
 }
-
-/// The inside of bark, and what is made of it.
-const BAST: [f32; 3] = [0.74, 0.58, 0.36];
 
 /// A fish, or half a hare, with its tail at `tail` and its head along `way`; `side` is its flat side's
 /// normal.
@@ -2340,43 +2724,29 @@ fn push_catch(
 pub fn part_mesh(part: Part) -> ModelMeshData {
     let mut m = ModelMeshData::default();
     let v = Vec3::new;
+    // Height, half the width and half the depth.
+    let ring = |[y, x, z]: [f32; 3]| [v(0.0, y, 0.0), v(x, 0.0, 0.0), v(0.0, 0.0, z)];
     match part {
         Part::Torso => {
-            // Height, half the width and half the depth, from between the legs to the neck.
-            const BODY: [[f32; 3]; 11] = [
-                [-0.115, 0.030, 0.040],
-                [-0.085, 0.110, 0.085],
-                [-0.030, 0.165, 0.115],
-                [0.030, 0.168, 0.118],
+            // Height, half the width and half the depth, from between the legs to inside the head.
+            const BODY: [[f32; 3]; 15] = [
+                [-0.120, 0.020, 0.030],
+                [-0.105, 0.080, 0.070],
+                [-0.070, 0.140, 0.105],
+                [-0.020, 0.170, 0.120],
+                [0.035, 0.171, 0.118],
                 [0.120, 0.146, 0.104],
                 [0.220, 0.152, 0.108],
-                [0.320, 0.174, 0.116],
-                [0.400, 0.196, 0.112],
-                [0.450, 0.188, 0.092],
-                [0.485, 0.130, 0.070],
-                [0.510, 0.055, 0.050],
+                [0.320, 0.176, 0.116],
+                [0.400, 0.192, 0.111],
+                [0.450, 0.186, 0.093],
+                [0.485, 0.150, 0.072],
+                [0.510, 0.090, 0.058],
+                [0.535, 0.055, 0.052],
+                [0.590, 0.048, 0.047],
+                [0.625, 0.020, 0.020],
             ];
-            const SIDES: usize = 14;
-            let on = |[y, x, z]: [f32; 3], i: usize| {
-                let a = i as f32 / SIDES as f32 * TAU;
-                v(a.cos() * x, y, a.sin() * z)
-            };
-            for ring in BODY.windows(2) {
-                for i in 0..SIDES {
-                    let (a, b) = (on(ring[0], i), on(ring[0], i + 1));
-                    let (c, d) = (on(ring[1], i + 1), on(ring[1], i));
-                    m.push_quad(d, c, b, a, SKIN_TONE, 0.0);
-                }
-            }
-            m.push_pole(
-                v(0.0, 0.48, 0.0),
-                v(0.0, 0.60, 0.01),
-                0.055,
-                0.05,
-                7,
-                SKIN_TONE,
-                0.0,
-            );
+            m.push_tube(&BODY.map(ring), 14, SKIN_TONE);
         }
         Part::Head => {
             m.push_blob(
@@ -2420,100 +2790,105 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 0.0,
             );
         }
+        // Limbs are round at both ends, so that a bent joint stays closed.
         Part::UpperArm => {
-            m.push_blob(
-                v(0.0, -0.01, 0.0),
-                0.062,
-                0.065,
-                0.062,
-                7,
-                4,
-                SKIN_TONE,
-                0.0,
-            );
-            m.push_pole(
-                v(0.0, 0.0, 0.0),
-                v(0.0, -0.19, 0.0),
-                0.060,
-                0.052,
-                7,
-                SKIN_TONE,
-                0.0,
-            );
-            m.push_pole(
-                v(0.0, -0.16, 0.0),
-                v(0.0, -UPPER_ARM, 0.0),
-                0.042,
-                0.038,
-                7,
-                SKIN_TONE,
-                0.0,
-            );
-            m.push_blob(
-                v(0.0, -UPPER_ARM, 0.0),
-                0.039,
-                0.039,
-                0.039,
-                6,
-                4,
-                SKIN_TONE,
-                0.0,
-            );
+            const ARM: [[f32; 3]; 10] = [
+                [0.052, 0.012, 0.012],
+                [0.042, 0.036, 0.036],
+                [0.012, 0.054, 0.056],
+                [-0.040, 0.055, 0.060],
+                [-0.105, 0.046, 0.053],
+                [-0.170, 0.042, 0.049],
+                [-0.235, 0.038, 0.041],
+                [-UPPER_ARM, 0.036, 0.036],
+                [-UPPER_ARM - 0.022, 0.028, 0.028],
+                [-UPPER_ARM - 0.033, 0.010, 0.010],
+            ];
+            m.push_tube(&ARM.map(ring), 8, SKIN_TONE);
         }
         Part::Forearm => {
-            m.push_pole(
-                v(0.0, 0.0, 0.0),
-                v(0.0, -0.23, 0.0),
-                0.039,
-                0.028,
-                7,
-                SKIN_TONE,
-                0.0,
-            );
-            m.push_blob(
-                v(0.0, -0.27, 0.008),
-                0.032,
-                0.058,
-                0.026,
-                7,
-                4,
-                SKIN_TONE,
-                0.0,
-            );
+            const ARM: [[f32; 3]; 12] = [
+                [0.036, 0.010, 0.010],
+                [0.025, 0.029, 0.029],
+                [0.000, 0.038, 0.038],
+                [-0.060, 0.038, 0.041],
+                [-0.120, 0.033, 0.036],
+                [-0.190, 0.024, 0.027],
+                [-0.228, 0.022, 0.026],
+                // The hand, half closed.
+                [-0.250, 0.026, 0.033],
+                [-0.282, 0.027, 0.036],
+                [-0.312, 0.023, 0.032],
+                [-0.334, 0.015, 0.022],
+                [-0.342, 0.005, 0.008],
+            ];
+            m.push_tube(&ARM.map(ring), 8, SKIN_TONE);
+            let thumb = [
+                (0.018, 0.012),
+                (0.036, 0.011),
+                (0.052, 0.009),
+                (0.058, 0.003),
+            ];
+            let thumb = thumb.map(|(z, r)| {
+                let at = v(0.0, -0.232 - z, z);
+                [at, v(r, 0.0, 0.0), v(0.0, -r, -r) * 0.7]
+            });
+            m.push_tube(&thumb, 5, SKIN_TONE);
         }
         Part::Thigh => {
-            m.push_pole(
-                v(0.0, 0.04, 0.0),
-                v(0.0, -THIGH, 0.0),
-                0.088,
-                0.058,
-                8,
-                SKIN_TONE,
-                0.0,
-            );
-            m.push_blob(
-                v(0.0, -THIGH, 0.0),
-                0.059,
-                0.059,
-                0.059,
-                7,
-                4,
-                SKIN_TONE,
-                0.0,
-            );
+            const LEG: [[f32; 3]; 11] = [
+                [0.078, 0.020, 0.020],
+                [0.062, 0.056, 0.060],
+                [0.030, 0.079, 0.086],
+                [-0.020, 0.084, 0.094],
+                [-0.110, 0.080, 0.090],
+                [-0.220, 0.069, 0.077],
+                [-0.330, 0.057, 0.062],
+                [-0.395, 0.053, 0.056],
+                [-THIGH, 0.052, 0.054],
+                [-THIGH - 0.034, 0.040, 0.041],
+                [-THIGH - 0.050, 0.014, 0.014],
+            ];
+            m.push_tube(&LEG.map(ring), 9, SKIN_TONE);
         }
         Part::Shin => {
-            m.push_pole(
-                v(0.0, 0.0, 0.0),
-                v(0.0, -SHIN + 0.06, 0.0),
-                0.058,
-                0.042,
-                8,
-                SKIN_TONE,
-                0.0,
-            );
-            let foot = v(0.0, -SHIN + 0.04, 0.045);
-            m.push_blob(foot, 0.046, 0.036, 0.120, 8, 4, SKIN_TONE, 0.0);
+            const LEG: [[f32; 4]; 11] = [
+                [0.053, 0.014, 0.014, 0.0],
+                [0.038, 0.041, 0.043, 0.0],
+                [0.000, 0.054, 0.057, 0.0],
+                [-0.050, 0.050, 0.055, -0.002],
+                [-0.110, 0.053, 0.060, -0.010],
+                [-0.180, 0.049, 0.055, -0.010],
+                [-0.260, 0.038, 0.042, -0.005],
+                [-0.340, 0.031, 0.034, 0.0],
+                [-0.385, 0.031, 0.034, 0.0],
+                [-0.405, 0.024, 0.027, 0.0],
+                [-0.415, 0.010, 0.012, 0.0],
+            ];
+            let leg = LEG.map(|[y, x, z, back]| [v(0.0, y, back), v(x, 0.0, 0.0), v(0.0, 0.0, z)]);
+            m.push_tube(&leg, 9, SKIN_TONE);
+        }
+        Part::Foot => {
+            // Along the foot: half the width, and the height of the instep above the sole.
+            const FOOT: [[f32; 3]; 8] = [
+                [-0.062, 0.016, 0.030],
+                [-0.050, 0.029, 0.052],
+                [-0.010, 0.034, 0.078],
+                [0.035, 0.037, 0.070],
+                [0.085, 0.043, 0.046],
+                [0.125, 0.044, 0.034],
+                [0.155, 0.035, 0.026],
+                [0.168, 0.016, 0.016],
+            ];
+            let foot = FOOT.map(|[z, x, high]| {
+                let up = high * 0.5;
+                [
+                    v(0.0, 0.004 - ANKLE + up, z),
+                    v(x, 0.0, 0.0),
+                    v(0.0, up, 0.0),
+                ]
+            });
+            m.push_tube(&foot, 8, SKIN_TONE);
         }
         // Held across the hand, blade forward.
         Part::Axe => {
@@ -2599,21 +2974,23 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
             for turn in 0..3 {
                 let r = 0.105 - 0.026 * turn as f32;
                 for i in 0..ROUND {
-                    let at = |i: usize, z: f32| {
+                    let on = |i: usize, z: f32, thick: f32| {
                         let a = i as f32 / ROUND as f32 * TAU;
-                        let r = r - 0.006 * i as f32 / ROUND as f32;
+                        let r = r - 0.006 * i as f32 / ROUND as f32 - thick;
                         v(a.cos() * r, a.sin() * r, z)
                     };
+                    let at = |i, z| on(i, z, 0.0);
+                    let within = |i, z| on(i, z, 0.004);
                     let shade = 0.80 + 0.30 * visual_hash01((turn * 31 + i) as u32 * 7_919);
                     let (z, w) = (-0.42 + 0.02 * turn as f32, 0.58 - 0.03 * turn as f32);
                     let c = SHEET_BARK.map(|c| c * shade);
-                    m.push_quad(at(i, z), at(i, w), at(i + 1, w), at(i + 1, z), c, 0.0);
+                    m.push_quad(at(i, z), at(i + 1, z), at(i + 1, w), at(i, w), c, 0.0);
                     m.push_quad(
-                        at(i, z),
-                        at(i + 1, z),
-                        at(i + 1, w),
-                        at(i, w),
-                        [0.62, 0.45, 0.29],
+                        within(i, z),
+                        within(i, w),
+                        within(i + 1, w),
+                        within(i + 1, z),
+                        INNER_BARK,
                         0.0,
                     );
                 }
@@ -2647,16 +3024,18 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
             );
             let flint = [0.36, 0.36, 0.37];
             for (a, b, c) in [(end, l, top), (l, tip, top), (tip, r, top), (r, end, top)] {
-                m.push_tri(a, b, c, flint, 0.0);
+                m.push_tri(a, c, b, flint, 0.0);
             }
-            m.push_tri(end, tip, l, flint, 0.0);
-            m.push_tri(end, r, tip, flint, 0.0);
+            m.push_tri(end, l, tip, flint, 0.0);
+            m.push_tri(end, tip, r, flint, 0.0);
         }
         Part::Ribbon => {
             let (a, b) = (v(0.026, 0.0, 0.0), v(-0.026, 0.0, 0.0));
             let (c, d) = (v(-0.024, -1.0, 0.0), v(0.024, -1.0, 0.0));
-            m.push_quad(a, b, c, d, BAST, 0.0);
-            m.push_quad(d, c, b, a, [0.40, 0.31, 0.21], 0.0);
+            // As thick as bark, so that each side shows its own colour.
+            let [e, f, g, h] = [a, b, c, d].map(|p| p + Vec3::Z * 0.003);
+            m.push_quad(a, b, c, d, RIND, 0.0);
+            m.push_quad(h, g, f, e, FRESH, 0.0);
         }
         Part::Nettle => push_nettle(
             &mut m,
@@ -2668,12 +3047,12 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
         ),
         Part::Twine => {
             m.push_pole(
-                v(-0.16, 0.0, 0.0),
-                v(0.16, 0.0, 0.0),
+                v(0.0, 0.0, 0.0),
+                v(1.0, 0.0, 0.0),
                 0.004,
                 0.004,
                 5,
-                BAST,
+                TIE,
                 0.0,
             );
         }
@@ -2690,11 +3069,11 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 v(a.cos() * x, 0.0, a.sin() * z)
             };
             for i in 0..SIDES {
-                m.push_pole(on(i), on(i + 1), 0.006, 0.006, 4, BAST, 0.0);
+                m.push_pole(on(i), on(i + 1), 0.006, 0.006, 4, TIE, 0.0);
             }
         }
         Part::Tray => {
-            let (bark, inside) = ([0.42, 0.32, 0.22], [0.70, 0.55, 0.34]);
+            let (bark, inside) = (SHEET_BARK, INNER_BARK);
             let floor = [
                 v(-0.15, 0.02, -0.10),
                 v(0.15, 0.02, -0.10),
@@ -2717,7 +3096,7 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 m.push_quad(floor[i], floor[j], rim[j], rim[i], inside, 0.0);
                 m.push_quad(edge[i], edge[j], under[j], under[i], bark, 0.0);
                 // Tied where two sides meet.
-                m.push_blob(rim[i] * 0.97, 0.012, 0.016, 0.012, 5, 3, BAST, 0.0);
+                m.push_blob(rim[i] * 0.97, 0.012, 0.016, 0.012, 5, 3, TIE, 0.0);
             }
         }
         Part::Strap => {
@@ -2732,7 +3111,7 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                     v(side * 0.10, 0.10, -0.13),
                 ];
                 for ends in round.windows(2) {
-                    m.push_pole(ends[0], ends[1], 0.009, 0.009, 5, BAST, 0.0);
+                    m.push_pole(ends[0], ends[1], 0.009, 0.009, 5, TIE, 0.0);
                 }
             }
         }
@@ -2801,6 +3180,7 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wound::{Bare, STRIP_CM, pull};
 
     const TASKS: [Option<TaskKind>; 29] = [
         Some(TaskKind::Shape),
@@ -2889,8 +3269,8 @@ mod tests {
             &with,
             1.0,
             |part, m| {
-                if part == Part::Shin {
-                    out.push(m.transform_point3(Vec3::Y * -SHIN));
+                if part == Part::Foot {
+                    out.push(m.transform_point3(Vec3::Y * -ANKLE));
                 }
             },
         );
@@ -2914,7 +3294,7 @@ mod tests {
             1.0,
             |part, m| {
                 let end = match part {
-                    Part::Shin => -SHIN,
+                    Part::Shin => ANKLE - SHIN,
                     Part::Thigh => -THIGH,
                     Part::Forearm => -FOREARM,
                     _ => return,
@@ -2978,18 +3358,7 @@ mod tests {
 
     #[test]
     fn hunters_keep_their_limbs_off_the_ground_and_move() {
-        let acts = [
-            (TaskKind::Shape, Act::CutAPole),
-            (TaskKind::Shape, Act::ScrapeASpear),
-            (TaskKind::Shape, Act::HardenASpear),
-            (TaskKind::Shape, Act::ScrapeABow),
-            (TaskKind::Shape, Act::HeatAnArrow),
-            (TaskKind::Wait, Act::LieInWait),
-            (TaskKind::Wait, Act::Search),
-            (TaskKind::Walk, Act::Stalk),
-            (TaskKind::Walk, Act::Track),
-        ];
-        for (kind, act) in acts {
+        for (kind, act) in ACTS {
             let (task, moving) = (Some(kind), kind == TaskKind::Walk);
             let with = hunter(act, None);
             let pose = |t: f32| pose_for(task, motion(task, moving, t), 1, &with);
@@ -3125,6 +3494,78 @@ mod tests {
         }
     }
 
+    /// Someone of 1.70 m who peels the first strip off, with `cm` of it due to be off. The trunk
+    /// is where it is from their feet.
+    fn peeler(cm: f32) -> (Pose, Carrying) {
+        let bare = Bare {
+            cm,
+            end: STRIP_CM as f32,
+        };
+        let up = 0.2 + bare.long(0);
+        let (pull, through) = pull(cm);
+        let with = Carrying {
+            peeled_m: bare.long(0),
+            peel: Some(Peel {
+                tear: Vec3::new(0.0, up, PEEL_M),
+                up,
+                pull,
+                through,
+            }),
+            ..Carrying::default()
+        };
+        (peeling(0.0, &with), with)
+    }
+
+    #[test]
+    fn a_peeler_holds_the_strip_from_the_tear_to_the_ground() {
+        for cm in 1..STRIP_CM {
+            let (pose, with) = peeler(cm as f32);
+            let [left, right] = palms(&pose);
+            let (n, f) = pull(cm as f32);
+            let up = with.peel.expect("peels").up;
+            assert!(right.z < PEEL_M - 0.03, "a hand in the trunk at {cm} cm");
+            // Once they have hold of it, the hand is just below the tear.
+            if f > 0.35 && f < 0.6 && up < 1.9 {
+                let tear = with.peel.expect("peels").tear;
+                let far = right.distance(tear);
+                assert!(far < 0.45, "{far} m from the tear at {cm} cm");
+            }
+            let mut ends = Vec::new();
+            let peel = with.peel.expect("peels");
+            strip_in_hand(&peel, with.peeled_m, Mat4::IDENTITY, [left, right], |m| {
+                ends.push([m.w_axis.truncate(), m.transform_point3(-Vec3::Y)]);
+            });
+            for pair in ends.windows(2) {
+                assert!(pair[0][1].distance(pair[1][0]) < 0.02, "torn at {cm} cm");
+            }
+            let long: f32 = ends.iter().map(|[a, b]| a.distance(*b)).sum();
+            assert!(long < with.peeled_m * 1.06 + 0.01, "{long} m at {cm} cm");
+            let low = |p: &[Vec3; 2]| p[0].y.min(p[1].y) > -0.02;
+            assert!(ends.iter().all(low), "in the ground at {cm} cm");
+            if n > 0 {
+                let near = |hand: Vec3| {
+                    let far = ends.iter().flatten().map(|a| a.distance(hand));
+                    far.fold(f32::MAX, f32::min)
+                };
+                assert!(near(right) < 0.08, "{} m at {cm} cm", near(right));
+                assert!(near(left) < 0.08, "{} m at {cm} cm", near(left));
+            }
+        }
+    }
+
+    #[test]
+    fn a_peeler_goes_from_one_pull_into_the_next() {
+        // Three and a third cm a second.
+        let hands = |frame: i32| palms(&peeler(frame as f32 / 18.0).0);
+        for frame in 0..STRIP_CM * 18 - 1 {
+            let (a, b) = (hands(frame), hands(frame + 1));
+            for i in 0..2 {
+                let far = a[i].distance(b[i]);
+                assert!(far < 0.035, "hand {i} jumps {far} m in frame {frame}");
+            }
+        }
+    }
+
     #[test]
     fn an_axe_bites_the_bark_and_does_not_sink_into_the_tree() {
         let task = Some(TaskKind::Cut);
@@ -3162,6 +3603,176 @@ mod tests {
         }
     }
 
+    const ACTS: [(TaskKind, Act); 10] = [
+        (TaskKind::Shape, Act::CutAPole),
+        (TaskKind::Shape, Act::ScrapeASpear),
+        (TaskKind::Shape, Act::HardenASpear),
+        (TaskKind::Shape, Act::ScrapeABow),
+        (TaskKind::Shape, Act::ScrapeAnArrow),
+        (TaskKind::Shape, Act::HeatAnArrow),
+        (TaskKind::Wait, Act::LieInWait),
+        (TaskKind::Wait, Act::Search),
+        (TaskKind::Walk, Act::Stalk),
+        (TaskKind::Walk, Act::Track),
+    ];
+
+    /// Head, hands and feet of a pose.
+    fn ends(pose: &Pose) -> Vec<Vec3> {
+        let mut out = Vec::new();
+        let (with, still) = (Carrying::default(), Motion::default());
+        place_parts(pose, Mat4::IDENTITY, None, still, &with, 1.0, |part, m| {
+            let down = match part {
+                Part::Head => 0.0,
+                Part::Forearm => -FOREARM,
+                Part::Foot => -ANKLE,
+                _ => return,
+            };
+            out.push(m.transform_point3(Vec3::Y * down));
+        });
+        out
+    }
+
+    #[test]
+    fn nobody_jumps_in_the_middle_of_a_movement() {
+        // A millisecond, in which the fastest blow goes about a centimetre.
+        const MS: f32 = 0.001;
+        let plain = TASKS.map(|t| (t, Carrying::default()));
+        let hunts = ACTS.map(|(t, act)| (Some(t), hunter(act, None)));
+        let mut wrong = Vec::new();
+        for (task, with) in plain.into_iter().chain(hunts) {
+            let moving = task == Some(TaskKind::Walk);
+            for id in 0..2 {
+                let at = |ms: u32| {
+                    let m = motion(task, moving, ms as f32 * MS);
+                    ends(&pose_for(task, m, id, &with))
+                };
+                let mut last = at(0);
+                for ms in 1..60_000 {
+                    let now = at(ms);
+                    let far = |(a, b): (&Vec3, &Vec3)| a.distance(*b);
+                    let jump = last.iter().zip(&now).map(far).fold(0.0, f32::max);
+                    if jump > 0.03 {
+                        wrong.push(format!(
+                            "{task:?} {:?} {id}: {jump:.2} m at {ms} ms",
+                            with.act
+                        ));
+                        break;
+                    }
+                    last = now;
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn everyone_stays_on_the_ground_from_one_movement_to_any_other() {
+        let pose = |task: Option<TaskKind>, t: f32| {
+            let m = motion(task, task == Some(TaskKind::Walk), t);
+            pose_for(task, m, 1, &Carrying::default())
+        };
+        let on_foot = |t: &Option<TaskKind>| {
+            !matches!(
+                t,
+                Some(TaskKind::Sleep | TaskKind::Carried | TaskKind::Fish)
+            )
+        };
+        for from in TASKS.into_iter().filter(on_foot) {
+            for to in TASKS.into_iter().filter(on_foot) {
+                for k in 0..=20 {
+                    let p = pose(from, 1.3).mix(&pose(to, 2.7), k as f32 / 20.0);
+                    let gap = p.hip_height() + p.low();
+                    assert!(
+                        gap.abs() < 0.04,
+                        "{from:?} to {to:?}: {gap:.3} m off the ground"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn elbows_stay_out_of_the_body() {
+        let plain = TASKS.map(|t| (t, Carrying::default()));
+        let hunts = ACTS.map(|(t, act)| (Some(t), hunter(act, None)));
+        let mut wrong = Vec::new();
+        for (task, with) in plain.into_iter().chain(hunts) {
+            let deepest = (0..600)
+                .flat_map(|i| {
+                    let m = motion(task, task == Some(TaskKind::Walk), i as f32 * 0.1);
+                    let pose = pose_for(task, m, 1, &with);
+                    let still = Motion::default();
+                    let (mut torso, mut out) = (Mat4::IDENTITY, Vec::new());
+                    place_parts(&pose, Mat4::IDENTITY, None, still, &with, 1.0, |part, m| {
+                        if part == Part::Torso {
+                            torso = m.inverse();
+                        } else if part == Part::Forearm {
+                            let p = torso.transform_point3(m.w_axis.truncate());
+                            if (-0.05..SPINE - 0.05).contains(&p.y) {
+                                out.push(Vec2::new(p.x / 0.20, p.z / 0.14).length());
+                            }
+                        }
+                    });
+                    out
+                })
+                .fold(9.0, f32::min);
+            if deepest < 1.0 {
+                wrong.push(format!("{task:?} {:?}: {deepest:.2}", with.act));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn both_hands_are_on_the_axe() {
+        let task = Some(TaskKind::Cut);
+        for i in 0..900 {
+            let pose = pose_for(
+                task,
+                motion(task, false, i as f32 * 0.05),
+                1,
+                &Carrying::default(),
+            );
+            let handle = |z: f32| pose.arm(1)[2].transform_point3(Vec3::new(0.0, 0.0, z));
+            let left = pose.arm(0)[2].w_axis.truncate();
+            let gap = (4..8).map(|cm| left.distance(handle(cm as f32 * -0.01)));
+            let gap = gap.fold(f32::INFINITY, f32::min);
+            assert!(gap < 0.03, "{gap:.3} m off the handle at {i}");
+        }
+    }
+
+    #[test]
+    fn a_body_going_down_to_sleep_neither_floats_nor_sinks() {
+        let to = goal(TaskKind::Sleep, 0.0);
+        let mut a = Animator::default();
+        a.step(1, &goal(TaskKind::Rest, 0.0), None, &[]);
+        let (lying, over) = (lie_down(Quat::IDENTITY), Vec3::Y * 0.10);
+        let mut last: Option<Vec<Vec3>> = None;
+        for frame in 0..240 {
+            a.step(1, &to, Some(tick(LIFE)), &[]);
+            let figure = a.get(1).unwrap();
+            let up = (Quat::IDENTITY, Vec3::ZERO);
+            let m = half_lying(figure, up, (lying, over), Vec3::Y, Vec3::ONE, 0.0);
+            let (mut low, mut ends) = (f32::INFINITY, Vec::new());
+            let (with, still) = (Carrying::default(), Motion::default());
+            place_parts(&figure.pose, m, None, still, &with, 1.0, |part, m| {
+                let mesh = part_mesh(part);
+                for v in mesh.floats.chunks(10) {
+                    low = low.min(m.transform_point3(Vec3::new(v[0], v[1], v[2])).y);
+                }
+                ends.push(m.w_axis.truncate());
+            });
+            assert!((-0.05..0.05).contains(&low), "{low:.3} m at frame {frame}");
+            if let Some(last) = &last {
+                let far = |(a, b): (&Vec3, &Vec3)| a.distance(*b);
+                let jump = last.iter().zip(&ends).map(far).fold(0.0, f32::max);
+                assert!(jump < 0.06, "{jump:.2} m at frame {frame}");
+            }
+            last = Some(ends);
+        }
+        assert_eq!(a.get(1).unwrap().lying, 1.0);
+    }
+
     #[test]
     fn limbs_stay_out_of_the_ground() {
         for task in TASKS {
@@ -3172,7 +3783,7 @@ mod tests {
                 for step in 0..1_200 {
                     let moving = task == Some(TaskKind::Walk);
                     for (part, y) in heights(task, moving, step as f32 * 0.1, id) {
-                        assert!(y > -0.12, "{task:?} person {id}: {part:?} at {y:.2} m");
+                        assert!(y > 0.0, "{task:?} person {id}: {part:?} at {y:.2} m");
                     }
                 }
             }
@@ -3195,7 +3806,9 @@ mod tests {
                 for n in 1..49 {
                     let now = foot(from + 0.01 + n as f32 * 0.01, i);
                     assert!((now.z - first.z).abs() < 0.01, "slid {}", now.z - first.z);
-                    assert!(now.y.abs() < 0.01, "foot at {}", now.y);
+                    // Only the heel comes up at the end of a long stride.
+                    let up = if n < 40 { 0.01 } else { 0.03 };
+                    assert!((-0.01..up).contains(&now.y), "foot at {}", now.y);
                 }
             }
         }

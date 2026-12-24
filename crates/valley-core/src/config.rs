@@ -636,6 +636,13 @@ pub struct ValleyConfig {
     pub pair_familiarity_minutes: Minute,
     pub kin_goodwill_minutes: Minute,
     pub refusal_grievance_minutes: Minute,
+    /// The goodwill a stranger who asks for a place meets with, as minutes together.
+    pub welcome_minutes: Minute,
+    /// How far off the light of a camp's fire is seen at night.
+    pub fire_sight_cm: Cm,
+    /// The hunger, out of 1,000, people put up with before they go to others for help, by how much
+    /// more anxious than outgoing they are.
+    pub endure_rule: TraitRule,
     pub log_chop_minutes: Minute,
     pub practice_minutes_per_day: Minute,
     pub climb_minutes_per_metre: Minute,
@@ -730,6 +737,12 @@ pub struct ValleyConfig {
     /// Days of food a household keeps back when someone asks for food from its store.
     pub store_keep_days: i32,
     pub wood_stock_nights: i32,
+    /// Days over which people notice that their reserves fall.
+    pub help_watch_days: i32,
+    /// Days before someone asks again where they were turned away.
+    pub help_again_days: i32,
+    /// Days a guest stays at least.
+    pub guest_days: i32,
 
     // Year-anchored durations
     pub tree_regrowth_years: i32,
@@ -1210,6 +1223,14 @@ impl Default for ValleyConfig {
             pair_familiarity_minutes: Minute(10_080),
             kin_goodwill_minutes: Minute(1_440),
             refusal_grievance_minutes: Minute(60),
+            welcome_minutes: Minute(120),
+            fire_sight_cm: Cm(250_000),
+            endure_rule: TraitRule {
+                base: 500,
+                effect: 250,
+                low: 100,
+                high: 1_000,
+            },
             log_chop_minutes: Minute(30),
             practice_minutes_per_day: Minute(60),
             climb_minutes_per_metre: Minute(1),
@@ -1266,6 +1287,9 @@ impl Default for ValleyConfig {
             store_gift_days: 3,
             store_keep_days: 10,
             wood_stock_nights: 2,
+            help_watch_days: 3,
+            help_again_days: 5,
+            guest_days: 5,
 
             tree_regrowth_years: 20,
             bark_regrowth_years: 60,
@@ -1740,6 +1764,33 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 365,
         default: 2,
         get: |c| i64::from(c.wood_stock_nights),
+    },
+    TimingSpec {
+        name: "help_watch_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 3,
+        get: |c| i64::from(c.help_watch_days),
+    },
+    TimingSpec {
+        name: "help_again_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 5,
+        get: |c| i64::from(c.help_again_days),
+    },
+    TimingSpec {
+        name: "guest_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 5,
+        get: |c| i64::from(c.guest_days),
     },
     TimingSpec {
         name: "berry_season_span_per_mille",
@@ -2739,6 +2790,9 @@ impl ValleyConfig {
             errors.push("death_per_million_by_age entries must not be negative".to_string());
         }
 
+        if self.welcome_minutes.0 < 0 || self.fire_sight_cm.0 < 0 {
+            errors.push("welcome_minutes and fire_sight_cm must not be negative".to_string());
+        }
         if self.starving_per_mille.0 < 0
             || self.starving_per_mille >= self.weak_per_mille
             || self.weak_per_mille.0 > 1_000
@@ -3186,6 +3240,7 @@ impl ValleyConfig {
             ("bad_year_rule", self.bad_year_rule),
             ("night_fire_rule", self.night_fire_rule),
             ("mess_rule", self.mess_rule),
+            ("endure_rule", self.endure_rule),
             ("openness_rule", self.openness_rule),
             ("openness_expect_rule", self.openness_expect_rule),
             ("openness_invent_rule", self.openness_invent_rule),

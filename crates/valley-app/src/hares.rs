@@ -4,7 +4,7 @@ use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Quat, Vec3};
 use valley_core::config::ValleyConfig;
-use valley_core::hares::{Doing, Hare, Hares};
+use valley_core::hares::{Doing, Hare, Hares, Pose};
 use valley_core::units::Minute;
 
 use crate::geometry::ModelMeshData;
@@ -195,8 +195,8 @@ pub struct Stance {
     /// Swing of the hind and of the fore legs, forward if negative.
     hind: f32,
     fore: f32,
-    /// Legs folded under the body.
-    tucked: bool,
+    /// How far the legs are folded under the body: 0 standing, 1 lying.
+    tucked: f32,
 }
 
 impl Stance {
@@ -207,7 +207,7 @@ impl Stance {
         ears: 0.95,
         hind: 0.0,
         fore: 0.0,
-        tucked: true,
+        tucked: 1.0,
     };
     const FEEDING: Self = Self {
         hips: 0.118,
@@ -216,7 +216,7 @@ impl Stance {
         ears: 0.35,
         hind: 0.0,
         fore: 0.0,
-        tucked: false,
+        tucked: 0.0,
     };
     const SITTING_UP: Self = Self {
         hips: 0.112,
@@ -225,7 +225,7 @@ impl Stance {
         ears: 0.0,
         hind: 0.0,
         fore: 0.55,
-        tucked: false,
+        tucked: 0.0,
     };
     /// Limp on its side.
     pub const DEAD: Self = Self {
@@ -235,7 +235,7 @@ impl Stance {
         ears: 0.8,
         hind: 0.55,
         fore: -0.35,
-        tucked: false,
+        tucked: 0.0,
     };
 
     /// Every way a hare holds itself, for pictures.
@@ -265,7 +265,39 @@ impl Stance {
             // Thrown back at the push, brought forward past the fore legs to land.
             hind: 1.0 * reach * sin,
             fore: -0.9 * reach * sin,
-            tucked: false,
+            tucked: 0.0,
+        }
+    }
+
+    /// How a hare holds itself `time` seconds into doing something.
+    fn of(doing: Doing, time: f32) -> Self {
+        match doing {
+            Doing::Resting | Doing::Caught => Self::LYING,
+            Doing::Feeding => {
+                let nibbling = Self {
+                    head: 0.75 + 0.07 * (time * 1.6 * TAU).sin(),
+                    ..Self::FEEDING
+                };
+                // Now and then it sits up to look about.
+                let c = (time / 14.0).fract() * 14.0;
+                let up = ((c - 10.9) / 0.4).min((14.0 - c) / 0.4).clamp(0.0, 1.0);
+                nibbling.mix(Self::SITTING_UP, up * up * (3.0 - 2.0 * up))
+            }
+            Doing::Hopping => Self::bounding(time * 2.0, false),
+            Doing::Running => Self::bounding(time * 4.0, true),
+        }
+    }
+
+    fn mix(self, other: Self, t: f32) -> Self {
+        let m = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            hips: m(self.hips, other.hips),
+            tip: m(self.tip, other.tip),
+            head: m(self.head, other.head),
+            ears: m(self.ears, other.ears),
+            hind: m(self.hind, other.hind),
+            fore: m(self.fore, other.fore),
+            tucked: m(self.tucked, other.tucked),
         }
     }
 }
@@ -286,7 +318,7 @@ pub fn place_hare(
     let ears = head * Mat4::from_translation(Vec3::new(0.0, 0.058, 0.025));
     put(Thing::HareEars, ears * turn(-1.45 * s.ears), coat);
     for side in [-1.0, 1.0] {
-        let fold = if s.tucked { 0.62 } else { 1.0 };
+        let fold = 1.0 - 0.38 * s.tucked;
         let legs = Mat4::from_scale(Vec3::new(1.0, fold, 1.0));
         let hind = hips * Mat4::from_translation(Vec3::new(side * 0.052, 0.0, -0.035));
         put(Thing::HareHind, hind * turn(s.hind) * legs, coat);
@@ -318,7 +350,17 @@ pub fn draw_hares(
     hares: &Hares,
     view: &HareView<'_>,
     ground: &mut Ground<'_>,
-    mut put: impl FnMut(Thing, Mat4, [f32; 3]),
+    put: impl FnMut(u32, Thing, Mat4, [f32; 3]),
+) {
+    draw_on(hares, view, |x, z| ground.lay(x, z, 0.2), put);
+}
+
+/// `lay` is the ground at a place with its slope.
+fn draw_on(
+    hares: &Hares,
+    view: &HareView<'_>,
+    mut lay: impl FnMut(f32, f32) -> Mat4,
+    mut put: impl FnMut(u32, Thing, Mat4, [f32; 3]),
 ) {
     let exact = view.display_minute * 60.0;
     let second = exact.floor() as i64;
@@ -327,6 +369,7 @@ pub fn draw_hares(
     let metres = |cm: i32| (cm as f32 - view.half_cm) * 0.01;
     let next = hares.poses(view.config, second + 1);
     for ((hare, now), (_, next)) in hares.poses(view.config, second).zip(next) {
+        let mut put = |thing, m, c| put(hare.id, thing, m, c);
         // Drawn with the trap it is in.
         if now.doing == Doing::Caught {
             continue;
@@ -337,38 +380,43 @@ pub fn draw_hares(
         }
         let b = Vec3::new(metres(next.point.x.0), 0.0, metres(next.point.y.0));
         let at = a.lerp(b, part);
-        let step = b - a;
-        let chance = visual_hash01(hare.id.wrapping_mul(977) ^ now.point.x.0 as u32);
-        let yaw = if step.length() > 0.05 {
-            step.x.atan2(step.z)
-        } else {
-            chance * TAU
-        };
+        let near = (at - view.eye).length() <= JOINTED_M;
+        let mut yaw = way(&now, &next);
+        // It turns, sits up and gets going over the two seconds round a change.
+        let round = near.then(|| {
+            let pose = |second| hares.pose(view.config, hare, second);
+            (pose(second - 1), pose(second + 2))
+        });
+        if let Some((before, later)) = &round {
+            let lean = |other: f32| (other - yaw + PI).rem_euclid(TAU) - PI;
+            yaw += 0.5 * (lean(way(before, &now)) * (1.0 - part) + lean(way(&next, later)) * part);
+        }
         let size = size_of(hare, view.config, minute);
-        let root = ground.lay(at.x, at.z, 0.2)
+        let root = lay(at.x, at.z)
             * Mat4::from_scale_rotation_translation(
                 Vec3::splat(size),
                 Quat::from_rotation_y(yaw),
                 Vec3::ZERO,
             );
-        if (at - view.eye).length() > JOINTED_M {
+        let Some((before, _)) = round else {
             put(Thing::HareFar, root, view.coat);
             continue;
-        }
-        let phase = view.watched + chance * 20.0;
-        let stance = match now.doing {
-            Doing::Resting => Stance::LYING,
-            Doing::Feeding if (phase / 14.0).fract() > 0.78 => Stance::SITTING_UP,
-            Doing::Feeding => Stance {
-                // Nibbling.
-                head: 0.75 + 0.07 * (phase * 1.6 * TAU).sin(),
-                ..Stance::FEEDING
-            },
-            Doing::Hopping => Stance::bounding(phase * 2.0, false),
-            Doing::Running => Stance::bounding(phase * 4.0, true),
-            Doing::Caught => Stance::LYING,
         };
+        let time = view.watched + visual_hash01(hare.id.wrapping_mul(977)) * 20.0;
+        let held = |pose: &Pose| Stance::of(pose.doing, time);
+        let stance = held(&before).mix(held(&next), part).mix(held(&now), 0.5);
         place_hare(root, &stance, view.coat, &mut put);
+    }
+}
+
+/// Which way a hare faces in the second from `a` to `b`: where it goes, or some way of its own at
+/// each place where it stays.
+fn way(a: &Pose, b: &Pose) -> f32 {
+    let (x, y) = (b.point.x.0 - a.point.x.0, b.point.y.0 - a.point.y.0);
+    if x * x + y * y > 25 {
+        (x as f32).atan2(y as f32)
+    } else {
+        visual_hash01(a.point.x.0 as u32 ^ (a.point.y.0 as u32).wrapping_mul(977)) * TAU
     }
 }
 
@@ -382,6 +430,55 @@ pub fn lying_dead(at: Mat4, way: f32) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hare_changes_what_it_does_without_a_jump() {
+        let land = crate::settings::RunSettings {
+            world_km: 2,
+            ..Default::default()
+        };
+        let config = land.to_valley_config().expect("valid");
+        let state = valley_core::engine::create_valley(config).expect("valley");
+        let config = &state.config;
+        let hare = &state.hares.list[0];
+        let half_cm = config.valley_size_cm.0 as f32 * 0.5;
+        let mut one = state.hares.clone();
+        one.list.truncate(1);
+        let mut kinds = std::collections::BTreeSet::new();
+        let day = 24 * 3_600;
+        let doing = |s| state.hares.pose(config, hare, s).doing;
+        let all: Vec<i64> = (1..day).filter(|&s| doing(s) != doing(s - 1)).collect();
+        let rests = |s: &&i64| [doing(**s), doing(**s - 1)].contains(&Doing::Resting);
+        let (some, few) = (all.iter().take(12), all.iter().filter(rests).take(4));
+        for &change in some.chain(few) {
+            let mut before: Option<Vec<Mat4>> = None;
+            for k in -120..=120 {
+                let at = change as f64 + f64::from(k) / 60.0;
+                let p = state.hares.pose(config, hare, at.floor() as i64);
+                kinds.insert(format!("{:?}", p.doing));
+                let metres = |cm: i32| (cm as f32 - half_cm) * 0.01;
+                let view = HareView {
+                    config,
+                    half_cm,
+                    display_minute: at / 60.0,
+                    watched: at as f32 % 100.0,
+                    coat: TINT,
+                    eye: Vec3::new(metres(p.point.x.0), 3.0, metres(p.point.y.0)),
+                };
+                let mut now = Vec::new();
+                let level = |x: f32, z: f32| Mat4::from_translation(Vec3::new(x, 0.0, z));
+                draw_on(&one, &view, level, |_, _, m, _| now.push(m));
+                for (a, b) in now.iter().zip(before.iter().flatten()) {
+                    // The nose of a hare that turns round goes 25 cm to each side.
+                    let nose = Vec3::Z * 0.15;
+                    let went = a.transform_point3(nose).distance(b.transform_point3(nose));
+                    assert!(went < 0.10, "{:?} {k}: {went:.3} m", p.doing);
+                }
+                before = Some(now);
+            }
+        }
+        assert!(kinds.len() >= 3, "{kinds:?}");
+    }
 
     #[test]
     fn hares_are_white_in_midwinter_and_brown_in_midsummer() {

@@ -14,7 +14,7 @@ use crate::calendar::{day_of, minute_of_day, year_of};
 use crate::carcass::Carcasses;
 use crate::clock::{WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
-use crate::cooking::{Building, BuiltEvent, CookedEvent, Structure, home_fire};
+use crate::cooking::{Building, BuiltEvent, CookedEvent, home_fire};
 use crate::cord::Job;
 use crate::deer::Deers;
 use crate::drying::{HungEvent, Larder};
@@ -68,9 +68,6 @@ use crate::ways::{WalkPlan, WayMemory};
 use crate::wear::{mend_of, old_poles};
 use crate::world::world_wake_with_workspace;
 
-/// The observer keeps the last 3 days of events; experiments read daily summaries instead.
-pub const EVENT_HISTORY_DAYS: usize = 3;
-
 /// Active pregnancy state recorded on a woman at conception.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pregnancy {
@@ -122,6 +119,8 @@ pub struct TaskStartEvent {
     pub forager_id: usize,
     pub task: TaskRecord,
     pub position: PointCm,
+    /// How much of their reserve they had left.
+    pub reserve_per_mille: i32,
     pub ate_kcal: Option<i64>,
     pub spoiled_kcal: Option<i64>,
 }
@@ -260,6 +259,7 @@ pub enum ValleyEvent {
     GroupJoined(JoinEvent),
     GroupDissolved(DissolveEvent),
     Moved(crate::homes::MovedEvent),
+    Plea(crate::asking::PleaEvent),
     Fire(FireEvent),
     FireTend(FireTendEvent),
     FeedFire(FeedEvent),
@@ -324,6 +324,7 @@ impl ValleyEvent {
             Self::RateChange(e) => Some(e.forager_id),
             Self::GroupJoined(e) => Some(e.forager_id),
             Self::Moved(e) => Some(e.proposer),
+            Self::Plea(e) => Some(e.forager_id),
             Self::FireTend(e) => Some(e.forager_id),
             Self::FeedFire(e) => Some(e.forager_id),
             Self::Cooked(e) => Some(e.forager_id),
@@ -654,6 +655,15 @@ pub struct Forager {
     pub on_the_move: bool,
     /// Living alone by choice: they do not join the first camp they meet.
     pub settled: bool,
+    /// Going to ask others for help, or waiting there.
+    pub plea: Option<crate::asking::Plea>,
+    /// Living with others until they have recovered.
+    pub guest: Option<crate::asking::Guest>,
+    /// The day each host last turned them away.
+    pub turned_away: BTreeMap<crate::asking::Host, i64>,
+    /// The last day they went to where they had seen somebody, and nobody took them in.
+    pub searched_day: i64,
+    pub reserves: crate::asking::Reserves,
     pub carried: Vec<FoodLot>,
     pub store: Vec<FoodLot>,
     pub store_trip: bool,
@@ -730,6 +740,12 @@ pub struct Forager {
 }
 
 impl Forager {
+    /// How much of their reserve they have left.
+    pub(crate) fn reserve_per_mille(&self) -> i32 {
+        let full = i64::from(self.nature.reserve_max_kcal.0).max(1);
+        (i64::from(self.energy_kcal.0) * 1_000).div_euclid(full) as i32
+    }
+
     /// How far hunger has taken over, from 0 (reserve at `weak_per_mille` or more) to 1,000 (at
     /// `starving_per_mille` or less).
     pub fn hunger_per_mille(&self, config: &ValleyConfig) -> i64 {
@@ -835,6 +851,17 @@ impl Forager {
         self.skills = ss.skills;
     }
 
+    /// Whether they are at work on a house, which takes an axe.
+    pub(crate) fn wants_an_axe(&self) -> bool {
+        matches!(
+            self.job,
+            Some(Job::Better {
+                tier: Tier::PostHouse,
+                ..
+            })
+        )
+    }
+
     pub fn axe_actor(&self) -> AxeActor {
         AxeActor {
             id: self.id,
@@ -842,13 +869,7 @@ impl Forager {
             position: self.position,
             hearth: self.hearth,
             group_id: self.group_id,
-            needs_axe: matches!(
-                self.job,
-                Some(Job::Better {
-                    tier: Tier::PostHouse,
-                    ..
-                })
-            ),
+            needs_axe: self.wants_an_axe(),
             nature: self.nature,
             experience: self.experience.clone(),
             ideas: self.ideas(),
@@ -1028,8 +1049,7 @@ pub struct ValleyState {
     pub huts: Vec<Hut>,
     pub totals: ValleyTotals,
     pub harvest: Harvest,
-    pub event_days: Vec<Vec<ValleyEvent>>,
-    /// When false, skips retaining `last_interval` and `event_days` (daily summaries/totals remain exact).
+    /// When false, skips retaining `last_interval` (daily summaries/totals remain exact).
     pub record_events: bool,
     pub days: Vec<DaySummary>,
     pub today: DaySummary,
@@ -1127,13 +1147,37 @@ impl ValleyState {
     /// one of them is hungrier than `id` and less than that is stored at home, unless `id` is starving
     /// too.
     pub fn family_need(&self, id: usize, minute: Minute) -> (i64, bool) {
+        self.family_need_with_shared(id, minute, self.shared_store_kcal(id))
+    }
+
+    pub(crate) fn family_need_with_shared(
+        &self,
+        id: usize,
+        minute: Minute,
+        shared_store: i64,
+    ) -> (i64, bool) {
         let p = &self.foragers[id];
-        let share = |o: &Forager| {
-            i64::from(o.energy_kcal.0) * 1_000 / i64::from(o.nature.reserve_max_kcal.0).max(1)
-        };
-        let (mut food, mut first) = (0, false);
-        for cid in self.provided_children(id, minute) {
-            let c = &self.foragers[cid];
+        if !p.alive || p.nature.work_per_mille.0 < 1_000 {
+            return (0, false);
+        }
+        let p_share =
+            i64::from(p.energy_kcal.0) * 1_000 / i64::from(p.nature.reserve_max_kcal.0).max(1);
+        let (mut food, mut first) = (0i64, false);
+        for c in &self.foragers {
+            if !c.alive || c.nature.work_per_mille.0 >= 1_000 || milk_only(&self.config, c, minute)
+            {
+                continue;
+            }
+            let mother_alive = c.mother_id.is_some_and(|pid| self.foragers[pid].alive);
+            let father_alive = c.father_id.is_some_and(|pid| self.foragers[pid].alive);
+            let feeds = if mother_alive || father_alive {
+                (c.mother_id == Some(id) || c.father_id == Some(id)) && p.hearth == c.hearth
+            } else {
+                self.guardian_of(c) == Some(id)
+            };
+            if !feeds {
+                continue;
+            }
             let age = age_milli(&self.config, c.birth_minute, minute);
             let need = i64::from(day_need(&self.config, c.nature.weight_kg, age).0);
             if c.hungry {
@@ -1141,13 +1185,15 @@ impl ValleyState {
                     - i64::from(c.energy_kcal.0)
                     - carried_kcal(&c.carried);
                 food += need + lack.clamp(0, need);
-                first |= share(c) < share(p);
+                let c_share = i64::from(c.energy_kcal.0) * 1_000
+                    / i64::from(c.nature.reserve_max_kcal.0).max(1);
+                first |= c_share < p_share;
             } else {
                 food += need * i64::from(1_000 - c.nature.work_per_mille.0) / 1_000;
             }
         }
         // Food waiting at home is there for the child to eat.
-        let home = store_kcal(&p.store) + self.shared_store_kcal(id);
+        let home = store_kcal(&p.store) + shared_store;
         let first = first && home < food && p.hunger_per_mille(&self.config) < 1_000;
         (food, first)
     }
@@ -1175,12 +1221,42 @@ impl ValleyState {
             })
     }
 
-    /// Food in the stores of [`Self::store_sharers`].
+    /// Food in the stores of [`Self::store_sharers`] without heap allocation.
     pub(crate) fn shared_store_kcal(&self, id: usize) -> i64 {
-        self.store_sharers(id)
+        let p = &self.foragers[id];
+        let young = p.nature.work_per_mille.0 < 1_000;
+        let mother = if young { p.mother_id } else { None };
+        let father = if young { p.father_id } else { None };
+        let orphan = young
+            && !mother.is_some_and(|o| self.foragers[o].alive)
+            && !father.is_some_and(|o| self.foragers[o].alive);
+        let guardian = orphan.then(|| self.guardian_of(p)).flatten();
+        let mut seen = [usize::MAX; 5];
+        let mut len = 0usize;
+        let mut total = 0i64;
+        if p.household != id {
+            seen[len] = p.household;
+            len += 1;
+            total += store_kcal(&self.foragers[p.household].store);
+        }
+        for oid in [p.partner_id, guardian, mother, father]
             .into_iter()
-            .map(|oid| store_kcal(&self.foragers[oid].store))
-            .sum()
+            .flatten()
+        {
+            let o = &self.foragers[oid];
+            let same_camp =
+                o.hearth == p.hearth || (p.group_id.is_some() && o.group_id == p.group_id);
+            if o.alive
+                && same_camp
+                && o.household != p.household
+                && !seen[..len].contains(&o.household)
+            {
+                seen[len] = o.household;
+                len += 1;
+                total += store_kcal(&self.foragers[o.household].store);
+            }
+        }
+        total
     }
 
     /// What `id` could hand over from their store: what it holds beyond `store_keep_days` of
@@ -1324,8 +1400,9 @@ impl ValleyState {
     /// observes at `minute`. Enforces Principle #2 so `decide_task` never touches `&ValleyState`.
     pub fn local_view_of(&self, id: usize, minute: Minute) -> ForagerView<'_> {
         let person = &self.foragers[id];
-        let store_target_kcal = crate::household::winter_target(self, id, minute);
-        let (family_kcal, children_first) = self.family_need(id, minute);
+        let household = crate::household::view_summary(self, id, minute);
+        let shared_store = self.shared_store_kcal(id);
+        let (family_kcal, children_first) = self.family_need_with_shared(id, minute, shared_store);
         let firelight = crate::kin::fire_warms(&self.foragers, &self.groups, person);
         let known_flags: Vec<(usize, PointCm)> = person
             .memory
@@ -1375,7 +1452,7 @@ impl ValleyState {
             &self.nav,
             &self.layout.places,
             &self.place_heights,
-            store_target_kcal,
+            household.winter_target,
             family_kcal,
             can_walk(&self.config, person),
             milk_only(&self.config, person, minute),
@@ -1383,14 +1460,11 @@ impl ValleyState {
             known_flags,
         )
         .with_place_triangles(&self.place_triangles)
-        .with_shared_store(self.shared_store_kcal(id))
+        .with_shared_store(shared_store)
         .with_household(
-            crate::household::day_need_kcal(self, id),
-            crate::household::wood_target(self, id),
-            [&[Structure::Floor, Structure::Crib][..], &[Structure::Rack]].map(|kinds| {
-                let theirs = |&what: &Structure| crate::household::others_build(self, id, what);
-                kinds.iter().any(theirs)
-            }),
+            household.day_need_kcal,
+            household.wood_target,
+            household.others_build,
         )
         .with_children_first(children_first)
         .with_firelight(firelight)
@@ -1404,6 +1478,7 @@ impl ValleyState {
         .with_roof(roof_of(self, id, minute))
         .with_wear(mend_of(self, id, minute), old_poles(self, id))
         .with_hunt(crate::hunting::hunt_seen(self, id, minute))
+        .with_help_near(crate::asking::help_near(self, id, minute))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -2008,10 +2083,6 @@ fn settle_valley(
             ..ValleyTotals::default()
         },
         harvest,
-        event_days: vec![vec![ValleyEvent::Harvest(HarvestEvent {
-            minute: Minute::ZERO,
-            harvest,
-        })]],
         record_events: true,
         days: Vec::new(),
         today,
@@ -2124,19 +2195,15 @@ pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
     out
 }
 
-/// Deep-clones mutable state while sharing immutable layout, nav, and finished event days.
+/// Deep-clones mutable state while sharing immutable layout and nav.
 #[inline]
 pub fn clone_valley(state: &ValleyState) -> ValleyState {
     state.clone()
 }
 
 fn record(state: &mut ValleyState, events: Vec<ValleyEvent>) {
-    if !state.record_events {
-        return;
-    }
-    state.last_interval.extend(events.iter().cloned());
-    if let Some(day_log) = state.event_days.last_mut() {
-        day_log.extend(events);
+    if state.record_events {
+        state.last_interval.extend(events);
     }
 }
 
@@ -2273,12 +2340,6 @@ fn finish_day(state: &mut ValleyState, minute: Minute) {
         &state.groups,
         &state.huts,
     );
-    if state.record_events {
-        state.event_days.push(Vec::new());
-        if state.event_days.len() > EVENT_HISTORY_DAYS {
-            state.event_days.remove(0);
-        }
-    }
 }
 
 /// Reusable simulation workspace holding shared A* search buffers, geometry caches, and
@@ -2287,6 +2348,8 @@ fn finish_day(state: &mut ValleyState, minute: Minute) {
 pub struct ValleyWorkspace {
     pub nav: SharedNavScratch,
     pub persons: Vec<KnowledgeCache>,
+    pub(crate) scratch_group_flags: Vec<crate::perception::GroupFlag>,
+    pub(crate) scratch_memory: Option<PersonMemory>,
 }
 
 impl ValleyWorkspace {
@@ -2438,7 +2501,9 @@ pub fn advance_valley_with_cache(
         assert!(entry.minute >= start, "a wake-up cannot be in the past");
         state.minute = entry.minute;
         if entry.kind == WakeKind::Dies {
-            crate::wounds::fall(state, entry.id, entry.minute);
+            if let Some(kill) = crate::wounds::fall(state, entry.id, entry.minute) {
+                record(state, vec![ValleyEvent::Hunt(kill)]);
+            }
         } else if entry.kind == WakeKind::Shots {
             crate::weapons::settle_shots(state, entry.minute);
         } else if entry.phase == WakePhase::World {

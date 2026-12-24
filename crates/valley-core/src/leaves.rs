@@ -10,7 +10,7 @@ use crate::huts::{Hut, hut_leaves, hut_over, wind_kcal_per_hour};
 use crate::kin::{can_walk, children_at_home, parents_at_hearth};
 use crate::nature::{PersonNature, trait_factor};
 use crate::places::{PlaceStocks, PlaceTable, Taken};
-use crate::tasks::{ActionReason, TaskKind, Warmth, night_cost_of};
+use crate::tasks::{ActionReason, TaskKind, Warmth, night_cost_of_rates};
 use crate::trade::NIGHT_HOURS;
 use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::wear::kept_out;
@@ -163,7 +163,6 @@ pub(crate) fn for_body(config: &ValleyConfig, nature: &PersonNature, extra: Kcal
 /// leaves cover.
 pub(crate) fn night_rate(
     state: &ValleyState,
-    personal: &ValleyConfig,
     id: usize,
     kind: TaskKind,
     daylight: bool,
@@ -171,8 +170,9 @@ pub(crate) fn night_rate(
 ) -> Kcal {
     let config = &state.config;
     let person = &state.foragers[id];
+    let rates = &person.nature.rates;
     let home = at_hearth(person);
-    let open = night_cost_of(personal, kind, warmth_at(daylight, fire, false)).0;
+    let open = night_cost_of_rates(rates, kind, warmth_at(daylight, fire, false)).0;
     let mut rate = open;
     if home && let Some(hut) = hut_over(state, id) {
         let hut = &state.huts[hut];
@@ -180,7 +180,7 @@ pub(crate) fn night_rate(
             Warmth::Hut if hut.tier.closed() => Warmth::ClosedHut,
             warmth => warmth,
         };
-        let inside = night_cost_of(personal, kind, warmth).0;
+        let inside = night_cost_of_rates(rates, kind, warmth).0;
         rate -= (open - inside) * cover_of(config, hut).0 / 1_000;
     }
     if kind == TaskKind::Sleep {
@@ -259,41 +259,92 @@ fn leaves_go(state: &ValleyState, id: usize) -> Vec<(LeafPlace, i32)> {
 pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
     let config = &state.config;
     let person = &state.foragers[id];
+    let hearth = person.hearth;
     let mut found = Bedding::default();
-    let children = children_at_home(&state.foragers, person);
-    for who in std::iter::once(id).chain(children) {
-        let sleeper = &state.foragers[who];
+    let mut best_cold: (i32, Option<LeafPlace>) = (0, None);
+    let mut best_soft: (i32, Option<LeafPlace>) = (0, None);
+    let bed_full = i64::from(config.bed_leaves.0);
+
+    let mut weigh_sleeper = |who: usize, sleeper: &Forager| {
         if !can_walk(config, sleeper) {
-            continue;
+            return;
         }
         let (missing, colder) = bed_lacks(state, who);
+        let cold_need = colder.min(missing);
+        let soft_need = missing - cold_need;
+        if cold_need > best_cold.0 {
+            best_cold = (cold_need, Some(LeafPlace::Bed(who)));
+        }
+        if soft_need > best_soft.0 {
+            best_soft = (soft_need, Some(LeafPlace::Bed(who)));
+        }
         let night = for_body(config, &sleeper.nature, config.bare_ground_kcal_per_hour)
             * i64::from(NIGHT_HOURS);
         found.missing.0 += missing;
-        found.colder.0 += colder.min(missing);
-        found.cost_kcal +=
-            night * nights_missed(colder, config.bed_kg_days) / i64::from(config.bed_leaves.0);
-        found.comfort += worth(config, sleeper, LEAVES)
-            * nights_missed(missing, config.bed_kg_days)
-            / i64::from(config.bed_leaves.0);
+        found.colder.0 += cold_need;
+        found.cost_kcal += night * nights_missed(colder, config.bed_kg_days) / bed_full;
+        found.comfort +=
+            worth(config, sleeper, LEAVES) * nights_missed(missing, config.bed_kg_days) / bed_full;
+    };
+
+    weigh_sleeper(id, person);
+    let hut = hut_over(state, id);
+    let mut hut_sleepers_wind = 0i64;
+    let wind = if hut.is_some() {
+        wind_kcal_per_hour(config, person)
+    } else {
+        Kcal::ZERO
+    };
+    let mother = person.mother_id;
+    let father = person.father_id;
+    let partner = person.partner_id;
+
+    for other in &state.foragers {
+        if !other.alive || other.hearth != hearth {
+            continue;
+        }
+        if let Some(h) = hut
+            && hut_over(state, other.id) == Some(h)
+        {
+            hut_sleepers_wind += for_body(config, &other.nature, wind);
+        }
+        let is_child = other.mother_id == Some(id) || other.father_id == Some(id);
+        if is_child {
+            weigh_sleeper(other.id, other);
+        }
+        let is_parent = mother == Some(other.id) || father == Some(other.id);
+        let is_partner = partner == Some(other.id);
+        if is_parent || is_child || is_partner {
+            // Count once per relation (preserving `parents.chain(children).chain(partner)`).
+            let times = usize::from(is_parent) + usize::from(is_child) + usize::from(is_partner);
+            let picking = other
+                .task
+                .as_ref()
+                .is_some_and(|t| t.reason == ActionReason::GatheringLeaves);
+            let contrib = if picking {
+                leaf_load(config, &other.nature).0.max(other.leaves.0)
+            } else {
+                other.leaves.0
+            };
+            found.coming.0 += contrib * times as i32;
+        }
     }
-    if let Some(hut) = hut_over(state, id) {
+
+    let mut hut_place: Option<LeafPlace> = None;
+    if let Some(hut) = hut {
         let full = state.huts[hut].full_cover(config).0;
         let missing = state.huts[hut].leaves_missing(config);
-        let wind = wind_kcal_per_hour(config, person);
-        let sleepers = state
-            .foragers
-            .iter()
-            .filter(|p| p.alive && p.hearth == person.hearth && hut_over(state, p.id) == Some(hut))
-            .map(|p| for_body(config, &p.nature, wind))
-            .sum::<i64>();
+        if missing > 0 {
+            hut_place = Some(LeafPlace::Hut(hut));
+        }
         found.missing.0 += missing;
         found.colder.0 += missing;
-        found.cost_kcal +=
-            sleepers * i64::from(NIGHT_HOURS) * nights_missed(missing, cover_kg_days(config, full))
-                / i64::from(full);
+        found.cost_kcal += hut_sleepers_wind
+            * i64::from(NIGHT_HOURS)
+            * nights_missed(missing, cover_kg_days(config, full))
+            / i64::from(full);
     }
-    found.next = leaves_go(state, id).first().map(|&(place, _)| place);
+    found.next = best_cold.1.or(hut_place).or(best_soft.1);
     // The careful feel a thin bed sooner.
     found.cost_kcal = found.cost_kcal
         * i64::from(trait_factor(
@@ -301,24 +352,6 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
             person.nature.traits.conscientiousness,
         ))
         / 1_000;
-    let family = parents_at_hearth(&state.foragers, person)
-        .into_iter()
-        .chain(children_at_home(&state.foragers, person))
-        .chain(person.partner_id);
-    for other in family.map(|pid| &state.foragers[pid]) {
-        if !other.alive || other.hearth != person.hearth {
-            continue;
-        }
-        let picking = other
-            .task
-            .as_ref()
-            .is_some_and(|t| t.reason == ActionReason::GatheringLeaves);
-        found.coming.0 += if picking {
-            leaf_load(config, &other.nature).0.max(other.leaves.0)
-        } else {
-            other.leaves.0
-        };
-    }
     found
 }
 

@@ -415,7 +415,66 @@ fn sway(world_pos: vec3<f32>, height: f32) -> vec3<f32> {
     return world_pos + vec3<f32>(a * k + b * k * 0.25, 0.0, b * k * 0.3);
 }
 
+// As in wound.rs: a trunk of size 1 at its corners, half a metre under the ground and 3.2 m up, and
+// the width of a strip of bark.
+const TRUNK_LOW: f32 = 0.36;
+const TRUNK_HIGH: f32 = 0.26;
+const STRIP_WIDE: f32 = 0.055;
+const SIDE_ANGLE: f32 = 0.7853982;
+
+fn corner_m(up: f32, inst: InstanceIn) -> f32 {
+    return mix(TRUNK_LOW, TRUNK_HIGH, (up / inst.col1.y + 0.5) / 3.7) * inst.col2.x;
+}
+
+/// The way a strip of a wound faces at x across it, in the frame of the tree.
+fn wound_way(x: f32, inst: InstanceIn) -> f32 {
+    return inst.col0.y + x * STRIP_WIDE / corner_m(1.2, inst);
+}
+
+/// Bends a strip of bare wood round the eight sides of its trunk. What it needs to know is in the
+/// matrix, see `Trunk::wound`.
+fn wound_world(in: ModelIn, inst: InstanceIn) -> vec3<f32> {
+    let long = inst.col1.x;
+    let tip = inst.col2.z;
+    let up = inst.col0.z + select(long - tip + (in.pos.y - 1.0) * tip, in.pos.y * (long - tip), in.pos.y < 1.0);
+    // No two run out to the same side.
+    var x = in.pos.x + (inst.col0.w - 0.5) * 0.8 * max(in.pos.y - 1.0, 0.0);
+    var lift = in.pos.z + 0.004;
+    // No bark is left on the side where the next strip is off too.
+    let side = i32(floor((in.mat_kind - 6.0) * 4.0 + 0.5));
+    let beside = select(inst.col1.w, inst.col1.z, side == 1);
+    if (side > 0 && up < beside) {
+        x = clamp(x, -0.4, 0.4);
+        lift = -0.01;
+    }
+    let way = wound_way(x, inst);
+    let a = way + 16.0 * SIDE_ANGLE;
+    let off = a - floor(a / SIDE_ANGLE) * SIDE_ANGLE - SIDE_ANGLE * 0.5;
+    let out = corner_m(up, inst) * cos(SIDE_ANGLE * 0.5) / cos(off) + lift;
+    let turned = way + inst.col0.x;
+    return sway(inst.col3.xyz + vec3<f32>(sin(turned) * out, up, cos(turned) * out), up);
+}
+
+fn wound_normal(in: ModelIn, inst: InstanceIn) -> vec3<f32> {
+    var way = wound_way(in.pos.x, inst);
+    if (in.mat_kind < 6.1) {
+        // Wood is as flat as the side of the trunk it is on.
+        way = mix((floor(way / SIDE_ANGLE) + 0.5) * SIDE_ANGLE, way, 0.35);
+    }
+    let s = sin(way + inst.col0.x);
+    let c = cos(way + inst.col0.x);
+    let n = in.normal / vec3<f32>(STRIP_WIDE, max(inst.col1.x, 0.1), 1.0);
+    return normalize(vec3<f32>(c * n.x + s * n.z, n.y, c * n.z - s * n.x));
+}
+
+fn on_a_trunk(inst: InstanceIn) -> bool {
+    return inst.inst_color.w < -1.5;
+}
+
 fn instance_world(in: ModelIn, inst: InstanceIn) -> vec3<f32> {
+    if (on_a_trunk(inst)) {
+        return wound_world(in, inst);
+    }
     let model = mat4x4<f32>(inst.col0, inst.col1, inst.col2, inst.col3);
     var local_pos = in.pos;
     // Slight warm flicker on emissive campfire flame tips (keep ember bed steady).
@@ -432,9 +491,21 @@ fn vs_instanced(in: ModelIn, inst: InstanceIn) -> ModelOut {
     let model = mat4x4<f32>(inst.col0, inst.col1, inst.col2, inst.col3);
     let world_pos = instance_world(in, inst);
     var out: ModelOut;
-    // What is on a trunk is left out with its tree, whose size it is stretched to.
-    if (inst.inst_color.w < -1.5 && tree_in_the_way(inst.col3.xyz, length(inst.col2.xyz))) {
-        out.clip_pos = HIDDEN;
+    if (on_a_trunk(inst)) {
+        // Left out with its tree.
+        if (tree_in_the_way(inst.col3.xyz, inst.col2.x)) {
+            out.clip_pos = HIDDEN;
+            return out;
+        }
+        // A little nearer to the eye than the bark, or the two would flicker far away.
+        let nearer = mix(world_pos, u.eye_pos.xyz, 0.0012);
+        out.clip_pos = u.view_proj * vec4<f32>(nearer, 1.0);
+        out.world_pos = world_pos;
+        out.normal = wound_normal(in, inst);
+        let wood = in.mat_kind < 6.1;
+        out.color = in.color * select(vec3<f32>(1.0), inst.inst_color.xyz, wood);
+        out.mat_kind = select(0.0, 6.0 + inst.col2.y * 0.9, wood);
+        out.foliage = 0.0;
         return out;
     }
     out.clip_pos = u.view_proj * vec4<f32>(world_pos, 1.0);
@@ -498,6 +569,20 @@ fn fs_instanced(in: ModelOut) -> @location(0) vec4<f32> {
             albedo = albedo * mix(1.0, 0.42 + 0.85 * speck + 0.25 * clump, near);
             n = normalize(n + (vec3<f32>(leaf, fine, 1.0 - leaf) - 0.5) * 1.3 * near);
         }
+    }
+    if (in.mat_kind > 5.9) {
+        // Bare wood: the grain runs up the trunk, and it shines while it is wet.
+        let near = 1.0 - smoothstep(6.0, 30.0, distance(u.eye_pos.xyz, in.world_pos));
+        let p = in.world_pos;
+        let grain = noise3(p * vec3<f32>(95.0, 3.0, 95.0)) - 0.5;
+        let broad = noise3(p * vec3<f32>(24.0, 1.3, 24.0)) - 0.5;
+        albedo = albedo * (1.0 + (grain * 0.42 + broad * 0.34) * near);
+        let wet = fract(in.mat_kind) / 0.9;
+        n = normalize(n + vec3<f32>(grain, 0.0, broad) * 0.25 * near);
+        let view_v = normalize(u.eye_pos.xyz - p);
+        let shine = pow(max(dot(n, normalize(normalize(u.sun_dir.xyz) + view_v)), 0.0), 42.0);
+        let lit = lit_model(albedo, n, in) + sun_light() * shine * wet * 0.30 * sun_visible(p, n);
+        return vec4<f32>(finish_color(lit, p), 1.0);
     }
     return vec4<f32>(finish_color(lit_model(albedo, n, in), in.world_pos), 1.0);
 }

@@ -304,8 +304,8 @@ pub(crate) struct Alarm {
 /// A box round some places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Around {
-    low: PointCm,
-    high: PointCm,
+    pub(crate) low: PointCm,
+    pub(crate) high: PointCm,
 }
 
 impl Around {
@@ -934,6 +934,92 @@ impl Deers {
         self.pose_cs(deer, second * 100)
     }
 
+    /// The same at a hundredth of a second, when the deer's `herd` is already known.
+    pub(crate) fn pose_cs_in_herd(&self, herd: &Herd, deer: &Deer, cs: i64) -> Pose {
+        if let Some(dies) = deer.wound.and_then(|w| w.dies).filter(|&d| cs >= d) {
+            return Pose {
+                doing: Doing::Dead,
+                look: None,
+                ..self.pose_cs_in_herd(herd, deer, dies - 1)
+            };
+        }
+        let lying = |point| Pose {
+            point,
+            doing: Doing::Lying,
+            facing: (1, 0),
+            look: None,
+        };
+        if let Some((point, _)) = deer.hides {
+            return lying(point);
+        }
+        if deer.slot != BESIDE_MOTHER {
+            return herd.deer_pose(&self.land, deer, cs);
+        }
+        self.pose_cs(deer, cs)
+    }
+
+    /// If `deer` is guaranteed to hold one exact pose across `[start_cs, end_cs]`, returns it.
+    pub(crate) fn constant_pose_in(
+        &self,
+        herd: &Herd,
+        deer: &Deer,
+        start_cs: i64,
+        end_cs: i64,
+    ) -> Option<Pose> {
+        if deer.wound.and_then(|w| w.dies).is_some_and(|d| d <= end_cs) {
+            return None;
+        }
+        if let Some((point, _)) = deer.hides {
+            return Some(Pose {
+                point,
+                doing: Doing::Lying,
+                facing: (1, 0),
+                look: None,
+            });
+        }
+        if deer.slot == BESIDE_MOTHER {
+            return None;
+        }
+        let s0 = start_cs.div_euclid(100);
+        let s1 = end_cs.div_euclid(100) + 1;
+        let i = herd.stay(s0);
+        if herd.stay(s1) != i {
+            return None;
+        }
+        let stay = &herd.plan[i];
+        if !self.land.is_ground(stay.node) {
+            return None;
+        }
+        if herd
+            .path(&self.land, i, deer, true)
+            .is_some_and(|p| s0 < p.arrives)
+        {
+            return None;
+        }
+        let there = herd
+            .path(&self.land, i, deer, false)
+            .as_ref()
+            .map_or(stay.from, |p| p.arrives);
+        let late = i64::from(hash(deer.id, i64::from(stay.node), 9)) % SPREAD_SECONDS;
+        let fed0 = stay.fed(there, s0, late);
+        let fed1 = stay.fed(there, s1, late);
+        if fed0 == fed1 {
+            return Some(herd.deer_pose(&self.land, deer, start_cs));
+        }
+        let turn0 = fed0 / TURN_SECONDS;
+        if turn0 == fed1 / TURN_SECONDS {
+            if turn0 == 0 {
+                return Some(herd.deer_pose(&self.land, deer, start_cs));
+            }
+            let from = herd.place(&self.land, stay, deer, turn0 - 1);
+            let to = herd.place(&self.land, stay, deer, turn0);
+            if (fed0 % TURN_SECONDS) * STEP >= i64::from(distance(from, to).0) {
+                return Some(herd.deer_pose(&self.land, deer, start_cs));
+            }
+        }
+        None
+    }
+
     /// The same at a hundredth of a second.
     pub fn pose_cs(&self, deer: &Deer, cs: i64) -> Pose {
         if let Some(dies) = deer.wound.and_then(|w| w.dies).filter(|&d| cs >= d) {
@@ -1010,6 +1096,22 @@ impl Deers {
     /// The middle of a group.
     pub fn centre(&self, herd: &Herd, second: i64) -> PointCm {
         herd.centre(&self.land, second)
+    }
+
+    /// The groups whose middle may be within `reach` of a place at some time from second `from` to
+    /// `to`, and some that are further off.
+    pub(crate) fn herds_near(
+        &self,
+        place: PointCm,
+        reach: i64,
+        (from, to): (i64, i64),
+    ) -> impl Iterator<Item = &Herd> {
+        let place = Around {
+            low: place,
+            high: place,
+        };
+        let near = move |h: &&Herd| h.comes_near(&self.land, (from, to), &place, reach);
+        self.herds.iter().filter(near)
     }
 
     /// Where every deer of a group is at `second`, noted on each as the start of a new stay.

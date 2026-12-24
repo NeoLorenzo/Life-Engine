@@ -141,6 +141,9 @@ pub struct Pose {
     pub doing: Doing,
 }
 
+/// Spatial grid cell width for [`Hares::poses_near`] lookups (500 m).
+const HARE_GRID_CM: i32 = 50_000;
+
 /// All hares of the valley, in order of id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hares {
@@ -149,6 +152,11 @@ pub struct Hares {
     pub next_id: u32,
     pub born: i64,
     pub died: i64,
+    spot_hares: Vec<Vec<u16>>,
+    grid_cells: Vec<Vec<u16>>,
+    grid_across: i32,
+    indexed_len: usize,
+    indexed_last_id: Option<u32>,
 }
 
 /// Where a moment falls in the hares' day.
@@ -392,17 +400,37 @@ impl HareLand {
         found
     }
 
-    /// The spots whose hares somebody walking from `a` to `b` may come close to.
-    fn spots_met(&self, a: PointCm, b: PointCm) -> Vec<u16> {
-        let mut met: Vec<u16> = Vec::new();
+    /// Appends the spots whose hares somebody walking from `a` to `b` may come close to,
+    /// along with `(along, whole)` along the segment so callers avoid recomputing `away_from_line`.
+    fn spots_met_into(
+        &self,
+        a: PointCm,
+        b: PointCm,
+        seg: usize,
+        out: &mut Vec<(u16, usize, i64, i64)>,
+    ) {
+        let start_len = out.len();
+        let whole = i64::from(distance(a, b).0);
+        let pad = MEET_CM as i32;
+        let min_x = a.x.0.min(b.x.0) - pad;
+        let max_x = a.x.0.max(b.x.0) + pad;
+        let min_y = a.y.0.min(b.y.0) - pad;
+        let max_y = a.y.0.max(b.y.0) + pad;
         for cell in self.cells_between(a, b, 0) {
             for &spot in &self.cells[cell].spots {
-                if away_from_line(self.spot(spot), a, b).0 <= MEET_CM && !met.contains(&spot) {
-                    met.push(spot);
+                let p = self.spot(spot);
+                if p.x.0 < min_x || p.x.0 > max_x || p.y.0 < min_y || p.y.0 > max_y {
+                    continue;
+                }
+                if out[start_len..].iter().any(|&(s, _, _, _)| s == spot) {
+                    continue;
+                }
+                let (off, along, w) = away_from_line_with_whole(p, a, b, whole);
+                if off <= MEET_CM {
+                    out.push((spot, seg, along, w));
                 }
             }
         }
-        met
     }
 
     const fn longest_run(&self) -> i32 {
@@ -788,12 +816,19 @@ impl Hare {
 impl Hares {
     /// Fills the land with as many hares as it can feed, of every age.
     pub fn new(config: &ValleyConfig, land: HareLand) -> Self {
+        let max_cm = (land.cells_across * CELL_CM).max(HARE_GRID_CM);
+        let grid_across = (max_cm / HARE_GRID_CM + 2).max(1);
         let mut hares = Self {
             land: Arc::new(land),
             list: Vec::new(),
             next_id: 0,
             born: 0,
             died: 0,
+            spot_hares: Vec::new(),
+            grid_cells: Vec::new(),
+            grid_across,
+            indexed_len: usize::MAX,
+            indexed_last_id: None,
         };
         let mut rng = RngStream::for_substream(config.seed, StreamKind::Hares { day: 0 });
         let starts: Vec<u16> = (0..hares.land.spots.len() as u16)
@@ -829,7 +864,149 @@ impl Hares {
             hares.list.push(hare);
         }
         hares.born = hares.list.len() as i64;
+        hares.reindex();
         hares
+    }
+
+    /// The same land with this one hare on it.
+    pub fn only(&self, hare: Hare) -> Self {
+        let mut hares = Self {
+            land: self.land.clone(),
+            list: vec![hare],
+            next_id: 0,
+            born: 0,
+            died: 0,
+            spot_hares: Vec::new(),
+            grid_cells: Vec::new(),
+            grid_across: self.grid_across,
+            indexed_len: usize::MAX,
+            indexed_last_id: None,
+        };
+        hares.reindex();
+        hares
+    }
+
+    #[inline]
+    fn is_indexed(&self) -> bool {
+        self.indexed_len == self.list.len()
+            && self.indexed_last_id == self.list.last().map(|h| h.id)
+            && !self.grid_cells.is_empty()
+    }
+
+    /// Rebuilds spatial and per-spot hare lookup indices from `self.list`.
+    pub(crate) fn reindex(&mut self) {
+        let spots = self.land.spots.len();
+        if self.spot_hares.len() != spots {
+            self.spot_hares.resize_with(spots, Vec::new);
+        } else {
+            for v in &mut self.spot_hares {
+                v.clear();
+            }
+        }
+        let across = self.grid_across.max(1);
+        let total = (across * across) as usize;
+        if self.grid_cells.len() != total {
+            self.grid_cells.resize_with(total, Vec::new);
+        } else {
+            for v in &mut self.grid_cells {
+                v.clear();
+            }
+        }
+        let pad = SPOT_RADIUS_CM + 100;
+        let cell_of = |v: i32| v.div_euclid(HARE_GRID_CM).clamp(0, across - 1);
+        for (i, hare) in self.list.iter().enumerate() {
+            let idx = i as u16;
+            let mut min_x = i32::MAX;
+            let mut min_y = i32::MAX;
+            let mut max_x = i32::MIN;
+            let mut max_y = i32::MIN;
+            for &s in &hare.round {
+                let sv = &mut self.spot_hares[usize::from(s)];
+                if sv.last() != Some(&idx) {
+                    sv.push(idx);
+                }
+                let p = self.land.spot(s);
+                min_x = min_x.min(p.x.0);
+                min_y = min_y.min(p.y.0);
+                max_x = max_x.max(p.x.0);
+                max_y = max_y.max(p.y.0);
+            }
+            if let Some(f) = &hare.flight {
+                for p in [f.from, f.by, f.to] {
+                    min_x = min_x.min(p.x.0);
+                    min_y = min_y.min(p.y.0);
+                    max_x = max_x.max(p.x.0);
+                    max_y = max_y.max(p.y.0);
+                }
+            }
+            if let Some(snare) = hare.snare {
+                min_x = min_x.min(snare.at.x.0);
+                min_y = min_y.min(snare.at.y.0);
+                max_x = max_x.max(snare.at.x.0);
+                max_y = max_y.max(snare.at.y.0);
+            }
+            let (c0, c1) = (cell_of(min_x - pad), cell_of(max_x + pad));
+            let (r0, r1) = (cell_of(min_y - pad), cell_of(max_y + pad));
+            for r in r0..=r1 {
+                let row = (r * across) as usize;
+                for c in c0..=c1 {
+                    self.grid_cells[row + c as usize].push(idx);
+                }
+            }
+        }
+        self.indexed_len = self.list.len();
+        self.indexed_last_id = self.list.last().map(|h| h.id);
+    }
+
+    fn index_flight(&mut self, i: usize) {
+        if !self.is_indexed() {
+            return;
+        }
+        let Some(f) = &self.list[i].flight else {
+            return;
+        };
+        let across = self.grid_across.max(1);
+        let pad = SPOT_RADIUS_CM + 100;
+        let cell_of = |v: i32| v.div_euclid(HARE_GRID_CM).clamp(0, across - 1);
+        let min_x = f.from.x.0.min(f.by.x.0).min(f.to.x.0);
+        let max_x = f.from.x.0.max(f.by.x.0).max(f.to.x.0);
+        let min_y = f.from.y.0.min(f.by.y.0).min(f.to.y.0);
+        let max_y = f.from.y.0.max(f.by.y.0).max(f.to.y.0);
+        let (c0, c1) = (cell_of(min_x - pad), cell_of(max_x + pad));
+        let (r0, r1) = (cell_of(min_y - pad), cell_of(max_y + pad));
+        let idx = i as u16;
+        for r in r0..=r1 {
+            let row = (r * across) as usize;
+            for c in c0..=c1 {
+                let cell = &mut self.grid_cells[row + c as usize];
+                if let Err(pos) = cell.binary_search(&idx) {
+                    cell.insert(pos, idx);
+                }
+            }
+        }
+    }
+
+    /// If `hare` is guaranteed to lie stationary in its hollow across `[s0, s1]`, returns that pose.
+    pub(crate) fn constant_pose_in(
+        &self,
+        config: &ValleyConfig,
+        hare: &Hare,
+        s0: i64,
+        s1: i64,
+    ) -> Option<Pose> {
+        if hare.flight.is_some() || hare.snare.is_some() {
+            return None;
+        }
+        if let (Time::Day(d0), Time::Day(d1)) = (time_at(config, s0), time_at(config, s1))
+            && d0 == d1
+        {
+            let spot = hare.spot(hare.phase, d0);
+            return Some(Pose {
+                point: hare.hollow(&self.land, spot),
+                doing: Doing::Resting,
+            });
+        }
+        None
     }
 
     /// Where a hare is at a second of the run, and what it is doing.
@@ -869,6 +1046,7 @@ impl Hares {
         if let (pose, Some(step)) = hare.pose_at(&land, time, cs) {
             hare.snare = None;
             hare.flee(&land, cs, pose.point, step);
+            self.index_flight(i);
         }
     }
 
@@ -895,10 +1073,46 @@ impl Hares {
     ) -> impl Iterator<Item = (&'a Hare, Pose)> + 'a {
         let time = time_at(config, second);
         let step = time.step();
-        self.list
-            .iter()
-            .filter(move |h| h.may_be_near(&self.land, step, place, reach))
-            .map(move |h| (h, h.pose_at(&self.land, time, second * 100).0))
+        let mut out: Vec<(&'a Hare, Pose)> = Vec::new();
+        if self.is_indexed() {
+            let across = self.grid_across;
+            let pad = reach as i32;
+            let cell_of = |v: i32| v.div_euclid(HARE_GRID_CM).clamp(0, across - 1);
+            let (c0, c1) = (cell_of(place.x.0 - pad), cell_of(place.x.0 + pad));
+            let (r0, r1) = (cell_of(place.y.0 - pad), cell_of(place.y.0 + pad));
+            if c0 == c1 && r0 == r1 {
+                let cell = &self.grid_cells[(r0 * across + c0) as usize];
+                for &idx in cell {
+                    let h = &self.list[usize::from(idx)];
+                    if h.may_be_near(&self.land, step, place, reach) {
+                        out.push((h, h.pose_at(&self.land, time, second * 100).0));
+                    }
+                }
+            } else {
+                let mut cands: Vec<u16> = Vec::with_capacity(32);
+                for r in r0..=r1 {
+                    let row = (r * across) as usize;
+                    for c in c0..=c1 {
+                        cands.extend_from_slice(&self.grid_cells[row + c as usize]);
+                    }
+                }
+                cands.sort_unstable();
+                cands.dedup();
+                for idx in cands {
+                    let h = &self.list[usize::from(idx)];
+                    if h.may_be_near(&self.land, step, place, reach) {
+                        out.push((h, h.pose_at(&self.land, time, second * 100).0));
+                    }
+                }
+            }
+        } else {
+            for h in &self.list {
+                if h.may_be_near(&self.land, step, place, reach) {
+                    out.push((h, h.pose_at(&self.land, time, second * 100).0));
+                }
+            }
+        }
+        out.into_iter()
     }
 
     /// Whether any hare goes along a run on its round.
@@ -992,28 +1206,22 @@ pub(crate) fn pass_quietly(
     flush_cm: i64,
     looks: bool,
 ) -> Option<(Minute, u32)> {
+    if !state.hares.is_indexed() {
+        state.hares.reindex();
+    }
     let land = Arc::clone(&state.hares.land);
-    let mut met: Vec<(u16, usize)> = Vec::new();
+    let mut raw_met: Vec<(u16, usize, i64, i64)> = Vec::new();
     for (i, pair) in way.windows(2).enumerate() {
         let (a, b) = (pair[0].0, pair[1].0);
-        met.extend(land.spots_met(a, b).into_iter().map(|spot| (spot, i)));
+        land.spots_met_into(a, b, i, &mut raw_met);
     }
-    // The hares that ever come to each of those spots.
-    let mut visitors: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
-    for &(spot, _) in &met {
-        visitors.entry(spot).or_insert_with(|| {
-            let hares = state.hares.list.iter().enumerate();
-            hares
-                .filter(|(_, hare)| hare.round.contains(&spot))
-                .map(|(i, _)| i)
-                .collect()
-        });
+    if raw_met.is_empty() {
+        return None;
     }
-    let mut met: Vec<(Minute, u16, usize)> = met
+    let mut met: Vec<(Minute, u16, usize)> = raw_met
         .into_iter()
-        .map(|(spot, i)| {
-            let ((a, start), (b, end)) = (way[i], way[i + 1]);
-            let (_, along, whole) = away_from_line(land.spot(spot), a, b);
+        .map(|(spot, i, along, whole)| {
+            let ((_, start), (_, end)) = (way[i], way[i + 1]);
             let at = minute.0 * 60 + (start + (end - start) * along / whole.max(1)) / 1_000;
             (Minute(at.div_euclid(60)), spot, i)
         })
@@ -1021,13 +1229,17 @@ pub(crate) fn pass_quietly(
     if looks {
         met.sort_by_key(|m| m.0);
     }
-    for (when, spot, i) in met {
+    let mut fled_indices: Vec<usize> = Vec::new();
+    let mut seen_res = None;
+    'outer: for (when, spot, i) in met {
         let (a, b) = (way[i].0, way[i + 1].0);
         let second = when.0 * 60;
         let time = time_at(&state.config, second);
         let step = time.step();
-        for &hare in &visitors[&spot] {
-            let hare = &mut state.hares.list[hare];
+        let visitors_len = state.hares.spot_hares[usize::from(spot)].len();
+        for vi in 0..visitors_len {
+            let hare_idx = usize::from(state.hares.spot_hares[usize::from(spot)][vi]);
+            let hare = &mut state.hares.list[hare_idx];
             if hare.spot(hare.phase, step) != spot && hare.spot(hare.phase, step + 1) != spot {
                 continue;
             }
@@ -1048,7 +1260,8 @@ pub(crate) fn pass_quietly(
                 _ => 0,
             };
             if looks && when > minute && away_from_line(pose.point, a, b).0 < seen_from {
-                return Some((when, hare.id));
+                seen_res = Some((when, hare.id));
+                break 'outer;
             }
             if hare.spot(hare.phase, at_step) == spot
                 && away_from_line(pose.point, a, b).0 <= flush_cm
@@ -1056,15 +1269,25 @@ pub(crate) fn pass_quietly(
                 // It will not come by the trap that would have caught it.
                 hare.snare = None;
                 hare.flee(&land, second * 100, pose.point, at_step);
+                fled_indices.push(hare_idx);
             }
         }
     }
-    None
+    for idx in fled_indices {
+        state.hares.index_flight(idx);
+    }
+    seen_res
 }
 
 /// How far `p` lies from the line `a`–`b` in cm, and how far along the line its nearest point is.
+#[inline]
 pub(crate) fn away_from_line(p: PointCm, a: PointCm, b: PointCm) -> (i64, i64, i64) {
     let whole = i64::from(distance(a, b).0);
+    away_from_line_with_whole(p, a, b, whole)
+}
+
+#[inline]
+fn away_from_line_with_whole(p: PointCm, a: PointCm, b: PointCm, whole: i64) -> (i64, i64, i64) {
     if whole == 0 {
         return (i64::from(distance(p, a).0), 0, 0);
     }
@@ -1160,6 +1383,7 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
     }
 
     if !is_warm_half(config, minute) {
+        state.hares.reindex();
         return;
     }
     let mut males = vec![false; land.spots.len()];
@@ -1211,6 +1435,7 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
             snare: None,
         });
     }
+    state.hares.reindex();
 }
 
 #[cfg(test)]
