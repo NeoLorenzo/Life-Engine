@@ -1322,27 +1322,68 @@ had no clothes yet. The weather was not softened for this.
 no difference. Nobody knows clothes in the first winter, and later few have them. Most learn of the cape, but a valley takes only
 45 to 59 deer in ten years, a cape of hare skins has to be sewn, and in most valleys only a few people wear one.
 
-**Ten years of 90 days**, joined with burial, wear and evenings by the fire (`67dae83`), with weather and clothes:
+**Ten years of 90 days**, joined with burial, wear and evenings by the fire (`67dae83`), with weather and clothes, at `b9f216a`:
 
 | Year | Seed 1: alive (frozen, starved, thirst, other) | Seed 2 | Seed 3 |
 | --- | --- | --- | --- |
-| 1 | 35 (10, 0, 0, 0) | 27 (13, 1, 0, 0) | 39 (5, 0, 0, 1) |
-| 2 | 38 (2, 0, 1, 0) | 31 (0, 0, 0, 2) | 34 (6, 1, 1, 3) |
-| 3 | 31 (4, 2, 0, 1) | 37 (0, 0, 0, 2) | 5 (12, 12, 3, 2) |
-| 4 | 6 (17, 4, 4, 1) | 35 (0, 0, 0, 4) | 5 (0, 0, 0, 0) |
-| 5 | 6 (0, 0, 0, 0) | 39 (1, 0, 0, 2) | 6 (0, 0, 0, 0) |
-| 6 | 7 (0, 0, 0, 0) | 40 (1, 0, 0, 1) | 6 (0, 0, 0, 0) |
-| 7 | 6 (0, 0, 0, 1) | 42 (0, 0, 0, 3) | 6 (0, 0, 0, 0) |
-| 8 | 6 (2, 0, 0, 0) | 37 (10, 0, 1, 0) | 4 (2, 1, 0, 0) |
-| 9 | 6 (1, 0, 0, 0) | 37 (3, 0, 0, 1) | 3 (0, 0, 0, 1) |
-| 10 | 8 (0, 0, 0, 0) | 3 (20, 10, 7, 1) | 4 (0, 0, 0, 0) |
-| All | 36, 6, 5, 3 | 48, 11, 8, 16 | 25, 14, 4, 7 |
+| 1 | 34 (11, 0, 0, 0) | 30 (12, 0, 0, 0) | 39 (5, 0, 0, 1) |
+| 2 | 36 (0, 2, 1, 1) | 36 (0, 0, 0, 0) | 26 (8, 6, 3, 1) |
+| 3 | 16 (7, 10, 3, 2) | 41 (0, 0, 0, 1) | 4 (5, 12, 3, 3) |
+| 4 | 7 (2, 7, 2, 0) | 41 (0, 0, 0, 2) | 4 (0, 0, 0, 0) |
+| 5 | 6 (0, 0, 0, 1) | 17 (14, 8, 5, 2) | 6 (0, 0, 0, 0) |
+| 6 | 6 (0, 0, 0, 0) | 18 (0, 0, 0, 0) | 6 (0, 0, 0, 0) |
+| 7 | 5 (1, 0, 0, 1) | 20 (0, 0, 0, 0) | 6 (0, 0, 0, 0) |
+| 8 | 6 (1, 0, 0, 0) | 16 (4, 0, 0, 0) | 7 (0, 0, 0, 1) |
+| 9 | 7 (0, 0, 0, 0) | 18 (0, 0, 0, 0) | 7 (0, 0, 0, 1) |
+| 10 | 7 (0, 0, 0, 0) | 5 (9, 3, 1, 2) | 8 (0, 0, 0, 0) |
+| All | 22, 19, 6, 5 | 39, 11, 6, 7 | 18, 18, 6, 7 |
 | `67dae83`, without weather | 29 alive | 44 alive | 57 alive |
 
-Without weather 65 starved in the three valleys together; with it 31 starved and 109 froze. Of the 109, 95 froze between days 40
-and 69 of a year and 28 in the first winter. Each valley lost most of its people in one bad winter (the fourth, the tenth and the
-third), when cold, hunger and thirst came together.
-Three valleys show how large the toll is, not which year it falls in.
+Without weather 65 starved in the three valleys together; with it 48 starved and 79 froze. Of the 79, 66 froze between days 40
+and 69 of a year and 28 in the first winter. Each valley still lost most of its people in poor nut years (seed 1 in the third and
+fourth, seed 2 in the fifth and tenth, seed 3 in the second and third), when cold, hunger and thirst came together. Before `b9f216a`
+109 froze and 31 starved, and 8, 3 and 4 were alive at the end: turning back when chilled saved people from the cold, not the
+valleys. Three valleys show how large the toll is, not which year it falls in.
+
+**The three collapse winters, person by person** (at `5763f6c`: seed 1 year 4, seed 2 year 10, seed 3 year 3; 93 deaths). 49 froze,
+26 starved, 14 died of thirst and 4 of something else.
+
+- *A fault, mended in `b9f216a`.* 12 of the 38 frozen from 4 years up died on the way to or from asking another camp for food. They
+  had set out while warm and did not turn round when chilled, though a fire burned at home. Now they do.
+- *The rest froze at home or on the way there*, 17 beside a dead fire. In a winter night of 15 to 17 hours a fire burns about a kg an
+  hour. People came home at dusk with 8 to 16 kg, so it went out 2 to 8 hours before dawn. Dead wood was never short: 40 t or more lay
+  within 300 m. The hungry look for food first, and people are hungry from about 90% of their fat.
+- *Beds and roofs* went as the winter wore on. None of the 38 had a full bed of leaves, 2 had one of hare skins, and 23 had no roof. When a camp moves both stay
+  behind. Who has less than a quarter of their fat left looks for food before leaves, and by late winter the leaves have rotted.
+- *A fire alone is not enough* for somebody naked and nearly without fat: they shiver less, and cool slowly beside it.
+- *Thirst.* All 14 were children of 0.2 to 2.6 years whose mother was dead. They cannot walk to water, and only a mother's milk or
+  being carried there gives them any. Nobody older died of thirst. People drink from a frozen lake as if it were open.
+- *Afterwards* one or two women are left. They are well fed, but a woman bears a child about every 2.75 years while the last one
+  lives, several of the children die, and those that live are 8 at most by the end of the run. So nobody new becomes a parent.
+
+**Wood for the night before food** (`6946070`, after the table above). Whoever expects a night that would freeze them, and has too little
+wood at home to last until dawn, now fetches wood before they look for food. Those with a quarter of their fat or less, or with a
+family to feed at once, keep the old order. Counted once, from traces of the same three valleys: 75 froze, 56 starved and 19 died of
+thirst in ten years, and 3, 10 and 5 were alive at the end. The fingerprints, the whole core suite and clippy were not run with it.
+
+*Fires still go out*: 167 times in the frost against 186, and 1,172 dark hours against 1,310 (camps only). At noon before such a night,
+the people of those camps (706 person-days) did not fetch wood because
+
+- 437 did not expect to freeze: they judge by the last nights and by their bed and roof;
+- 179 thought there was enough. The pile did cover the night at noon, but in the afternoon the fire burned 4 to 8 kg of it;
+- 65 had a quarter of their fat or less, 17 had a family to feed, and 8 were chilled and warming up.
+
+*Who still froze beside a dead fire*: 28 of the 57 frozen from 4 years up. 21 had a quarter of their fat or less. The other 7 had 56 t
+of wood or more within 300 m, and all lived alone. Four of them died in air of 7 to 12 degrees, two of these soaked. Three died in
+colder weeks, after 6 to 16 hours of their last day "warming up", two of them with no fire and no wood at all. That is a fault, not
+yet mended: `away_from_the_weather` sends the chilled to their bed even when they have no wood. It lets them out to fetch some only
+if they have no bed worth the name.
+
+**Hides in ten years** (seeds 1 to 3). Of 13, 81 and 13 deer hides 10, 59 and 7 were taken, and 3, 22 and 6 rotted with the carcass. 3, 55
+and 6 were sewn or lost with their owner, and 7, 4 and 1 were still kept. None became bedding; only hare skins do. On 23 frosty
+person-days somebody who knew the cape had a deer hide and no cape yet; whether they were at work on it was not looked at. Two
+people froze who knew the cape and had 27 and 12 hare skins in their bed. A hare skin is 8 dm2 and a cape takes 100, so a dozen must
+be sewn together, and neither knew the awl. Nobody can wrap a loose skin round themselves: the simulation has no such thing.
 
 **A small camp until midwinter** (8 founders, seeds 1 to 4, 40 days, no births): 8, 7, 8 and 8 alive. Everybody had a bed and,
 in a camp, a fire; nobody had clothes or a roof. By day 20 they had 120,000 to 174,000 kcal of nuts. In the frost they burn 32,000

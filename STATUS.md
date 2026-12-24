@@ -285,7 +285,9 @@ turns it off.
 - `clothes.rs` capes, leggings, shoes and tunics of hide, learned step by step with awl, bone needle and sinew thread, sewn in
   real hours, worn out, passed on to an heir and drawn on the person.
 - **People die of the cold.** Of about 42 people 12 to 36 are alive after 90 days, against 41 to 44 without weather. After ten
-  years of 90 days seeds 1 to 3 have 8, 3 and 4 alive, against 29, 44 and 57 without weather: 109 froze, 31 starved. Each valley
-  lost most of its people in one bad winter. The frozen are mostly naked. Clothes hardly help, since hides are scarce.
+  years of 90 days seeds 1 to 3 have 7, 5 and 8 alive, against 29, 44 and 57 without weather: 79 froze, 48 starved. Each valley
+  lost most of its people in winters after poor nut years. CALIBRATION 19.16 tells who died in them and why. These
+  numbers are from before `6946070` (wood for the night before food); the histories are not yet recorded with it.
+  The frozen are mostly naked. Clothes hardly help, since hides are scarce.
 - `cargo run --release -p valley-cli --example weather_toll -- [calm] 90 1 2 3` counts who dies and of what.
 - Left out: see the end of the spec.
