@@ -340,7 +340,7 @@ fn the_hands_fill_at_the_rate_people_pick() {
                 .sum();
             assert_eq!(
                 has,
-                due.min(whole),
+                due.clamp(0, whole),
                 "{kind:?} of {id} at {:?}",
                 state.minute
             );

@@ -2000,6 +2000,14 @@ fn wake_up(
         (eaten.taken_kcal, eaten.taken)
     };
     count_eaten(&mut state.today.eaten, &eaten_lots);
+    // Nuts for the store are still in their shells, those picked to eat are not.
+    if state.foragers[id].store_trip
+        && (ended_task.as_ref()).is_none_or(|t| t.kind != TaskKind::Nuts)
+    {
+        let nuts = |l: &&FoodLot| l.food == FoodKind::Nuts && !l.from_store;
+        let nuts = eaten_lots.iter().filter(nuts);
+        state.foragers[id].to_crack += nuts.map(|l| i64::from(l.kcal.0)).sum::<i64>();
+    }
     let raw = if keeps_food {
         0
     } else {

@@ -13,6 +13,7 @@ use valley_core::engine::{
 };
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::forager::{Good, Work, choose_work, decide_task};
+use valley_core::gathering::picked;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;
 use valley_core::lore::{SKILL_RULES, Skill, SkillRule};
@@ -411,6 +412,35 @@ fn picks_for_store_and_to_eat(s: &ValleyState) -> (i64, i64) {
     p.energy_kcal = Kcal(p.nature.hungry_below_kcal.0 - 500);
     p.hungry = true;
     (rate(s, TaskKind::Store), rate(&hungry, TaskKind::Nuts))
+}
+
+#[test]
+fn whoever_eats_nuts_while_picking_for_the_store_cracks_them_first() {
+    // What they pick in the ten minutes after eating `kcal` out of their hands.
+    let picks_after = |kcal: i32| {
+        let mut s = beside_a_hazel();
+        let p = &mut s.foragers[0];
+        p.store_trip = true;
+        p.energy_kcal.0 -= kcal;
+        p.carried = vec![FoodLot::new(FoodKind::Nuts, Kcal(1_000), s.minute)];
+        let s = step_valley(&s, Minute(s.minute.0 + 1));
+        let p = &s.foragers[0];
+        assert_eq!(carried_kcal(&p.carried), 1_000 - i64::from(kcal));
+        let task = p.task.as_ref().unwrap();
+        assert_eq!(task.kind, TaskKind::Store);
+        let end = Minute(s.minute.0 + 10);
+        let has: i64 = (picked(&s, 0, end).iter())
+            .map(|share| i64::from(share.takes))
+            .sum();
+        (has, i64::from(task.production_per_hour))
+    };
+    let (fed, rate) = picks_after(0);
+    let (ate, _) = picks_after(600);
+    // 600 kcal of nuts take a tenth of an hour to crack.
+    assert!(
+        (fed - ate - rate / 10).abs() <= 1,
+        "{fed}, then {ate} at {rate} an hour"
+    );
 }
 
 #[test]

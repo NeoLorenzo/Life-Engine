@@ -723,7 +723,12 @@ pub struct Forager {
     pub seconds_today: TaskSeconds,
     pub seconds_worked: TaskSeconds,
     pub heard_terms: Option<HeardTerms>,
+    /// Sixtieths of a kcal left over from the last time they picked, or below 0 as long as they are
+    /// behind.
     pub pick_remainder: i64,
+    /// Nuts in kcal that they ate out of their hands while picking for the store. Cracking those
+    /// comes off the next picking.
+    pub to_crack: i64,
     pub gather_remainder: i64,
     pub fire_hour: Option<i64>,
     pub warm: bool,
