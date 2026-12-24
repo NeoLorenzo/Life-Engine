@@ -5,9 +5,9 @@ use valley_core::calendar::in_window;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::{Building, Structure};
-use valley_core::cord::tied_cm;
+use valley_core::cord::{food_load, tied_cm};
 use valley_core::engine::{Forager, ValleyState, step_valley};
-use valley_core::food::{FoodKind, FoodLot, carried_kcal};
+use valley_core::food::{FoodKind, FoodLot, carried_kcal, kcal_per_kg_of};
 use valley_core::forager::{decide_task, has_store_need};
 use valley_core::homes::MovePlan;
 use valley_core::invariants::check_valley_invariants;
@@ -441,14 +441,6 @@ fn whoever_moves_home_goes_back_for_the_rest_of_their_food() {
     open_the_books(&mut s);
     let stored = |s: &ValleyState| -> i64 { s.foragers.iter().map(|p| store_kcal(&p.store)).sum() };
     let packed = after(&s, 1);
-    println!(
-        "{:?}",
-        packed
-            .foragers
-            .iter()
-            .map(|p| (p.hearth, p.move_to, p.on_the_move))
-            .collect::<Vec<_>>()
-    );
     assert!(
         packed
             .foragers
@@ -483,6 +475,27 @@ fn the_hungry_go_back_for_food_they_left_but_not_for_a_handful() {
     };
     assert!(goes(60_000));
     assert!(!goes(20));
+}
+
+#[test]
+fn nobody_carries_off_a_heap_in_crumbs() {
+    let mut s = camp(1, 0);
+    let p = &mut s.foragers[0];
+    p.position = east(p.hearth, 250);
+    // With these in their hands what still fits is less than a gram.
+    let mut lots = nuts(100_000);
+    lots.push(FoodLot::new(FoodKind::Nuts, Kcal(3_003), Minute(MORNING)));
+    p.left_food = vec![LeftFood {
+        at: p.position,
+        lots,
+    }];
+    open_the_books(&mut s);
+    let s = after(&s, 1);
+    let p = &s.foragers[0];
+    assert!(!p.carried.is_empty());
+    assert!(p.carried.len() <= 3, "{} lots", p.carried.len());
+    let fits = kcal_per_kg_of(&s.config, FoodKind::Nuts).0 * food_load(&s.config, p).0;
+    assert!(carried_kcal(&p.carried) <= i64::from(fits));
 }
 
 #[test]

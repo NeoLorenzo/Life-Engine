@@ -8,7 +8,7 @@ use crate::calendar::{day_of_year, last_window_start_minute, window_days, years_
 use crate::config::ValleyConfig;
 use crate::cooking::Structure;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
-use crate::food::{FoodKind, add_lots, kcal_per_kg_of, ready_kcal, take_oldest};
+use crate::food::{FoodKind, FoodLot, add_lots, kcal_per_kg_of, ready_kcal, take_oldest};
 use crate::forager::ceil_div;
 use crate::huts::{Tier, added_ties, hut_ties};
 use crate::kin::closeness;
@@ -531,13 +531,14 @@ pub fn food_load(config: &ValleyConfig, person: &Forager) -> Kg {
     holds.min(person.nature.load_capacity_kg)
 }
 
-/// Grams of food more that someone can carry.
+/// Grams of food more that someone can carry. The least crumb weighs a gram, or there would be room
+/// for one more for ever.
 fn food_room_grams(config: &ValleyConfig, person: &Forager) -> i64 {
-    let held: i64 = person
-        .carried
-        .iter()
-        .map(|lot| i64::from(lot.kcal.0) * 1_000 / i64::from(kcal_per_kg_of(config, lot.food).0))
-        .sum();
+    let grams = |lot: &FoodLot| {
+        let kcal_per_kg = i128::from(kcal_per_kg_of(config, lot.food).0);
+        ceil_div(i128::from(lot.kcal.0) * 1_000, kcal_per_kg)
+    };
+    let held: i64 = person.carried.iter().map(grams).sum();
     (i64::from(food_load(config, person).0) * 1_000 - held).max(0)
 }
 
