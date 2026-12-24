@@ -53,7 +53,7 @@ use crate::shots::Mark;
 use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
 use crate::store_tiers::{StoreTier, is_full, next_known, room_kcal};
-use crate::stores::{day_kcal, store_kcal};
+use crate::stores::{day_kcal, store_kcal, unshelled_per_hour};
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, loaded_speed};
 use crate::tidy::{Mess, mess_bearable};
 use crate::trade::{buying_pays, known_terms, selling_pays, spare_wood, wanted_wood};
@@ -1509,6 +1509,7 @@ struct BushSearch<'v, 'a> {
     daylight: i64,
     pick_cost: i32,
     floor: Score,
+    for_store: bool,
 }
 
 impl BushSearch<'_, '_> {
@@ -1517,6 +1518,10 @@ impl BushSearch<'_, '_> {
     fn worth(&self, kind: PlaceKind, rate: i32) -> i32 {
         match kind {
             PlaceKind::Oak => once_sweet(self.view.config, rate),
+            // They still have to be cracked.
+            PlaceKind::HazelThicket if self.for_store => {
+                with_cooking(rate, self.view.config.store_kcal_per_hour.0)
+            }
             PlaceKind::Mushrooms => rate - risk_per_hour(self.view.config, self.view.person),
             _ => rate,
         }
@@ -2552,7 +2557,11 @@ fn food_goal_body(
     }
 
     let full_berries = person.skills.forage_rate;
-    let full_nuts = person.skills.nut_rate;
+    let full_nuts = if for_store {
+        unshelled_per_hour(view.config, person.skills.nut_rate)
+    } else {
+        person.skills.nut_rate
+    };
     // Acorns are work for the winter.
     let full_acorns = if for_store {
         acorn_rate(view.config, person)
@@ -2577,6 +2586,7 @@ fn food_goal_body(
         daylight,
         pick_cost,
         floor: bush_floor,
+        for_store,
     };
     let mut found = BestBushes {
         score: Score::NEG_ONE,

@@ -119,7 +119,7 @@ Added in Life 9.7, after every forager starved in Life 9.6's valley of berries a
 | `nutKcalPerKg` | 2,500 kcal a kg of nuts in their shells | Hazelnut kernels 628 kcal per 100 g [27]; about 250 per 100 g weighed with shells [28], the kernel being 35 to 45% of the weight | Measured |
 | `hazelRegrowthKcalPerYear` | 3,750, 1.5 kg of nuts in their shells | Wild woodland hazel about 400 kg a hectare [30]; varieties in trials 126 to 448 kg a hectare [30]; garden bushes 2 to 5 kg, alternating heavy and light years [31] | Measured, then derived: 40 bushes on a thicket 20 m in radius are 318 a hectare, giving 477 kg a hectare, at the top of the wild range |
 | `hazelCapacityKcal` | 1,875, half a year's nuts | Fallen nuts lie for months, but rodents take many | Estimate |
-| `nutKcalPerHour` | 3,500 at a full bush | Hand collection from the ground 4.5 to 8 kg an hour in orchards [33]; wild bushes are sparser, and the nuts must be cracked. About 1.4 kg in their shells an hour, gathered and cracked | Derived from orchard rates, then estimate. A full bush is one as laden as it ever is, at the peak of a good year, not one with a whole year's crop on it ([why](DELTA_SPEC_SAME_TIME.md#picking-measured-against-a-laden-bush)); berries likewise |
+| `nutKcalPerHour` | 3,500 at a full bush | Hand collection from the ground 4.5 to 8 kg an hour in orchards [33]; wild bushes are sparser, and the nuts must be cracked. About 1.4 kg in their shells an hour, gathered and cracked. Nuts for the store are gathered only, and cracked when they are eaten: 1 / (1/3,500 − 1/6,000) = 8,400 kcal, 3.4 kg in their shells, an hour, still below the orchards | Derived from orchard rates, then estimate. A full bush is one as laden as it ever is, at the peak of a good year, not one with a whole year's crop on it ([why](DELTA_SPEC_SAME_TIME.md#picking-measured-against-a-laden-bush)); berries likewise |
 | `nutShelfLifeHours` | 4,380, half a year | Dry hazelnuts in their shells keep for months | Estimate |
 | `fishKgPerHectare` | 100 kg a hectare, 1,800,000 kcal for the lake | Perch alone 16 to 44 kg a hectare in a Finnish lake [34]; a whole fish community up to about 540 kg a hectare in a rich reservoir [34] | Measured, then estimate |
 | Fish yield | `fishGrowthPercentPerYear` 40: at most 10 kg a hectare a year, at half the stock | 166 northern Finnish lakes yielded 0.2 to 43 kg a hectare a year [29] | Measured, then derived |
@@ -302,7 +302,7 @@ The rules approved in Life 18, kept in the [current specification](LIFE19_SPEC.m
 | `berryLossPerMille`, `nutLossPerMille` | 48 each natural day, half gone in 14 of them | Fallen hazelnuts removed by rodents with a median of about two weeks [49] | Estimate from a related species |
 | `nutShelfLifeHours` | 8,760 real hours, one year of any length | Dry hazelnuts in their shells keep about a year; Mesolithic people roasted them | Estimate |
 | `storeKcalPerDay` | 2,500 for the 60 kg reference body, scaled by weight | A day's food for the reference body, as in the eating rules above | Derived |
-| `storeKcalPerHour` | 6,000 | Cracking and eating stored nuts at home; faster than picking because the walking and searching are done | Estimate |
+| `storeKcalPerHour` | 6,000 | Cracking and eating stored nuts at home; faster than picking because the walking and searching are done. Until 2026-12-24 whoever picked for the store paid for the cracking twice, at the bush and here | Estimate |
 
 Sources added for Life 18:
 

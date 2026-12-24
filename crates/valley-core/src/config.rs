@@ -3125,6 +3125,12 @@ impl ValleyConfig {
                 "positive physical sizes, stocks, speeds, and counts must be > 0".to_string(),
             );
         }
+        if self.store_kcal_per_hour <= self.nut_kcal_per_hour {
+            errors.push(
+                "store_kcal_per_hour must be above nut_kcal_per_hour, which counts the cracking too"
+                    .to_string(),
+            );
+        }
 
         if self.trees_per_hectare < 0
             || self.hazels_per_hectare < 0

@@ -47,6 +47,14 @@ pub fn store_kcal(store: &[FoodLot]) -> i64 {
     carried_kcal(store)
 }
 
+/// Nuts in their shells, in kcal, that someone who gathers and cracks `nut_rate` in an hour gathers
+/// for the store. Those are cracked when they are eaten.
+pub(crate) fn unshelled_per_hour(config: &ValleyConfig, nut_rate: i32) -> i32 {
+    let whole = i64::from(config.nut_kcal_per_hour.0);
+    let cracks = i64::from(config.store_kcal_per_hour.0);
+    (i64::from(nut_rate) * cracks / (cracks - whole).max(1)) as i32
+}
+
 /// Food a person plans to store from `minute` until the next berry season, plus a share of a year
 /// kept against a bad harvest that grows with neuroticism (`reserve_days`), scaled by body weight,
 /// conscientiousness, and optional family daily kcal need (`family_kcal`):

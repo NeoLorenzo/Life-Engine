@@ -29,7 +29,7 @@ use crate::routes::{self, chunk_of, learn_triangle};
 use crate::shelter_ideas::knows;
 use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
 use crate::store_tiers::spill;
-use crate::stores::{day_kcal, store_kcal};
+use crate::stores::{day_kcal, store_kcal, unshelled_per_hour};
 use crate::tasks::TaskKind;
 use crate::trade::NIGHT_HOURS;
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
@@ -431,7 +431,7 @@ impl Evening<'_> {
             .fold(bare, i64::min);
         let speed = i64::from(head.nature.walk_cm_per_second.0.max(1)) * 60;
         let walk = i64::from(distance(head.hearth, place).0) / speed;
-        let refill = left * 60 / i64::from(head.skills.nut_rate.max(1));
+        let refill = left * 60 / i64::from(unshelled_per_hour(config, head.skills.nut_rate).max(1));
         // The walk, and the morning spent packing and waiting for the others.
         let lost = (walk + PACKING_MINUTES) * home.heads.len() as i64;
         // Racks and what the store lies in stay behind, so whoever has them has them to build again.

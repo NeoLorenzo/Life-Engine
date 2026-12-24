@@ -402,6 +402,24 @@ fn stores_gather_eat_and_spoil_in_full_engine_loop() {
         gathered.foragers[0].task.as_ref().map(|t| t.kind),
         Some(TaskKind::Store)
     );
+    // Nuts for the store are cracked when they are eaten, so picking them is quicker than picking
+    // and cracking, by just the time that the cracking takes at home.
+    let person = &gathered.foragers[0];
+    let picks = i64::from(person.task.as_ref().unwrap().production_per_hour);
+    let whole = i64::from(s.config.nut_kcal_per_hour.0);
+    let cracks = i64::from(s.config.store_kcal_per_hour.0);
+    let shelled = i64::from(person.skills.nut_rate);
+    assert!(
+        (picks * (cracks - whole) - shelled * cracks).abs() < cracks,
+        "{picks} kcal an hour for the store, {shelled} to eat"
+    );
+    // Whoever eats them there cracks them there.
+    s.foragers[0].energy_kcal = Kcal(s.foragers[0].nature.hungry_below_kcal.0 - 500);
+    s.foragers[0].hungry = true;
+    let hungry = step_valley(&s, Minute(s.minute.0 + 1));
+    let task = hungry.foragers[0].task.as_ref().unwrap();
+    assert_eq!(task.kind, TaskKind::Nuts);
+    assert_eq!(i64::from(task.production_per_hour), shelled);
     // Eat from store when hungry with no fresh food worth working.
     let mut e = flat_at(600, 1, true);
     strip_food(&mut e);
