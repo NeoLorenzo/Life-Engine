@@ -1375,9 +1375,16 @@ the people of those camps (706 person-days) did not fetch wood because
 
 *Who still froze beside a dead fire*: 28 of the 57 frozen from 4 years up. 21 had a quarter of their fat or less. The other 7 had 56 t
 of wood or more within 300 m, and all lived alone. Four of them died in air of 7 to 12 degrees, two of these soaked. Three died in
-colder weeks, after 6 to 16 hours of their last day "warming up", two of them with no fire and no wood at all. That is a fault, not
-yet mended: `away_from_the_weather` sends the chilled to their bed even when they have no wood. It lets them out to fetch some only
-if they have no bed worth the name.
+colder weeks, after 6 to 16 hours of their last day "warming up", two of them with no fire and no wood at all.
+
+*Two faults mended after these counts*, not counted again. Whoever is chilled, has nothing to burn and more than a quarter of their fat
+now fetches wood by day, with or without a bed; before, a bed was enough to lie down in. And the wood they want before a freezing
+night counts what the fire burns until dark as well as until dawn, by the fire's own rate.
+
+*A cape can be put off for weeks.* Read from the code, not counted. With a deer hide it takes five hours at home: four to scrape it, one
+to cut it. By day it comes after nearly everything: only for those neither hungry nor short of wood, and after leaves, the roof, the
+dead, tools, traps, the hunt, gear, the food store, company and visits. In the evening it needs firelight, and whoever shivers and has
+a bed goes to bed instead. In freezing nights wood, bed and roof come before food, but a cape does not.
 
 **Hides in ten years** (seeds 1 to 3). Of 13, 81 and 13 deer hides 10, 59 and 7 were taken, and 3, 22 and 6 rotted with the carcass. 3, 55
 and 6 were sewn or lost with their owner, and 7, 4 and 1 were still kept. None became bedding; only hare skins do. On 23 frosty
