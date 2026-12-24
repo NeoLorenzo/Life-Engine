@@ -868,6 +868,24 @@ impl Hares {
         hares
     }
 
+    /// The same land with this one hare on it.
+    pub fn only(&self, hare: Hare) -> Self {
+        let mut hares = Self {
+            land: self.land.clone(),
+            list: vec![hare],
+            next_id: 0,
+            born: 0,
+            died: 0,
+            spot_hares: Vec::new(),
+            grid_cells: Vec::new(),
+            grid_across: self.grid_across,
+            indexed_len: usize::MAX,
+            indexed_last_id: None,
+        };
+        hares.reindex();
+        hares
+    }
+
     #[inline]
     fn is_indexed(&self) -> bool {
         self.indexed_len == self.list.len()

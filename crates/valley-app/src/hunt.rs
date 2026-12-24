@@ -426,13 +426,7 @@ impl HuntSnap {
             broken: state.arms.log.iter().filter(|s| s.broke).copied().collect(),
             hit: dead
                 .iter()
-                .filter_map(|d| {
-                    let hares = Hares {
-                        list: vec![d.hare.clone()],
-                        ..no_hares(&state.hares)
-                    };
-                    Some((hits(d.hare.id)?, hares))
-                })
+                .filter_map(|d| Some((hits(d.hare.id)?, state.hares.only(d.hare.clone()))))
                 .collect(),
             hares: dead
                 .iter()
@@ -472,16 +466,6 @@ impl HuntSnap {
     fn threw(&self, spear: &Lying) -> Option<&Shot> {
         let mut own = self.shots.iter().filter(|s| s.who == spear.owner);
         own.find(|s| s.from == spear.from && s.to == spear.at)
-    }
-}
-
-fn no_hares(hares: &Hares) -> Hares {
-    Hares {
-        land: hares.land.clone(),
-        list: Vec::new(),
-        next_id: 0,
-        born: 0,
-        died: 0,
     }
 }
 
