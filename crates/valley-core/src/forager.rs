@@ -4494,9 +4494,10 @@ fn known_way_towards(view: &ForagerView<'_>, at: PointCm) -> Option<PointCm> {
 }
 
 /// Someone on the way to ask for help goes on, and waits there for the people to come home.
+/// Thirst and the cold turn them round.
 fn plea_goes_on(view: &ForagerView<'_>) -> Option<TaskChoice> {
     let plea = view.person.plea?;
-    if view.person.thirsty {
+    if view.person.thirsty || away_from_the_weather(view.person, &view.feel).is_some() {
         return None;
     }
     if view.person.position == plea.at {

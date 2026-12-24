@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use crate::common::rebalance;
 use crate::shared_land::create_valley;
-use valley_core::asking::{Guest, Host, PleaNews, Reserves};
+use valley_core::asking::{Guest, Host, Plea, PleaNews, Reserves};
 use valley_core::calendar::day_of;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{Pregnancy, ValleyEvent, ValleyState, advance_valley};
 use valley_core::food::{FoodKind, FoodLot};
+use valley_core::forager::decide_task;
 use valley_core::geometry::distance;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::lifecycle::{deliver, nature_at, set_nature};
@@ -17,8 +18,10 @@ use valley_core::nature::{Personality, Sex};
 use valley_core::routes::Knowledge;
 use valley_core::skills::skills_of;
 use valley_core::social::new_group;
+use valley_core::tasks::ActionReason;
 use valley_core::ties::{NO_TIE, Tie};
 use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
+use valley_core::warming::Feel;
 
 const NOON: i64 = 3 * MINUTES_PER_DAY + 12 * 60 + 5;
 /// Reserves, out of 1,000, of someone halfway between no hunger and starving, and of the starving.
@@ -330,6 +333,33 @@ fn a_couple_goes_home_for_each_other_and_moves_in_together() {
     let (a, b) = (&s.foragers[0], &s.foragers[1]);
     assert_eq!((a.group_id, b.group_id), (Some(0), Some(0)));
     assert!(a.hearth == b.hearth && a.guest.is_some() && b.guest.is_some());
+}
+
+#[test]
+fn whoever_is_chilled_through_on_the_way_to_ask_goes_home_to_their_fire() {
+    let mut s = camp_and_loner(4, 60_000);
+    let at = s.groups[0].flag;
+    let p = &mut s.foragers[0];
+    p.position.x = Cm((p.hearth.x.0 + at.x.0) / 2);
+    p.hungry = true;
+    p.plea = Some(Plea {
+        host: Host::Camp(0),
+        at,
+        since: Minute(NOON),
+    });
+    let reason = |s: &ValleyState, chilled| {
+        let feel = Feel {
+            chilled,
+            fire: true,
+            ..Feel::default()
+        };
+        decide_task(&s.local_view_of(0, Minute(NOON)).with_feel(feel)).reason
+    };
+    assert_eq!(reason(&s, false), ActionReason::GoingToAskForHelp);
+    assert_eq!(reason(&s, true), ActionReason::GoingHomeToWarmUp);
+    s.foragers[0].position = at;
+    assert_eq!(reason(&s, false), ActionReason::AskingForHelp);
+    assert_eq!(reason(&s, true), ActionReason::GoingHomeToWarmUp);
 }
 
 #[test]
