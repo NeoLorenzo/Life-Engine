@@ -12,11 +12,13 @@ use crate::goods::{Flesh, food_hanging};
 use crate::ground::Ground;
 use crate::pick::Drawn;
 use crate::plants::{PlantKind, PlantState};
+use crate::renderer::set_plot;
 use crate::ruin::{BARK, LOGS, POLES, TIES};
 use crate::shelter;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 use crate::traps::TrapSnap;
 use crate::work::Works;
+use valley_core::nets::SetKind;
 
 /// Fresh leaves in a kilogram, for telling roughly how many there are. An estimate: a leaf of a
 /// lime, hazel or oak weighs from half a gram to a gram and a half.
@@ -65,6 +67,8 @@ pub enum Found {
     Skins(usize),
     /// A hare trap, by its place in centimetres.
     Trap(i32, i32),
+    /// A basket trap, a net or nooses in the water, by its number.
+    Set(u32),
 }
 
 impl Found {
@@ -226,6 +230,7 @@ impl Scene<'_> {
                         + g.flakes
                         + g.trays
                         > 0
+                    || g.sets != [0; 3]
                     || g.tied_m > 0.0
                     || g.store_begun.is_some();
                 any.then_some(())?;
@@ -275,6 +280,11 @@ impl Scene<'_> {
                 };
                 (plot, 0.5)
             }
+            Found::Set(id) => {
+                let set = self.snap.sets.iter().find(|s| s.id == id)?;
+                let (mid, way, half) = set_plot(self.world, set);
+                (Plot { mid, way, half }, 0.4)
+            }
         })
     }
 
@@ -298,6 +308,7 @@ impl Scene<'_> {
         all.extend((0..self.snap.huts.len()).map(Found::Hut));
         all.extend(self.camps.fires.iter().map(|f| Found::fire(f.at)));
         all.extend(self.snap.traps.iter().map(|t| Found::trap(t.at)));
+        all.extend(self.snap.sets.iter().map(|s| Found::Set(s.id)));
         let fallen = self.snap.hunt.carcasses.iter();
         all.extend(fallen.map(|c| Found::Carcass(c.carcass.deer)));
         all.extend(self.world.plants.near_index(near, 12.0).filter_map(|i| {
@@ -485,6 +496,24 @@ impl Scene<'_> {
                 line("Now", how.clone());
                 ("Hare trap", how)
             }
+            Found::Set(id) => {
+                let set = self.snap.sets.iter().find(|s| s.id == id)?;
+                let fish = kilos(set.fish.iter().map(|f| f.kg).sum());
+                let (title, how) = match set.kind {
+                    SetKind::Basket => ("Basket trap", format!("{fish} of fish in it")),
+                    SetKind::Net => ("Fishing net", format!("{fish} of fish in it")),
+                    SetKind::Nooses => (
+                        "Nooses for ducks",
+                        count(set.ducks, "duck in them", "ducks in them"),
+                    ),
+                };
+                if set.kind == SetKind::Net {
+                    line("Size", format!("{} square metres", set.m2));
+                }
+                line("Now", how.clone());
+                line("Belongs to", of(set.owner));
+                (title, how)
+            }
             Found::Store(id) => {
                 let g = self.goods(id)?;
                 let mut short = Vec::new();
@@ -503,6 +532,9 @@ impl Scene<'_> {
                     (g.logs, "log", "logs"),
                     (g.flakes, "stone flake", "stone flakes"),
                     (g.trays, "bark tray", "bark trays"),
+                    (g.sets[0], "basket trap", "basket traps"),
+                    (g.sets[1], "square metre of net", "square metres of net"),
+                    (g.sets[2], "row of nooses", "rows of nooses"),
                 ] {
                     if n > 0 {
                         let much = count(n as usize, one, many);
@@ -565,6 +597,11 @@ impl Scene<'_> {
                                 count(roots, "bunch of roots", "bunches of roots")
                             );
                             line("Bunches of roots", roots.to_string());
+                        }
+                        let ducks = of(Flesh::Duck);
+                        if ducks > 0 {
+                            short += &format!(", {}", count(ducks, "duck", "ducks"));
+                            line("Ducks", ducks.to_string());
                         }
                         if halves > 0 {
                             short += &format!(", {}", count(halves, "half hare", "half hares"));
@@ -735,6 +772,10 @@ fn food_name(food: FoodKind) -> &'static str {
         FoodKind::SweetAcorns => "Rinsed acorns",
         FoodKind::Mushrooms => "Mushrooms",
         FoodKind::BadMushrooms => "Mushrooms (poisonous)",
+        FoodKind::Duck => "Fresh duck",
+        FoodKind::CookedDuck => "Cooked duck",
+        FoodKind::DriedDuck => "Dried duck",
+        FoodKind::Eggs => "Duck eggs",
     }
 }
 

@@ -19,6 +19,7 @@ use crate::cord::Job;
 use crate::deer::Deers;
 use crate::digging::{DiggingStick, StickTotals};
 use crate::drying::{HungEvent, Larder};
+use crate::ducks::{DuckLand, Ducks};
 use crate::fire::{FeedEvent, FireEvent};
 use crate::fish::{FishStock, lake_capacity};
 use crate::food::{EatenTotals, FoodLot, carried_by_food, carried_kcal};
@@ -271,6 +272,8 @@ pub enum ValleyEvent {
     Hung(HungEvent),
     Trap(TrapEvent),
     FellIll(crate::mushrooms::FellIllEvent),
+    Eggs(crate::ducks::EggsEvent),
+    Set(crate::nets::SetEvent),
     Better(BetterEvent),
     Skin(SkinEvent),
     Hunt(crate::hunting::HuntEvent),
@@ -336,6 +339,7 @@ impl ValleyEvent {
             Self::Hung(e) => Some(e.forager_id),
             Self::Trap(e) => Some(e.forager_id),
             Self::FellIll(e) => Some(e.forager_id),
+            Self::Eggs(e) => Some(e.forager_id),
             Self::Skin(e) => Some(e.forager_id),
             Self::Hunt(e) => Some(e.forager_id),
             Self::Gear(e) => Some(e.giver_id),
@@ -393,6 +397,8 @@ pub struct ValleyTotals {
     pub fish_grown_kcal: i64,
     /// Meat of the hares that people skinned.
     pub hare_kcal: i64,
+    /// Food in the ducks and eggs that people took.
+    pub duck_kcal: i64,
     pub venison_kcal: i64,
     pub lost_kcal: i64,
     pub metabolized_kcal: i64,
@@ -475,6 +481,8 @@ pub struct DaySummary {
     pub gathered_roots_kcal: i64,
     pub gathered_acorns_kcal: i64,
     pub gathered_mushrooms_kcal: i64,
+    pub gathered_ducks_kcal: i64,
+    pub gathered_eggs_kcal: i64,
     pub cooked_kcal: i64,
     pub dried_kcal: i64,
     pub wood_stock: i64,
@@ -736,6 +744,10 @@ pub struct Forager {
     pub spear: Option<Spear>,
     pub digging_stick: Option<DiggingStick>,
     pub mushrooms: crate::mushrooms::MushroomPast,
+    /// A nest they came past and mean to go back to.
+    pub nest: Option<crate::ducks::SeenNest>,
+    /// Their baskets, nets and nooses, and where they would set them.
+    pub setting: crate::nets::Setting,
     /// Until when they are down with something they ate.
     pub ill_until: Option<Minute>,
     /// How comfortable the last nights were, in millionths. `None` until they have slept once.
@@ -1043,7 +1055,10 @@ pub struct ValleyState {
     pub fish_kcal: i64,
     pub hares: Hares,
     pub deer: Deers,
+    pub ducks: Ducks,
     pub traps: Traps,
+    /// Baskets, nets and nooses in the water.
+    pub sets: crate::nets::WaterSets,
     /// Deer that people killed, where they fell.
     pub carcasses: Carcasses,
     /// Spears and arrows, and what they were thrown or shot at.
@@ -1479,6 +1494,7 @@ impl ValleyState {
         .with_mess(mess_seen(self, id))
         .with_company_coming(company_comes)
         .with_traps(own_traps(self, id, minute))
+        .with_sets(crate::nets::own_sets(self, id, minute))
         .with_skin_work(skin_work(self, id, firelight))
         .with_roof(roof_of(self, id, minute))
         .with_wear(mend_of(self, id, minute), old_poles(self, id))
@@ -1618,6 +1634,8 @@ fn empty_day(
         gathered_roots_kcal: 0,
         gathered_acorns_kcal: 0,
         gathered_mushrooms_kcal: 0,
+        gathered_ducks_kcal: 0,
+        gathered_eggs_kcal: 0,
         cooked_kcal: 0,
         dried_kcal: 0,
         wood_stock: sum_slice(&stocks.wood_stock, 0, stocks.wood_stock.len()),
@@ -1759,6 +1777,7 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
         | TaskKind::Lay
         | TaskKind::Tidy
         | TaskKind::Trap
+        | TaskKind::Tend
         | TaskKind::Skins
         | TaskKind::Knap
         | TaskKind::Strip
@@ -2049,6 +2068,7 @@ fn settle_valley(
     let hares = Hares::new(&config, HareLand::new(&config, &nav.mesh, &layout.places));
     let layout = Arc::new(layout);
     let deer = Deers::new(&config, &nav, &layout);
+    let ducks = Ducks::new(&config, DuckLand::new(&config, &nav));
     Ok(ValleyState {
         founder_metrics: fm,
         config,
@@ -2069,7 +2089,9 @@ fn settle_valley(
         fish_kcal,
         hares,
         deer,
+        ducks,
         traps: Traps::default(),
+        sets: crate::nets::WaterSets::default(),
         carcasses: Carcasses::default(),
         arms: crate::weapons::Arms::default(),
         stocks,
@@ -2721,6 +2743,8 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.gathered_roots_kcal);
     h.write_i64(d.gathered_acorns_kcal);
     h.write_i64(d.gathered_mushrooms_kcal);
+    h.write_i64(d.gathered_ducks_kcal);
+    h.write_i64(d.gathered_eggs_kcal);
     h.write_i64(d.cooked_kcal);
     h.write_i64(d.dried_kcal);
     h.write_i64(d.wood_stock);
@@ -2783,6 +2807,8 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_i64(d.eaten.eaten_roots_kcal);
     h.write_i64(d.eaten.eaten_acorns_kcal);
     h.write_i64(d.eaten.eaten_mushrooms_kcal);
+    h.write_i64(d.eaten.eaten_ducks_kcal);
+    h.write_i64(d.eaten.eaten_eggs_kcal);
     h.write_i64(d.fire_dark_hours);
     h.write_i64(d.logs_cut);
     h.write_i64(d.axes_made);
@@ -2814,6 +2840,7 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     h.write_i64(t.regrown_kcal);
     h.write_i64(t.fish_grown_kcal);
     h.write_i64(t.hare_kcal);
+    h.write_i64(t.duck_kcal);
     h.write_i64(t.venison_kcal);
     h.write_i64(t.lost_kcal);
     h.write_i64(t.metabolized_kcal);
@@ -2915,7 +2942,9 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     }
     state.hares.digest(&mut |v| combined_h.write_i64(v));
     state.deer.digest(&mut |v| combined_h.write_i64(v));
+    state.ducks.digest(&mut |v| combined_h.write_i64(v));
     state.traps.digest(&mut |v| combined_h.write_i64(v));
+    state.sets.digest(&mut |v| combined_h.write_i64(v));
     state.arms.digest(&mut |v| combined_h.write_i64(v));
     state.carcasses.digest(&mut |v| combined_h.write_i64(v));
     for person in &state.foragers {
@@ -2928,6 +2957,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i64(i64::from(past.ills));
         combined_h.write_i64(i64::from(past.deadly));
         combined_h.write_opt_i64(person.ill_until.map(|m| m.0));
+        combined_h.write_opt_i64(person.nest.map(|n| i64::from(n.id)));
     }
     ValleyDigest {
         days,

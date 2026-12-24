@@ -157,6 +157,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         nuts_kg: kg(FoodKind::Nuts, load.food.nuts)
             + kg(FoodKind::Acorns, load.food.acorns)
             + kg(FoodKind::SweetAcorns, load.food.sweet_acorns),
+        eggs_kg: kg(FoodKind::Eggs, load.food.eggs),
         strung: (pieces(true).chain(pieces(false)))
             .filter(|piece| piece.flesh != Flesh::Venison)
             .collect(),
@@ -184,6 +185,19 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         strap: p.gear.strap.is_some(),
         // At home these lie by the store.
         tray: p.gear.tray.is_some() && goods.trays == 0,
+        sets: if goods.sets == [0; 3] {
+            p.setting.ready
+        } else {
+            [0; 3]
+        },
+        woven: match p.task.as_ref().map(|t| (t.reason, t.start_minute)) {
+            Some((ActionReason::Making(kind), since)) => {
+                let done = p.setting.work[kind as usize] + state.minute.0 - since.0;
+                let all = config.nets.make_minutes(kind).max(1);
+                (done as f32 / all as f32).clamp(0.05, 1.0)
+            }
+            _ => 0.0,
+        },
         tied_m: if goods.tied_m > 0.0 { 0.0 } else { tied_m(p) },
         peeled_m: 0.0,
         peel: None,

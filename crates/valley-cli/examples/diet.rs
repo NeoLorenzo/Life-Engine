@@ -13,12 +13,13 @@ use valley_core::engine::{
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
 const SEASONS: [&str; 4] = ["spring", "summer", "autumn", "winter"];
-const FOODS: [&str; 9] = [
-    "berries", "nuts", "store", "fish", "hare", "venison", "roots", "acorns", "mushroom",
+const FOODS: [&str; 11] = [
+    "berries", "nuts", "store", "fish", "hare", "venison", "roots", "acorns", "mushroom", "duck",
+    "eggs",
 ];
 
-const FOUND: [&str; 8] = [
-    "berries", "nuts", "fish", "hare", "venison", "roots", "acorns", "mushroom",
+const FOUND: [&str; 10] = [
+    "berries", "nuts", "fish", "hare", "venison", "roots", "acorns", "mushroom", "duck", "eggs",
 ];
 
 struct Lived {
@@ -39,6 +40,8 @@ fn eaten_on(state: &ValleyState) -> [i64; FOODS.len()] {
         eaten.eaten_roots_kcal,
         eaten.eaten_acorns_kcal,
         eaten.eaten_mushrooms_kcal,
+        eaten.eaten_ducks_kcal,
+        eaten.eaten_eggs_kcal,
     ]
 }
 
@@ -54,6 +57,8 @@ fn found_on(state: &ValleyState) -> [i64; FOUND.len()] {
         day.gathered_roots_kcal,
         day.gathered_acorns_kcal,
         day.gathered_mushrooms_kcal,
+        day.gathered_ducks_kcal,
+        day.gathered_eggs_kcal,
     ]
 }
 
@@ -85,11 +90,20 @@ fn live(seed: u32, days: i64) -> Lived {
         .count();
     let stock: i64 = state.fish.iter().map(|water| water.stock).sum();
     let full: i64 = state.fish.iter().map(|water| water.capacity).sum();
+    let lowest = (state.fish.iter())
+        .map(|water| 100 * water.stock / water.capacity.max(1))
+        .min()
+        .unwrap_or(0);
+    let sets = &state.sets;
     let line = format!(
-        "seed {seed}: alive {}, starved {starved}, fish {}%, hares {}, {} ms a day",
+        "seed {seed}: alive {}, starved {starved}, fish {}% (poorest water {lowest}%), hares {}, \
+         ducks {}, made {:?} baskets, m2 of net and nooses, fish in them {:?} Mcal, {} ms a day",
         state.foragers.iter().filter(|p| p.alive).count(),
         100 * stock / full.max(1),
         state.hares.list.len(),
+        state.ducks.list.len(),
+        sets.made,
+        sets.fish_kcal.map(|kcal| kcal / 1_000),
         took.as_millis() / days.max(1) as u128,
     );
     Lived { eaten, found, line }

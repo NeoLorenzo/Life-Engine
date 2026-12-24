@@ -4,8 +4,10 @@
 //! alongside `(min, max, default)` bounds so generic tests verify ranges and scaling
 //! across `days_per_year = 8, 90, 365`.
 
+use crate::ducks::DuckRules;
 use crate::geometry::{isqrt_u64, ring_of};
 use crate::lore::{ASSUMED, SKILL_RULES, Skill, SkillRule, SkillSet};
+use crate::nets::NetRules;
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PerMille};
 use crate::wild_foods::WildFoods;
 use crate::year::{days_by_year, share_of_year};
@@ -843,6 +845,9 @@ pub struct ValleyConfig {
 
     /// Roots and whatever else grows or lives wild besides berries, hazels, fish, hares and deer.
     pub wild: WildFoods,
+    pub ducks: DuckRules,
+    /// See [`crate::nets`].
+    pub nets: NetRules,
 }
 
 impl Default for ValleyConfig {
@@ -1389,6 +1394,8 @@ impl Default for ValleyConfig {
             starving_per_mille: PerMille(300),
 
             wild: WildFoods::default(),
+            ducks: DuckRules::default(),
+            nets: NetRules::default(),
         }
     }
 }
@@ -2488,6 +2495,9 @@ impl ValleyConfig {
             Skill::Bow,
             Skill::Arrows,
             Skill::Shooting,
+            Skill::Baskets,
+            Skill::Nets,
+            Skill::Nooses,
         ];
         self.founder_skills = Skill::ALL
             .into_iter()
@@ -2572,6 +2582,7 @@ impl ValleyConfig {
         self.validate_stores(&mut errors);
         self.validate_lore(&mut errors);
         self.wild.validate(&mut errors);
+        self.ducks.validate(&mut errors);
 
         if errors.is_empty() {
             Ok(())

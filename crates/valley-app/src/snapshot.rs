@@ -10,6 +10,7 @@ use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
 use valley_core::cord::Gear;
 use valley_core::deer::Deers;
+use valley_core::ducks::Ducks;
 use valley_core::engine::{DaySummary, DeathCause, Forager, ValleyState, plant_at_work};
 use valley_core::food::carried_kcal;
 use valley_core::growth::{age_milli, age_years};
@@ -42,10 +43,12 @@ use crate::people::Carrying;
 use crate::plants::{PlantScene, PlantState, PlantsSeen, drawn_plants};
 use crate::ruin::{Ruin, Wear};
 use crate::season::SkyParams;
+use crate::sets::{SetSnap, sets_of};
 use crate::shelter::Shape;
 use crate::traps::{TrapSnap, traps_of};
 use crate::work::{Work, carrying_of};
 use crate::wound::STRIP_WIDE_M;
+use valley_core::nets::SetKind;
 use valley_core::weapons::Weapons;
 
 /// Minimap texture resolution (baked once per run).
@@ -351,6 +354,8 @@ pub struct MacroDay {
     pub eaten_roots: f64,
     pub eaten_acorns: f64,
     pub eaten_mushrooms: f64,
+    pub eaten_ducks: f64,
+    pub eaten_eggs: f64,
     pub food_on_land: f64,
     pub food_in_stores: f64,
     pub food_in_bodies: f64,
@@ -407,8 +412,10 @@ pub struct LiveSnapshot {
     pub groups: Vec<GroupSnap>,
     pub huts: Vec<HutSnap>,
     pub hares: Hares,
+    pub ducks: Ducks,
     pub deer: Deers,
     pub traps: Vec<TrapSnap>,
+    pub sets: Vec<SetSnap>,
     pub hunt: HuntSnap,
     pub fibre: Fibre,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
@@ -812,6 +819,8 @@ fn finished_day(state: &ValleyState, d: &DaySummary, before: &MacroDay) -> Macro
         eaten_roots: d.eaten.eaten_roots_kcal as f64,
         eaten_acorns: d.eaten.eaten_acorns_kcal as f64,
         eaten_mushrooms: d.eaten.eaten_mushrooms_kcal as f64,
+        eaten_ducks: d.eaten.eaten_ducks_kcal as f64,
+        eaten_eggs: d.eaten.eaten_eggs_kcal as f64,
         food_on_land: (d.bush_stock_kcal + d.hazel_stock_kcal + d.fish_kcal).max(0) as f64,
         food_in_stores: stored,
         food_in_bodies: energy.iter().sum(),
@@ -1145,8 +1154,10 @@ pub fn extract_live_snapshot(
         groups,
         huts,
         hares: state.hares.clone(),
+        ducks: state.ducks.clone(),
         deer: state.deer.clone(),
         traps: traps_of(state, half_cm),
+        sets: sets_of(state, half_cm),
         hunt: HuntSnap::of(state, half_cm),
         fibre: Fibre::of(state, plants_seen),
         plant_changes,
@@ -1377,6 +1388,7 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Strip) => "Cutting bark or nettles",
         Some(TaskKind::Twist) => "Twisting cord",
         Some(TaskKind::Leach) => "Rinsing acorns",
+        Some(TaskKind::Tend) => "Seeing to things by the water",
         Some(TaskKind::Shape) => "Shaping wood",
         Some(TaskKind::Wait) => "Keeping still",
         Some(TaskKind::Throw) => "Throwing",
@@ -1410,6 +1422,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GatheringNuts) => "Gathering nuts",
         Some(ActionReason::DiggingRoots) => "Digging up roots",
         Some(ActionReason::PickingMushrooms) => "Picking mushrooms",
+        Some(ActionReason::TakingEggs) => "Taking eggs from a nest",
         Some(ActionReason::BeingIll) => "Ill from bad mushrooms",
         Some(ActionReason::GatheringAcorns) => "Picking up acorns",
         Some(ActionReason::TakingAcornsToTheWater) => "Taking acorns to the water",
@@ -1516,6 +1529,19 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingToBuildATrap) => "Going to build a trap",
         Some(ActionReason::BuildingATrap) => "Building a trap",
         Some(ActionReason::CheckingTraps) => "Checking their traps",
+        Some(ActionReason::Making(SetKind::Basket)) => "Weaving a basket trap",
+        Some(ActionReason::Making(SetKind::Net)) => "Knotting a net",
+        Some(ActionReason::Making(SetKind::Nooses)) => "Tying nooses for ducks",
+        Some(ActionReason::GoingToSet(SetKind::Basket)) => "Going to set a basket trap",
+        Some(ActionReason::GoingToSet(SetKind::Net)) => "Going to set a net",
+        Some(ActionReason::GoingToSet(SetKind::Nooses)) => "Going to set nooses for ducks",
+        Some(ActionReason::Setting(SetKind::Basket)) => "Setting a basket trap",
+        Some(ActionReason::Setting(SetKind::Net)) => "Setting a net",
+        Some(ActionReason::Setting(SetKind::Nooses)) => "Setting nooses for ducks",
+        Some(ActionReason::CheckingSets) => "Going to see what they have caught",
+        Some(ActionReason::Emptying(SetKind::Basket)) => "Emptying a basket trap",
+        Some(ActionReason::Emptying(SetKind::Net)) => "Emptying and mending a net",
+        Some(ActionReason::Emptying(SetKind::Nooses)) => "Looking over their nooses",
         Some(ActionReason::SettingATrap) => "Setting a trap again",
         Some(ActionReason::SkinningAHare) => "Skinning a hare",
         Some(ActionReason::ScrapingASkin) => "Scraping a skin clean",

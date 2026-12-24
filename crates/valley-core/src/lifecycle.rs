@@ -199,6 +199,8 @@ pub fn new_person(
             used: 0,
         }),
         mushrooms: Default::default(),
+        nest: None,
+        setting: crate::nets::Setting::default(),
         ill_until: None,
         digging_stick: (p.skills.lore.knows(Skill::DiggingStick)).then_some(DiggingStick {
             made: p.minute,

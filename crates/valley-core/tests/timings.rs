@@ -58,8 +58,10 @@ const SETTINGS: &[(&str, Clock)] = &[
     ("trap_idea_per_mille", Learning),
     ("shelter_seen_per_mille", Learning),
     ("welcome_minutes", Day),
-    // Each of its own settings has a line in WILD_SETTINGS.
+    // Each of their own settings has a line in a list of its own.
     ("wild", No),
+    ("ducks", No),
+    ("nets", No),
     ("pole_minutes", Day),
     ("spear_minutes", Day),
     ("stave_minutes", Day),
@@ -75,6 +77,49 @@ const SETTINGS: &[(&str, Clock)] = &[
     ("night_fire_rule", Day),
     // The hours in it are work on one axe.
     ("axe_techniques", Day),
+];
+
+/// The settings of the ducks. They are met one by one, so there are as many as in life, and they live
+/// by the year.
+const DUCK_SETTINGS: &[(&str, Clock)] = &[
+    ("most_pairs", No),
+    ("pair_apart", No),
+    ("away_season", Year),
+    ("nest_season", Year),
+    ("least_clutch", No),
+    ("most_clutch", No),
+    ("brood_days", Year),
+    ("fledge_days", Year),
+    ("nest_loss_per_day", Year),
+    ("deaths_per_year", Year),
+    ("first_year_deaths_per_year", Year),
+    ("duckling_deaths_per_year", Year),
+    ("grams", No),
+    ("kcal", No),
+    ("egg_kcal", No),
+    ("egg_grams", No),
+    ("egg_keeps_hours", Day),
+    ("take_eggs_minutes", Day),
+];
+
+/// The settings of what people set at the water's edge. All of it is work and wear.
+const NET_SETTINGS: &[(&str, Clock)] = &[
+    ("basket_minutes", Day),
+    ("basket_lasts_days", Day),
+    ("basket_grams_per_day", Day),
+    ("basket_holds", No),
+    ("net_cord", No),
+    ("net_knot_minutes", Day),
+    ("net_least_m2", No),
+    ("net_most_m2", No),
+    ("net_grams_per_m2_day", Day),
+    ("net_lasts_days", Day),
+    ("noose_cord", No),
+    ("noose_minutes", Day),
+    ("noose_lasts_days", Day),
+    ("noose_catch_per_day", Day),
+    ("set_minutes", Day),
+    ("tend_minutes", Day),
 ];
 
 /// The same for the settings of the wild foods.
@@ -202,6 +247,14 @@ const TIME_WORDS: &[&str] = &[
 const CONSTANTS: &[(&str, &str, Clock)] = &[
     ("acorns.rs", "LEAST_MINUTES", Day),
     ("asking.rs", "SETS_OUT_FROM", Day),
+    ("ducks.rs", "STAY_SECONDS", Day),
+    ("ducks.rs", "SWIM_CM_PER_SECOND", Day),
+    ("ducks.rs", "FLY_CM_PER_SECOND", Day),
+    ("ducks.rs", "NEST_IN_MIND_MINUTES", Day),
+    ("nets.rs", "SPOT_DAYS", Day),
+    ("nets.rs", "SPELL_MINUTES", Day),
+    ("nets.rs", "DAYS_REMEMBERED", Day),
+    ("shore.rs", "LOOK_DAYS", Day),
     ("asking.rs", "WAITS_AFTER_DUSK", Day),
     ("burial.rs", "SPELL_MINUTES", Day),
     ("burial.rs", "DAY_OF_WORK", Day),
@@ -373,12 +426,22 @@ fn every_setting_says_which_clock_it_goes_by() {
 
 #[test]
 fn every_setting_of_the_wild_foods_says_which_clock_it_goes_by() {
+    says_its_clocks("wild_foods.rs", "WildFoods", WILD_SETTINGS);
+    says_its_clocks("ducks.rs", "DuckRules", DUCK_SETTINGS);
+    says_its_clocks("nets.rs", "NetRules", NET_SETTINGS);
+}
+
+/// Every field of the settings `rules` in `file` is in `list`, and nothing else.
+fn says_its_clocks(file: &str, rules: &str, list: &[(&str, Clock)]) {
     let code = sources()
         .into_iter()
-        .find(|(name, _)| name == "wild_foods.rs")
-        .expect("wild_foods.rs")
+        .find(|(name, _)| name == file)
+        .expect("a file of settings")
         .1;
-    let body = code.split("pub struct WildFoods {").nth(1).unwrap();
+    let body = code
+        .split(&format!("pub struct {rules} {{"))
+        .nth(1)
+        .unwrap();
     let fields: BTreeSet<_> = body
         .split("\n}")
         .next()
@@ -386,8 +449,8 @@ fn every_setting_of_the_wild_foods_says_which_clock_it_goes_by() {
         .lines()
         .filter_map(|line| Some(line.trim().strip_prefix("pub ")?.split_once(':')?.0))
         .collect();
-    let listed: BTreeSet<_> = WILD_SETTINGS.iter().map(|(name, _)| *name).collect();
-    assert_eq!(fields, listed);
+    let listed: BTreeSet<_> = list.iter().map(|(name, _)| *name).collect();
+    assert_eq!(fields, listed, "{rules}");
 }
 
 #[test]

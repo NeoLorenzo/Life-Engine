@@ -68,7 +68,7 @@ work than anything else people make by hand, nearly all of it in the cord.
 | Made of | hazel rods and strips of bark | 12 m² of mesh, 580 m of cord |
 | Work | 8 hours | about 190 hours of twisting and 30 of knotting, a square metre at a time |
 | Catches in a day, in a full lake | 0.5 kg | 1.1 kg |
-| Lasts | 60 days in the water | 120 days in the water, with mending |
+| Lasts | 60 days in the water | 120 days in the water for each square metre |
 
 **Skills:** the basket trap comes to people who fish and know bark; the net after it, to those who
 twist cord.

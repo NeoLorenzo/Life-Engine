@@ -1182,6 +1182,30 @@ some of what is there is lost on each of them, so a whole year's crop never lies
 rate of gathering is the full one where the most lies that ever does: 41% of a good year's acorns and 8%
 of its mushrooms. Roots stand in the ground all year, so a full clump is one that nobody has dug.
 
+### Ducks, basket traps and nets, 2026-12-24
+
+Ducks are met one by one, so there are as many as in life, and they live by the year. What people make
+and set in the water, and what it catches, goes by the day.
+
+| Setting | Value | Real world | Quality |
+|---|---|---|---|
+| `pair_apart` | Pairs of ducks 500 m apart along the shore | 0.53 to 0.66 mallard pairs per km of shore [164] | Measured; a little denser here |
+| Clutch, brooding, fledging | 8 to 11 eggs, 28 days, 55 days | 8 to 13, 27 to 28 and 50 to 60 [165] | Measured |
+| `nest_loss_per_day` | 32‰ | Half as many broods as pairs, 2.9 fledged for each pair [166] | Worked out from it |
+| Deaths a year | 467‰ grown, 658‰ in the first year (as rates) | Survival 0.627 and 0.518 [165] | Measured |
+| Duck | 1,210 g, 630 kcal of food | 1,210 g [165]; 630 kcal a bird [155] | Measured |
+| Egg | 50 g, 85 kcal | 54 g, 8% of it shell [165] | Measured |
+| Eggs keep, taking a nest | 3 weeks, 5 min | | Estimate |
+| Ducks fly off | At about 60 m | 92 ± 60 m [167] | Measured, for hunted birds |
+| Basket trap | 8 h, lasts 60 days, 500 g of fish a day in a full lake | Finds at Bergschenhoek of 170 by 70 cm [168] | Size known, work and catch estimated |
+| `net_cord`, `net_knot_minutes` | 48 m of cord and 150 min for each m² | Counted from a mesh of 6 cm, as in the Antrea net [169] | Worked out |
+| `net_most_m2` | 12 m² | Antrea about 27 to 30 by 1.3 to 1.5 m [169] | A net one person can make |
+| `net_grams_per_m2_day` | 92 g for each m² in a full lake | Gillnets took 123 to 681 g of perch a night, about twice that of roach [170] | Measured on modern nets, scaled |
+| Net lasts | 120 days in the water for each m² | | Estimate |
+| Nooses | 9.6 m of cord, 45 min, 30 days, 1 duck in 10 days | | Estimate |
+
+Left out: two people hauling a net, driving moulting ducks, shooting ducks with a bow, ice.
+
 Sources added for step 19.16:
 
 155. Simms, 1985: acquisition cost and nutritional data on Great Basin resources, tables 3 and 4. https://escholarship.org/content/qt9dm4z045/qt9dm4z045.pdf
@@ -1193,6 +1217,13 @@ Sources added for step 19.16:
 161. Oaks in Southampton over 27 years. https://pmc.ncbi.nlm.nih.gov/articles/PMC7787049
 162. Kievman and others, 2025: Gambel oak, foraging only; read as an excerpt.
 163. Mushroom yields and picking in Finland, Luke. https://jukuri.luke.fi ; Karstenia 18, 1978.
+164. Nummi and Pöysä, 1995. https://ornisfennica.journal.fi/article/download/133889
+165. BTO BirdFacts, mallard. https://www.bto.org/understanding-birds/birdfacts/mallard
+166. Broods for each pair of mallards. https://doi.org/10.2981/wlb.2003.001
+167. Distance at which water birds fly. https://pmc.ncbi.nlm.nih.gov/articles/PMC6634859
+168. Basket traps of the Mesolithic, EXARC Journal. https://exarc.net/ark:/88735/10150
+169. The Antrea net. https://en.wikipedia.org/wiki/Antrea_Net
+170. Gillnet catches in Finnish lakes, University of Jyväskylä (JYU 200807035580); perch by the hectare after Vainikka and others, 2024, Fisheries Research 271, 106922.
 171. Acorns, raw and dried, from the food tables of the USDA as given at https://en.wikipedia.org/wiki/Acorn and https://happyforks.com/food/acorns/4214
 
 ## Step 19.17: going to others for help, 2026-12-23

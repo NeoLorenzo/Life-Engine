@@ -13,6 +13,7 @@ use valley_core::huts::Tier;
 use valley_core::lore::{How, Skill};
 use valley_core::mesh::mesh_height;
 use valley_core::nature::Sex;
+use valley_core::nets::{SetKind, SetNews};
 use valley_core::tasks::ActionReason;
 use valley_core::ties::GiftGood;
 use valley_core::traps::TrapNews;
@@ -397,6 +398,14 @@ const fn structure_icon(what: Structure) -> Icon {
     }
 }
 
+const fn set_icon(kind: SetKind) -> Icon {
+    match kind {
+        SetKind::Basket => Icon::Basket,
+        SetKind::Net => Icon::Net,
+        SetKind::Nooses => Icon::Duck,
+    }
+}
+
 const fn task_icon(reason: ActionReason) -> Icon {
     use ActionReason as R;
     match reason {
@@ -416,6 +425,11 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::DiggingRoots => Icon::Root,
         R::PickingMushrooms => Icon::Mushroom,
         R::BeingIll => Icon::Ill,
+        R::TakingEggs => Icon::Egg,
+        R::Making(kind) | R::GoingToSet(kind) | R::Setting(kind) | R::Emptying(kind) => {
+            set_icon(kind)
+        }
+        R::CheckingSets => Icon::Basket,
         R::GatheringAcorns | R::TakingAcornsToTheWater | R::LeachingAcorns => Icon::Acorn,
         R::Fishing | R::FishingToDry => Icon::Fish,
         R::Cooking | R::TakingFishHomeToCook | R::FetchingWoodToCook => Icon::Cook,
@@ -683,6 +697,59 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             };
             told(icon, &[e.forager_id], vec![who(e.forager_id), say(text)])
         }
+        ValleyEvent::Eggs(e) => told(
+            Icon::Egg,
+            &[e.forager_id],
+            vec![
+                who(e.forager_id),
+                say(&match e.eggs {
+                    1 => " took the egg of a duck's nest".to_string(),
+                    n => format!(" took {n} eggs from a duck's nest"),
+                }),
+            ],
+        ),
+        ValleyEvent::Set(e) => {
+            let (kind, text) = match e.news {
+                SetNews::Made(kind) => {
+                    let made = match kind {
+                        SetKind::Basket => " wove a basket trap for fish",
+                        SetKind::Net => " knotted a square metre of net",
+                        SetKind::Nooses => " tied a row of nooses for ducks",
+                    };
+                    (kind, made.to_string())
+                }
+                SetNews::Set(kind) => {
+                    let set = match kind {
+                        SetKind::Basket => " sank a basket trap in the water",
+                        SetKind::Net => " hung a net in the water",
+                        SetKind::Nooses => " set nooses for ducks at the shore",
+                    };
+                    (kind, set.to_string())
+                }
+                SetNews::Emptied { kind, ducks, .. } if kind == SetKind::Nooses => {
+                    let caught = match ducks {
+                        0 => " found nothing in their nooses".to_string(),
+                        1 => " took a duck out of their nooses".to_string(),
+                        n => format!(" took {n} ducks out of their nooses"),
+                    };
+                    (kind, caught)
+                }
+                SetNews::Emptied { kind, kcal, .. } => {
+                    let what = if kind == SetKind::Net {
+                        "net"
+                    } else {
+                        "basket trap"
+                    };
+                    let caught = match kcal {
+                        0 => format!(" found their {what} empty"),
+                        _ => format!(" took {kcal} kcal of fish out of their {what}"),
+                    };
+                    (kind, caught)
+                }
+            };
+            let line = vec![who(e.forager_id), say(&text)];
+            told(set_icon(kind), &[e.forager_id], line)
+        }
         ValleyEvent::Better(e) => {
             let text = match e.tier {
                 Tier::LeanTo => " finished a shelter",
@@ -882,6 +949,8 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Better(e) => e.minute,
         ValleyEvent::Mended(e) => e.minute,
         ValleyEvent::Hunt(e) => e.minute,
+        ValleyEvent::Eggs(e) => e.minute,
+        ValleyEvent::Set(e) => e.minute,
         _ => state.minute,
     }
     .0
