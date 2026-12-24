@@ -437,13 +437,19 @@ fn look_of(plant: &DrawnPlant) -> usize {
 const SIDE_M: f32 = 0.4;
 
 /// Points of each look's mesh that rest on the ground: both ends of every log and stick, and the
-/// four sides of what hugs the ground. Hazel and standing trees are upright, with their feet sunk.
+/// four sides of what hugs the ground, then every heap of acorns and every mushroom. Hazel and standing trees are upright, with their feet sunk.
 fn ground_points() -> [Vec<Vec2>; LOOKS] {
     let ends = |wood: &[flora::Lying]| wood.iter().flat_map(|w| w.ends).collect::<Vec<_>>();
     let sides = || [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].map(|d| d * SIDE_M);
+    let spread = |each: &[Vec3]| {
+        let each = each.iter().map(|p| Vec2::new(p.x, p.z));
+        sides().into_iter().chain(each).collect()
+    };
     std::array::from_fn(|look| match look {
         HAZEL | REEDMACE => Vec::new(),
-        BERRY | STONE | BURDOCK | ACORNS | MUSHROOMS => sides().to_vec(),
+        BERRY | STONE | BURDOCK => sides().to_vec(),
+        ACORNS => spread(&(0..wild::ACORNS).map(wild::acorns).collect::<Vec<_>>()),
+        MUSHROOMS => spread(&(0..wild::CAPS).map(wild::cap).collect::<Vec<_>>()),
         WOOD_PILE => ends(&flora::sticks()),
         _ => ends(&flora::logs()),
     })
@@ -496,7 +502,7 @@ fn ground_words(
         let (px, pz) = spot(*p);
         *rise = ground.height(px, pz) - y;
     }
-    if ![BERRY, STONE, BURDOCK].contains(&look) {
+    if ![BERRY, STONE, BURDOCK, ACORNS, MUSHROOMS].contains(&look) {
         for (ends, p) in rises
             .as_chunks_mut::<2>()
             .0
@@ -512,6 +518,14 @@ fn ground_words(
                     ground.height(px, pz) - y
                 }));
             }
+        }
+    }
+    if look == ACORNS || look == MUSHROOMS {
+        // They lie further out than the slope is read: for each, how far off that slope it lies.
+        for i in 4..points.len() {
+            let p = points[i];
+            let side = |v: f32, k: usize| rises[k + usize::from(v <= 0.0)] * v.abs() / SIDE_M;
+            rises[i] -= side(p.x, 0) + side(p.y, 2);
         }
     }
     let most = rises.iter().fold(0.0_f32, |m, r| m.max(r.abs()));
@@ -1144,9 +1158,14 @@ mod tests {
                     point(2 * piece + usize::from(kind >= 8.0))
                 }
             }
-        } else if look == BERRY || look == STONE {
+        } else if [BERRY, STONE, ACORNS, MUSHROOMS].contains(&look) {
             let side = |v: f32, i: usize| point(i + usize::from(v <= 0.0)) * v.abs() / SIDE_M;
-            side(v[0], 0) + side(v[2], 2)
+            let own = match look {
+                ACORNS => point(4 + (kind.fract() / 0.45 * wild::ACORNS as f32) as usize),
+                MUSHROOMS => point(4 + (kind.fract() / 0.45 * wild::CAPS as f32) as usize),
+                _ => 0.0,
+            };
+            side(v[0], 0) + side(v[2], 2) + own
         } else {
             0.0
         };
@@ -1172,6 +1191,8 @@ mod tests {
             ("log", flora::felled_tree()),
             ("stick", flora::wood_pile()),
             ("stone", flora::loose_stone()),
+            ("acorns", wild::acorns_on_the_ground()),
+            ("mushrooms", wild::mushrooms()),
         ];
         for floats in instances
             .as_chunks::<PLANT_FLOATS>()
@@ -1183,6 +1204,8 @@ mod tests {
                 HAZEL | BERRY | BURDOCK | REEDMACE => continue,
                 WOOD_PILE => &meshes[1],
                 STONE => &meshes[2],
+                ACORNS => &meshes[3],
+                MUSHROOMS => &meshes[4],
                 _ => &meshes[0],
             };
             // The lowest vertex of each end, in the order of the pieces.
@@ -1203,7 +1226,9 @@ mod tests {
                 }
             }
             let ends: Vec<Vec3> = lowest.values().map(|low| low.1).collect();
-            for piece in ends.chunks(2) {
+            // Wood lies between its two ends. Every heap of acorns and every cap lies by itself.
+            let apart = matches!(*name, "acorns" | "mushrooms");
+            for piece in ends.chunks(if apart { 1 } else { 2 }) {
                 let gap = (0..=16)
                     .map(|k| piece[0].lerp(piece[piece.len() - 1], k as f32 / 16.0))
                     .map(|p| p.y - ground.height(p.x, p.z))
@@ -1224,6 +1249,9 @@ mod tests {
             let thick = match name {
                 "log" => 0.19 * 1.4,
                 "stick" => 0.045 * 1.4,
+                // Loose acorns lie as far as a quarter of a metre from the middle of their heap, and
+                // the ground may turn as steep as 45 degrees on the way.
+                "acorns" => 0.25,
                 _ => 0.10,
             };
             let (deepest, highest) = (gaps[0], gaps[gaps.len() - 1]);
@@ -1232,6 +1260,11 @@ mod tests {
                 "a {name} hovers {highest} m above the ground"
             );
             assert!(deepest > -thick, "a {name} is {deepest} m deep");
+            let hardly_any = gaps[gaps.len() / 100];
+            assert!(
+                hardly_any > -0.10 || name == "log",
+                "{name}: {hardly_any} m"
+            );
         }
         // The same check finds what was wrong before.
         let before = gaps(&state, HALF_CM, 1, false);

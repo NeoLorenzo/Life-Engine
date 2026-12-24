@@ -610,7 +610,10 @@ const BERRY: f32 = 4.0;
 const WOOD_PILE: f32 = 5.0;
 const STONE: f32 = 6.0;
 const BURDOCK: f32 = 7.0; // and reedmace, 8
-const ACORNS: f32 = 9.0; // and mushrooms, 10
+const ACORNS: f32 = 9.0;
+const MUSHROOMS: f32 = 10.0;
+const HEAPS: f32 = 24.0; // of acorns under one oak
+const CAPS: f32 = 18.0; // mushrooms of a patch
 const SIDE_M: f32 = 0.4;
 const LOGS: f32 = 3.0;
 const STICKS: f32 = 16.0;
@@ -696,7 +699,12 @@ fn ground_rise(in: ModelIn, plant: PlantIn) -> f32 {
         let pieces = select(LOGS, STICKS, look == WOOD_PILE);
         return ground_point(plant, 2u * u32(nth * pieces) + u32(in.mat_kind >= 8.0));
     }
-    return dot(ground_slope(in, plant), in.pos.xz);
+    let rise = dot(ground_slope(in, plant), in.pos.xz);
+    if (look >= ACORNS) {
+        let each = select(HEAPS, CAPS, look == MUSHROOMS);
+        return rise + ground_point(plant, 4u + u32(nth / 0.45 * each));
+    }
+    return rise;
 }
 
 fn plant_world(in: ModelIn, plant: PlantIn) -> vec3<f32> {

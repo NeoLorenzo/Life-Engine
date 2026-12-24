@@ -1206,6 +1206,32 @@ and set in the water, and what it catches, goes by the day.
 
 Left out: two people hauling a net, driving moulting ducks, shooting ducks with a bow, ice.
 
+### What people eat with all the new foods, 2026-12-24
+
+Measured with `cargo run --release -p valley-cli --example diet -- 90 1 2 3 4 5 6` and `-- 900 1 2 3`,
+40 founders on 7 km. Percent of the calories eaten in each season, all valleys together:
+
+| First year, seeds 1–6 | Berries | Nuts | Store | Fish | Hare | Venison | Roots | Acorns | Mushrooms | Duck | Eggs |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Spring | 0.0 | 0.0 | 8.6 | 70.2 | 2.8 | 0.6 | 16.4 | 0.3 | 0.0 | 0.2 | 0.8 |
+| Summer | 13.5 | 22.2 | 1.9 | 42.7 | 5.4 | 0.4 | 12.8 | 0.0 | 0.2 | 0.1 | 1.0 |
+| Autumn | 0.0 | 36.7 | 20.6 | 6.9 | 16.1 | 0.2 | 0.7 | 18.7 | 0.0 | 0.1 | 0.0 |
+| Winter | 0.0 | 0.2 | 40.0 | 31.0 | 6.9 | 0.4 | 18.4 | 3.1 | 0.0 | 0.0 | 0.0 |
+
+| Ten years, seeds 1–3 | Berries | Nuts | Store | Fish | Hare | Venison | Roots | Acorns | Mushrooms | Duck | Eggs |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Spring | 0.0 | 0.2 | 16.0 | 62.9 | 1.0 | 0.4 | 17.8 | 0.1 | 0.0 | 0.0 | 1.5 |
+| Summer | 15.3 | 25.4 | 7.0 | 32.0 | 1.1 | 0.6 | 17.1 | 0.0 | 0.9 | 0.0 | 0.7 |
+| Autumn | 0.0 | 47.0 | 17.9 | 12.5 | 3.8 | 0.2 | 1.1 | 17.4 | 0.1 | 0.0 | 0.0 |
+| Winter | 0.0 | 0.4 | 41.2 | 45.6 | 2.1 | 0.4 | 8.6 | 1.7 | 0.0 | 0.0 | 0.0 |
+
+- **Rarely used.** Mushrooms hold little energy and three patches in ten are harmful. Ducks and eggs
+  are few for each kilometre of shore. Nooses caught next to nothing.
+- **Basket traps** caught 19% of the fish of ten years, **nets** 0.2%: a net costs far more hours of
+  cord and knotting for each fish than a basket does.
+- **The lakes** as a whole hold 77 to 86% of their fish after one year and 51 to 70% after ten. The
+  poorest are fished out in every valley.
+
 Sources added for step 19.16:
 
 155. Simms, 1985: acquisition cost and nutritional data on Great Basin resources, tables 3 and 4. https://escholarship.org/content/qt9dm4z045/qt9dm4z045.pdf

@@ -1080,7 +1080,9 @@ mod tests {
                     TaskKind::Pick | TaskKind::Nuts => {
                         let kg = |c: &Carrying| c.food_kg() + roots_kg(c);
                         let off = kg(shown) - kg(&settled.carrying);
-                        assert!(off.abs() < 0.3, "{what}: {off} kg");
+                        // The hungry eat all of it as they stop.
+                        let ate = off > 0.0 && settled.carrying.food_kg() == 0.0;
+                        assert!(ate || off.abs() < 0.3, "{what}: {off} kg");
                     }
                     _ => continue,
                 }
@@ -1145,8 +1147,8 @@ mod tests {
         }
     }
 
-    /// Days from which on people pick berries, and nuts to store.
-    const RIPE: [i64; 2] = [9, 11];
+    /// Days from which on people pick berries, eat nuts and store them, and dig reedmace.
+    const RIPE: [i64; 5] = [9, 18, 20, 22, 60];
 
     #[test]
     fn hands_fill_as_the_engine_says_minute_by_minute() {

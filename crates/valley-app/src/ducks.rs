@@ -17,8 +17,8 @@ const DRAW_M: f32 = 400.0;
 const NEST_M: f32 = 70.0;
 /// Past this a duck is one simple shape.
 const JOINTED_M: f32 = 70.0;
-/// How fast they climb and come down, and how high they fly.
-const CLIMB_M_PER_S: f32 = 2.5;
+/// How fast they climb and come down, and for how long: they fly above the tallest trees.
+const CLIMB_M_PER_S: f32 = 3.5;
 const CLIMB_SECONDS: i64 = 6;
 /// A duckling keeps its down until it is about so much of its full weight.
 const DOWNY_PER_MILLE: i64 = 350;
@@ -542,6 +542,28 @@ mod tests {
     use valley_core::ducks::Nest;
     use valley_core::engine::create_valley;
     use valley_core::units::{Cm, PointCm};
+
+    #[test]
+    fn a_duck_flies_over_the_tallest_tree() {
+        use crate::flora::{birch_near, broadleaf_near, pine_near};
+        use crate::geometry::MODEL_FLOATS_PER_VERT;
+        use crate::plants::{PlantKind, drawn_plants, tall_of};
+        let state = create_valley(ValleyConfig::default()).expect("valley");
+        let half_cm = state.config.valley_size_cm.0 as f32 * 0.5;
+        let trees = drawn_plants(&state, half_cm).filter(|p| p.kind == PlantKind::Tree);
+        let size = trees.map(|p| tall_of(&p)).fold(0.0, f32::max);
+        let meshes = [pine_near(), birch_near(), broadleaf_near()];
+        let tops = meshes.iter().flat_map(|m| {
+            let points = m.floats.as_chunks::<MODEL_FLOATS_PER_VERT>().0;
+            points.iter().map(|v| v[1])
+        });
+        let tallest = size * tops.fold(0.0, f32::max);
+        let high = CLIMB_SECONDS as f32 * CLIMB_M_PER_S;
+        assert!(
+            tallest > 5.0 && high > tallest,
+            "{high} m, a tree {tallest} m"
+        );
+    }
 
     #[test]
     fn whoever_takes_eggs_faces_the_nest_from_beside_it() {

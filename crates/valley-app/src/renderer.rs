@@ -3988,11 +3988,13 @@ mod tests {
         }
         fn growing(s: &ValleyState, kind: PlaceKind, far: f32) -> Option<Shot> {
             let places = &s.layout.places;
-            let half = valley_core::places::laden_bush(&s.config, kind) / 2_000;
+            // Mushrooms come and go within days, so few stand at once.
+            let share = if kind == PlaceKind::Mushrooms { 10 } else { 2 };
+            let enough = valley_core::places::laden_bush(&s.config, kind) / 1_000 / share;
             let at = (0..places.kind.len())
                 .filter(|&i| places.kind[i] == kind)
                 .flat_map(|i| places.plants(i))
-                .find(|&plant| i64::from(s.stocks.food[plant]) > half)?;
+                .find(|&plant| i64::from(s.stocks.food[plant]) > enough)?;
             Some((
                 None,
                 metres(s, places.plant_point(at)),
@@ -4038,7 +4040,9 @@ mod tests {
                 .map(|p| (None, metres(s, p.point), how))
         }
         fn in_water(_: &ValleyState, snap: &LiveSnapshot, kind: SetKind) -> Option<Shot> {
-            let full = |t: &&SetSnap| t.kind == kind && t.fish.len() + t.ducks > 0;
+            let full = |t: &&SetSnap| {
+                t.kind == kind && (kind == SetKind::Net || t.fish.len() + t.ducks > 0)
+            };
             let set = snap.sets.iter().find(full)?;
             Some((None, set.at, (0.0, 6.5, 0.65, 0.8)))
         }
@@ -4084,7 +4088,16 @@ mod tests {
                 ducks(s, Doing::Feeding, (0.1, 5.0, 0.35, 0.8))
             }),
             ("ducks-fly", 1, |s, _| {
-                ducks(s, Doing::Flying, (0.0, 24.0, 0.9, 0.5))
+                // Where one well up in the air will be when the picture is taken.
+                let second = s.minute.0 * 60;
+                let flies = |d: &valley_core::ducks::Duck, at: i64| {
+                    let pose = s.ducks.pose(&s.config, d, at);
+                    pose.filter(|p| p.doing == Doing::Flying)
+                };
+                let up = |d| flies(d, second - 7).and(flies(d, second + 8));
+                let duck = s.ducks.list.iter().find(|d| up(*d).is_some())?;
+                let point = flies(duck, second + 1)?.point;
+                Some((None, metres(s, point), (21.0, 6.0, 0.5, 0.5)))
             }),
             ("weave", 0, |s, n| {
                 busy(s, n, |r| r == R::Making(SetKind::Basket))
@@ -4093,7 +4106,8 @@ mod tests {
                 busy(s, n, |r| r == R::Making(SetKind::Net))
             }),
             ("nooses", 0, |s, n| {
-                busy(s, n, |r| r == R::Making(SetKind::Nooses))
+                let (who, at, _) = busy(s, n, |r| r == R::Making(SetKind::Nooses))?;
+                Some((who, at, (0.6, 3.6, 0.5, 4.0)))
             }),
             ("carry-basket", 0, |s, n| {
                 goes(s, n, |r| r == R::GoingToSet(SetKind::Basket))
