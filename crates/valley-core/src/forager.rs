@@ -3928,12 +3928,21 @@ pub fn decide_task_with_workspace(
             TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToRest)
         };
     }
+    let too_late = minute_of_day(view.minute)
+        >= dusk_minute(view.config, view.minute) - person.dusk_margin(view.config).0;
+    // A bed warms the chilled less than work and a fire do, so with nothing to burn they go for wood.
+    if view.feel.chilled
+        && view.feel.wood_first
+        && !too_late
+        && person.leaves.0 == 0
+        && let Some(wood) = wood_goal(view, speed, kcache, shared, &mut first_tri)
+    {
+        return wood;
+    }
     if let Some(shelter) = away_from_the_weather(person, &view.feel) {
         return shelter;
     }
-    if minute_of_day(view.minute)
-        >= dusk_minute(view.config, view.minute) - person.dusk_margin(view.config).0
-    {
+    if too_late {
         return tidy_choice(view)
             .filter(|tidy| tidy.kind == TaskKind::Tidy)
             .or_else(|| hunt::by_the_camp(view, speed, shared))

@@ -131,6 +131,32 @@ fn the_hungry_fetch_a_nights_wood_first_only_when_they_would_freeze_without_a_fi
 }
 
 #[test]
+fn the_chilled_with_nothing_to_burn_fetch_wood_instead_of_lying_down_whether_they_have_a_bed_or_not()
+ {
+    let chilled = |bed: bool, change: fn(&mut ValleyState)| {
+        wood_in_an_hour(1, |s| {
+            // The last nights did not make them afraid of the next one.
+            s.nights.air = 2_000;
+            if bed {
+                give_bed(s, 0);
+            }
+            s.foragers[0].heat.owed = 9_000;
+            assert!(s.foragers[0].chilled(&s.config));
+            change(s);
+        })
+    };
+    assert!(chilled(true, |_| ()) > 0, "a bed and no wood");
+    assert!(chilled(false, |_| ()) > 0, "no bed and no wood");
+    let stocked = chilled(true, |s| s.foragers[0].wood = Kg(40));
+    assert_eq!(stocked, 0, "a fire to sit by");
+    let starving = chilled(true, |s| {
+        let p = &mut s.foragers[0];
+        p.energy_kcal = Kcal(p.nature.reserve_max_kcal.0 / 5);
+    });
+    assert_eq!(starving, 0, "no strength for it");
+}
+
+#[test]
 fn nobody_goes_for_leaves_before_there_are_any() {
     let day = early_spring();
     let end = step_valley(&camp(2, day, 6), Minute((day + 2) * MINUTES_PER_DAY));

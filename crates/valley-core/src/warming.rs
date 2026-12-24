@@ -46,6 +46,8 @@ pub struct Feel {
     pub freezing_nights: bool,
     /// The wood at home would not keep the fire in until dawn.
     pub fire_dies: bool,
+    /// They have no fire at home and nothing to burn, and fat enough to go and fetch some.
+    pub wood_first: bool,
 }
 
 /// Part of a whole bed, in per mille, that covers someone who creeps into it.
@@ -93,6 +95,9 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
     let at_work = i64::from(person.nature.rates.gather_kcal_per_hour.0);
     let nerves = trait_factor(config.neuroticism_rule, person.nature.traits.neuroticism);
     let rain = i64::from(state.sky.now.rain(air)) * i64::from(nerves) / 1_000;
+    let strong = i64::from(person.energy_kcal.0) * 4 > i64::from(person.nature.reserve_max_kcal.0);
+    let fire = home_fire(state, id, minute).ready;
+    let wood = wood_for_the_fire(state, id, minute);
     Feel {
         chilled: person.chilled(config),
         shivering: person.heat.owed > 0,
@@ -100,7 +105,7 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
         pouring: rain >= DOWNPOUR,
         tree: leaf_shelter(state, person.position, minute),
         roof: hut_over(state, id).is_some(),
-        fire: home_fire(state, id, minute).ready,
+        fire,
         bed: bed_share(state, id) >= COVERS,
         warmer_at_work: at_hearth(person)
             && person
@@ -108,24 +113,28 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
                 .as_ref()
                 .is_some_and(|task| task.reason == ActionReason::WarmingUp)
             && person.heat.need - person.heat.made > (person.heat.open - at_work).max(0),
-        freezing_nights: i64::from(person.energy_kcal.0) * 4
-            > i64::from(person.nature.reserve_max_kcal.0)
-            && nights_freeze(state, id),
-        fire_dies: wood_for_the_fire(state, id, minute)
+        freezing_nights: strong && nights_freeze(state, id),
+        fire_dies: wood
             < burn_until_dawn(state, id, minute)
                 * i64::from(fire_care(config, &person.nature.traits).0)
                 / 1_000,
+        // Rain would put out whatever they lit.
+        wood_first: strong && !fire && wood < fire_burn(state, id) && !fire_drowns(state, id),
     }
+}
+
+/// Wood that the fire of `id` burns in an hour.
+fn fire_burn(state: &ValleyState, id: usize) -> i64 {
+    let config = &state.config;
+    i64::from(match state.foragers[id].group_id {
+        Some(_) => campfire_burn(config).0,
+        None => config.fire_wood_per_hour.0,
+    })
 }
 
 /// Wood that the fire of `id` burns in the hours left of this night, or in all of the coming one.
 fn burn_until_dawn(state: &ValleyState, id: usize, minute: Minute) -> i64 {
-    let config = &state.config;
-    let burn = match state.foragers[id].group_id {
-        Some(_) => campfire_burn(config).0,
-        None => config.fire_wood_per_hour.0,
-    };
-    i64::from(burn) * night_hours_left(config, minute)
+    fire_burn(state, id) * night_hours_left(&state.config, minute)
 }
 
 /// Wood that `id` knows of for the fire at home: what lies by it, their own, and what the others who
