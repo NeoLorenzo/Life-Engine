@@ -535,8 +535,8 @@ pub fn hunt_seen(state: &ValleyState, id: usize, minute: Minute) -> Option<HuntS
     };
     let arms = &state.arms;
     let theirs = |l: &&crate::weapons::Lying| l.owner == id && !l.hidden;
-    let lying = nearest(&mut arms.lying.iter().filter(theirs).map(|l| l.at)).and_then(|at| {
-        let l = arms.lying.iter().filter(theirs).find(|l| l.at == at)?;
+    let lying = nearest(&mut arms.lying.iter().filter(theirs).map(|l| l.stand)).and_then(|at| {
+        let l = arms.lying.iter().filter(theirs).find(|l| l.stand == at)?;
         Some((at, l.missile))
     });
     let hare = nearest(&mut arms.hares.iter().filter(|h| h.owner == id).map(|h| h.at));

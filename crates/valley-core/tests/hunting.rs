@@ -90,10 +90,10 @@ fn stones(s: &mut ValleyState, id: usize) {
 }
 
 #[test]
-fn founders_know_nothing_of_weapons_or_hunting() {
+fn founders_can_make_a_spear_but_have_none_and_have_never_hunted() {
     let s = meadow(8);
     for p in &s.foragers {
-        assert!(!p.knows(Skill::Spear) && !p.knows(Skill::Hunting));
+        assert!(p.knows(Skill::Spear) && !p.knows(Skill::Hunting));
         assert_eq!((p.weapons.spears, p.weapons.poles), (0, 0));
     }
 }

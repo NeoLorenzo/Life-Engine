@@ -327,6 +327,30 @@ fn someone_with_cord_to_spare_knots_a_net_and_sets_it() {
 }
 
 #[test]
+fn a_net_and_a_basket_in_one_place_are_each_emptied_once_a_day() {
+    let mut s = fisher(Skill::Baskets, 0);
+    know(&mut s, 0, Skill::Nets);
+    let (body, at) = lake(&s);
+    put(&mut s, SetKind::Net, 12, at, body);
+    put(&mut s, SetKind::Basket, 1, at, body);
+    let both = |n: &[SetNews]| {
+        let of = |kind| {
+            n.iter()
+                .any(|n| matches!(n, SetNews::Emptied { kind: k, .. } if *k == kind))
+        };
+        of(SetKind::Net) && of(SetKind::Basket)
+    };
+    let mut seen = news(&mut s, 5, both);
+    assert!(both(&seen), "{seen:?}");
+    seen.extend(news(&mut s, 2, |_| false));
+    let emptied = seen
+        .iter()
+        .filter(|n| matches!(n, SetNews::Emptied { .. }))
+        .count();
+    assert!(emptied <= 2 * 7, "{emptied} times in at most seven days");
+}
+
+#[test]
 fn whoever_passes_a_net_learns_how_it_works() {
     let mut s = camp(2);
     let (body, at) = lake(&s);

@@ -109,6 +109,7 @@ fn family_in(config: ValleyConfig, minute: i64) -> ValleyState {
         aged(&mut s, id, 25_000 + 2_000 * id as i32);
         s.foragers[id].position = home;
         s.foragers[id].hearth = home;
+        s.foragers[id].store_at = home;
         s.foragers[id].energy_kcal = s.foragers[id].nature.reserve_max_kcal;
         s.foragers[id].water_deficit_ml = Ml::ZERO;
     }

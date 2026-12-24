@@ -139,6 +139,7 @@ fn two_alone() -> ValleyState {
     p.hearth.y = hearth.y;
     p.position = p.hearth;
     p.bed.at = p.hearth;
+    p.store_at = p.hearth;
     for p in &mut s.foragers {
         p.nature.traits = Personality::default();
         p.settled = true;

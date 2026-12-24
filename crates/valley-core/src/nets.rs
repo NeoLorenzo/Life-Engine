@@ -722,7 +722,9 @@ fn empty(
     produced: &mut Produced,
 ) -> Option<SetNews> {
     let here = state.foragers[id].position;
-    let mine = |s: &WaterSet| s.owner == id && s.at == here && s.checked < minute;
+    // Two may stand in one place, and the one they have seen to today must not hide the other.
+    let today = day_of(minute);
+    let mine = |s: &WaterSet| s.owner == id && s.at == here && day_of(s.checked) < today;
     let i = state.sets.list.iter().position(mine)?;
     let config = &state.config;
     let person = &mut state.foragers[id];
