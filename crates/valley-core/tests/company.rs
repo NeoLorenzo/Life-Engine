@@ -34,6 +34,7 @@ fn neighbours() -> ValleyState {
         p.last_wake_minute = start;
         p.hearth = PointCm::new(Cm(first.x.0 + 4_500 * id as i32), first.y);
         p.position = p.hearth;
+        p.store_at = p.hearth;
         s.totals.initial_kcal += i64::from(p.nature.reserve_max_kcal.0 - p.energy_kcal.0);
         p.energy_kcal = p.nature.reserve_max_kcal;
         p.water_deficit_ml = Ml(0);

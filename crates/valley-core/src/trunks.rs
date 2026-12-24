@@ -1,7 +1,7 @@
 //! The bends a walk makes round the trees that stand in its way.
 
 use crate::config::ValleyConfig;
-use crate::geometry::{distance_sq, isqrt_u64};
+use crate::geometry::{distance, distance_sq, isqrt_u64};
 use crate::mesh::triangle_at;
 use crate::nature::PersonNature;
 use crate::places::{PATCH_CM, PlaceStocks, PlaceTable};
@@ -107,6 +107,23 @@ pub(crate) fn by_a_trunk(
             });
     });
     found
+}
+
+/// The nearest place to `p`, going back towards `from`, where somebody can stand.
+pub(crate) fn clear_of_trunks(
+    config: &ValleyConfig,
+    places: &PlaceTable,
+    stocks: &PlaceStocks,
+    p: PointCm,
+    from: PointCm,
+) -> PointCm {
+    let whole = i64::from(distance(p, from).0);
+    let (dx, dy) = (i64::from(from.x.0 - p.x.0), i64::from(from.y.0 - p.y.0));
+    (0..whole)
+        .step_by(20)
+        .map(|far| beside(p, dx, dy, far))
+        .find(|&q| !by_a_trunk(config, places, stocks, q))
+        .unwrap_or(from)
 }
 
 /// The point clear of `trunk` on the side where the line from `a` to `b` passes it, or with `side`

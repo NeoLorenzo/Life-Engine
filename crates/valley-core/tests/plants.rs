@@ -209,15 +209,17 @@ fn bare_ground_gains_a_years_fallen_wood_in_a_year() {
 fn working(state: &ValleyState) -> Vec<usize> {
     (0..state.foragers.len())
         .filter(|&id| {
+            // Whoever takes the poles of an old shelter is at no plant.
             state.foragers[id].task.as_ref().is_some_and(|t| {
-                matches!(
-                    t.kind,
-                    TaskKind::Pick
-                        | TaskKind::Nuts
-                        | TaskKind::Store
-                        | TaskKind::Gather
-                        | TaskKind::Cut
-                )
+                t.place_id.is_some()
+                    && matches!(
+                        t.kind,
+                        TaskKind::Pick
+                            | TaskKind::Nuts
+                            | TaskKind::Store
+                            | TaskKind::Gather
+                            | TaskKind::Cut
+                    )
             })
         })
         .collect()

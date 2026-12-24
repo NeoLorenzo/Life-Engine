@@ -19,6 +19,7 @@ use crate::lore::{How, Skill, learn};
 use crate::rng::{RngStream, StreamKind};
 use crate::shots::{Mark, Missile, Part, Release, Shot, Struck, is_there, settle};
 use crate::tasks::ActionReason;
+use crate::trunks::clear_of_trunks;
 use crate::units::{Kcal, MINUTES_PER_DAY, Minute, PointCm};
 use crate::wounds::wound;
 
@@ -133,6 +134,8 @@ pub struct Lying {
     pub owner: usize,
     pub missile: Missile,
     pub at: PointCm,
+    /// Where somebody stands to pick it up, clear of the trunk it may be in.
+    pub stand: PointCm,
     /// Where it was thrown from, and how high it sticks in a tree.
     pub from: PointCm,
     pub up: i64,
@@ -387,6 +390,8 @@ fn land(state: &mut ValleyState, shot: &Shot) -> bool {
             Mark::Place(_) => {}
         }
     }
+    let (config, places) = (&state.config, &state.layout.places);
+    let stand = clear_of_trunks(config, places, &state.stocks, shot.to, shot.from);
     let arms = &mut state.arms;
     if rng.int(100) < breaks {
         arms.of_mut(shot.missile).broken += 1;
@@ -397,6 +402,7 @@ fn land(state: &mut ValleyState, shot: &Shot) -> bool {
         owner: shot.who,
         missile: shot.missile,
         at: shot.to,
+        stand,
         from: shot.from,
         // It drops out of an animal.
         up: match shot.hit {
@@ -547,7 +553,7 @@ pub(crate) fn pick_up(state: &mut ValleyState, id: usize) {
     let arms = &mut state.arms;
     let weapons = &mut state.foragers[id].weapons;
     arms.lying.retain(|l| {
-        let theirs = l.owner == id && l.at == here && !l.hidden;
+        let theirs = l.owner == id && l.stand == here && !l.hidden;
         if theirs {
             *weapons.held(l.missile) += 1;
         }
