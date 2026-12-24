@@ -990,7 +990,12 @@ mod tests {
                 familiarity: 30,
                 ..NO_TIE
             };
-            know(&mut people, 1, 0, little);
+            // They gave the asker something once already.
+            let owed = Tie {
+                credit: 100,
+                ..little
+            };
+            know(&mut people, 1, 0, owed);
             know(&mut people, 0, 1, little);
             let mut totals = TieDayTotals::new(2);
             let mut ctx = TieContext {

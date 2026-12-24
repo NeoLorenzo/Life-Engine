@@ -314,8 +314,10 @@ pub(crate) fn settle_evening(
 
     let home = state.foragers[id].hearth;
     if now != was {
-        if let Some(fire) = was.filter(|&fire| fire != home) {
-            state.foragers[id].evening.left = Some((fire, minute.day()));
+        if let Some(fire) = was {
+            if fire != home {
+                state.foragers[id].evening.left = Some((fire, minute.day()));
+            }
             // Whoever is left behind alone thinks again.
             if let [last] = sitting_at(state, fire)[..]
                 && state.foragers[last].hearth != fire
@@ -323,7 +325,10 @@ pub(crate) fn settle_evening(
                 address(state, last, minute);
             }
         }
-        if let Some(fire) = now.filter(|&fire| fire != home) {
+        // Someone who lives alone calls to their own fire as well.
+        let me = &state.foragers[id];
+        let own = me.group_id.is_none() && fire_warms(&state.foragers, &state.groups, me);
+        if let Some(fire) = now.filter(|&fire| fire != home || own) {
             call_to(state, id, fire, minute);
         }
     }
@@ -363,8 +368,10 @@ fn call_to(state: &mut ValleyState, id: usize, fire: PointCm, minute: Minute) {
         let near = distance(o.position, fire) <= state.config.earshot_cm;
         let theirs = (o.group_id == camp && camp.is_some()) || o.group_id.is_none();
         let gone_home = o.evening.left == Some((fire, minute.day()));
-        if near && theirs && at_hearth(o) && !gone_home && o.last_wake_minute != minute {
-            address(state, other, minute);
+        if near && theirs && at_hearth(o) && !gone_home {
+            // Who only just sat down looks round a minute later.
+            let next = minute.max(Minute(o.last_wake_minute.0 + 1));
+            address(state, other, next);
         }
     }
 }

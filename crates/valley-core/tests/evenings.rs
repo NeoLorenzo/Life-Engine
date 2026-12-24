@@ -6,6 +6,7 @@ use valley_core::calendar::{dusk_minute, minute_of_day};
 use valley_core::engine::{ValleyEvent, ValleyState};
 use valley_core::evenings::{ToldEvent, sitting_at};
 use valley_core::lore::Skill;
+use valley_core::nature::Personality;
 use valley_core::tales::{Happening, Held, Tale};
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::ties::{NO_TIE, Tie};
@@ -129,7 +130,7 @@ fn nobody_sits_at_a_fire_that_is_out() {
     }
 }
 
-/// Two who live alone 60 m apart, one of them with wood for a fire.
+/// Two who live alone 60 m apart, each with wood for a fire.
 fn two_alone() -> ValleyState {
     let mut s = people(2, spring(), false);
     let hearth = s.foragers[0].hearth;
@@ -139,6 +140,7 @@ fn two_alone() -> ValleyState {
     p.position = p.hearth;
     p.bed.at = p.hearth;
     for p in &mut s.foragers {
+        p.nature.traits = Personality::default();
         p.settled = true;
     }
     s

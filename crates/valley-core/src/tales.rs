@@ -416,9 +416,12 @@ impl Hearsay {
         self.waters.iter().any(|w| w.body_id == body_id)
     }
 
-    /// The waters they were told of.
+    /// The waters they were told still had fish.
     pub(crate) fn waters(&self) -> impl Iterator<Item = (i32, PointCm)> {
-        self.waters.iter().map(|w| (w.body_id, w.at))
+        self.waters
+            .iter()
+            .filter(|w| w.stock > 0)
+            .map(|w| (w.body_id, w.at))
     }
 
     /// The thickets they were told still had food.
