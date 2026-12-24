@@ -18,7 +18,7 @@ use crate::kin::are_kin_foragers;
 use crate::left_food::left_kcal;
 use crate::lifecycle::{age_of, body_age, fate_draws};
 use crate::lore::lore_violations;
-use crate::nature::{derive_nature, nature_violations};
+use crate::nature::{PersonNature, derive_nature, nature_violations};
 use crate::nursing::milk_only;
 use crate::skills::{MakingCheck, skill_violations};
 use crate::spear::held;
@@ -469,7 +469,10 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     let held = traps.list.iter().filter(|t| t.holds.is_some()).count() as i64;
     let catch_diff = traps.trapped - held - traps.skinned - traps.rotted;
     let skins: i64 = state.foragers.iter().map(|p| p.skins.count()).sum();
-    let skin_diff = traps.skinned + state.arms.hares_skinned - skins - traps.skins_rotted;
+    let skin_diff = traps.skinned + state.arms.hares_skinned
+        - skins
+        - state.clothes_used.hare_skins
+        - traps.skins_rotted;
     if hare_diff != 0 || catch_diff != 0 || skin_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::HareConservation,
@@ -596,7 +599,13 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             let mut draw = person.nature.body_draw();
             draw.age_milli = expected_age;
             draw.pregnant = person.pregnancy.is_some();
-            if person.nature != derive_nature(config, &draw) {
+            // Snow slows them down for as long as they stand in it.
+            let pace = person.nature.pace;
+            let grown = PersonNature {
+                pace,
+                ..derive_nature(config, &draw)
+            };
+            if person.nature != grown || !(1..=1_000).contains(&pace.0) {
                 violations.push(InvariantViolation::new(
                     InvariantKind::GenerationConsistency,
                     format!("person {} grown body differs", person.id),

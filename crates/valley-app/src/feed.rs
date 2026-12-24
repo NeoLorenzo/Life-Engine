@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use glam::Vec3;
 use valley_core::asking::{PleaEvent, PleaNews};
 use valley_core::calendar::{season_of, year_of};
+use valley_core::clothes::{ClothesNews, Making};
 use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
 use valley_core::hides::SkinWork;
@@ -18,6 +19,7 @@ use valley_core::tasks::ActionReason;
 use valley_core::ties::GiftGood;
 use valley_core::traps::TrapNews;
 use valley_core::units::{MINUTES_PER_DAY, Minute, PointCm};
+use valley_core::weather::SkyNews;
 
 use crate::badges::skill_icon;
 use crate::camera::Camera;
@@ -378,6 +380,16 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
             forager_id: Some(e.forager_id),
             at: None,
         },
+        ValleyEvent::Sky(e) => {
+            let (icon, text) = sky_news(e.news);
+            Told {
+                icon,
+                text,
+                camps: Vec::new(),
+                forager_id: None,
+                at: None,
+            }
+        }
         ValleyEvent::Harvest(e) => {
             let crop = |c| Part::Name(crop_name(c).to_lowercase());
             Told {
@@ -407,6 +419,43 @@ pub const fn death_icon(cause: DeathCause) -> Icon {
         DeathCause::Dehydration => Icon::Thirst,
         DeathCause::StarvationAndDehydration => Icon::StarvedAndThirst,
         DeathCause::Illness | DeathCause::Poisoning => Icon::Ill,
+        DeathCause::Cold => Icon::Frozen,
+    }
+}
+
+/// A temperature in whole degrees, as people write it.
+pub fn degrees(celsius: f32) -> String {
+    format!("{} °C", celsius.round() as i32).replace('-', "−")
+}
+
+fn sky_news(news: SkyNews) -> (Icon, Vec<Part>) {
+    let figure = Part::Name;
+    match news {
+        SkyNews::SnowLies(mm) => {
+            let deep = format!("{} cm", (mm + 5) / 10);
+            (
+                Icon::Snow,
+                vec![say("Snow covers the valley: "), figure(deep)],
+            )
+        }
+        SkyNews::LakesFroze => (Icon::Snow, vec![say("Ice closes the small lakes")]),
+        SkyNews::IceGone => (Icon::Water, vec![say("The ice on the lakes is gone")]),
+        SkyNews::HardFrost(low) => {
+            let low = figure(degrees(low as f32 / 100.0));
+            (
+                Icon::Snow,
+                vec![say("A hard frost: "), low, say(" in the night")],
+            )
+        }
+        SkyNews::Heat(high) => (
+            Icon::Sun,
+            vec![say("A hot day: "), figure(degrees(high as f32 / 100.0))],
+        ),
+        SkyNews::Downpour(mm) => (
+            Icon::Rain,
+            vec![say("A very wet day: "), figure(format!("{mm} mm"))],
+        ),
+        SkyNews::Gale => (Icon::Rain, vec![say("A gale blows over the valley")]),
     }
 }
 
@@ -437,7 +486,8 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::Drinking | R::SeekingWater => Icon::Water,
         R::GoingHome => Icon::Hut,
         R::Sleepy | R::GoingHomeToRest => Icon::Moon,
-        R::ByTheFire | R::GoingToTheFire => Icon::Fire,
+        R::ByTheFire | R::GoingToTheFire | R::WarmingUp | R::GoingHomeToWarmUp => Icon::Fire,
+        R::OutOfTheRain => Icon::Rain,
         R::Foraging
         | R::FillingALoad
         | R::TakingALoadHome
@@ -464,7 +514,7 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::HangingFish => Icon::Rack,
         R::GoingToBuildATrap | R::BuildingATrap | R::CheckingTraps | R::SettingATrap => Icon::Trap,
         R::SkinningAHare => Icon::Hare,
-        R::ScrapingASkin | R::SofteningASkin => Icon::Skin,
+        R::ScrapingASkin | R::SofteningASkin | R::MakingClothes(_) => Icon::Skin,
         R::StackingWood | R::GoingToStackWood => Icon::Wood,
         R::GatheringLeaves | R::TakingLeavesHome | R::MakingABed | R::CoveringTheHut => Icon::Leaf,
         R::Building(what) | R::GoingHomeToBuild(what) | R::FetchingWoodToBuild(what) => {
@@ -846,6 +896,29 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
                 }),
             ],
         ),
+        ValleyEvent::Clothes(e) => {
+            let mut words = vec![who(e.forager_id)];
+            let mut people = vec![e.forager_id];
+            match e.news {
+                ClothesNews::Made(making) => words.push(say(match making {
+                    Making::CleanHide => " scraped a deer hide clean".to_string(),
+                    Making::SoftHide => " rubbed a deer hide soft and smoked it".to_string(),
+                    Making::Awl => " ground an awl out of bone".to_string(),
+                    Making::Needle => " made a needle out of bone".to_string(),
+                    Making::Thread => " rolled thread out of sinew".to_string(),
+                    Making::Sew(garment, _) => format!(" made themselves {}", garment.name()),
+                })),
+                ClothesNews::MadeFor(garment, wearer) => {
+                    words.push(say(format!(" made {} for ", garment.name())));
+                    words.push(who(wearer));
+                    people.push(wearer);
+                }
+                ClothesNews::WoreOut(garment) => {
+                    words.push(say(format!(" wore out {}", garment.name())));
+                }
+            }
+            told(Icon::Skin, &people, words)
+        }
         _ => return None,
     })
 }
@@ -978,6 +1051,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Born(e) => e.minute,
         ValleyEvent::Death(e) => e.minute,
         ValleyEvent::Harvest(e) => e.minute,
+        ValleyEvent::Sky(e) => e.minute,
         ValleyEvent::TaskStart(e) => e.minute,
         ValleyEvent::Fed(e) => e.minute,
         ValleyEvent::Gift(e) => e.minute,
@@ -995,6 +1069,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::FellIll(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
+        ValleyEvent::Clothes(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,
         ValleyEvent::Mended(e) => e.minute,
         ValleyEvent::Buried(e) => e.minute,
@@ -1316,7 +1391,8 @@ mod tests {
             death_icon(DeathCause::Dehydration),
             death_icon(DeathCause::StarvationAndDehydration),
             death_icon(DeathCause::Illness),
+            death_icon(DeathCause::Cold),
         ]);
-        assert_eq!(icons.len(), 4);
+        assert_eq!(icons.len(), 5);
     }
 }

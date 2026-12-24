@@ -35,6 +35,7 @@ mod sets;
 mod settings;
 mod shelter;
 mod sim_thread;
+mod sky_look;
 mod snapshot;
 mod sound;
 mod story;

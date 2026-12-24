@@ -150,12 +150,6 @@ fn unknowing(count: i32, in_camp: bool) -> ValleyState {
 }
 
 #[test]
-fn founders_know_nothing_of_shelters() {
-    let s = create_valley(ValleyConfig::default()).expect("create valley");
-    assert!(s.foragers.iter().all(|p| !p.knows(Skill::LeanTo)));
-}
-
-#[test]
 fn nobody_builds_what_they_have_not_thought_of() {
     let mut s = unknowing(1, false);
     run(&mut s, 12 * HOUR);
@@ -398,6 +392,8 @@ fn nobody_settles_on_top_of_a_shelter() {
     let mut s = create_valley(ValleyConfig {
         seed: 20_260_813,
         founder_skills: SkillSet::of(&[Skill::Fire, Skill::Flakes, Skill::Bark, Skill::LeanTo]),
+        // In the cold they come to building later than the six days looked at here.
+        weather: false,
         ..ValleyConfig::default()
     })
     .expect("create valley");

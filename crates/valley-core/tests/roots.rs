@@ -161,6 +161,8 @@ fn a_thinned_clump_grows_on_in_a_year_and_an_emptied_one_takes_many() {
 pub(crate) fn digger(per_mille: i64, skills: &[Skill]) -> ValleyState {
     let mut config = moraine().skilled();
     config.founders = 1;
+    // Somebody this bare would freeze by the next night. The cold has tests of its own.
+    config.weather = false;
     let day = run_day_of(
         &config,
         1,

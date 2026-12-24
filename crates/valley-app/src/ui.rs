@@ -20,7 +20,7 @@ use crate::camera::Camera;
 use crate::charts::{
     draw_demographics_tab, draw_food_tab, draw_macro_tab, draw_skills_relations_tab, draw_work_tab,
 };
-use crate::feed::{Feed, News, Part};
+use crate::feed::{Feed, News, Part, degrees};
 use crate::find::{self, Finder, Kind, Shown};
 use crate::ground::Ground;
 use crate::icons::{ICON_SIZE, Icon, draw_icon};
@@ -881,6 +881,18 @@ impl ValleyApp {
                             .color(INK_MAIN),
                         );
                         ui.separator();
+                        let mut weather = format!("{} · {}", degrees(snap.sky.air), snap.sky.words());
+                        if let Some(lies) = snap.sky.on_the_ground() {
+                            weather += &format!(" · {lies}");
+                        }
+                        ui.label(RichText::new(weather).strong().color(INK_MAIN))
+                            .on_hover_text(format!(
+                                "In the valley bottom. Wind {:.0} m/s, cloud {:.0}%, rain {:.1} mm/h.",
+                                snap.sky.wind,
+                                snap.sky.cloud * 100.0,
+                                snap.sky.rain + snap.sky.snowfall,
+                            ));
+                        ui.separator();
                         ui.label(
                             RichText::new(format!(
                                 "Alive {} ({} u15) · B {} · D {} · Grps {} · Shelters {}/{}",
@@ -1056,6 +1068,23 @@ impl ValleyApp {
                 d.melatonin_pct as f32 / 100.0,
                 format!("{}% of its nightly peak", d.melatonin_pct),
                 ACCENT_COBALT,
+            );
+            bar_row(
+                ui,
+                "Warmth",
+                // The heart stops at 30.
+                ((d.core - 30.0) / 7.0).clamp(0.0, 1.0),
+                {
+                    let mut text = format!("{:.1} °C inside", d.core);
+                    if d.wet_ml > 0 {
+                        text += ", wet";
+                    }
+                    if d.cold_kcal_per_hour > 0 {
+                        text += &format!(", cold costs {} kcal/h", d.cold_kcal_per_hour);
+                    }
+                    text
+                },
+                ACCENT_RUST,
             );
             bar_row(
                 ui,
@@ -2251,7 +2280,9 @@ fn feed_row(ui: &mut Ui, news: &News) -> egui::Response {
     };
     let icon_col = match news.icon {
         Icon::Baby if !news.everyday => ACCENT_MOSS,
-        Icon::Starved | Icon::Thirst | Icon::StarvedAndThirst | Icon::Ill => ACCENT_RUST,
+        Icon::Starved | Icon::Thirst | Icon::StarvedAndThirst | Icon::Ill | Icon::Frozen => {
+            ACCENT_RUST
+        }
         _ if news.invented.is_some() => GOLD,
         _ => say_col,
     };

@@ -68,6 +68,7 @@ use crate::traps::{TrapEvent, Trapping, Traps, own_traps};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::wake::{arrival, person_wake_with_workspace};
+use crate::water::WaterBodyKind;
 use crate::ways::{WalkPlan, WayMemory};
 use crate::wear::{mend_of, old_poles};
 use crate::world::world_wake_with_workspace;
@@ -102,6 +103,7 @@ pub enum DeathCause {
     Illness,
     /// Of the wrong mushrooms.
     Poisoning,
+    Cold,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -278,6 +280,7 @@ pub enum ValleyEvent {
     Set(crate::nets::SetEvent),
     Better(BetterEvent),
     Skin(SkinEvent),
+    Clothes(crate::clothes::ClothesEvent),
     Hunt(crate::hunting::HuntEvent),
     Gear(crate::cord::GearEvent),
     Together(TogetherEvent),
@@ -314,6 +317,7 @@ pub enum ValleyEvent {
     Regrowth(RegrowthEvent),
     FishRegrowth(FishRegrowthEvent),
     Harvest(HarvestEvent),
+    Sky(crate::weather::SkyEvent),
     Conceived(ConceivedEvent),
     Born(BornEvent),
     Fed(FedEvent),
@@ -345,6 +349,7 @@ impl ValleyEvent {
             Self::FellIll(e) => Some(e.forager_id),
             Self::Eggs(e) => Some(e.forager_id),
             Self::Skin(e) => Some(e.forager_id),
+            Self::Clothes(e) => Some(e.forager_id),
             Self::Hunt(e) => Some(e.forager_id),
             Self::Gear(e) => Some(e.giver_id),
             Self::Together(e) => Some(e.forager_id),
@@ -470,6 +475,8 @@ pub struct DaySummary {
     pub drinking_seconds_by_id: Vec<i64>,
     pub dehydration_deaths: i64,
     pub starvation_deaths: i64,
+    pub cold_deaths: i64,
+    pub weather: crate::weather::DayWeather,
     pub fish_catch_by_body: BTreeMap<i32, i64>,
     pub seconds: DaySeconds,
     pub gathered_kcal: i64,
@@ -663,6 +670,12 @@ pub struct Forager {
     pub short_of_sleep: bool,
     pub last_wake_minute: Minute,
     pub task: Option<TaskRecord>,
+    /// How wet and how cold they are.
+    pub heat: crate::heat::Heat,
+    /// Snow where they are, in mm.
+    pub snow_mm: i32,
+    /// Lakes they saw frozen over, and when.
+    pub frozen_lakes: BTreeMap<i32, Minute>,
     pub memory: PersonMemory,
     pub ways: WayMemory,
     pub fish_memory: BTreeMap<i32, FishMemory>,
@@ -769,6 +782,7 @@ pub struct Forager {
     /// How comfortable the last nights were, in millionths. `None` until they have slept once.
     pub comfort: Option<i32>,
     pub skins: Skins,
+    pub clothes: crate::clothes::Clothes,
     pub weapons: crate::weapons::Weapons,
     pub hunting: crate::hunting::Hunting,
     /// What they lived through and what others told them.
@@ -1086,6 +1100,8 @@ pub struct ValleyState {
     pub dead: Vec<crate::burial::Dead>,
     /// Spears and arrows, and what they were thrown or shot at.
     pub arms: crate::weapons::Arms,
+    /// Hides, bone, sinew and skins that went into clothes.
+    pub clothes_used: crate::clothes::Used,
     /// What is being told at the fires.
     pub talks: Vec<crate::evenings::Talk>,
     pub stocks: PlaceStocks,
@@ -1098,6 +1114,13 @@ pub struct ValleyState {
     pub record_events: bool,
     pub days: Vec<DaySummary>,
     pub today: DaySummary,
+    /// The weather, and the snow and ice it has left.
+    pub sky: crate::weather::Sky,
+    /// How cold the last nights were.
+    pub nights: crate::heat::Nights,
+    /// `config` with what a night costs a sleeper by how cold the last ones were. People weigh
+    /// roofs, beds and firewood by these.
+    pub felt: ValleyConfig,
 }
 
 impl ValleyState {
@@ -1521,10 +1544,12 @@ impl ValleyState {
         .with_traps(own_traps(self, id, minute))
         .with_sets(crate::nets::own_sets(self, id, minute))
         .with_skin_work(skin_work(self, id, firelight))
+        .with_clothes_work(crate::clothes::clothes_work(self, id, firelight))
         .with_roof(roof_of(self, id, minute))
         .with_wear(mend_of(self, id, minute), old_poles(self, id))
         .with_the_dead(duty_of(self, id, minute), mourns(self, id, minute))
         .with_hunt(crate::hunting::hunt_seen(self, id, minute))
+        .with_feel(crate::warming::feel_of(self, id, minute))
         .with_evening(crate::evenings::evening_of(self, id, minute))
         .with_hearsay(crate::tales::Hearsay::of(&self.config, person))
         .with_help_near(crate::asking::help_near(self, id, minute))
@@ -1645,6 +1670,8 @@ fn empty_day(
         drinking_seconds_by_id: vec![0; n],
         dehydration_deaths: 0,
         starvation_deaths: 0,
+        cold_deaths: 0,
+        weather: crate::weather::DayWeather::default(),
         fish_catch_by_body: BTreeMap::new(),
         seconds: DaySeconds::default(),
         gathered_kcal: 0,
@@ -1923,6 +1950,7 @@ impl Land {
     pub fn config_of(config: &ValleyConfig) -> ValleyConfig {
         let usual = ValleyConfig::default();
         ValleyConfig {
+            weather: usual.weather,
             founders: usual.founders,
             scattered: usual.scattered,
             days_per_year: usual.days_per_year,
@@ -1977,6 +2005,14 @@ fn settle_valley(
             caught: 0,
         });
     }
+    // Running water stays open.
+    let lakes: Vec<(i32, i64)> = terrain
+        .water
+        .bodies
+        .iter()
+        .filter(|body| body.kind == WaterBodyKind::Lake)
+        .map(|body| (body.id, body.area_m2))
+        .collect();
     if retain_shore {
         layout.terrain = Arc::unwrap_or_clone(terrain);
     }
@@ -2098,7 +2134,17 @@ fn settle_valley(
     let layout = Arc::new(layout);
     let deer = Deers::new(&config, &nav, &layout);
     let ducks = Ducks::new(&config, DuckLand::new(&config, &nav));
+    let heights = [
+        place_heights.iter().min().map_or(0, |&h| h),
+        place_heights.iter().max().map_or(0, |&h| h),
+    ];
+    let sky = crate::weather::Sky::new(&config, config.seed, heights, lakes.into_iter());
+    let nights = crate::heat::Nights::new(&config, &sky);
+    let felt = nights.prices(&config);
     Ok(ValleyState {
+        sky,
+        nights,
+        felt,
         founder_metrics: fm,
         config,
         layout,
@@ -2124,6 +2170,7 @@ fn settle_valley(
         carcasses: Carcasses::default(),
         dead: Vec::new(),
         arms: crate::weapons::Arms::default(),
+        clothes_used: crate::clothes::Used::default(),
         talks: Vec::new(),
         stocks,
         foragers,
@@ -2746,6 +2793,10 @@ fn hash_day_summary(h: &mut Fnv1a64, d: &DaySummary) {
     h.write_slice_i64(&d.drinking_seconds_by_id);
     h.write_i64(d.dehydration_deaths);
     h.write_i64(d.starvation_deaths);
+    h.write_i64(d.cold_deaths);
+    h.write_i64(d.weather.sum);
+    h.write_i64(d.weather.rain);
+    h.write_i64(d.weather.snow);
     h.write_u64(d.fish_catch_by_body.len() as u64);
     for (&body, &kcal) in &d.fish_catch_by_body {
         h.write_i32(body);
@@ -2925,6 +2976,13 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     combined_h.write_u64(days);
     combined_h.write_u64(totals);
     combined_h.write_i64(state.minute.0);
+    for snow in state.sky.snow {
+        combined_h.write_i64(snow.water);
+        combined_h.write_i64(snow.depth);
+    }
+    for lake in &state.sky.lakes {
+        combined_h.write_i64(lake.ice_squared);
+    }
     combined_h.write_u64(state.foragers.len() as u64);
     for p in &state.foragers {
         combined_h.write_bool(p.alive);
@@ -2932,6 +2990,13 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(p.position.y.0);
         combined_h.write_i32(p.energy_kcal.0);
         combined_h.write_i32(p.water_deficit_ml.0);
+        combined_h.write_i64(p.heat.owed);
+        combined_h.write_i64(p.heat.wet);
+        combined_h.write_i64(i64::from(p.snow_mm));
+        for (&lake, seen) in &p.frozen_lakes {
+            combined_h.write_i64(i64::from(lake));
+            combined_h.write_i64(seen.0);
+        }
         combined_h.write_i32(p.wood.0);
         combined_h.write_i32(p.log);
         combined_h.write_i32(p.bark.0);
@@ -2982,6 +3047,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     crate::burial::digest(state, &mut |v| combined_h.write_i64(v));
     for person in &state.foragers {
         person.skins.digest(&mut |v| combined_h.write_i64(v));
+        person.clothes.digest(&mut |v| combined_h.write_i64(v));
         person.lore.digest(&mut |v| combined_h.write_i64(v));
         combined_h.write_opt_i64(person.spear.map(|s| s.used));
         combined_h.write_opt_i64(person.digging_stick.map(|s| s.used));

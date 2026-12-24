@@ -115,6 +115,12 @@ fn bed_of(state: &ValleyState, id: usize) -> Kg {
     leaves_in(owner, state.foragers[id].hearth) + owner.skins.as_leaves(&state.config)
 }
 
+/// The bed `id` has at home, against a whole one, in per mille.
+pub(crate) fn bed_share(state: &ValleyState, id: usize) -> i64 {
+    let whole = i64::from(state.config.bed_leaves.0).max(1);
+    (i64::from(bed_of(state, id).0) * 1_000 / whole).min(1_000)
+}
+
 fn leaves_in(owner: &Forager, hearth: PointCm) -> Kg {
     if owner.bed.at == hearth {
         owner.bed.leaves
@@ -172,6 +178,10 @@ pub(crate) fn night_rate(
     let config = &state.config;
     let person = &state.foragers[id];
     let rates = &person.nature.rates;
+    if config.weather {
+        // What the cold asks on top comes from the weather, in `heat.rs`.
+        return night_cost_of_rates(rates, kind, Warmth::FireAndHut);
+    }
     let home = at_hearth(person);
     let open = night_cost_of_rates(rates, kind, warmth_at(daylight, fire, false)).0;
     let mut rate = open;
@@ -279,8 +289,11 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
         if soft_need > best_soft.0 {
             best_soft = (soft_need, Some(LeafPlace::Bed(who)));
         }
-        let night = for_body(config, &sleeper.nature, config.bare_ground_kcal_per_hour)
-            * i64::from(NIGHT_HOURS);
+        let night = for_body(
+            config,
+            &sleeper.nature,
+            state.felt.bare_ground_kcal_per_hour,
+        ) * i64::from(NIGHT_HOURS);
         found.missing.0 += missing;
         found.colder.0 += cold_need;
         found.cost_kcal += night * nights_missed(colder, config.bed_kg_days) / bed_full;
@@ -292,7 +305,7 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
     let hut = hut_over(state, id);
     let mut hut_sleepers_wind = 0i64;
     let wind = if hut.is_some() {
-        wind_kcal_per_hour(config, person)
+        wind_kcal_per_hour(&state.felt, person)
     } else {
         Kcal::ZERO
     };

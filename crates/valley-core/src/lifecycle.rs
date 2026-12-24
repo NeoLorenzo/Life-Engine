@@ -157,9 +157,15 @@ pub fn new_person(
         thirsty: hydration.thirsty,
         last_wake_minute: p.minute,
         task: None,
+        heat: crate::heat::Heat {
+            since: p.minute,
+            ..crate::heat::Heat::default()
+        },
         memory: PersonMemory::new_for_nav(p.id, nav, layout.places.patches.pow(2), p.count),
         ways: WayMemory::default(),
         fish_memory: BTreeMap::new(),
+        snow_mm: 0,
+        frozen_lakes: BTreeMap::new(),
         arrival_from: vec![-1; p.count],
         leisure_minute: -1,
         visit_minute: -1,
@@ -248,6 +254,7 @@ pub fn new_person(
         trapping: crate::traps::Trapping::default(),
         comfort: None,
         skins: crate::hides::Skins::default(),
+        clothes: crate::clothes::Clothes::default(),
         weapons: crate::weapons::Weapons::default(),
         hunting: crate::hunting::Hunting::default(),
         tales: crate::tales::Tales::default(),
@@ -313,7 +320,10 @@ pub fn nature_at(config: &ValleyConfig, person: &Forager, minute: Minute) -> Per
 /// Sets a person's derived nature in place and stamps the minute its rates changed.
 #[inline]
 pub fn set_nature(person: &mut Forager, nature: PersonNature, minute: Minute) {
-    person.nature = nature;
+    person.nature = PersonNature {
+        pace: person.nature.pace,
+        ..nature
+    };
     person.nature_minute = minute;
 }
 

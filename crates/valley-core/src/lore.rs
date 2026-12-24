@@ -8,6 +8,7 @@
 //! shows in [`shown_by`]. Whatever does the thing asks `person.knows(skill)` first.
 
 use crate::calendar::{day_of_year, is_daylight, window_days};
+use crate::clothes::{making_of, shown_in};
 use crate::config::ValleyConfig;
 use crate::cooking::{Structure, by_hand_per_hour};
 use crate::cord::{hands_full, stick_load};
@@ -77,13 +78,24 @@ pub enum Skill {
     Nets,
     /// Tying nooses along the shore for ducks.
     Nooses,
+    /// Tying a hide round the shoulders.
+    Cape,
+    /// A splinter of bone ground to a point, to bore holes with.
+    Awl,
+    /// Splitting the sinew of a deer and rolling it into thread.
+    Sinew,
+    Leggings,
+    Shoes,
+    /// A finer point with an eye.
+    Needle,
+    Tunic,
 }
 
 /// The skill of making an axe by each technique, in the order of `config.axe_techniques`.
 pub const AXES: [Skill; 3] = [Skill::FlakedAxe, Skill::TranchetAxe, Skill::GroundAxe];
 
 impl Skill {
-    pub const COUNT: usize = 30;
+    pub const COUNT: usize = 37;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Fire,
         Self::FishSpear,
@@ -115,6 +127,13 @@ impl Skill {
         Self::Baskets,
         Self::Nets,
         Self::Nooses,
+        Self::Cape,
+        Self::Awl,
+        Self::Sinew,
+        Self::Leggings,
+        Self::Shoes,
+        Self::Needle,
+        Self::Tunic,
     ];
 
     /// What someone has to know before this can occur to them, or be shown to them.
@@ -123,7 +142,23 @@ impl Skill {
             Self::Fire | Self::Flakes | Self::Leaching | Self::Mushrooms => &[],
             // The point is hardened in the fire.
             Self::FishSpear | Self::Spit | Self::DiggingStick => &[Self::Fire],
-            Self::Bark | Self::Traps | Self::SoftSkins | Self::Baskets => &[Self::Flakes],
+            Self::Bark
+            | Self::Traps
+            | Self::SoftSkins
+            | Self::Baskets
+            | Self::Cape
+            | Self::Awl
+            | Self::Sinew => &[Self::Flakes],
+            Self::Needle => &[Self::Flakes, Self::Awl],
+            // What goes round a limb is sewn, and has to be soft.
+            Self::Leggings | Self::Shoes => &[Self::Flakes, Self::SoftSkins, Self::Cape, Self::Awl],
+            Self::Tunic => &[
+                Self::Flakes,
+                Self::SoftSkins,
+                Self::Cape,
+                Self::Awl,
+                Self::Needle,
+            ],
             Self::Cord | Self::Rack | Self::Floor => &[Self::Flakes, Self::Bark],
             Self::Crib => &[Self::Flakes, Self::Bark, Self::Floor],
             Self::Tray | Self::Strap | Self::Nets | Self::Nooses => {
@@ -203,6 +238,13 @@ impl Skill {
             Self::Baskets => "weaving fish traps",
             Self::Nets => "knotting nets",
             Self::Nooses => "snaring ducks",
+            Self::Cape => "wearing a hide as a cape",
+            Self::Awl => "making a bone awl",
+            Self::Sinew => "making thread of sinew",
+            Self::Leggings => "sewing leggings",
+            Self::Shoes => "sewing shoes",
+            Self::Needle => "making a bone needle",
+            Self::Tunic => "sewing a tunic",
         }
     }
 
@@ -243,6 +285,7 @@ pub const BROUGHT: SkillSet = SkillSet::of(&[
     Skill::Spear,
     Skill::LeanTo,
     Skill::SoftSkins,
+    Skill::Cape,
 ]);
 
 /// A set of skills.
@@ -332,6 +375,13 @@ pub const SKILL_RULES: [SkillRule; Skill::COUNT] = [
     rule(3_000, 200, 100),  // Baskets: for each hour of fishing
     rule(3_000, 100, 50),   // Nets: for each hour of twisting cord, by those who fish
     rule(1_000, 300, 200),  // Nooses: for each time they come past ducks
+    rule(200_000, 600, 400), // Cape: for each cold night with a hide at hand
+    rule(50_000, 300, 200), // Awl: for each hour of work on skins with bone at hand
+    rule(100_000, 300, 200), // Sinew: for each deer cut up
+    rule(5_000, 200, 100),  // Leggings: for each cold hour out of doors
+    rule(5_000, 200, 100),  // Shoes: for each hour of walking in the cold
+    rule(10_000, 200, 100), // Needle: for each hour of sewing
+    rule(2_000, 200, 100),  // Tunic: for each cold hour of work out of doors
 ];
 
 /// How someone came by a skill.
@@ -360,8 +410,14 @@ pub struct Learned {
 }
 
 /// One person's record of skills.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lore([Option<Learned>; Skill::COUNT]);
+
+impl Default for Lore {
+    fn default() -> Self {
+        Self([None; Skill::COUNT])
+    }
+}
 
 impl Lore {
     /// What someone knows who arrives, or is born, knowing `skills` at `minute`.
@@ -682,6 +738,7 @@ pub(crate) fn after_task(
         return;
     }
     let hours = elapsed * ONE / 60;
+    crate::clothes::wonder_about_clothes(state, id, task, minute, events);
     let on_wood = is_woodwork(task.kind);
     if on_wood || matches!(task.kind, TaskKind::Twist | TaskKind::Shape) {
         for skill in [Skill::Arrows, Skill::Bow] {
@@ -791,7 +848,9 @@ fn shown_by(state: &ValleyState, person: &Forager, task: &TaskRecord) -> Option<
             | ActionReason::Emptying(what) => what.skill(),
             _ => return None,
         },
-        TaskKind::Skins => skin_work_of(task.reason).map(|_| Skill::SoftSkins)?,
+        TaskKind::Skins => making_of(task.reason)
+            .map(shown_in)
+            .or_else(|| skin_work_of(task.reason).map(|_| Skill::SoftSkins))?,
         TaskKind::Shape => match Craft::of(task.reason)? {
             Craft::Pole | Craft::Spear => Skill::Spear,
             Craft::Stave | Craft::Bow => Skill::Bow,

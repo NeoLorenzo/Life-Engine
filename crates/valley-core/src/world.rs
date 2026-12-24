@@ -6,6 +6,7 @@ use crate::body::first_threshold_minute_for_nature_map;
 use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
 use crate::carcass::age_carcasses;
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
+use crate::clothes::wear;
 use crate::cooking::{cooks_at, light_fire};
 use crate::cord::wear_gear;
 use crate::deer::deer_look_about;
@@ -20,6 +21,7 @@ use crate::fire::burn_fires;
 use crate::fish::grow_lake;
 use crate::forager::at_hearth;
 use crate::hares::hares_at_midnight;
+use crate::heat::feel_the_air;
 use crate::hides::age_skins;
 use crate::household::{settle, take_up};
 use crate::hunting::hunters_at_midnight;
@@ -39,7 +41,9 @@ use crate::ties::fade_ties;
 use crate::traps::{age_traps, catch_ahead};
 use crate::units::Minute;
 use crate::wake::{address, person_wake_with_workspace};
+use crate::warming::{driven_in, drowned_groups, fire_drowns, wants_a_day_fire};
 use crate::weapons::age_arms;
+use crate::weather::SkyEvent;
 use crate::work::{tend_fire, warmth_at};
 
 /// Advances the world at hourly boundaries (and midnight maintenance when `minute % 1440 == 0`).
@@ -60,11 +64,32 @@ pub(crate) fn world_wake_with_workspace(
         Vec::new()
     };
 
+    if state.config.weather {
+        state
+            .sky
+            .next_hour(&state.config, state.config.seed, minute);
+        state.today.weather.hour(&state.sky);
+        if minute_of_day(minute) == 0 {
+            let past = state.days.iter().rev().map(|day| day.weather);
+            if let [day, before] = past.take(2).collect::<Vec<_>>()[..] {
+                let news = day.news(&before).into_iter();
+                events.extend(news.map(|news| ValleyEvent::Sky(SkyEvent { minute, news })));
+            }
+        }
+        if is_daylight(&state.config, minute) {
+            if !is_daylight(&state.config, Minute(minute.0 - 60)) {
+                state.felt = state.nights.prices(&state.config);
+            }
+        } else {
+            state.nights.hour(state.sky.now.air, state.sky.now.wind);
+        }
+    }
     deer_look_about(state, minute);
     age_traps(state, minute);
     age_sets(state, minute);
     age_arms(state, minute);
     age_carcasses(state, minute);
+    wear(state, minute, &mut events);
     age_skins(state, minute);
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
@@ -189,13 +214,14 @@ pub(crate) fn world_wake_with_workspace(
     }
 
     // Shared group campfires.
+    let drowned = drowned_groups(state);
     let dark: Vec<usize> = state
         .groups
         .iter()
         .filter(|g| !g.fire_lit)
         .map(|g| g.id)
         .collect();
-    let fires = burn_fires(&state.config, &mut state.groups, minute);
+    let fires = burn_fires(&state.config, &mut state.groups, minute, &drowned);
     for fire in fires {
         if fire.lit && dark.contains(&fire.group_id) {
             // Whoever sits up sees that there is a fire to go to.
@@ -214,15 +240,23 @@ pub(crate) fn world_wake_with_workspace(
 
     let daylight = is_daylight(&state.config, minute);
     let count = state.foragers.len();
-    // By day a fire burns only for whoever cooks at it.
-    if daylight {
-        for p in &mut state.foragers {
-            p.warm = false;
+    // By day a fire burns only for whoever cooks at it or is cold.
+    for id in 0..count {
+        if daylight || fire_drowns(state, id) {
+            state.foragers[id].warm = false;
         }
     }
     for id in 0..count {
         if cooks_at(&state.foragers[id], minute) && !light_fire(state, id, minute, &mut events) {
             address(state, id, minute);
+        }
+    }
+
+    if daylight {
+        for id in 0..count {
+            if wants_a_day_fire(state, id, minute) {
+                light_fire(state, id, minute, &mut events);
+            }
         }
     }
 
@@ -236,7 +270,11 @@ pub(crate) fn world_wake_with_workspace(
         {
             continue;
         }
-        if !daylight && state.foragers[id].group_id.is_none() && at_hearth(&state.foragers[id]) {
+        if !daylight
+            && !fire_drowns(state, id)
+            && state.foragers[id].group_id.is_none()
+            && at_hearth(&state.foragers[id])
+        {
             take_up(state, id, minute);
             let p = &mut state.foragers[id];
             let burned = tend_fire(
@@ -266,12 +304,14 @@ pub(crate) fn world_wake_with_workspace(
             .rate_changes
             .last()
             .map_or_else(|| task.energy_per_hour, |c| c.energy_per_hour);
-        if rate != previous {
+        let warmth = warmth_at(daylight, fire, sheltered);
+        let felt = task.rate_changes.last().map_or(task.warmth, |c| c.warmth);
+        if rate != previous || (state.config.weather && warmth != felt) {
             let task = state.foragers[id].task.as_mut().unwrap();
             task.rate_changes.push(RateChange {
                 minute,
                 energy_per_hour: rate,
-                warmth: warmth_at(daylight, fire, sheltered),
+                warmth,
             });
             events.push(ValleyEvent::RateChange(RateChangeEvent {
                 minute,
@@ -296,6 +336,21 @@ pub(crate) fn world_wake_with_workspace(
                     WakePhase::Person,
                     id as u32,
                     WakeKind::Threshold,
+                ));
+            }
+        }
+    }
+    if state.config.weather {
+        for id in 0..count {
+            feel_the_air(state, id, minute);
+            if daylight && state.foragers[id].alive && driven_in(state, id, minute) {
+                address(state, id, minute);
+            }
+            if state.foragers[id].alive && state.foragers[id].frozen(&state.config) {
+                workspace.ensure_people(id + 1);
+                let kind = WakeKind::Address;
+                events.extend(person_wake_with_workspace(
+                    state, id, minute, kind, None, workspace,
                 ));
             }
         }

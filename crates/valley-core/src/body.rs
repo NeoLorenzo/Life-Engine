@@ -115,6 +115,12 @@ pub const fn new_hydration(config: &ValleyConfig) -> Hydration {
     }
 }
 
+/// Time units from the start of a task until `minute`.
+#[inline]
+fn units_until(task: &TaskRecord, minute: Minute) -> i128 {
+    i128::from(minute.0 - task.start_minute.0) * i128::from(TIME_UNITS_PER_MINUTE)
+}
+
 #[inline]
 fn integral_with<'a>(
     task: &TaskRecord,
@@ -129,11 +135,24 @@ fn integral_with<'a>(
     let rest_rate = i128::from(task.rest_kcal_per_hour.0);
     let extra_ml = i128::from(task.water_extra_ml_per_kcal.0);
 
+    let whole = left;
     let charge =
         |left: &mut i128, energy: &mut i128, activity: &mut i128, units: i128, rate: Kcal| {
             let r = i128::from(rate.0);
             *energy += units * r;
             *activity += units * extra_ml * (r - rest_rate).max(0);
+            // Where the weather asks for more heat than the work makes, the body makes it.
+            let (from, to) = (whole - *left, whole - *left + units);
+            for (i, demand) in task.demands.iter().enumerate() {
+                let start = units_until(task, demand.minute);
+                let end = task
+                    .demands
+                    .get(i + 1)
+                    .map_or(to, |next| units_until(task, next.minute));
+                let lasts = (end.min(to) - start.max(from)).max(0);
+                *energy += lasts * (i128::from(demand.kcal_per_hour.0) - r).max(0);
+                *activity += lasts * i128::from(demand.sweat_ml_per_hour.0);
+            }
             *left -= units;
         };
 
@@ -195,6 +214,11 @@ fn integral_with<'a>(
     }
 
     (energy, activity)
+}
+
+/// Food that a task other than a walk burnt until `minute`, in kcal-minutes an hour.
+pub(crate) fn heat_made(task: &TaskRecord, minute: Minute) -> i64 {
+    (integral_with(task, minute, |_| None).0 / i128::from(TIME_UNITS_PER_MINUTE)) as i64
 }
 
 /// Evaluates exact energy reserve and remainders at `minute` in closed form using a lookup closure.

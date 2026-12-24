@@ -861,8 +861,9 @@ pub(crate) fn read_trail(state: &mut ValleyState, id: usize, minute: Minute) -> 
         forager_id: id as u32,
     };
     let mut rng = RngStream::for_substream(state.config.seed, kind);
+    let tracks_show = state.foragers[id].tracks_show();
     let trail = state.foragers[id].hunting.trail.as_mut()?;
-    trail.lost = rng.int(100) >= by_blood;
+    trail.lost = rng.int(100) >= by_blood && !tracks_show;
     trail.misses += i32::from(trail.lost);
     if gone || trail.misses > MOST_MISSES {
         state.foragers[id].hunting.trail = None;

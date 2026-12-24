@@ -68,9 +68,10 @@ pub struct Land {
     pub shore: ShoreMap,
 }
 
-pub fn build_land(nav: &NavMap, half_cm: f32, mean: f32) -> Land {
+/// `lakes` are those that can freeze, in the order in which the shader is told of their ice.
+pub fn build_land(nav: &NavMap, half_cm: f32, mean: f32, lakes: &[i32]) -> Land {
     Land {
-        mesh: SharedMesh::new(&build_terrain(nav, half_cm, mean)),
+        mesh: SharedMesh::new(&build_terrain(nav, half_cm, mean, lakes)),
         shore: ShoreMap::new(&nav.mesh, half_cm),
     }
 }
@@ -180,9 +181,18 @@ impl ShoreMap {
 /// Ground and water triangles with shared, averaged normals, plus the hills outside.
 ///
 /// Colour carries what the shader needs to paint the surface: on land the shares of bare soil and
-/// stone at that vertex; on water the depth in metres.
-fn build_terrain(nav: &NavMap, half_cm: f32, mean: f32) -> Vec<f32> {
+/// stone at that vertex; on water the depth in metres. Both carry the lake that is there or beside it.
+fn build_terrain(nav: &NavMap, half_cm: f32, mean: f32, lakes: &[i32]) -> Vec<f32> {
     let mesh = &nav.mesh;
+    // The lake at each vertex, counted from 1, so that the land at its edge knows it too.
+    let mut lake = vec![0.0_f32; mesh.vertices];
+    for t in (0..mesh.triangles).filter(|&t| mesh.area[t] != GROUND_AREA) {
+        if let Some(i) = lakes.iter().position(|&id| id == mesh.body[t]) {
+            for k in 0..3 {
+                lake[mesh.tv[3 * t + k] as usize] = i as f32 + 1.0;
+            }
+        }
+    }
     let at = |v: usize| Camera::cm_to_world(mesh.vx[v], mesh.vh[v], mesh.vy[v], half_cm);
     let mut normals = vec![Vec3::ZERO; mesh.vertices];
     // Area-weighted soil, stone and total round each vertex.
@@ -213,14 +223,15 @@ fn build_terrain(nav: &NavMap, half_cm: f32, mean: f32) -> Vec<f32> {
     for t in 0..mesh.triangles {
         let v = [0, 1, 2].map(|k| mesh.tv[3 * t + k] as usize);
         let water = mesh.area[t] != GROUND_AREA;
+        let lake = v.map(|i| lake[i]).into_iter().fold(0.0, f32::max);
         let corners = v.map(|i| {
             if water {
                 let depth = mesh.vdepth[i] as f32 * 0.01;
-                (at(i), Vec3::Y, Vec3::new(depth, 0.0, 0.0), WATER)
+                (at(i), Vec3::Y, Vec3::new(depth, 0.0, lake), WATER)
             } else {
                 let c = cover[i] / cover[i].z.max(1e-6);
                 let p = at(i);
-                let paint = Vec3::new(c.x, c.y, 0.0);
+                let paint = Vec3::new(c.x, c.y, lake);
                 (p, normals[i].normalize_or(Vec3::Y), paint, LAND)
             }
         });

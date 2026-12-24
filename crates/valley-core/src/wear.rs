@@ -422,14 +422,14 @@ pub(crate) fn mend_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
     // Leaves are laid on their own account.
     let gain = i64::from(kept_out(config, &after).0 - kept_out(config, hut).0).max(0);
     let inside = if hut.tier.closed() && person.group_id.is_none() {
-        config.hut_sleep_kcal_per_hour.0 - config.closed_sleep_kcal_per_hour.0
+        state.felt.hut_sleep_kcal_per_hour.0 - state.felt.closed_sleep_kcal_per_hour.0
     } else {
         0
     };
     roof.night_kcal = at_home()
         .filter(|p| hut_over(state, p.id) == Some(hut.id))
         .map(|p| {
-            let wind = Kcal(wind_kcal_per_hour(config, p).0 + inside);
+            let wind = Kcal(wind_kcal_per_hour(&state.felt, p).0 + inside);
             for_body(config, &p.nature, wind) * i64::from(NIGHT_HOURS) * gain / 1_000
         })
         .sum();

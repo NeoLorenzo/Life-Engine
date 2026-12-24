@@ -62,6 +62,8 @@ const SETTINGS: &[(&str, Clock)] = &[
     ("wild", No),
     ("ducks", No),
     ("nets", No),
+    // A switch.
+    ("weather", No),
     ("pole_minutes", Day),
     ("spear_minutes", Day),
     ("stave_minutes", Day),
@@ -311,6 +313,11 @@ const CONSTANTS: &[(&str, &str, Clock)] = &[
     ("weapons.rs", "LIES_MINUTES", Day),
     ("wounds.rs", "NURSES_SECONDS", Day),
     ("wounds.rs", "HEALS_MINUTES", Day),
+    ("weather.rs", "WARMEST_HOUR", Day),
+    ("weather.rs", "MELT_PER_DEGREE_DAY", Day),
+    ("weather.rs", "SETTLES_HOURS", Day),
+    ("heat.rs", "NIGHTS_HOURS", Day),
+    ("underfoot.rs", "ICE_LASTS", Day),
 ];
 
 /// Names of units, not of timings.

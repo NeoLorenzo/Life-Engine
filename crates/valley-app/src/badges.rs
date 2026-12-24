@@ -61,6 +61,13 @@ pub const fn skill_icon(skill: Skill) -> Icon {
         Skill::Nets => Icon::Net,
         Skill::Nooses => Icon::Duck,
         Skill::SoftSkins => Icon::Skin,
+        Skill::Cape => Icon::Cape,
+        Skill::Awl => Icon::Awl,
+        Skill::Sinew => Icon::Sinew,
+        Skill::Leggings => Icon::Leggings,
+        Skill::Shoes => Icon::Shoes,
+        Skill::Needle => Icon::Needle,
+        Skill::Tunic => Icon::Tunic,
     }
 }
 
@@ -87,7 +94,12 @@ const fn cloth(skill: Skill) -> Color32 {
         | Skill::LeanTo
         | Skill::BarkHut
         | Skill::PostHouse
-        | Skill::SoftSkins => HOME,
+        | Skill::SoftSkins
+        | Skill::Cape
+        | Skill::Leggings
+        | Skill::Shoes
+        | Skill::Tunic => HOME,
+        Skill::Awl | Skill::Sinew | Skill::Needle => FIBRE,
     }
 }
 

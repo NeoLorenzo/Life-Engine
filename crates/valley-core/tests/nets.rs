@@ -7,10 +7,12 @@ use valley_core::config::ValleyConfig;
 use valley_core::cord::Job;
 use valley_core::engine::{FishMemory, ValleyEvent, ValleyState, advance_valley};
 use valley_core::food::{FoodKind, FoodLot};
+use valley_core::forager::decide_task;
 use valley_core::geometry::distance;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::lore::{How, Skill, learn};
 use valley_core::nets::{SetKind, SetNews, Spot, WaterSet};
+use valley_core::tasks::ActionReason;
 use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
 
 /// Founders with full stomachs and food for weeks, who know the land, from a morning in summer.
@@ -18,6 +20,9 @@ fn camp(founders: i32) -> ValleyState {
     let start = Minute(30 * MINUTES_PER_DAY + 8 * 60);
     let mut cfg = ValleyConfig::default().skilled().sized(Cm(300_000));
     cfg.founders = founders;
+    // What people do about the cold has tests of its own, and in the depth of winter it leaves the bare no
+    // time for the water.
+    cfg.weather = false;
     // Whatever they have fits.
     (cfg.heap_litres, cfg.floor_litres, cfg.crib_litres) = (1_000, 1_000, 1_000);
     let mut s = create_valley(cfg).expect("create valley");
@@ -351,4 +356,48 @@ fn what_a_net_brings_tells_its_owner_the_lake_is_poor() {
     assert!(emptied(&news), "{news:?}");
     let seen = s.foragers[0].fish_memory[&body];
     assert!(i64::from(seen.stock) * 3 < i64::from(seen.capacity));
+}
+
+/// Freezes the lake `body` over, and lets the first person see it.
+fn freeze(s: &mut ValleyState, body: i32) {
+    let mut lakes = s.sky.lakes.iter_mut();
+    let lake = lakes.find(|l| l.body_id == body).expect("a lake");
+    lake.ice_squared = 100 * 100;
+    s.foragers[0].frozen_lakes.insert(body, s.minute);
+}
+
+#[test]
+fn nothing_gets_into_a_net_under_ice() {
+    let mut s = empty();
+    let (body, at) = lake(&s);
+    put(&mut s, SetKind::Net, 12, at, body);
+    freeze(&mut s, body);
+    days(&mut s, 20);
+    assert_eq!(s.sets.fish_kcal[SetKind::Net as usize], 0);
+}
+
+/// Whoever saw the lake frozen leaves what stands in it, and sets nothing there.
+#[test]
+fn nobody_goes_to_nets_in_a_lake_they_take_to_be_frozen() {
+    let at_the_shore = |frozen: bool| {
+        let mut s = fisher(Skill::Nets, 0);
+        // Broad daylight.
+        s.minute = Minute(s.minute.0 + 4 * 60);
+        let (body, at) = lake(&s);
+        s.foragers[0].position = at;
+        s.foragers[0].setting.ready[SetKind::Net as usize] = 12;
+        if frozen {
+            freeze(&mut s, body);
+        }
+        let setting = decide_task(&s.local_view_of(0, s.minute)).reason;
+        put(&mut s, SetKind::Net, 12, at, body);
+        s.sets.list[0].checked = Minute(s.minute.0 - 2 * MINUTES_PER_DAY);
+        let emptying = decide_task(&s.local_view_of(0, s.minute)).reason;
+        (setting, emptying)
+    };
+    let net = SetKind::Net;
+    let open = (ActionReason::Setting(net), ActionReason::Emptying(net));
+    assert_eq!(at_the_shore(false), open);
+    let (setting, emptying) = at_the_shore(true);
+    assert!(setting != open.0 && emptying != open.1);
 }

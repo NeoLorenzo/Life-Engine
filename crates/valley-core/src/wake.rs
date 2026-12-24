@@ -7,13 +7,12 @@ use crate::asking::{
 use crate::axes::{
     AxeExchangeEvent, begin_axe, cut_at, exchange_axes, log_cut, nearest_known, work_axe,
 };
-use crate::body::{
-    energy_at_map, first_threshold_minute_for_nature_map, water_at_map, water_thresholds,
-};
+use crate::body::{energy_at_map, water_at_map, water_thresholds};
 use crate::burial::{begin_grave, dies, give_up, look_and_tell, take_up_the_dead, work_at_grave};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::carcass::{cut_up, cutting_left};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
+use crate::clothes;
 use crate::comfort::feel_the_night;
 use crate::config::ValleyConfig;
 use crate::cooking::{
@@ -45,6 +44,7 @@ use crate::forager::{
 use crate::gathering::{from_water, landings, settle_on_fruit, settle_picked};
 use crate::geometry::distance_sq;
 use crate::hares::{flush_cm, pass_quietly};
+use crate::heat::{feel_the_air, look_ahead};
 use crate::hides::{SkinEvent, skin_work_left, skin_work_of, work_on_skin};
 use crate::homes::{set_off, weigh_home};
 use crate::household::{
@@ -94,9 +94,11 @@ use crate::ties::{
 use crate::trade::{known_terms, next_short_of_wood, swap};
 use crate::traps::{look_at_traps, notice_signs, show_catch, work_left, work_on_trap};
 use crate::trunks::{beside_tree, round_trunks};
+use crate::underfoot::see_the_ice;
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::wading::{in_water, nearest_shore, wades};
+use crate::warming::fire_drowns;
 use crate::ways::remember_walk;
 use crate::weapons::{
     Craft, edge_lasts, make_weapon, making_left, pass_on_weapons, pick_up, show_weapons, skin_hare,
@@ -274,6 +276,7 @@ fn schedule_task(
     if at_hearth(&state.foragers[id]) {
         state.foragers[id].fire_seen = wood_seen(state, id);
     }
+    see_the_ice(state, id, minute);
     let mut choice = {
         let view = state.local_view_of(id, minute);
         decide_task_with_workspace(&view, &mut workspace.persons[id], &mut workspace.nav)
@@ -672,6 +675,9 @@ fn schedule_task(
     if let Some(work) = skin_work_of(choice.reason) {
         end = minute.0 + skin_work_left(&state.config, &state.foragers[id].skins, work);
     }
+    if let Some(making) = clothes::making_of(choice.reason) {
+        end = minute.0 + clothes::making_left(state, id, making);
+    }
     if choice.kind == TaskKind::Cook {
         let burns = light_fire(state, id, minute, &mut before_events);
         assert!(burns, "a cook has a fire or the wood for one");
@@ -855,10 +861,15 @@ fn schedule_task(
     {
         end = minute.0 + 1;
     }
-    let cold = choice.kind == TaskKind::Sleep || choice.reason == ActionReason::ByTheFire;
+    let cold = choice.kind == TaskKind::Sleep
+        || matches!(
+            choice.reason,
+            ActionReason::ByTheFire | ActionReason::WarmingUp
+        );
     let guest = |p: &Forager| fire_away_burns(&state.foragers, &state.groups, p).is_some();
     let guest = !at_hearth(&state.foragers[id]) && guest(&state.foragers[id]);
-    if cold && !light && state.foragers[id].group_id.is_none() && !guest {
+    if cold && !light && !fire_drowns(state, id) && state.foragers[id].group_id.is_none() && !guest
+    {
         let person = &mut state.foragers[id];
         let burned = tend_fire(
             &state.config,
@@ -933,24 +944,12 @@ fn schedule_task(
         id as u32,
         WakeKind::End,
     ));
-    if let Some(threshold) = first_threshold_minute_for_nature_map(
-        &state.config,
-        &state.foragers[id].nature,
-        &task,
-        Some(&state.body_routes),
-    ) && threshold.minute < task.end_minute
-    {
-        state.queue.schedule(WakeEntry::new(
-            threshold.minute,
-            WakePhase::Person,
-            id as u32,
-            WakeKind::Threshold,
-        ));
-    }
+    state.foragers[id].task = Some(task);
+    feel_the_air(state, id, minute);
+    look_ahead(state, id, minute);
 
     let pos = state.foragers[id].position;
-    let task_snapshot = record.then(|| task.clone());
-    state.foragers[id].task = Some(task);
+    let task_snapshot = record.then(|| state.foragers[id].task.clone()).flatten();
 
     let mut events = before_events;
     if let Some(snap) = task_snapshot {
@@ -1263,6 +1262,15 @@ fn credit_task(
             minute,
             forager_id: id,
             work,
+        }));
+    }
+    if let Some(making) = clothes::making_of(task.reason)
+        && let Some(news) = clothes::work_on_clothes(state, id, making, elapsed)
+    {
+        events.push(ValleyEvent::Clothes(clothes::ClothesEvent {
+            minute,
+            forager_id: id,
+            news,
         }));
     }
     if task.reason == ActionReason::CuttingUpADeer && elapsed > 0 {
@@ -1783,6 +1791,7 @@ fn leave_home_to_family(
     pass_on_spear(state, id, heir);
     crate::digging::pass_on(state, id, heir);
     pass_on_weapons(state, id, heir);
+    clothes::pass_on_clothes(state, id, heir);
     drop_leaves(state, id);
     drop_parts(state, id);
     let Some(heir) = heir else { return };
@@ -1938,14 +1947,18 @@ fn wake_up(
     let parched = state.foragers[id].water_deficit_ml
         >= water_thresholds(&state.config, state.foragers[id].nature.weight_kg).fatal;
     let poisoned = dies_of_it(&state.foragers[id], minute);
-    if starved || parched || poisoned || fate.is_some() {
-        let illness = !starved && !parched;
+    let frozen = state.foragers[id].frozen(&state.config);
+    if starved || parched || poisoned || frozen || fate.is_some() {
+        let illness = !starved && !parched && !frozen;
         state.today.deaths += 1;
         if starved {
             state.today.starvation_deaths += 1;
         }
         if parched {
             state.today.dehydration_deaths += 1;
+        }
+        if frozen {
+            state.today.cold_deaths += 1;
         }
         if illness {
             state.today.illness_deaths += 1;
@@ -1957,11 +1970,16 @@ fn wake_up(
         if parched {
             causes.push(DeathCause::Dehydration);
         }
+        if frozen {
+            causes.push(DeathCause::Cold);
+        }
         let age_m = age_of(&state.config, &state.foragers[id], minute);
         let cause = if illness && poisoned {
             DeathCause::Poisoning
         } else if illness {
             DeathCause::Illness
+        } else if frozen {
+            DeathCause::Cold
         } else if starved && parched {
             DeathCause::StarvationAndDehydration
         } else if starved {
@@ -2805,24 +2823,12 @@ fn carried(
         id as u32,
         WakeKind::End,
     ));
-    if let Some(threshold) = first_threshold_minute_for_nature_map(
-        &state.config,
-        &state.foragers[id].nature,
-        &task,
-        Some(&state.body_routes),
-    ) && threshold.minute < end_minute
-    {
-        state.queue.schedule(WakeEntry::new(
-            threshold.minute,
-            WakePhase::Person,
-            id as u32,
-            WakeKind::Threshold,
-        ));
-    }
-
-    let pos = state.foragers[id].position;
     let task_snapshot = task.clone();
     state.foragers[id].task = Some(task);
+    feel_the_air(state, id, minute);
+    look_ahead(state, id, minute);
+
+    let pos = state.foragers[id].position;
     vec![
         ValleyEvent::Carried(CarriedEvent {
             minute,

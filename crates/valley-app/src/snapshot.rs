@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
+use valley_core::clothes::{Garment, Making};
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
 use valley_core::cord::Gear;
@@ -48,6 +49,7 @@ use crate::ruin::{Ruin, Wear};
 use crate::season::SkyParams;
 use crate::sets::{SetSnap, sets_of};
 use crate::shelter::Shape;
+use crate::sky_look::{SkyLook, lake_ids};
 use crate::traps::{TrapSnap, traps_of};
 use crate::work::{Work, carrying_of};
 use crate::wound::STRIP_WIDE_M;
@@ -132,6 +134,8 @@ pub struct PersonSnap {
     pub hearth_pos: [f32; 3],
     pub facing_xz: [f32; 2],
     pub task: Option<TaskKind>,
+    /// At home, keeping out of the cold.
+    pub warming: bool,
     pub group_id: Option<usize>,
     pub height_cm: i32,
     pub weight_kg: i32,
@@ -265,6 +269,10 @@ pub struct FollowedDetail {
     pub melatonin_pct: i64,
     /// How comfortable their last nights were, once they have slept.
     pub comfort_pct: Option<i64>,
+    /// The inside of their body in degrees, water on their skin, and food the cold costs them.
+    pub core: f32,
+    pub wet_ml: i32,
+    pub cold_kcal_per_hour: i64,
     /// What they lie on at home.
     pub bed: &'static str,
     pub load_kg: i32,
@@ -382,6 +390,14 @@ pub struct MacroDay {
     pub cum_starved: f64,
     pub cum_thirst: f64,
     pub cum_illness: f64,
+    pub cum_cold: f64,
+    // Weather in the valley bottom
+    pub air_low: f64,
+    pub air_mean: f64,
+    pub air_high: f64,
+    pub rain_mm: f64,
+    pub snow_mm: f64,
+    pub snow_lying_cm: f64,
     pub paired: f64,
     pub pregnant: f64,
     pub groups: f64,
@@ -402,6 +418,7 @@ pub struct LiveSnapshot {
     pub minute: i64,
     pub day: i64,
     pub minute_of_day: i64,
+    pub sky: SkyLook,
     pub year: i64,
     pub season: u8,
     pub berry_crop: CropClass,
@@ -484,7 +501,12 @@ pub fn extract_static_world(run_id: u64, state: &ValleyState, bed: Terrain) -> S
     let mean_height_m = (h_sum / h_count.max(1) as f64) as f32;
 
     let minimap_rgba = bake_minimap(state, size_cm);
-    let terrain = Arc::new(build_land(&state.nav, half_cm, mean_height_m));
+    let terrain = Arc::new(build_land(
+        &state.nav,
+        half_cm,
+        mean_height_m,
+        &lake_ids(state),
+    ));
     let ground = Ground::new(mesh, half_cm);
     let (plants, plant_instances) =
         PlantScene::new(drawn_plants(state, half_cm).collect(), Some(&ground));
@@ -704,6 +726,13 @@ fn add_totals(before: &MacroDay, d: &DaySummary) -> MacroDay {
         cum_starved: before.cum_starved + d.starvation_deaths as f64,
         cum_thirst: before.cum_thirst + d.dehydration_deaths as f64,
         cum_illness: before.cum_illness + d.illness_deaths as f64,
+        cum_cold: before.cum_cold + d.cold_deaths as f64,
+        air_low: f64::from(d.weather.low) / 100.0,
+        air_mean: d.weather.sum as f64 / f64::from(d.weather.hours.max(1)) / 100.0,
+        air_high: f64::from(d.weather.high) / 100.0,
+        rain_mm: d.weather.rain as f64 / 1e3,
+        snow_mm: d.weather.snow as f64 / 1e3,
+        snow_lying_cm: f64::from(d.weather.lying_mm) / 10.0,
         ..MacroDay::default()
     }
 }
@@ -972,6 +1001,10 @@ pub fn extract_live_snapshot(
             hearth_pos,
             facing_xz,
             task: task_kind,
+            warming: !walking
+                && p.task
+                    .as_ref()
+                    .is_some_and(|t| t.reason == ActionReason::WarmingUp),
             group_id: p.group_id,
             height_cm: p.nature.height_cm.0,
             weight_kg: p.nature.weight_kg.0,
@@ -1153,6 +1186,7 @@ pub fn extract_live_snapshot(
         minute: minute.0,
         day: day_of(minute),
         minute_of_day: minute_of_day(minute),
+        sky: SkyLook::of(state),
         year: year_of(&state.config, minute),
         season: season_of(&state.config, minute),
         berry_crop: state.harvest.berries,
@@ -1320,6 +1354,9 @@ fn extract_followed_detail(
         sleep_pressure_pct: sleep::pressure_now(&state.config, p, state.minute) * 100 / sleep::FULL,
         melatonin_pct: sleep::melatonin_per_mille(&state.config, p, state.minute) / 10,
         comfort_pct: p.comfort().map(|felt| felt / 10),
+        core: p.core(&state.config) as f32 / 100.0,
+        wet_ml: p.wet_ml(),
+        cold_kcal_per_hour: p.heat.extra,
         bed: {
             let (leaves, skins) = bed_parts(state, p.id);
             bed_name(leaves.0 > 0, skins.0 > 0)
@@ -1433,6 +1470,9 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingHome) => "Going home",
         Some(ActionReason::Sleepy) => "Tired",
         Some(ActionReason::ByTheFire) => "Sitting by the fire",
+        Some(ActionReason::WarmingUp) => "Warming up",
+        Some(ActionReason::GoingHomeToWarmUp) => "Going home to warm up",
+        Some(ActionReason::OutOfTheRain) => "Sheltering from the rain",
         Some(ActionReason::GoingToTheFire) => "Going to sit by the fire",
         Some(ActionReason::FillingALoad) => "Filling a load",
         Some(ActionReason::Satiated) => "Satiated",
@@ -1574,6 +1614,17 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::SkinningAHare) => "Skinning a hare",
         Some(ActionReason::ScrapingASkin) => "Scraping a skin clean",
         Some(ActionReason::SofteningASkin) => "Rubbing a skin soft",
+        Some(ActionReason::MakingClothes(making)) => match making {
+            Making::CleanHide => "Scraping a deer hide clean",
+            Making::SoftHide => "Rubbing a deer hide soft",
+            Making::Awl => "Grinding an awl out of bone",
+            Making::Needle => "Making a needle out of bone",
+            Making::Thread => "Rolling thread out of sinew",
+            Making::Sew(Garment::Cape, _) => "Making a cape",
+            Making::Sew(Garment::Leggings, _) => "Sewing leggings",
+            Making::Sew(Garment::Shoes, _) => "Sewing shoes",
+            Making::Sew(Garment::Tunic, _) => "Sewing a tunic",
+        },
         Some(ActionReason::GatheringLeaves) => "Picking leaves for a bed or a shelter",
         Some(ActionReason::TakingLeavesHome) => "Taking leaves home",
         Some(ActionReason::StackingWood) => "Stacking the wood lying about",
@@ -1617,6 +1668,7 @@ pub fn death_cause_label(cause: DeathCause) -> &'static str {
         DeathCause::StarvationAndDehydration => "Starvation & Dehydration",
         DeathCause::Illness => "Illness",
         DeathCause::Poisoning => "Poisonous mushrooms",
+        DeathCause::Cold => "Cold",
     }
 }
 

@@ -286,6 +286,8 @@ pub struct ValleyConfig {
     pub days_per_year: i32,
     pub founders: i32,
     pub scattered: bool,
+    /// Whether the valley has weather. Without it a night costs the same all year.
+    pub weather: bool,
 
     // World dimensions, mesh & sight
     pub valley_size_cm: Cm,
@@ -883,6 +885,7 @@ impl Default for ValleyConfig {
             days_per_year: 90,
             founders: 40,
             scattered: true,
+            weather: true,
 
             valley_size_cm: Cm(700_000),
             terrain_cell_cm: Cm(500),
@@ -2580,6 +2583,7 @@ impl ValleyConfig {
             micro_fine_amplitude_cm: Cm(0),
             start_area_cm: Cm(80_000),
             relief_wavelength_cm: Cm(80_000),
+            weather: false,
             ..Self::default()
         }
     }

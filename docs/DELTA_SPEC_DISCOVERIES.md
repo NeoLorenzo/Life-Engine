@@ -2,7 +2,7 @@
 
 Lorenzo's decision, 2026-12-22: whatever an ape could do with its bare body, people do from birth, and fire is assumed. Whatever needs a tool, a change to a material or something built is learned: invented by somebody, or picked up from others. You can see what leads to what and who found it. (This replaces the first version of the same day, in which people arrived with nuts and fire alone.)
 
-His decision, 2026-12-24: founders grew up somewhere, so they arrive knowing how to stay alive (`lore::BROUGHT`): fire, the cooking spit, stone flakes, bark strips, cord, the digging stick, the fish spear, the hunting spear, the lean-to and soft skins. Children born here still start with fire and their bare hands and learn from the people around them. Everything else is still to be found.
+His decision, 2026-12-24: founders grew up somewhere, so they arrive knowing how to stay alive (`lore::BROUGHT`): fire, the cooking spit, stone flakes, bark strips, cord, the digging stick, the fish spear, the hunting spear, the lean-to, soft skins and the cape. Children born here still start with fire and their bare hands and learn from the people around them. Everything else is still to be found.
 
 ## Mechanism & Why
 
