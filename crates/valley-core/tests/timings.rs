@@ -57,6 +57,9 @@ const SETTINGS: &[(&str, Clock)] = &[
     ("skill_rules", Learning),
     ("trap_idea_per_mille", Learning),
     ("shelter_seen_per_mille", Learning),
+    ("welcome_minutes", Day),
+    // Each of its own settings has a line in WILD_SETTINGS.
+    ("wild", No),
     ("pole_minutes", Day),
     ("spear_minutes", Day),
     ("stave_minutes", Day),
@@ -173,6 +176,8 @@ const TIME_WORDS: &[&str] = &[
 
 /// Constants in the code that hold a time or a rate, by file.
 const CONSTANTS: &[(&str, &str, Clock)] = &[
+    ("asking.rs", "SETS_OUT_FROM", Day),
+    ("asking.rs", "WAITS_AFTER_DUSK", Day),
     ("comfort.rs", "NIGHTS", Day),
     ("comfort.rs", "NIGHT_MINUTES", Day),
     ("comfort.rs", "WORTH_MINUTES", Day),
