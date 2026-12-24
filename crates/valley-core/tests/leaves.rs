@@ -98,6 +98,38 @@ fn the_hungry_see_to_their_bed_first_only_when_they_would_freeze_without_one() {
     assert_eq!(leaves_in_an_hour(2_000), 0, "mild");
 }
 
+/// Wood fetched in an hour by the first of so many hungry people, on a morning after such nights.
+fn wood_in_an_hour(founders: i32, change: impl Fn(&mut ValleyState)) -> i64 {
+    let mut s = camp(founders, 30, 10);
+    s.config.weather = true;
+    s.nights = Nights { air: 0, wind: 500 };
+    for p in &mut s.foragers {
+        let hungry = Kcal(p.nature.hungry_below_kcal.0 - 1);
+        s.totals.initial_kcal -= i64::from(p.energy_kcal.0 - hungry.0);
+        (p.energy_kcal, p.hungry) = (hungry, true);
+        s.totals.initial_wood -= i64::from(p.wood.0);
+        p.wood = Kg(0);
+    }
+    change(&mut s);
+    let end = step_valley(&s, Minute(s.minute.0 + 60));
+    end.totals.gathered_wood
+}
+
+#[test]
+fn the_hungry_fetch_a_nights_wood_first_only_when_they_would_freeze_without_a_fire() {
+    let stocked = |kg| wood_in_an_hour(1, move |s| s.foragers[0].wood = Kg(kg));
+    assert!(stocked(0) > 0, "frost and no wood");
+    assert!(stocked(4) > 0, "the fire would go out before dawn");
+    assert_eq!(stocked(40), 0, "enough till morning");
+    let mild = wood_in_an_hour(1, |s| s.nights.air = 2_000);
+    assert_eq!(mild, 0, "mild nights");
+    let starving = wood_in_an_hour(1, |s| {
+        let p = &mut s.foragers[0];
+        p.energy_kcal = Kcal(p.nature.reserve_max_kcal.0 / 5);
+    });
+    assert_eq!(starving, 0, "nearly starved");
+}
+
 #[test]
 fn nobody_goes_for_leaves_before_there_are_any() {
     let day = early_spring();

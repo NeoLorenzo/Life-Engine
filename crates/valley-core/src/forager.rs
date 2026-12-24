@@ -4057,8 +4057,16 @@ pub fn decide_task_with_workspace(
     {
         return tidy;
     }
-    // Whoever would freeze in the night sees to their bed before they eat, or bury anybody.
+    // Whoever would freeze in the night sees to their fire and their bed before they eat, or bury anybody.
     let cold = view.feel.freezing_nights;
+    if cold && view.feel.fire_dies && family == 0 && !raw && person.leaves.0 == 0 {
+        if carrying_full_load(view.config, person) && !at_hearth(person) {
+            return TaskChoice::walk_to(person.hearth, ActionReason::GoingHome);
+        }
+        if let Some(wood) = wood_goal(view, speed, kcache, shared, &mut first_tri) {
+            return wood;
+        }
+    }
     if cold
         && family == 0
         && !raw

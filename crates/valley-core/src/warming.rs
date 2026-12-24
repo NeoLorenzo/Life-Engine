@@ -6,9 +6,10 @@
 use crate::config::ValleyConfig;
 use crate::cooking::home_fire;
 use crate::engine::{Forager, ValleyState};
-use crate::fire::{campfire_burn, night_hours_left};
+use crate::fire::{campfire_burn, fire_care, night_hours_left};
 use crate::forager::{TaskChoice, at_hearth};
 use crate::heat::{leaf_shelter, nights_freeze};
+use crate::household::home_wood;
 use crate::huts::hut_over;
 use crate::leaves::bed_share;
 use crate::nature::trait_factor;
@@ -43,6 +44,8 @@ pub struct Feel {
     /// The nights are colder than they can bear without a fire, and they have fat enough to see to
     /// that before they eat.
     pub freezing_nights: bool,
+    /// The wood at home would not keep the fire in until dawn.
+    pub fire_dies: bool,
 }
 
 /// Part of a whole bed, in per mille, that covers someone who creeps into it.
@@ -108,7 +111,37 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
         freezing_nights: i64::from(person.energy_kcal.0) * 4
             > i64::from(person.nature.reserve_max_kcal.0)
             && nights_freeze(state, id),
+        fire_dies: wood_for_the_fire(state, id, minute)
+            < burn_until_dawn(state, id, minute)
+                * i64::from(fire_care(config, &person.nature.traits).0)
+                / 1_000,
     }
+}
+
+/// Wood that the fire of `id` burns in the hours left of this night, or in all of the coming one.
+fn burn_until_dawn(state: &ValleyState, id: usize, minute: Minute) -> i64 {
+    let config = &state.config;
+    let burn = match state.foragers[id].group_id {
+        Some(_) => campfire_burn(config).0,
+        None => config.fire_wood_per_hour.0,
+    };
+    i64::from(burn) * night_hours_left(config, minute)
+}
+
+/// Wood that `id` knows of for the fire at home: what lies by it, their own, and what the others who
+/// share it have brought home.
+fn wood_for_the_fire(state: &ValleyState, id: usize, minute: Minute) -> i64 {
+    let person = &state.foragers[id];
+    let others: i64 = match person.group_id {
+        Some(_) => state
+            .foragers
+            .iter()
+            .filter(|p| p.alive && p.id != id && p.group_id == person.group_id)
+            .map(|p| i64::from(home_wood(p).0))
+            .sum(),
+        None => i64::from(person.fire_seen.0),
+    };
+    i64::from(home_fire(state, id, minute).wood.0) + others
 }
 
 /// Whether it is too cold to leave bed and fire behind and carry everything to another camp.
@@ -194,13 +227,8 @@ pub(crate) fn wants_a_day_fire(state: &ValleyState, id: usize, minute: Minute) -
     if person.heat.unwarmed <= i64::from(work) && person.heat.wet == 0 && person.heat.owed == 0 {
         return false;
     }
-    let burn = match person.group_id {
-        Some(_) => campfire_burn(config).0,
-        None => config.fire_wood_per_hour.0,
-    };
-    let tonight = i64::from(burn) * night_hours_left(config, minute);
     let wood = i64::from(home_fire(state, id, minute).wood.0);
-    person.chilled(config) || wood > tonight
+    person.chilled(config) || wood > burn_until_dawn(state, id, minute)
 }
 
 /// `target` for people who have been cold lately: up to twice the wood, by what the last nights in the
@@ -300,6 +328,26 @@ mod tests {
         state.foragers[0].bed.leaves = Kg(0);
         state.nights.air = 1_800;
         assert!(!feel_of(&state, 0, state.minute).freezing_nights, "mild");
+    }
+
+    #[test]
+    fn who_shares_a_fire_counts_the_wood_that_the_others_have_brought_home() {
+        let mut state = camp(0);
+        let noon = Minute(12 * 60);
+        state.foragers[0].nature.traits = Default::default();
+        let dies = |state: &ValleyState| feel_of(state, 0, noon).fire_dies;
+        assert!(dies(&state), "no wood");
+        state.foragers[1].wood = Kg(100);
+        assert_eq!(state.foragers[0].group_id, None);
+        assert!(dies(&state), "their neighbours' own");
+        let at = state.foragers[0].hearth;
+        state.groups.push(crate::social::new_group(0, at, noon));
+        for person in &mut state.foragers {
+            (person.group_id, person.hearth) = (Some(0), at);
+        }
+        assert!(!dies(&state), "for the fire they share");
+        state.foragers[1].trip_wood = Kg(100);
+        assert!(dies(&state), "still out with it");
     }
 
     #[test]
