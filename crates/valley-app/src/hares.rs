@@ -350,7 +350,7 @@ pub fn draw_hares(
     hares: &Hares,
     view: &HareView<'_>,
     ground: &mut Ground<'_>,
-    put: impl FnMut(Thing, Mat4, [f32; 3]),
+    put: impl FnMut(u32, Thing, Mat4, [f32; 3]),
 ) {
     draw_on(hares, view, |x, z| ground.lay(x, z, 0.2), put);
 }
@@ -360,7 +360,7 @@ fn draw_on(
     hares: &Hares,
     view: &HareView<'_>,
     mut lay: impl FnMut(f32, f32) -> Mat4,
-    mut put: impl FnMut(Thing, Mat4, [f32; 3]),
+    mut put: impl FnMut(u32, Thing, Mat4, [f32; 3]),
 ) {
     let exact = view.display_minute * 60.0;
     let second = exact.floor() as i64;
@@ -369,6 +369,7 @@ fn draw_on(
     let metres = |cm: i32| (cm as f32 - view.half_cm) * 0.01;
     let next = hares.poses(view.config, second + 1);
     for ((hare, now), (_, next)) in hares.poses(view.config, second).zip(next) {
+        let mut put = |thing, m, c| put(hare.id, thing, m, c);
         // Drawn with the trap it is in.
         if now.doing == Doing::Caught {
             continue;
@@ -466,7 +467,7 @@ mod tests {
                 };
                 let mut now = Vec::new();
                 let level = |x: f32, z: f32| Mat4::from_translation(Vec3::new(x, 0.0, z));
-                draw_on(&one, &view, level, |_, m, _| now.push(m));
+                draw_on(&one, &view, level, |_, _, m, _| now.push(m));
                 for (a, b) in now.iter().zip(before.iter().flatten()) {
                     // The nose of a hare that turns round goes 25 cm to each side.
                     let nose = Vec3::Z * 0.15;

@@ -31,11 +31,13 @@ use crate::goods::{THINGS, Thing, bed_lift, draw_camps, draw_roast, thing_meshes
 use crate::ground::Ground;
 use crate::hares::{HareView, coat, draw_hares};
 use crate::hunt::draw_hunt;
+use crate::inspect::Found;
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
     Animator, Goal, PARTS, Part, Tick, asleep_at, chop_reach_m, ease, half_lying, lie_down,
     part_mesh, place_parts, roast_turn, spell, step_m, work_spot,
 };
+use crate::pick::Drawn;
 use crate::plants::{
     PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, is_felled, plant_meshes,
 };
@@ -164,6 +166,8 @@ pub struct FrameScratch {
     /// The things of the camps near `goods_at`, one list per [`Thing::slot`].
     goods: Vec<Vec<f32>>,
     goods_at: Option<(i32, i32)>,
+    /// Who can be pointed at, as they were last drawn.
+    pub drawn: Drawn,
 }
 
 impl FrameScratch {
@@ -523,6 +527,7 @@ impl Default for FrameScratch {
             works: Works::default(),
             goods: vec![Vec::new(); THINGS],
             goods_at: None,
+            drawn: Drawn::default(),
             person_pos: Vec::new(),
             person_slot_by_id: Vec::new(),
             people_run_id: 0,
@@ -1722,6 +1727,7 @@ pub fn build_frame_data(
     for b in &mut scratch.buckets {
         b.clear();
     }
+    scratch.drawn.clear();
     scratch.instances.clear();
     scratch.line_verts.clear();
     scratch.overlay_verts.clear();
@@ -1818,7 +1824,9 @@ pub fn build_frame_data(
             push_thing(buckets, t, m, c);
         });
     }
-    draw_hares(&snap.hares, &hares, &mut ground, |thing, m, c| {
+    let drawn = &mut scratch.drawn;
+    draw_hares(&snap.hares, &hares, &mut ground, |id, thing, m, c| {
+        drawn.put_thing(Found::Hare(id), thing, m);
         push_thing(buckets, thing, m, c);
     });
     draw_traps(snap, &hares, &mut ground, |thing, m, c| {
@@ -1848,7 +1856,8 @@ pub fn build_frame_data(
     };
     // They wade with their hooves on the bed.
     let floor = |x: f32, z: f32| ground.height(x, z) - water.depth_m(x, z).unwrap_or(0.0);
-    draw_deer(&snap.deer, &deer, floor, |part, m, c| {
+    draw_deer(&snap.deer, &deer, floor, |id, part, m, c| {
+        drawn.put_thing(Found::Deer(id), Thing::Deer(part), m);
         push_thing(buckets, Thing::Deer(part), m, c);
     });
 
@@ -1929,7 +1938,7 @@ pub fn build_frame_data(
         }
         // Children have larger heads for their height.
         let head = 1.0 + 0.55 * (1.0 - person.height_cm as f32 / 160.0).clamp(0.0, 0.6);
-        let buckets = &mut scratch.buckets;
+        let FrameScratch { buckets, drawn, .. } = scratch;
         let standing = figure.lying == 0.0 && figure.riding == 0.0;
         place_parts(
             &figure.pose,
@@ -1951,6 +1960,7 @@ pub fn build_frame_data(
                 };
                 let slot = MeshSlot::Person as usize + part as usize;
                 push_instance(&mut buckets[slot], m, col, -1.0);
+                drawn.put_part(person.id, part, m);
             },
         );
     }

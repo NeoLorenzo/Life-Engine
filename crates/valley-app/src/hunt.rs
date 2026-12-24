@@ -671,7 +671,7 @@ pub fn draw_hunt(
 
     for (lands, hares) in &hunt.hit {
         if cs < *lands as f64 {
-            draw_hares(hares, view, ground, &mut put);
+            draw_hares(hares, view, ground, |_, thing, m, c| put(thing, m, c));
         }
     }
     for &(hit, at, grams) in &hunt.hares {
