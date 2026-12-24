@@ -520,6 +520,8 @@ pub enum Act {
     Weave,
     Knot,
     TieNooses,
+    /// Takes the eggs from a nest on the ground.
+    AtANest,
     /// Sets one of them in the water, or takes out what it caught.
     AtTheWater,
 }
@@ -541,6 +543,7 @@ impl Act {
             ActionReason::Making(SetKind::Basket) => Self::Weave,
             ActionReason::Making(SetKind::Net) => Self::Knot,
             ActionReason::Making(SetKind::Nooses) => Self::TieNooses,
+            ActionReason::TakingEggs => Self::AtANest,
             ActionReason::Setting(_) | ActionReason::Emptying(_) => Self::AtTheWater,
             ActionReason::MakingASpear | ActionReason::MakingAnArrow => {
                 let craft = Craft::of(task.reason).expect("they shape something");

@@ -1,6 +1,8 @@
 //! Ducks live on the shores of the valley, fly from people, nest in spring, leave for the winter,
 //! and can run out.
 
+use std::collections::BTreeMap;
+
 use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
@@ -10,6 +12,7 @@ use valley_core::geometry::{distance, distance_sq};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::mesh::{GROUND_AREA, on_walkable_ground, triangle_at};
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
+use valley_core::view::PlaceKind;
 
 /// The whole valley with nobody in it, so that years go by quickly.
 fn empty_valley() -> ValleyState {
@@ -135,6 +138,32 @@ fn ducks_are_away_in_winter_and_nest_in_spring() {
     assert!(most * 2 > pairs, "{most} nests for {pairs} pairs");
     assert!(young > pairs, "{young} young of {pairs} pairs");
     assert_eq!(broken(&now), Vec::<String>::new());
+}
+
+#[test]
+fn no_nest_is_inside_a_tree() {
+    let mut s = empty_valley();
+    let layout = std::sync::Arc::clone(&s.layout);
+    let places = &layout.places;
+    let trees: Vec<PointCm> = (0..places.count)
+        .filter(|&id| places.kind[id] == PlaceKind::WoodStand)
+        .flat_map(|id| places.plants(id).map(|tree| places.plant_point(tree)))
+        .collect();
+    let clear = s.config.trunk_clearance_cm.0;
+    let mut nests = BTreeMap::new();
+    for _ in 0..s.config.days_per_year {
+        s = step_valley(&s, Minute(s.minute.0 + MINUTES_PER_DAY));
+        nests.extend(s.ducks.nests.iter().map(|n| (n.id, n.at)));
+    }
+    assert!(nests.len() > 100, "{} nests", nests.len());
+    for (id, at) in nests {
+        let near = |t: &&PointCm| (t.x.0 - at.x.0).abs() < clear && (t.y.0 - at.y.0).abs() < clear;
+        let by = trees
+            .iter()
+            .filter(near)
+            .find(|t| distance(**t, at).0 < clear);
+        assert_eq!(by, None, "nest {id}");
+    }
 }
 
 #[test]

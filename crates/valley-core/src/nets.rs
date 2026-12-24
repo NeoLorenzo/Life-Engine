@@ -15,6 +15,7 @@ use crate::hares::away_from_line;
 use crate::lore::{How, Skill, learn, wonder};
 use crate::rng::{RngStream, StreamKind};
 use crate::tasks::{ActionReason, TaskKind, TaskRecord};
+use crate::trunks::by_a_trunk;
 use crate::units::{Cm, Kcal, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 
 /// What people set at the water's edge.
@@ -541,6 +542,9 @@ pub(crate) fn saw_ducks(
         wonder(state, id, Skill::Nooses, crate::lore::ONE, minute, events);
         return;
     }
+    if by_a_trunk(&state.config, &state.layout.places, &state.stocks, at) {
+        return;
+    }
     let ducks = true;
     state.foragers[id].setting.remember(Spot {
         at,
@@ -558,6 +562,9 @@ pub(crate) fn fished_at(
     body_id: i32,
     minute: Minute,
 ) {
+    if by_a_trunk(&state.config, &state.layout.places, &state.stocks, at) {
+        return;
+    }
     let person = &mut state.foragers[id];
     if person.knows(Skill::Baskets) || person.knows(Skill::Nets) {
         let ducks = false;

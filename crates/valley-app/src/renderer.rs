@@ -370,6 +370,18 @@ impl FrameScratch {
             return goal;
         }
 
+        let sits = match goal.with.act {
+            Act::Weave => Some(sets::beside_the_hazel(base, person.id)),
+            Act::AtANest => ducks::beside_the_nest(&snap.ducks, base, world.half_cm),
+            _ => None,
+        };
+        if person.task == Some(TaskKind::Tend)
+            && let Some((at, face)) = sits
+        {
+            (goal.pos, goal.facing) = (at, face);
+            return goal;
+        }
+
         if person.task == Some(TaskKind::Tend) && goal.with.act == Act::AtTheWater {
             let water = Shallows::of(world);
             let (at, face) = sets::work_place(plan(base), |p| water.depth_m(p.x, p.y));
@@ -3976,8 +3988,11 @@ mod tests {
         }
         fn growing(s: &ValleyState, kind: PlaceKind, far: f32) -> Option<Shot> {
             let places = &s.layout.places;
-            let place = (0..places.kind.len()).find(|&i| places.kind[i] == kind)?;
-            let at = places.plants(place).start;
+            let half = valley_core::places::laden_bush(&s.config, kind) / 2_000;
+            let at = (0..places.kind.len())
+                .filter(|&i| places.kind[i] == kind)
+                .flat_map(|i| places.plants(i))
+                .find(|&plant| i64::from(s.stocks.food[plant]) > half)?;
             Some((
                 None,
                 metres(s, places.plant_point(at)),
@@ -4050,17 +4065,15 @@ mod tests {
             ("roots-rack", 1, |s, _| {
                 rack(s, |f| matches!(f, FoodKind::Roots | FoodKind::DriedRoots))
             }),
-            ("mushrooms", 40, |s, _| {
-                growing(s, PlaceKind::Mushrooms, 2.4)
-            }),
-            ("pick-mushrooms", 36, |s, n| {
+            ("mushrooms", 1, |s, _| growing(s, PlaceKind::Mushrooms, 2.4)),
+            ("pick-mushrooms", 1, |s, n| {
                 busy(s, n, |r| r == R::PickingMushrooms)
             }),
-            ("acorns", 48, |s, _| growing(s, PlaceKind::Oak, 9.0)),
-            ("gather-acorns", 46, |s, n| {
+            ("acorns", 1, |s, _| growing(s, PlaceKind::Oak, 9.0)),
+            ("gather-acorns", 1, |s, n| {
                 busy(s, n, |r| r == R::GatheringAcorns)
             }),
-            ("leach", 46, |s, n| busy(s, n, |r| r == R::LeachingAcorns)),
+            ("leach", 1, |s, n| busy(s, n, |r| r == R::LeachingAcorns)),
             ("nest", 8, |s, _| {
                 let sat = |n: &&valley_core::ducks::Nest| s.minute.0 - n.begun.0 > 4 * 1_440;
                 let nest = s.ducks.nests.iter().find(sat)?;
@@ -4071,7 +4084,7 @@ mod tests {
                 ducks(s, Doing::Feeding, (0.1, 5.0, 0.35, 0.8))
             }),
             ("ducks-fly", 1, |s, _| {
-                ducks(s, Doing::Flying, (8.0, 14.0, 0.15, 0.8))
+                ducks(s, Doing::Flying, (0.0, 24.0, 0.9, 0.5))
             }),
             ("weave", 0, |s, n| {
                 busy(s, n, |r| r == R::Making(SetKind::Basket))

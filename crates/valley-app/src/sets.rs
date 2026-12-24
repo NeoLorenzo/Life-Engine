@@ -13,6 +13,7 @@ use crate::ducks::dead_on_the_water;
 use crate::geometry::ModelMeshData;
 use crate::goods::{Flesh, PEELED, TIE, Thing, hash, pole, shade};
 use crate::ground::Ground;
+use crate::people::work_spot;
 use crate::snapshot::LiveSnapshot;
 
 const DRAW_M: f32 = 160.0;
@@ -113,6 +114,13 @@ pub fn work_place(at: Vec2, depth: impl Fn(Vec2) -> Option<f32>) -> (Vec2, Vec2)
     let way = way_out(at, &depth);
     let out = out_to(at, way, BASKET_DEPTH_M, &depth) - WORK_M;
     (at + way * out.max(0.0), way)
+}
+
+/// Where someone sits to weave the rods they cut from the hazel at `bush`: clear of its stems, with
+/// their back to it.
+pub fn beside_the_hazel(bush: Vec3, id: usize) -> (Vec3, Vec3) {
+    let (at, to_it) = work_spot(bush, 1.7, id, 0);
+    (at, -to_it)
 }
 
 /// The middle of one, the way it lies, and half its length and width.
@@ -401,6 +409,16 @@ mod tests {
     /// A shore along z with a bed that falls 30 cm a metre towards +x.
     fn shore(at: Vec2) -> Option<f32> {
         (at.x > 0.5).then_some((at.x - 0.5) * 0.3)
+    }
+
+    #[test]
+    fn whoever_weaves_sits_clear_of_the_hazel() {
+        for id in 0..40 {
+            let bush = Vec3::new(3.0, 1.0, -2.0);
+            let (at, face) = beside_the_hazel(bush, id);
+            assert!((at - bush).length() > 1.4, "{at}");
+            assert!(face.dot(at - bush) > 0.0, "{face}");
+        }
     }
 
     #[test]

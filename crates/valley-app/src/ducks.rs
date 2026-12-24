@@ -507,6 +507,21 @@ pub fn draw_ducks(
     }
 }
 
+/// Where someone at `from` crouches to take the eggs of the nearest nest: just short of it, facing
+/// it. None if there is none within their reach.
+pub fn beside_the_nest(ducks: &Ducks, from: Vec3, half_cm: f32) -> Option<(Vec3, Vec3)> {
+    let nests = ducks.nests.iter().map(|nest| {
+        let metres = |cm: i32| (cm as f32 - half_cm) * 0.01;
+        Vec3::new(metres(nest.at.x.0), from.y, metres(nest.at.y.0))
+    });
+    let far = |nest: &Vec3| (*nest - from).length();
+    let nest = nests
+        .filter(|nest| far(nest) < 2.0)
+        .min_by(|a, b| far(a).total_cmp(&far(b)))?;
+    let to_it = (nest - from).normalize_or(Vec3::Z);
+    Some((nest - to_it * 0.55, to_it))
+}
+
 /// A dead one floating at `at`, its neck limp.
 pub fn dead_on_the_water(at: Vec3, yaw: f32, mut put: impl FnMut(DuckPart, Mat4)) {
     let root = Mat4::from_translation(at + Vec3::Y * 0.02)
@@ -518,4 +533,34 @@ pub fn dead_on_the_water(at: Vec3, yaw: f32, mut put: impl FnMut(DuckPart, Mat4)
         wings: None,
     };
     place_duck(root, limp, [DuckPart::Hen, DuckPart::HenHead], &mut put);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use valley_core::config::ValleyConfig;
+    use valley_core::ducks::Nest;
+    use valley_core::engine::create_valley;
+    use valley_core::units::{Cm, PointCm};
+
+    #[test]
+    fn whoever_takes_eggs_faces_the_nest_from_beside_it() {
+        let mut ducks = create_valley(ValleyConfig::default())
+            .expect("valley")
+            .ducks;
+        ducks.nests = vec![Nest {
+            id: 1,
+            mother: 1,
+            stretch: 0,
+            at: PointCm::new(Cm(1_000), Cm(1_000)),
+            begun: Minute(0),
+            clutch: 9,
+        }];
+        let nest = Vec3::new(5.0, 2.0, 5.0);
+        for from in [nest, nest + Vec3::X, nest - Vec3::Z * 1.4] {
+            let (at, face) = beside_the_nest(&ducks, from, 500.0).expect("a nest");
+            assert!((at + face * 0.55 - nest).length() < 0.01, "{at} {face}");
+        }
+        assert!(beside_the_nest(&ducks, nest + Vec3::X * 3.0, 500.0).is_none());
+    }
 }

@@ -19,6 +19,7 @@ use crate::mesh::{GROUND_AREA, GroundMesh, circle_walkable, triangle_at};
 use crate::rng::{RngStream, StreamKind};
 use crate::routes::{BankMemory, NavMap};
 use crate::tasks::{ActionReason, TaskKind};
+use crate::trunks::by_a_trunk;
 use crate::units::{Cm, Kcal, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::year::{MILLION, REAL_DAYS, daily_loss};
 
@@ -894,6 +895,8 @@ pub(crate) fn ducks_at_midnight(state: &mut ValleyState, minute: Minute) {
         config,
         ducks,
         foragers,
+        layout,
+        stocks,
         ..
     } = state;
     let rules = &config.ducks;
@@ -1009,7 +1012,9 @@ pub(crate) fn ducks_at_midnight(state: &mut ValleyState, minute: Minute) {
                 .all(|&h| distance_sq(h, **p) > NEST_CLEARANCE_CM.pow(2))
         };
         let stretch = &land.stretches[usize::from(duck.stretch)];
-        let spots: Vec<PointCm> = stretch.nests.iter().filter(quiet).copied().collect();
+        let clear = |p: &&PointCm| !by_a_trunk(config, &layout.places, stocks, **p);
+        let spots = stretch.nests.iter().filter(quiet).filter(clear);
+        let spots: Vec<PointCm> = spots.copied().collect();
         if spots.is_empty() {
             continue;
         }
