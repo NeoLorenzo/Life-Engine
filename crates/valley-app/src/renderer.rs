@@ -20,7 +20,7 @@ use valley_core::terrain::{Terrain, height_at};
 use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
 use crate::deer::{DeerView, draw_deer};
-use crate::ducks::draw_ducks;
+use crate::ducks::{beside_the_nest, draw_ducks};
 use crate::fibre::{draw_fibre, draw_wound};
 use crate::flora;
 use crate::geometry::{
@@ -372,7 +372,7 @@ impl FrameScratch {
 
         let sits = match goal.with.act {
             Act::Weave => Some(sets::beside_the_hazel(base, person.id)),
-            Act::AtANest => ducks::beside_the_nest(&snap.ducks, base, world.half_cm),
+            Act::AtANest => beside_the_nest(&snap.ducks, base, world.half_cm),
             _ => None,
         };
         if person.task == Some(TaskKind::Tend)
