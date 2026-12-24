@@ -9,6 +9,7 @@ use valley_core::deer::{Antlers, Deer, Doing, GROUND_RADIUS_CM, Herd, Species, w
 use valley_core::engine::{ValleyState, ValleyWorkspace, advance_valley_with_cache, valley_digest};
 use valley_core::geometry::distance;
 use valley_core::invariants::check_valley_invariants;
+use valley_core::lore::{Skill, SkillSet};
 use valley_core::mesh::{mesh_height, plane_height, triangle_at, walkable_at};
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 
@@ -281,7 +282,12 @@ fn deer_drink_with_the_water_before_them() {
 
 #[test]
 fn no_deer_stands_in_deep_water_in_a_plant_or_in_a_hut() {
-    let mut s = valley(3);
+    let mut s = create_valley(ValleyConfig {
+        seed: 3,
+        founder_skills: SkillSet::of(&[Skill::Fire, Skill::Flakes, Skill::Bark, Skill::LeanTo]),
+        ..ValleyConfig::default()
+    })
+    .expect("create valley");
     let mut workspace = ValleyWorkspace::new();
     let mut huts = 0;
     for _ in 0..12 {

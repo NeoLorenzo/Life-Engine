@@ -283,6 +283,10 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
             days_per_year: dpy,
             berry_kcal_per_year: Kcal::ZERO,
             hazel_kcal_per_year: Kcal::ZERO,
+            // Fallen wood and lake fish hold a year's share too; hold them equal across year lengths.
+            tree_wood_kg: Kg(16 * 365 / dpy),
+            fish_kg_per_hectare: 80 * 365 / dpy,
+            fish_kcal_per_kg: Kcal(1_000),
             // Nor is fish worth drying: how much people store depends on the length of the winter.
             dried_fish_shelf_life_per_mille: PerMille(1),
             // A year of 8 days starts on a slightly different date, with a slightly longer day.

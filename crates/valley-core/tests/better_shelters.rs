@@ -151,8 +151,8 @@ fn a_closed_shelter_is_warmer_and_a_post_house_no_warmer_than_that() {
 #[test]
 fn leaves_under_bark_do_not_rot() {
     let c = ValleyConfig::flat_land();
-    // No tree has leaves yet, so nobody lays more on.
-    let early = run_day_of(&c, 1, i64::from(c.days_per_year) / 30);
+    // Before leaf season begins (days 0..9), so no tree has leaves and nobody lays more on.
+    let early = run_day_of(&c, 1, 0);
     let mut s = people(2, early, false);
     give_shelter(&mut s, 0, 1);
     give_shelter(&mut s, 1, 1);
@@ -161,7 +161,7 @@ fn leaves_under_bark_do_not_rot() {
     s.huts[1].leaves.0 -= 10;
     s.totals.rotted_leaves += 10;
     let before = [s.huts[0].leaves.0, s.huts[1].leaves.0];
-    days(&mut s, 12);
+    days(&mut s, 8);
     assert!(s.huts[0].leaves.0 < before[0]);
     assert_eq!(s.huts[1].leaves.0, before[1]);
     assert_eq!(cover_of(&s.config, &s.huts[1]), PerMille(1_000));
