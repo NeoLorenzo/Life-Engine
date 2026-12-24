@@ -106,11 +106,6 @@ impl Happening {
             _ => 0,
         }
     }
-
-    /// Whether it is about getting food today rather than about people.
-    pub const fn is_of_food(self) -> bool {
-        matches!(self, Self::Picked { .. } | Self::Fished { .. })
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
