@@ -348,7 +348,11 @@ fn every_setting_of_the_wild_foods_says_which_clock_it_goes_by() {
         .expect("wild_foods.rs")
         .1;
     let body = code.split("pub struct WildFoods {").nth(1).unwrap();
-    let fields: BTreeSet<_> = body.split("\n}").next().unwrap().lines()
+    let fields: BTreeSet<_> = body
+        .split("\n}")
+        .next()
+        .unwrap()
+        .lines()
         .filter_map(|line| Some(line.trim().strip_prefix("pub ")?.split_once(':')?.0))
         .collect();
     let listed: BTreeSet<_> = WILD_SETTINGS.iter().map(|(name, _)| *name).collect();

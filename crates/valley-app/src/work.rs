@@ -22,13 +22,15 @@ use valley_core::view::PlaceKind;
 use valley_core::wild_foods::food_of;
 
 use crate::camp::{Camps, Goods, Hung, Item, Piece, plan, right_of, skins_carried, tied_m};
-use crate::fibre::{STRIP_CM, cut_spot, peel_spot};
+use crate::fibre::cut_spot;
 use crate::flora;
 use crate::goods::{Flesh, hung_at, loose_at};
-use crate::people::{Act, BERRY_M, Carrying, NUT_M, PICK_M, thrust_at};
+use crate::ground::Ground;
+use crate::people::{Act, BERRY_M, Carrying, NUT_M, PICK_M, Peel, thrust_at};
 use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 use crate::wild;
+use crate::wound::{Bare, Trunk, pull};
 
 /// The task someone is at, and all of what it does by its end.
 #[derive(Debug, Clone, Default)]
@@ -186,6 +188,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         tray: p.gear.tray.is_some() && goods.trays == 0,
         tied_m: if goods.tied_m > 0.0 { 0.0 } else { tied_m(p) },
         peeled_m: 0.0,
+        peel: None,
         twisted_m: 0.0,
         fruit_up: None,
         thrust: None,
@@ -302,6 +305,8 @@ pub struct Works {
     pub covers: BTreeMap<usize, f32>,
     /// What is off trees and nettle clumps by now, as in [`crate::fibre::Fibre::taken`].
     pub fibre: BTreeMap<usize, i32>,
+    /// What is off the trees someone is peeling.
+    pub bare: BTreeMap<usize, Bare>,
     /// Kcal off each bush by now, in the hands of those picking there.
     picked: BTreeMap<usize, i32>,
     /// Who is at which bush, in turn.
@@ -329,6 +334,7 @@ impl Works {
         let goods = std::mem::take(&mut self.goods);
         let covers = std::mem::take(&mut self.covers);
         let fibre = std::mem::take(&mut self.fibre);
+        let bare = std::mem::take(&mut self.bare);
         if pace < MIDWAY_PACE {
             self.plans.retain(|id, plan| {
                 let is = |p: &PersonSnap| {
@@ -351,6 +357,7 @@ impl Works {
                             trunk: None,
                             with: Carrying {
                                 throwing: None,
+                                peel: None,
                                 ..doing.with
                             },
                             ..doing
@@ -363,7 +370,11 @@ impl Works {
                 self.reach_for_fruit(world, snap);
             }
         }
-        goods != self.goods || covers != self.covers || fibre != self.fibre
+        // Trees being peeled are drawn afresh in every picture.
+        goods != self.goods
+            || covers != self.covers
+            || fibre != self.fibre
+            || !bare.keys().eq(self.bare.keys())
     }
 
     fn show(
@@ -408,7 +419,7 @@ impl Works {
                 }
             }
             Some(TaskKind::Butcher) => doing.stand = butchering_at(snap, p),
-            Some(TaskKind::Strip) => self.cut_fibre(world, snap, work, share, &mut doing),
+            Some(TaskKind::Strip) => self.cut_fibre(world, snap, p, share, &mut doing),
             Some(TaskKind::Build) => {
                 if let Some((at, face, high)) = camps.frame_spot(p) {
                     doing.with.high = high;
@@ -717,27 +728,45 @@ impl Works {
         &mut self,
         world: &StaticWorld,
         snap: &LiveSnapshot,
-        work: &Work,
+        p: &PersonSnap,
         share: f64,
         doing: &mut Doing,
     ) {
-        let all: i32 = work.takes.iter().map(|s| s.takes).sum();
-        let mut left = (f64::from(all) * share) as i32;
-        for take in &work.takes {
+        let takes = p.work.as_ref().map_or(&[][..], |w| &w.takes);
+        let all: i32 = takes.iter().map(|s| s.takes).sum();
+        let mut left = f64::from(all) * share;
+        for take in takes {
             let Some(plant) = world.plants.get(take.plant) else {
                 continue;
             };
-            let done = left.min(take.takes);
-            left -= done;
+            let cm = left.min(f64::from(take.takes)) as f32;
+            left -= f64::from(cm);
+            let done = cm as i32;
             let had = snap.fibre.taken.get(&take.plant).copied().unwrap_or(0);
             doing.plant = Some(take.plant);
             if plant.kind == PlantKind::Tree {
-                // Redrawn a hand's breadth at a time.
-                let off = had + done / 10 * 10;
-                self.fibre.insert(take.plant, off);
-                doing.with.tied_m += (done / STRIP_CM * STRIP_CM) as f32 * 0.01;
-                doing.with.peeled_m = (done % STRIP_CM).max(1) as f32 * 0.01;
-                doing.stand = Some(peel_spot(take.plant, plant, had + done));
+                let bare = Bare {
+                    cm: had as f32 + cm,
+                    end: (had + take.takes) as f32,
+                };
+                self.bare.insert(take.plant, bare);
+                let trunk = Trunk::of(take.plant, plant);
+                let (k, off) = bare.now();
+                let tall = p.height_cm as f32 * 0.01;
+                let stand = trunk.stand(k, tall);
+                let mut ground = Ground::new(&world.nav.mesh, world.half_cm);
+                let tear = trunk.tear(k, bare.long(k));
+                let (n, f) = pull(off);
+                // What is off this strip is in their hands.
+                doing.with.tied_m += (cm - off).max(0.0) * 0.01;
+                doing.with.peeled_m = bare.long(k).max(0.01);
+                doing.with.peel = Some(Peel {
+                    tear,
+                    up: (tear.y - ground.height(stand.0.x, stand.0.y)) * 1.70 / tall,
+                    pull: n,
+                    through: f,
+                });
+                doing.stand = Some(stand);
                 doing.trunk = Some(plan(plant.pos));
             } else {
                 self.fibre.insert(take.plant, had + done);

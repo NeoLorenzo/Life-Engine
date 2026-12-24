@@ -8,6 +8,7 @@ pub(crate) mod hunt;
 
 use std::collections::BTreeMap;
 
+use crate::asking::{HelpNear, Host, in_time};
 use crate::axes::{best_technique, farthest_on_the_way, make_seconds, nearest_known};
 use crate::bank_search::{
     body_box, body_distance_bound, is_puddle, knows_bank_within, nearest_banks_scratch,
@@ -190,6 +191,7 @@ pub struct ForagerView<'a> {
     others_build: [bool; 2],
     roof: Roof,
     hunt: Option<HuntSeen>,
+    help_near: Vec<HelpNear>,
 }
 
 impl<'a> ForagerView<'a> {
@@ -236,11 +238,19 @@ impl<'a> ForagerView<'a> {
             others_build: [false; 2],
             roof: Roof::default(),
             hunt: None,
+            help_near: Vec::new(),
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
             },
         }
+    }
+
+    /// Where they could go for help, for someone whom hunger drives to others.
+    #[inline]
+    pub fn with_help_near(mut self, help: Vec<HelpNear>) -> Self {
+        self.help_near = help;
+        self
     }
 
     /// What they know of the fire at home to cook at.
@@ -484,8 +494,11 @@ struct StockExpecter {
     normal: i64,
     capacity: i64,
     grown_today: i64,
+    delta_today: i64,
+    wd_day: i64,
     start_minute: i64,
     today: i64,
+    today_start_minute: i64,
     /// Millionths lost in a day of the valley with the fewest natural days, and in one with one more.
     losses: [i64; 2],
     /// Shares per mille of what is there, and of a full place, that grow in a year where the food
@@ -524,10 +537,16 @@ impl StockExpecter {
             normal,
             capacity,
             grown_today,
+            delta_today: 0,
+            wd_day,
             start_minute,
             today: minute.day(),
+            today_start_minute: minute.day() * MINUTES_PER_DAY,
             losses: [0, 1].map(|more| {
-                loss_over(REAL_DAYS / dpy + more, i64::from(rule.loss_per_day.0) * 1_000)
+                loss_over(
+                    REAL_DAYS / dpy + more,
+                    i64::from(rule.loss_per_day.0) * 1_000,
+                )
             }),
             regrows: None,
         }
@@ -546,8 +565,11 @@ impl StockExpecter {
             normal: capacity,
             capacity,
             grown_today: capacity,
+            delta_today: 0,
+            wd_day: 0,
             start_minute: i64::MIN,
             today: minute.day(),
+            today_start_minute: minute.day() * MINUTES_PER_DAY,
             losses: [0; 2],
             regrows: Some((
                 i64::from(config.wild.root_growth_per_mille.0),
@@ -578,6 +600,10 @@ impl StockExpecter {
         let scale = |v: i64| (i128::from(v) * found).div_euclid(usual) as i64;
         self.normal = scale(self.normal);
         self.grown_today = scale(self.grown_today);
+        if self.in_window {
+            let since_today = (self.normal * (self.wd_day - self.start + 1)).div_euclid(self.days);
+            self.delta_today = self.grown_today - since_today;
+        }
         self
     }
 
@@ -592,12 +618,9 @@ impl StockExpecter {
         }
     }
 
-    /// What a place of `plants` bushes holds, given what was found there this season.
+    /// What a place of `plants` bushes holds, given a `seen` entry already known to be from this season.
     #[inline]
-    fn expected(&self, plants: i32, seen: Option<&Checked>, share_per_mille: PerMille) -> i32 {
-        let Some(seen) = seen.filter(|c| c.minute >= self.start_minute) else {
-            return self.unchecked_stock(plants, share_per_mille);
-        };
+    fn expected_checked(&self, plants: i32, seen: &Checked) -> i32 {
         if let Some((growth, seeding)) = self.regrows {
             let (held, full) = (i64::from(seen.stock), self.capacity * i64::from(plants));
             let a_year = held * growth + full * seeding;
@@ -606,27 +629,51 @@ impl StockExpecter {
         }
         if !self.in_window {
             let mut left = i64::from(seen.stock);
-            let seen_day = seen.minute.div_euclid(MINUTES_PER_DAY);
+            if left <= 0 || seen.minute >= self.today_start_minute {
+                return left as i32;
+            }
+            let seen_day = if seen.minute >= 0 {
+                seen.minute / MINUTES_PER_DAY
+            } else {
+                seen.minute.div_euclid(MINUTES_PER_DAY)
+            };
             for day in seen_day + 1..=self.today {
                 if left == 0 {
                     break;
                 }
                 let nature = nature_days(self.dpy, day);
                 let more = nature.end - nature.start - REAL_DAYS / self.dpy;
-                left = (left * (MILLION - self.losses[more as usize])).div_euclid(MILLION);
+                left = left * (MILLION - self.losses[more as usize]) / MILLION;
             }
             return left as i32;
         }
-        let seen_day =
-            (seen.minute.div_euclid(MINUTES_PER_DAY) + self.arrival).rem_euclid(self.dpy);
+        let plants = i64::from(plants);
+        if seen.minute >= self.today_start_minute {
+            return (i64::from(seen.stock) + self.delta_today * plants).min(self.capacity * plants)
+                as i32;
+        }
+        let day = if seen.minute >= 0 {
+            seen.minute / MINUTES_PER_DAY
+        } else {
+            seen.minute.div_euclid(MINUTES_PER_DAY)
+        };
+        let seen_day = (day + self.arrival).rem_euclid(self.dpy);
         let since_grown = if seen_day >= self.start && seen_day < self.end {
             (self.normal * (seen_day - self.start + 1)).div_euclid(self.days)
         } else {
             0
         };
-        let plants = i64::from(plants);
         (i64::from(seen.stock) + (self.grown_today - since_grown) * plants)
             .min(self.capacity * plants) as i32
+    }
+
+    /// What a place of `plants` bushes holds, given what was found there this season.
+    #[inline]
+    fn expected(&self, plants: i32, seen: Option<&Checked>, share_per_mille: PerMille) -> i32 {
+        let Some(seen) = seen.filter(|c| c.minute >= self.start_minute) else {
+            return self.unchecked_stock(plants, share_per_mille);
+        };
+        self.expected_checked(plants, seen)
     }
 }
 
@@ -736,6 +783,8 @@ pub struct TaskChoice {
     pub set_store_trip: bool,
     /// The camp a visitor sets out for.
     pub visit_group: Option<usize>,
+    /// Whom they set out to ask for help, and where.
+    pub plea: Option<(Host, PointCm)>,
     /// The job this gets a flake or something to tie with for.
     pub job: Option<Job>,
 }
@@ -756,6 +805,7 @@ impl TaskChoice {
             set_trip: None,
             set_store_trip: false,
             visit_group: None,
+            plea: None,
             job: None,
         }
     }
@@ -775,6 +825,7 @@ impl TaskChoice {
             set_trip: None,
             set_store_trip: false,
             visit_group: None,
+            plea: None,
             job: None,
         }
     }
@@ -794,6 +845,7 @@ impl TaskChoice {
             set_trip: None,
             set_store_trip: false,
             visit_group: None,
+            plea: None,
             job: None,
         }
     }
@@ -914,6 +966,7 @@ fn work_at(
         set_trip: None,
         set_store_trip: false,
         visit_group: None,
+        plea: None,
         job: None,
     }
 }
@@ -1154,8 +1207,10 @@ pub fn food_sources(
     // One spot to fish from for each water in each chunk of land.
     let mut taken = vec![0u64; nav.access_banks.len().div_ceil(64)];
     let mut out = Vec::new();
-    memory.known_banks.for_each_in(nav, |bank| {
-        let spot = nav.bank_spots[nav.bank_slot_by_halfedge[bank.id] as usize];
+    // The water asked about last, as many spots in a row are at the same.
+    let mut last: Option<(i32, (i64, i64))> = None;
+    memory.known_banks.for_each_slot_in(nav, |slot, bank| {
+        let spot = nav.bank_spots[slot];
         if spot == u32::MAX {
             return;
         }
@@ -1164,7 +1219,7 @@ pub fn food_sources(
             return;
         }
         taken[word] |= bit;
-        let (rate, stock_kcal) = match person.fish_memory.get(&bank.body_id) {
+        let fish = || match person.fish_memory.get(&bank.body_id) {
             Some(mem) => (
                 crate::fish::fish_rate(
                     i64::from(person.skills.fish_rate),
@@ -1188,6 +1243,11 @@ pub fn food_sources(
                 (rate, full * i64::from(share.0) / 1_000)
             }
         };
+        let (rate, stock_kcal) = match last {
+            Some((body, found)) if body == bank.body_id => found,
+            _ => fish(),
+        };
+        last = Some((bank.body_id, (rate, stock_kcal)));
         if rate > 0 {
             out.push(FoodSource {
                 at: bank.point,
@@ -1214,7 +1274,7 @@ pub fn food_sources(
         let side = places.patches.div_ceil(SOURCE_PATCHES);
         // Stock, room and a place to walk to in each square.
         let mut squares: Vec<(i64, i64, Option<usize>)> = vec![(0, 0, None); side * side];
-        for (patch, _) in memory.known_patches.iter().enumerate().filter(|p| *p.1) {
+        let mut visit_patch = |patch: usize| {
             let (col, row) = (patch % places.patches, patch / places.patches);
             let square = &mut squares[row / SOURCE_PATCHES * side + col / SOURCE_PATCHES];
             for id in places.places_of(patch, kind) {
@@ -1222,6 +1282,34 @@ pub fn food_sources(
                 square.0 += i64::from(expect.expected(plants, checked.get(&(id as u32)), share));
                 square.1 += each * i64::from(plants);
                 square.2 = square.2.or(Some(id));
+            }
+        };
+        let kp = memory.known_patches.as_slice();
+        let mut base = 0usize;
+        let (chunks, rem) = kp.as_chunks::<8>();
+        for chunk in chunks {
+            let word = u64::from_ne_bytes([
+                u8::from(chunk[0]),
+                u8::from(chunk[1]),
+                u8::from(chunk[2]),
+                u8::from(chunk[3]),
+                u8::from(chunk[4]),
+                u8::from(chunk[5]),
+                u8::from(chunk[6]),
+                u8::from(chunk[7]),
+            ]);
+            if word != 0 {
+                for (j, &known) in chunk.iter().enumerate() {
+                    if known {
+                        visit_patch(base + j);
+                    }
+                }
+            }
+            base += 8;
+        }
+        for (j, &known) in rem.iter().enumerate() {
+            if known {
+                visit_patch(base + j);
             }
         }
         for (stock, room, place) in squares {
@@ -1342,6 +1430,7 @@ fn consider_food_candidate(
                     set_trip: None,
                     set_store_trip: false,
                     visit_group: None,
+                    plea: None,
                     job: None,
                 }
             } else {
@@ -1376,15 +1465,20 @@ struct BushSearch<'v, 'a> {
     person_height: i32,
     daylight: i64,
     pick_cost: i32,
+    floor: Score,
 }
 
 impl BushSearch<'_, '_> {
     /// Keeps place `id` in `best` if its expected `stock` is worth more for the time, or as much
     /// but nearer by, and it can be reached and left before dark.
     #[allow(clippy::too_many_arguments)]
+    #[inline]
     fn weigh(
         &self,
         id: usize,
+        kind: PlaceKind,
+        plants: i32,
+        cap_per_plant: i64,
         stock: i32,
         full_rate: i32,
         best: &mut BestBushes,
@@ -1392,30 +1486,45 @@ impl BushSearch<'_, '_> {
         shared: &mut SharedNavScratch,
         first_tri: &mut Option<Option<usize>>,
     ) {
-        let view = self.view;
-        let (person, places) = (view.person, view.places);
-        let capacity = i64::from(places.capacity(view.config, id)).max(1);
-        let rate = (i64::from(full_rate) * i64::from(stock)).div_euclid(capacity) as i32;
-        if stock <= 0 || rate <= self.pick_cost {
+        if stock <= 0 {
             return;
         }
+        let capacity = (i64::from(plants) * cap_per_plant).max(1);
+        let rate = (i64::from(full_rate) * i64::from(stock) / capacity) as i32;
+        if rate <= self.pick_cost {
+            return;
+        }
+        let bar = self.floor.max(best.score);
+        if Score::whole(i64::from(rate)).lt(bar) {
+            return;
+        }
+        if stock < rate && Score::of_work(rate, stock, 0).lt(bar) {
+            return;
+        }
+        let view = self.view;
+        let (person, places) = (view.person, view.places);
         let target = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
-        let travel_to =
-            |rise: i32| estimate_minutes(view.config, person.position, target, self.speed, rise).0;
-        if Score::of_work(rate, stock, travel_to(0)).lt(best.score)
+        let dist_sq = distance_sq(person.position, target);
+        let speed_i64 = i64::from(self.speed.max(1));
+        let dist_cm = i64::from(crate::geometry::isqrt_u64(dist_sq) as i32);
+        let flat_milli = (dist_cm * 1_000 + speed_i64 - 1) / speed_i64;
+        let flat_travel = (flat_milli + 999) / 1_000;
+        if Score::of_work(rate, stock, flat_travel).lt(bar)
             || !may_work_at(person, target, places.is_at(person.position, id))
         {
             return;
         }
-        let travel = travel_to(view.place_heights[id] - self.person_height);
+        let climb_cm = (view.place_heights[id] - self.person_height).max(0);
+        let climb_milli = view.config.climb_minutes_per_metre.0 * i64::from(climb_cm) * 10;
+        let travel = (flat_milli + climb_milli + 999) / 1_000;
         let home = estimate_minutes(view.config, target, person.hearth, self.speed, 0).0;
         if travel + home + 1 > self.daylight {
             return;
         }
         let score = Score::of_work(rate, stock, travel);
-        let dist_sq = distance_sq(person.position, target);
-        let better = score.gt(best.score)
-            || (score.eq_val(best.score) && (dist_sq, id) < (best.dist_sq, best.id));
+        let better = !score.lt(self.floor)
+            && (score.gt(best.score)
+                || (score.eq_val(best.score) && (dist_sq, id) < (best.dist_sq, best.id)));
         if better && reachability_place(view, Some(id), target, first_tri, kcache, shared) {
             *best = BestBushes {
                 score,
@@ -1423,7 +1532,7 @@ impl BushSearch<'_, '_> {
                 id,
                 rate,
                 stock,
-                kind: places.kind[id],
+                kind,
             };
         }
     }
@@ -1439,13 +1548,32 @@ fn food_goal_inner(
     shared: &mut SharedNavScratch,
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
+    let choice = food_goal_unwalked(view, for_store, to_pay, speed, kcache, shared, first_tri)?;
+    Some(match choice.reason {
+        ActionReason::Fishing | ActionReason::FishingToDry => {
+            fish_the_near_side(view, choice, speed, kcache, shared)
+        }
+        _ => choice,
+    })
+}
+
+/// The same, with fishing at the water that looks best before the way there is known, for whoever may
+/// yet do something else. Fishing starts with the walk, which [`fish_the_near_side`] adds.
+fn food_goal_unwalked(
+    view: &ForagerView<'_>,
+    for_store: bool,
+    to_pay: bool,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
     let mut choice = food_goal_body(view, for_store, to_pay, speed, kcache, shared, first_tri)?;
     if choice.reason == ActionReason::DiggingRoots {
         return Some(dig_or_get_ready(
             view, choice, speed, kcache, shared, first_tri,
         ));
     }
-    // Fishing starts with the walk to the water.
     if choice.reason != ActionReason::Fishing {
         return Some(choice);
     }
@@ -1469,7 +1597,7 @@ fn food_goal_inner(
     {
         return Some(spear);
     }
-    Some(fish_the_near_side(view, choice, speed, kcache, shared))
+    Some(choice)
 }
 
 /// The digging `choice` weighed by what it brings once roasted, or what has to come before it: wood
@@ -1596,6 +1724,7 @@ fn fish_the_near_side(
         return choice;
     }
     let mut best = Score::of_rate(choice.production_per_hour, minutes);
+    let farther = choice.place_id;
     for near in nearest_banks_scratch(
         view.nav,
         view.config,
@@ -1609,6 +1738,10 @@ fn fish_the_near_side(
         kcache,
         shared,
     ) {
+        // The walk to that one is weighed already.
+        if Some(near.bank.id) == farther {
+            continue;
+        }
         let rate = catch_rate(view, near.bank.body_id);
         if rate <= person.nature.rates.effort_kcal_per_hour()
             || !in_range(person, near.bank.point)
@@ -2153,7 +2286,7 @@ fn store_work(
     if !has_store_need(view) && !dries_fish(view) {
         return None;
     }
-    let mut choice = food_goal_inner(view, true, false, speed, kcache, shared, first_tri)?;
+    let mut choice = food_goal_unwalked(view, true, false, speed, kcache, shared, first_tri)?;
     if choice.kind == TaskKind::Store {
         choice.set_store_trip = true;
     }
@@ -2174,6 +2307,7 @@ fn store_work(
             GearStep::Do(step) => return Some(*step),
             GearStep::Cannot => return None,
         }
+        choice = fish_the_near_side(view, choice, speed, kcache, shared);
         choice.desired_carried_kcal = Some(bundle);
     }
     Some(choice)
@@ -2297,6 +2431,7 @@ fn food_goal_body(
     };
 
     let mut floor = Score::NEG_ONE;
+    let mut store_floor = Score::NEG_ONE;
     if !for_store {
         let score_of = |target: PointCm,
                         rate: i32,
@@ -2327,13 +2462,14 @@ fn food_goal_body(
             }
         };
         if stored > 0 {
-            floor = score_of(
+            store_floor = score_of(
                 person.hearth,
                 view.config.store_kcal_per_hour.0,
                 first_tri,
                 kcache,
                 shared,
             );
+            floor = store_floor;
         }
         if full_fish > pick_cost {
             let nearest = nearest_banks_scratch(
@@ -2368,12 +2504,14 @@ fn food_goal_body(
     let speed_i128 = i128::from(speed.max(1));
     let share = person.expected_share(view.config);
     let memory = &person.memory;
+    let bush_floor = store_floor;
     let search = BushSearch {
         view,
         speed,
         person_height,
         daylight,
         pick_cost,
+        floor: bush_floor,
     };
     let mut found = BestBushes {
         score: Score::NEG_ONE,
@@ -2395,19 +2533,43 @@ fn food_goal_body(
             continue;
         }
         let expect = StockExpecter::for_person(view.config, person, kind, view.minute);
+        let cap = i64::from(capacity_of(view.config, kind)).max(1);
         let checked = &memory.checked[kind as usize];
         // Of roots people remember every place they have ever seen, too many to go through.
         let all_year = kind.is_root();
-        for (&id, seen) in checked.iter().filter(|_| !all_year) {
+        let in_window = expect.in_window;
+        let seen_here = if all_year { &[] } else { checked.as_slice() };
+        for &(id_u32, ref seen) in seen_here {
             if seen.minute >= expect.start_minute {
-                let id = id as usize;
-                let stock = expect.expected(places.plant_count(id), Some(seen), share);
-                search.weigh(id, stock, full, &mut found, kcache, shared, first_tri);
+                if !in_window {
+                    if seen.stock <= 0 {
+                        continue;
+                    }
+                    let id = id_u32 as usize;
+                    let plants = places.plant_count(id);
+                    let capacity = (i64::from(plants) * cap).max(1);
+                    let max_rate = (i64::from(full) * i64::from(seen.stock) / capacity) as i32;
+                    if max_rate <= pick_cost
+                        || Score::whole(i64::from(max_rate)).lt(bush_floor.max(found.score))
+                    {
+                        continue;
+                    }
+                    let stock = expect.expected_checked(plants, seen);
+                    search.weigh(
+                        id, kind, plants, cap, stock, full, &mut found, kcache, shared, first_tri,
+                    );
+                } else {
+                    let id = id_u32 as usize;
+                    let plants = places.plant_count(id);
+                    let stock = expect.expected_checked(plants, seen);
+                    search.weigh(
+                        id, kind, plants, cap, stock, full, &mut found, kcache, shared, first_tri,
+                    );
+                }
             }
         }
         // Bushes not checked this season are all expected to be equally full, so the search can stop
         // once walking further costs more than any of them could bring.
-        let cap = i64::from(capacity_of(view.config, kind)).max(1);
         let each = if all_year {
             cap * 1_000
         } else {
@@ -2433,8 +2595,12 @@ fn food_goal_body(
                     for id in places.places_of(patch, kind) {
                         let seen = checked.get(&(id as u32));
                         if all_year || seen.is_none_or(|c| c.minute < expect.start_minute) {
-                            let stock = expect.expected(places.plant_count(id), seen, share);
-                            search.weigh(id, stock, full, &mut found, kcache, shared, first_tri);
+                            let plants = places.plant_count(id);
+                            let stock = expect.expected(plants, seen, share);
+                            search.weigh(
+                                id, kind, plants, cap, stock, full, &mut found, kcache, shared,
+                                first_tri,
+                            );
                         }
                     }
                 }
@@ -3627,6 +3793,9 @@ pub fn decide_task_with_workspace(
     if severe {
         return water_goal(view, true, speed, kcache, shared);
     }
+    if let Some(plea) = plea_goes_on(view) {
+        return plea;
+    }
     if must_go_home(view, speed, &mut shared.height_cache) {
         return hunt::by_the_camp(view, speed, shared)
             .unwrap_or(TaskChoice::walk_to(person.hearth, ActionReason::GoingHome));
@@ -3698,6 +3867,9 @@ pub fn decide_task_with_workspace(
     }
     if !person.hungry && carrying_full_load(view.config, person) && !at_hearth(person) {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingALoadHome);
+    }
+    if let Some(plea) = plea_choice(view, speed, &mut shared.height_cache) {
+        return plea;
     }
     if let Some(work) = work_at_trap(view) {
         return work;
@@ -4111,6 +4283,7 @@ fn practice_choice(
                 set_trip: None,
                 set_store_trip: false,
                 visit_group: None,
+                plea: None,
                 job: None,
             }
         } else {
@@ -4171,6 +4344,58 @@ fn nearest_stone(view: &ForagerView<'_>, speed: i32) -> Option<usize> {
         },
     )
     .map(|(id, _)| id)
+}
+
+/// The best known point on the way to `at`: the place itself when they know the ground there, or
+/// else as far as they know it, from where they see further.
+fn known_way_towards(view: &ForagerView<'_>, at: PointCm) -> Option<PointCm> {
+    let from = view.person.position;
+    let part = |a: i32, b: i32, k: i64| Cm(a + (i64::from(b - a) * k / 10) as i32);
+    (1..=10)
+        .rev()
+        .map(|k| PointCm::new(part(from.x.0, at.x.0, k), part(from.y.0, at.y.0, k)))
+        .find(|&p| {
+            crate::routes::route_triangle(view.nav, &view.person.memory.knowledge, p, None)
+                .is_some()
+        })
+}
+
+/// Someone on the way to ask for help goes on, and waits there for the people to come home.
+fn plea_goes_on(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    let plea = view.person.plea?;
+    if view.person.thirsty {
+        return None;
+    }
+    if view.person.position == plea.at {
+        return Some(TaskChoice::rest(ActionReason::AskingForHelp));
+    }
+    let next = known_way_towards(view, plea.at)?;
+    Some(TaskChoice::walk_to(next, ActionReason::GoingToAskForHelp))
+}
+
+/// Someone driven by hunger sets out for whoever costs them least to ask: the walk there, against
+/// how they stand with the people they know there.
+fn plea_choice(
+    view: &ForagerView<'_>,
+    speed: i32,
+    height_cache: &mut BTreeMap<(i32, i32), i32>,
+) -> Option<TaskChoice> {
+    let left = dusk_minute(view.config, view.minute) - minute_of_day(view.minute);
+    let (_, help, next) = view
+        .help_near
+        .iter()
+        .filter_map(|help| {
+            let go = estimate_from(view, view.person.position, help.at, speed, height_cache);
+            let next = in_time(go, left)
+                .then(|| known_way_towards(view, help.at))
+                .flatten()?;
+            Some(((go - help.liking, help.host), help, next))
+        })
+        .min_by_key(|&(cost, ..)| cost)?;
+    Some(TaskChoice {
+        plea: Some((help.host, help.at)),
+        ..TaskChoice::walk_to(next, ActionReason::GoingToAskForHelp)
+    })
 }
 
 /// How long a visitor means to stay at another camp.

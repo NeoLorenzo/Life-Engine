@@ -6,7 +6,9 @@ use valley_core::calendar::run_day_of;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
-use valley_core::engine::{TaskEndEvent, ValleyEvent, ValleyState, step_valley};
+use valley_core::engine::{
+    TaskEndEvent, ValleyEvent, ValleyState, ValleyWorkspace, advance_valley_with_cache,
+};
 use valley_core::food::{FoodKind, FoodLot, carried_by_food, carried_kcal};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::lore::Skill;
@@ -70,8 +72,10 @@ fn someone_in(mut cfg: ValleyConfig, per_mille: i64, nuts: i32) -> ValleyState {
 fn after(mut s: ValleyState, hours: i64) -> (ValleyState, Vec<TaskEndEvent>) {
     s.record_events = true;
     let mut done = Vec::new();
+    let mut workspace = ValleyWorkspace::new();
     for _ in 0..hours {
-        s = step_valley(&s, Minute(s.minute.0 + 60));
+        let next = Minute(s.minute.0 + 60);
+        advance_valley_with_cache(&mut s, next, &mut workspace);
         done.extend(s.last_interval.iter().filter_map(|e| match e {
             ValleyEvent::TaskEnd(e) => Some(e.clone()),
             _ => None,
@@ -218,8 +222,10 @@ fn nobody_carries_more_food_than_their_hands_or_their_tray_hold() {
             s.totals.cord.strips_tied = tied;
         }
         let mut most = 0;
+        let mut workspace = ValleyWorkspace::new();
         for _ in 0..12 * 60 {
-            s = step_valley(&s, Minute(s.minute.0 + 1));
+            let next = Minute(s.minute.0 + 1);
+            advance_valley_with_cache(&mut s, next, &mut workspace);
             most = most.max(carried_by_food(&s.foragers[0].carried).nuts);
         }
         let nuts = i64::from(s.config.nut_kcal_per_kg.0);

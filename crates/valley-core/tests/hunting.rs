@@ -189,8 +189,9 @@ fn someone_who_knows_spears_cuts_a_pole_and_sharpens_it_at_the_fire() {
     s.foragers[maker].hunting.ledgers[0].kcal = 200_000;
     let start = s.minute.0;
     let mut steps = Vec::new();
+    let mut workspace = ValleyWorkspace::new();
     for hour in 1..=6 * 24 {
-        advance_valley(&mut s, Minute(start + hour * 60));
+        advance_valley_with_cache(&mut s, Minute(start + hour * 60), &mut workspace);
         assert_eq!(broken(&s), [""; 0]);
         let p = &s.foragers[maker];
         let now = (p.weapons.poles, p.weapons.spears);
@@ -272,8 +273,9 @@ fn hunters_follow_a_deer_that_runs_off_with_a_wound() {
         let who = grown(&s)[0];
         let deer = kill(&mut s, who, Part::Liver);
         let start = s.minute.0;
+        let mut workspace = ValleyWorkspace::new();
         for hour in 1..=24 {
-            advance_valley(&mut s, Minute(start + hour * 60));
+            advance_valley_with_cache(&mut s, Minute(start + hour * 60), &mut workspace);
             let knows = |c: &valley_core::carcass::Carcass| {
                 c.deer == deer && (c.known_to.contains(&who) || c.left < c.whole)
             };
@@ -294,8 +296,9 @@ fn a_dead_deer_is_cut_up_and_carried_home() {
     let who = grown(&s)[0];
     kill(&mut s, who, Part::Chest);
     let start = s.minute.0;
+    let mut workspace = ValleyWorkspace::new();
     for hour in 1..=24 {
-        advance_valley(&mut s, Minute(start + hour * 60));
+        advance_valley_with_cache(&mut s, Minute(start + hour * 60), &mut workspace);
         assert_eq!(broken(&s), [""; 0], "hour {hour}");
     }
     let cut = s.carcasses.cut;
@@ -314,6 +317,7 @@ fn a_carcass_can_be_looked_at_half_way_through_the_work_on_it() {
     kill(&mut s, who, Part::Chest);
     let mut seen = 0;
     let mut before = None;
+    let mut workspace = ValleyWorkspace::new();
     for _ in 0..600 {
         let at = |s: &ValleyState| {
             let task = s.foragers[who].task.clone();
@@ -328,7 +332,7 @@ fn a_carcass_can_be_looked_at_half_way_through_the_work_on_it() {
         {
             before = Some((c.after(end.0 - start.0, room), end));
         }
-        advance_valley(&mut s, next);
+        advance_valley_with_cache(&mut s, next, &mut workspace);
         if let Some(((hide, left), end)) = before.take()
             && let Some(now) = s.carcasses.list.first()
             && end == s.minute
@@ -348,8 +352,9 @@ fn hunters_get_near_deer_by_waiting_and_creeping_and_throw_from_close_by() {
     for seed in [3, 5, 20260813] {
         let mut s = hunters(seed, 60);
         let start = s.minute.0;
+        let mut workspace = ValleyWorkspace::new();
         for ten in 1..=6 * 24 * 6 {
-            advance_valley(&mut s, Minute(start + ten * 10));
+            advance_valley_with_cache(&mut s, Minute(start + ten * 10), &mut workspace);
             for shot in s
                 .arms
                 .log
@@ -384,8 +389,9 @@ fn hunters_get_near_deer_by_waiting_and_creeping_and_throw_from_close_by() {
 fn reasons_over(s: &mut ValleyState, days: i64) -> std::collections::BTreeMap<String, i64> {
     let mut reasons = std::collections::BTreeMap::new();
     let start = s.minute.0;
+    let mut workspace = ValleyWorkspace::new();
     for five in 1..=days * 24 * 12 {
-        advance_valley(s, Minute(start + five * 5));
+        advance_valley_with_cache(s, Minute(start + five * 5), &mut workspace);
         for p in &s.foragers {
             if let Some(t) = p.task.as_ref().filter(|t| t.reason.is_hunting()) {
                 *reasons.entry(format!("{:?}", t.reason)).or_insert(0) += 5;
@@ -458,6 +464,7 @@ fn hares_near_by_are_hunted_with_spears_and_skinned() {
             minutes: 0,
             kcal: 400_000,
         };
+        let mut workspace = ValleyWorkspace::new();
         for hour in 1..=5 {
             let hearth = s.foragers[who].hearth;
             let second = s.minute.0 * 60;
@@ -475,7 +482,7 @@ fn hares_near_by_are_hunted_with_spears_and_skinned() {
             s.foragers[who].position = near.unwrap();
             let (soon, next) = (Minute(s.minute.0 + 1), Minute(s.minute.0 + 60));
             valley_core::wake::address(&mut s, who, soon);
-            advance_valley(&mut s, next);
+            advance_valley_with_cache(&mut s, next, &mut workspace);
             assert_eq!(broken(&s), [""; 0], "seed {seed} hour {hour}");
             // Until the spear got there the hare was where its own way had it.
             for shot in &s.arms.log {
@@ -608,8 +615,9 @@ fn someone_who_knows_how_makes_a_bow_and_arrows_and_learns_to_shoot() {
     p.hunting.with_bow[0].kcal = 200_000;
     let start = s.minute.0;
     let (mut worked, mut first) = (0, None);
+    let mut workspace = ValleyWorkspace::new();
     for hour in 1..=20 * 24 {
-        advance_valley(&mut s, Minute(start + hour * 60));
+        advance_valley_with_cache(&mut s, Minute(start + hour * 60), &mut workspace);
         assert_eq!(broken(&s), [""; 0], "hour {hour}");
         let p = &s.foragers[maker];
         worked += i64::from(
@@ -650,8 +658,9 @@ fn a_stave_at_home_is_worked_on_by_firelight() {
     (t.fibre_twisted, t.cord_made) = (t.fibre_twisted + length, t.cord_made + length);
     let (start, mut evenings) = (s.minute.0, 0);
     let mut pieces = BTreeSet::new();
+    let mut workspace = ValleyWorkspace::new();
     for minute in 1..=4 * MINUTES_PER_DAY {
-        advance_valley(&mut s, Minute(start + minute));
+        advance_valley_with_cache(&mut s, Minute(start + minute), &mut workspace);
         let dark = !valley_core::forager::is_daylight(&s.config, s.minute);
         let task = s.foragers[maker].task.as_ref();
         let Some(work) = task.filter(|t| t.reason == ActionReason::MakingABow) else {
@@ -699,10 +708,11 @@ fn archers_shoot_at_deer_and_hares_and_fetch_their_arrows() {
     let (mut far, mut hits, mut picked) = (Vec::new(), 0, 0);
     for seed in 1..=6 {
         let mut s = archers(seed, 60);
+        let mut workspace = ValleyWorkspace::new();
         for day in 0..6 {
             let end = Minute(s.minute.0 + MINUTES_PER_DAY - 1);
             let before = s.arms.lying.len();
-            advance_valley(&mut s, end);
+            advance_valley_with_cache(&mut s, end, &mut workspace);
             assert_eq!(broken(&s), [""; 0], "seed {seed} day {day}");
             picked += before.saturating_sub(s.arms.lying.len());
             for shot in &s.arms.log {
@@ -778,6 +788,7 @@ fn ten_years(seed: u32) {
         ..ValleyConfig::default()
     })
     .expect("create valley");
+    s.record_events = false;
     let mut workspace = ValleyWorkspace::new();
     let mesh = &s.nav.mesh;
     let km2 = mesh.region_area2[&mesh.main_region] as f64 / 2e10;

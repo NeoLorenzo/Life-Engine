@@ -205,8 +205,11 @@ pub(crate) fn put_by(
     let mut dry = 0;
     // What they brought goes in first, as the racks can hold the fish a while longer. A fish or hare
     // goes in whole or stays where it hangs.
-    let mut kept = person.store.clone();
-    kept.extend(person.carried.iter().filter(|lot| lot.food.keeps()));
+    let mut kept = Vec::new();
+    if person.larder.hanging.iter().any(|h| h.dried >= enough) {
+        kept.extend_from_slice(&person.store);
+        kept.extend(person.carried.iter().filter(|lot| lot.food.keeps()));
+    }
     let carried = &mut person.carried;
     person.larder.hanging.retain(|h| {
         let lot = FoodLot::new(h.food.dried(), h.kcal, minute);

@@ -1,5 +1,6 @@
 //! What people know, how they find it out, and how it passes from one to another.
 
+use crate::shared_land::create_valley;
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyRunner;
 use valley_core::forager::carrying_full_load;
@@ -8,13 +9,16 @@ use valley_core::lore::{How, Skill, SkillSet, first_found};
 use valley_core::tasks::TaskKind;
 use valley_core::units::{Cm, Kcal, Kg, Minute, PerMille};
 
+/// Settles on a land that is built once for all tests.
+fn settle(config: ValleyConfig) -> ValleyRunner {
+    ValleyRunner::from_state(create_valley(config).unwrap())
+}
+
 /// What an ape does with its bare body is no skill: everyone can. Fire is assumed.
 #[test]
 fn people_arrive_with_fire_and_what_a_bare_body_can_do() {
-    let s = ValleyRunner::create(ValleyConfig::default()).unwrap().state;
-    let skilled = ValleyRunner::create(ValleyConfig::default().skilled())
-        .unwrap()
-        .state;
+    let s = create_valley(ValleyConfig::default()).unwrap();
+    let skilled = create_valley(ValleyConfig::default().skilled()).unwrap();
     for (p, with_spear) in s.foragers.iter().zip(&skilled.foragers) {
         assert_eq!(p.lore.known_set(), SkillSet::of(&[Skill::Fire]));
         assert_eq!(p.lore.learned(Skill::Fire).unwrap().how, How::Start);
@@ -28,7 +32,8 @@ fn people_arrive_with_fire_and_what_a_bare_body_can_do() {
 /// Somebody born in the valley can do from the start what the founders could.
 #[test]
 fn children_are_born_with_the_same() {
-    let mut s = ValleyRunner::create(ValleyConfig::default()).unwrap();
+    let mut s = settle(ValleyConfig::default());
+    s.state.record_events = false; // a hundred days of them are gigabytes
     s.advance_days(100);
     let born: Vec<_> = s
         .state
@@ -58,7 +63,8 @@ fn nobody_does_what_they_do_not_know() {
         rule.idea_per_million = 0;
     }
     config.trap_idea_per_mille = PerMille(0);
-    let mut s = ValleyRunner::create(config).unwrap();
+    let mut s = settle(config);
+    s.state.record_events = false;
     s.advance_days(12);
     let s = s.state;
     // They fish with their hands and lie on leaves all the same.
@@ -98,7 +104,7 @@ fn new_spear(config: ValleyConfig) {
     let mut config = config.sized(Cm(300_000));
     config.founders = 1;
     without_roots(&mut config);
-    let mut s = ValleyRunner::create(config).unwrap();
+    let mut s = settle(config);
     let life = s.state.config.spear_lasts_minutes.0;
     let p = &mut s.state.foragers[0];
     p.memory.own_knowledge().fill_all();
@@ -150,7 +156,7 @@ fn the_hungry_fish_by_hand_even_when_it_is_slow() {
     for rule in &mut config.skill_rules {
         rule.idea_per_million = 0;
     }
-    let mut s = ValleyRunner::create(config).unwrap();
+    let mut s = settle(config);
     let p = &mut s.state.foragers[0];
     p.memory.own_knowledge().fill_all();
     let spent = p.energy_kcal.0 / 2;
@@ -167,7 +173,8 @@ fn the_hungry_fish_by_hand_even_when_it_is_slow() {
 
 #[test]
 fn whoever_learned_from_someone_learned_from_one_who_knew() {
-    let mut s = ValleyRunner::create(ValleyConfig::default()).unwrap();
+    let mut s = settle(ValleyConfig::default());
+    s.state.record_events = false;
     s.advance_days(20);
     let s = s.state;
     let mut learned = 0;

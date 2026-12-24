@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::successors;
 
+use crate::asking::{Guest, Host, PleaEvent, PleaNews, hunger_of, tried};
 use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
 use crate::comfort::of_leaving;
 use crate::cooking::{abandon_building, inherit_spits};
@@ -23,14 +24,15 @@ use crate::huts::{Tier, hut_over, whole_minutes, wind_kcal_per_hour};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
 use crate::leaves::{cover_of, drop_leaves, leaves_of_a_tree};
 use crate::nature::trait_factor;
-use crate::routes::learn_triangle;
+use crate::routes::{self, chunk_of, learn_triangle};
 use crate::shelter_ideas::knows;
 use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
 use crate::store_tiers::spill;
 use crate::stores::{day_kcal, store_kcal};
 use crate::tasks::TaskKind;
 use crate::trade::NIGHT_HOURS;
-use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
+use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
+use crate::ways::find_walk_scratch;
 
 /// Minutes a day people have for one another: what good company can be worth at most.
 const LEISURE_MINUTES: i64 = 240;
@@ -45,6 +47,8 @@ const PACKING_MINUTES: i64 = 180;
 const NEW_GROUND_CM: i32 = 50_000;
 /// How far around a new camp those who know it tell the others of its water.
 const TOLD_CM: i32 = 100_000;
+/// How far around the fire of a camp its ground is described to someone who is to come there.
+const CAMP_GROUND_CM: i32 = 5_000;
 /// New places looked at in an evening.
 const NEW_PLACES: usize = 4;
 
@@ -56,6 +60,8 @@ pub struct MovePlan {
     /// The camp they join, or `None` to settle at `flag`.
     pub group_id: Option<usize>,
     pub flag: PointCm,
+    /// Who took them in, if they go as guests.
+    pub host: Option<usize>,
 }
 
 /// A party set off to live somewhere else.
@@ -102,7 +108,7 @@ impl Home {
     }
 }
 
-fn grown(state: &ValleyState, id: usize) -> bool {
+pub(crate) fn grown(state: &ValleyState, id: usize) -> bool {
     let p = &state.foragers[id];
     age_milli(&state.config, p.birth_minute, state.minute) >= state.config.pair_from_years * 1_000
 }
@@ -241,18 +247,33 @@ fn toil(
     let eaten =
         mouths * i64::from(config.store_kcal_per_day.0) * i64::from(config.home_outlook_days);
     let mut best = MINUTES_PER_DAY;
+    let mut farthest_sq = {
+        let f = best * speed / 2;
+        (f * f) as u64
+    };
+    let effort = i64::from(who.nature.rates.effort_kcal_per_hour());
+    let skill_num = i64::from(skill.0);
+    let skill_den = i64::from(skill.1.max(1));
+    let half_eaten = eaten / 2;
     for s in sources {
-        let full = s.rate * i64::from(skill.0) / i64::from(skill.1.max(1));
-        let left = s.stock_kcal - (eaten / 2).min(s.stock_kcal);
+        let way = distance_sq(at, s.at);
+        // Too far to beat the best so far, however little work it is there.
+        if way >= farthest_sq {
+            continue;
+        }
+        let full = s.rate * skill_num / skill_den;
+        let left = s.stock_kcal - half_eaten.min(s.stock_kcal);
         let rate = full * left / s.stock_kcal.max(1);
-        if rate <= i64::from(who.nature.rates.effort_kcal_per_hour()) {
+        if rate <= effort {
             continue;
         }
         let work = need * 60 / rate;
         // Nearer than this it beats the best so far.
         let within = (best - work) * speed / 2;
-        if within > 0 && distance_sq(at, s.at) < (within * within) as u64 {
+        if within > 0 && way < (within * within) as u64 {
             best = work + 2 * i64::from(distance(at, s.at).0) / speed;
+            let f = best.max(0) * speed / 2;
+            farthest_sq = (f * f) as u64;
         }
     }
     best
@@ -289,6 +310,20 @@ impl Evening<'_> {
         living_there: &[usize],
         teller: Option<usize>,
     ) -> i64 {
+        let hunger = hunger_of(self.state, home.people());
+        self.worth_when(home, place, neighbours, living_there, teller, hunger)
+    }
+
+    /// As [`Self::worth`], for people as hungry as `hunger`.
+    fn worth_when(
+        &self,
+        home: &Household,
+        place: PointCm,
+        neighbours: &[usize],
+        living_there: &[usize],
+        teller: Option<usize>,
+        hunger: i64,
+    ) -> i64 {
         let state = self.state;
         let need = need_kcal(state, home);
         let mouths = (living_there.len() + home.heads.len() + home.young.len()) as i64;
@@ -311,11 +346,6 @@ impl Evening<'_> {
             })
             .min()
             .unwrap_or(MINUTES_PER_DAY);
-        let hunger = home
-            .people()
-            .map(|id| state.foragers[id].hunger_per_mille(&state.config))
-            .max()
-            .unwrap_or(0);
         let company: i64 = home
             .heads
             .iter()
@@ -450,7 +480,7 @@ fn living_in(state: &ValleyState, group_id: usize) -> Vec<usize> {
 }
 
 /// People `id` knows to live in a camp: those they have met.
-fn known_in(state: &ValleyState, id: usize, group_id: usize) -> Vec<usize> {
+pub(crate) fn known_in(state: &ValleyState, id: usize, group_id: usize) -> Vec<usize> {
     let met = &state.foragers[id].memory.met_minute;
     let mut out = living_in(state, group_id);
     out.retain(|&o| met.get(o).is_some_and(|&m| m >= 0));
@@ -474,6 +504,7 @@ pub(crate) fn weigh_home(
     id: usize,
     minute: Minute,
     workspace: &mut ValleyWorkspace,
+    events: &mut Vec<ValleyEvent>,
 ) {
     let today = day_of(minute);
     let me = &state.foragers[id];
@@ -490,7 +521,11 @@ pub(crate) fn weigh_home(
     for &head in &home.heads {
         state.foragers[head].weighed_day = today;
     }
-    let Some((proposer, place, party)) = better_home(state, &home, workspace) else {
+    if state.foragers[id].guest.is_some() {
+        weigh_going_home(state, &home, minute, events);
+        return;
+    }
+    let Some((proposer, place, party)) = better_home(state, &home, minute, workspace) else {
         return;
     };
     let plan = MovePlan {
@@ -501,15 +536,135 @@ pub(crate) fn weigh_home(
             Home::New(_) => None,
         },
         flag: place.at(),
+        host: None,
     };
     for member in party.iter().flat_map(|h| &h.heads) {
         state.foragers[*member].move_to = Some(plan);
     }
 }
 
+/// `id`, taken in at the camp of `plan`, stays there if they live alone; whoever has others at home,
+/// or a camp of their own, goes back for them and moves in the next morning. Returns whether they
+/// live there from now on, or `None` if they cannot.
+pub(crate) fn go_as_guest(
+    state: &mut ValleyState,
+    id: usize,
+    plan: MovePlan,
+    minute: Minute,
+    workspace: &mut ValleyWorkspace,
+) -> Option<bool> {
+    if let Some(host) = plan.host {
+        show_the_way(state, host, id, plan.flag, minute, workspace);
+    }
+    let home = household_of(state, id);
+    if state.foragers[id].group_id.is_some() || home.people().count() > 1 {
+        let free = home.heads.iter().all(|&h| {
+            let p = &state.foragers[h];
+            p.move_to.is_none() && !p.on_the_move
+        });
+        if !free || !can_reach(state, &home, plan.flag) {
+            return None;
+        }
+        for &head in &home.heads {
+            state.foragers[head].move_to = Some(plan);
+            state.foragers[head].plea = None;
+        }
+        return Some(false);
+    }
+    let hearth = new_hearths(state, &[home], plan, minute, workspace)?[0];
+    let guest = as_guests(state, &[id], plan.host, minute);
+    let person = &mut state.foragers[id];
+    person.guest = guest;
+    person.hearth = hearth;
+    person.on_the_move = person.position != hearth;
+    person.settled = false;
+    person.visiting = None;
+    person.trip = None;
+    person.store_trip = false;
+    person.fire_seen = Kg::ZERO;
+    enter(state, id, plan.group_id, minute);
+    Some(true)
+}
+
+/// What `people` of one household are as guests of `host`, before they leave home.
+fn as_guests(
+    state: &ValleyState,
+    people: &[usize],
+    host: Option<usize>,
+    minute: Minute,
+) -> Option<Guest> {
+    host.map(|host| Guest {
+        host,
+        since: minute,
+        home: state.foragers[people[0]].hearth,
+        hunger: hunger_of(state, people.iter().copied()),
+    })
+}
+
+/// Guests who have recovered weigh going back to where they lived, remembering how hungry they were
+/// there, against staying for good.
+fn weigh_going_home(
+    state: &mut ValleyState,
+    home: &Household,
+    minute: Minute,
+    events: &mut Vec<ValleyEvent>,
+) {
+    let id = home.heads[0];
+    let me = &state.foragers[id];
+    let Some(guest) = me.guest else { return };
+    let today = day_of(minute);
+    let Some(gid) = me.group_id else {
+        // Their hosts are gone.
+        for &head in &home.heads {
+            state.foragers[head].guest = None;
+        }
+        return;
+    };
+    if hunger_of(state, home.people()) > 0
+        || today < day_of(guest.since) + i64::from(state.config.guest_days)
+    {
+        return;
+    }
+    let mut evening = Evening {
+        state,
+        sources: BTreeMap::new(),
+    };
+    for &head in &home.heads {
+        evening.learn(head);
+    }
+    let mut camp = living_in(state, gid);
+    camp.retain(|&o| !home.people().any(|mine| mine == o));
+    let stay = evening.worth(home, me.hearth, &camp, &camp, None);
+    let back = evening.worth_when(home, guest.home, &[], &[], None, guest.hunger)
+        - evening.cost(home, guest.home, false);
+    let leaves = back > stay && can_reach(state, home, guest.home);
+    let plan = leaves.then_some(MovePlan {
+        proposer: id,
+        day: today + 1,
+        group_id: None,
+        flag: guest.home,
+        host: None,
+    });
+    for &head in &home.heads {
+        state.foragers[head].guest = None;
+        state.foragers[head].move_to = plan;
+    }
+    events.push(ValleyEvent::Plea(PleaEvent {
+        minute,
+        forager_id: id,
+        group_id: Some(gid),
+        news: if leaves {
+            PleaNews::GoesHome
+        } else {
+            PleaNews::Stays
+        },
+    }));
+}
+
 fn better_home(
     state: &ValleyState,
     home: &Household,
+    minute: Minute,
     workspace: &mut ValleyWorkspace,
 ) -> Option<(usize, Home, Vec<Household>)> {
     let id = home.heads[0];
@@ -548,27 +703,38 @@ fn better_home(
     let mut places: Vec<(i64, Home)> = Vec::new();
     for &gid in &me.memory.known_flags {
         let group = &state.groups[gid];
-        if group.dissolved_minute.is_none() && me.group_id != Some(gid) && knows(group.flag) {
+        // Nobody moves in uninvited where they were turned away.
+        let welcome = !tried(&state.config, me, Host::Camp(gid), day_of(minute));
+        if group.dissolved_minute.is_none()
+            && me.group_id != Some(gid)
+            && welcome
+            && knows(group.flag)
+        {
             places.push((0, Home::Camp(gid, group.flag)));
         }
     }
     // The nearest shore of each water far enough off to be new ground.
-    let mut shores: BTreeMap<i32, &FoodSource> = BTreeMap::new();
+    let mut shores: BTreeMap<i32, (u64, &FoodSource)> = BTreeMap::new();
+    let new_ground_sq = (i64::from(NEW_GROUND_CM) * i64::from(NEW_GROUND_CM)) as u64;
     for s in &evening.sources[&id] {
         let Some(body) = s.body_id else { continue };
-        let way = distance(s.at, me.hearth).0;
-        if way > NEW_GROUND_CM
-            && shores
-                .get(&body)
-                .is_none_or(|best| way < distance(best.at, me.hearth).0)
-        {
-            shores.insert(body, s);
+        let way_sq = distance_sq(s.at, me.hearth);
+        if way_sq > new_ground_sq && distance(s.at, me.hearth).0 > NEW_GROUND_CM {
+            let replace = match shores.get(&body) {
+                None => true,
+                Some(&(best_sq, best)) => {
+                    way_sq < best_sq && distance(s.at, me.hearth).0 < distance(best.at, me.hearth).0
+                }
+            };
+            if replace {
+                shores.insert(body, (way_sq, s));
+            }
         }
     }
     let need = need_kcal(state, home);
     let mut shores: Vec<(i64, PointCm)> = shores
         .values()
-        .map(|s| {
+        .map(|&(_, s)| {
             (
                 toil(state, me, (1, 1), std::slice::from_ref(s), s.at, need, 0),
                 s.at,
@@ -604,8 +770,25 @@ fn better_home(
     };
     for (best, place) in &mut places {
         *best = if can_reach(state, home, place.at()) {
-            let alone = gain(&evening, home, *place, &[], None, stay);
-            alone.max(gain(&evening, home, *place, &campmates, None, stay))
+            let move_cost = evening.cost(home, place.at(), hut_there(home, *place));
+            let (known_base, all_base) = match *place {
+                Home::Camp(gid, _) => (known_in(state, home.heads[0], gid), living_in(state, gid)),
+                Home::New(_) => (Vec::new(), Vec::new()),
+            };
+            let alone =
+                evening.worth(home, place.at(), &known_base, &all_base, None) - move_cost - stay;
+            if campmates.is_empty() {
+                alone
+            } else {
+                let mut known_with = known_base;
+                let mut all_with = all_base;
+                known_with.extend_from_slice(&campmates);
+                all_with.extend_from_slice(&campmates);
+                let with_camp = evening.worth(home, place.at(), &known_with, &all_with, None)
+                    - move_cost
+                    - stay;
+                alone.max(with_camp)
+            }
         } else {
             i64::MIN
         };
@@ -669,7 +852,7 @@ fn way_there(
     workspace: &mut ValleyWorkspace,
 ) -> bool {
     workspace.ensure_people(state.foragers.len());
-    let ValleyWorkspace { nav, persons } = workspace;
+    let ValleyWorkspace { nav, persons, .. } = workspace;
     route_for_scratch(
         &state.config,
         &state.nav,
@@ -786,12 +969,23 @@ pub(crate) fn set_off(
     let going: Vec<&Household> = (homes.iter().zip(&stays))
         .filter_map(|(home, stay)| (!stay).then_some(home))
         .collect();
+    let guests: Vec<Option<Guest>> = homes
+        .iter()
+        .map(|home| {
+            let people: Vec<usize> = home.people().collect();
+            as_guests(state, &people, plan.host, minute)
+        })
+        .collect();
     pack(state, &going, from);
-    for ((home, &hearth), &stay) in homes.iter().zip(&hearths).zip(&stays) {
+    for (((home, &hearth), &stay), &guest) in homes.iter().zip(&hearths).zip(&stays).zip(&guests) {
         for p in home.people() {
             let person = &mut state.foragers[p];
             person.hearth = hearth;
             person.on_the_move = !stay;
+            person.plea = None;
+            if !whole_camp {
+                person.guest = guest.filter(|_| home.heads.contains(&p));
+            }
             person.settled = to.is_none();
             person.visiting = None;
             person.trip = None;
@@ -874,7 +1068,7 @@ fn new_hearths(
         let cell = core::cell::RefCell::new(&mut *workspace);
         let can_route = |p: PointCm| {
             let mut ws = cell.borrow_mut();
-            let ValleyWorkspace { nav, persons } = &mut **ws;
+            let ValleyWorkspace { nav, persons, .. } = &mut **ws;
             let who = &state.foragers[lead];
             route_for_scratch(
                 &state.config,
@@ -934,6 +1128,55 @@ fn new_hearths(
         }
     }
     Some(hearths)
+}
+
+/// `teller` tells `listener`, who stands beside them, the way from there to the camp at `flag` and
+/// what the ground there is like, as far as they know it.
+pub(crate) fn show_the_way(
+    state: &mut ValleyState,
+    teller: usize,
+    listener: usize,
+    flag: PointCm,
+    minute: Minute,
+    workspace: &mut ValleyWorkspace,
+) {
+    workspace.ensure_people(state.foragers.len());
+    let from = state.foragers[listener].position;
+    let guide = &state.foragers[teller];
+    let ValleyWorkspace { nav, persons, .. } = workspace;
+    let Some(walk) = find_walk_scratch(
+        &state.nav,
+        &state.config,
+        &guide.nature,
+        minute,
+        from,
+        &guide.memory.knowledge,
+        &guide.ways.ways,
+        flag,
+        false,
+        Kg::ZERO,
+        &mut persons[teller],
+        nav,
+    ) else {
+        return;
+    };
+    let mesh = &state.nav.mesh;
+    let camp = CAMP_GROUND_CM;
+    let around = [(-camp, -camp), (-camp, camp), (camp, -camp), (camp, camp)]
+        .map(|(x, y)| chunk_of(&state.nav, PointCm::new(Cm(flag.x.0 + x), Cm(flag.y.0 + y))));
+    let ground = around.iter().flat_map(|&chunk| {
+        let range = mesh.chunk_start[chunk] as usize..mesh.chunk_start[chunk + 1] as usize;
+        mesh.chunk_triangles[range].iter().map(|&t| t as usize)
+    });
+    let told: Vec<usize> = ground
+        .filter(|&t| routes::knows(&guide.memory.knowledge, t))
+        .chain(walk.route.segments.iter().map(|s| s.triangle))
+        .collect();
+    let known = state.foragers[listener].memory.own_knowledge();
+    for t in told {
+        learn_triangle(known, t);
+    }
+    known.revision += 1;
 }
 
 /// `teller` tells `listener` of the water around a camp to be: where one can fish, and how well.

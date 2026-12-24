@@ -3,7 +3,7 @@
 use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::{SeasonWindow, ValleyConfig};
-use valley_core::engine::{ValleyEvent, ValleyState, advance_valley};
+use valley_core::engine::{ValleyEvent, ValleyState, ValleyWorkspace, advance_valley_with_cache};
 use valley_core::food::{FoodKind, FoodLot};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::tasks::ActionReason;
@@ -65,9 +65,10 @@ fn neighbours() -> ValleyState {
 /// How often they walk to each other in eight hours.
 fn walks_to_company(s: &mut ValleyState) -> usize {
     let mut walks = 0;
+    let mut workspace = ValleyWorkspace::new();
     for _ in 0..8 {
         let next = Minute(s.minute.0 + 60);
-        advance_valley(s, next);
+        advance_valley_with_cache(s, next, &mut workspace);
         assert_eq!(check_valley_invariants(s), Ok(()));
         walks += s
             .last_interval

@@ -1133,7 +1133,7 @@ mod tests {
 
     #[test]
     fn there_is_as_much_bark_on_it_as_was_peeled_for_it() {
-        use crate::fibre::STRIP_WIDE_M;
+        use crate::wound::STRIP_WIDE_M;
         for (shape, parts) in sizes() {
             let peeled = parts.bark.0 as f32 * 0.01 * STRIP_WIDE_M;
             let drawn: f32 = (shape.sheets().iter())

@@ -1,7 +1,7 @@
 //! Continuous shoreline clipping and bank collision geometry ported from
 //! `archive/ts-browser-life19:src/valley/banks.ts`, using exact integer arithmetic.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::units::{Cm, Minute, PointCm};
 use crate::water::{WaterBodyKind, WaterGrid};
@@ -85,7 +85,12 @@ pub(crate) fn cross_xy(ax: i32, ay: i32, bx: i32, by: i32, cx: i32, cy: i32) -> 
 pub(crate) fn round_div_half_up(num: i128, den: i128) -> i128 {
     debug_assert!(den != 0);
     let (n, d) = if den < 0 { (-num, -den) } else { (num, den) };
-    (2 * n + d).div_euclid(2 * d)
+    let (n, d) = (2 * n + d, 2 * d);
+    // Nearly all of them fit in one register, which is much quicker to divide.
+    match (i64::try_from(n), i64::try_from(d)) {
+        (Ok(n), Ok(d)) => i128::from(n.div_euclid(d)),
+        _ => n.div_euclid(d),
+    }
 }
 
 fn push_triangles(polygon: &[BankVertex], into: &mut Vec<i32>, surface: bool) -> i128 {
@@ -103,9 +108,7 @@ fn push_triangles(polygon: &[BankVertex], into: &mut Vec<i32>, surface: bool) ->
         }
         area2 += area;
         for p in [p0, p1, p2] {
-            into.push(p.x);
-            into.push(p.y);
-            into.push(if surface { p.level } else { p.h });
+            into.extend([p.x, p.y, if surface { p.level } else { p.h }]);
         }
     }
     area2
@@ -201,15 +204,25 @@ fn is_boundary_wet_cell(water: &WaterGrid, id: usize) -> bool {
 
 /// Constructs continuous bank patches and shoreline contours once from hydrology samples.
 pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
+    trace_banks(water, corners, true)
+}
+
+/// Only the areas of the [`build_banks`] of this water, as [`BankGeometry::area2`] has them.
+pub(crate) fn water_area2(water: &WaterGrid, corners: &[i32]) -> Vec<i128> {
+    trace_banks(water, corners, false).area2
+}
+
+/// The banks, or no more than their areas.
+fn trace_banks(water: &WaterGrid, corners: &[i32], patched: bool) -> BankGeometry {
     let cells = water.cells;
     let cell_cm = water.cell_cm;
     let half = cell_cm.0 / 2;
     let points = cells + 1;
     let body = water.body.clone();
-    let mut patches = BTreeMap::new();
-    let mut segments = BTreeMap::new();
+    let mut patches = Vec::new();
+    let mut segments = Vec::new();
     let mut area2 = vec![0i128; water.bodies.len()];
-    let mut candidates = BTreeSet::new();
+    let mut patch_mask = vec![false; body.len()];
 
     for id in 0..body.len() {
         if body[id] < 0 {
@@ -226,11 +239,13 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
                 let nx = x + dx;
                 let ny = y + dy;
                 if nx >= 0 && ny >= 0 && nx < cells as isize && ny < cells as isize {
-                    candidates.insert((ny as usize) * cells + (nx as usize));
+                    patch_mask[(ny as usize) * cells + (nx as usize)] = true;
                 }
             }
         }
     }
+
+    let candidates: Vec<usize> = (0..body.len()).filter(|&id| patch_mask[id]).collect();
 
     // Interior wet cells included by a neighbour are accounted through their patches instead.
     for &id in &candidates {
@@ -317,11 +332,13 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
         }
     };
 
-    let mut patch_mask = vec![false; body.len()];
     let (mut submerged, mut dry) = (Vec::new(), Vec::new());
+    // Filled for one cell after another, and copied out at their right length.
+    let (mut ground, mut wet, mut shore) = (Vec::new(), Vec::new(), Vec::new());
+    let mut edge = Vec::new();
+    let mut before = None;
 
     for &cell in &candidates {
-        patch_mask[cell] = true;
         let x = cell % cells;
         let y = cell / cells;
         let mut source = if body[cell] >= 0 { cell as i32 } else { -1i32 };
@@ -349,11 +366,21 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
         let source_u = source as usize;
         let owner = body[source_u];
         let is_lake = water.bodies[owner as usize].kind == WaterBodyKind::Lake;
-        let ring = PATCH_RING.map(|(dx, dy)| node(2 * x + dx, 2 * y + dy));
+        let at = |i: usize| node(2 * x + PATCH_RING[i].0, 2 * y + PATCH_RING[i].1);
+        // The cell before them in the row has worked out the side they share.
+        let shared = before.filter(|&(c, _)| x > 0 && c + 1 == cell);
+        let ring: [BankVertex; 8] = match shared {
+            Some((_, side)) => {
+                let [top, middle, bottom] = side;
+                [top, at(1), at(2), at(3), at(4), at(5), bottom, middle]
+            }
+            None => core::array::from_fn(at),
+        };
+        before = Some((cell, [ring[2], ring[3], ring[4]]));
         let centre = node(2 * x + 1, 2 * y + 1);
-        let mut ground = Vec::new();
-        let mut wet = Vec::new();
-        let mut shore = Vec::new();
+        ground.clear();
+        wet.clear();
+        shore.clear();
 
         for i in 0..8 {
             let mut triangle = [centre, ring[i], ring[(i + 1) % 8]];
@@ -368,6 +395,14 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
                     .iter()
                     .any(|p| p.h < p.level && p.bodies.contains(&owner));
             let any_wet = triangle.iter().any(|p| p.h < p.level);
+            if !patched {
+                if any_wet && connected {
+                    clipped(&triangle, true, &mut submerged);
+                    wet.clear();
+                    area2[owner as usize] += push_triangles(&submerged, &mut wet, true);
+                }
+                continue;
+            }
             if !any_wet {
                 push_triangles(&triangle, &mut ground, false);
                 continue;
@@ -382,10 +417,11 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
             if !connected {
                 continue;
             }
-            let edge: Vec<&BankVertex> = submerged.iter().filter(|p| p.h == p.level).collect();
+            edge.clear();
+            edge.extend(submerged.iter().filter(|p| p.h == p.level).copied());
             if edge.len() >= 2 {
-                let a = edge[0];
-                let b = edge[edge.len() - 1];
+                let a = &edge[0];
+                let b = &edge[edge.len() - 1];
                 if a.x != b.x || a.y != b.y {
                     let segment = ShoreSegment {
                         id: cell * 8 + i,
@@ -395,21 +431,24 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
                         a: *a,
                         b: *b,
                     };
-                    segments.insert(segment.id, segment.clone());
+                    segments.push((segment.id, segment.clone()));
                     shore.push(segment);
                 }
             }
         }
 
-        patches.insert(
+        if !patched {
+            continue;
+        }
+        patches.push((
             cell,
             BankPatch {
-                ground,
-                water: wet,
+                ground: ground.clone(),
+                water: wet.clone(),
                 body: owner,
-                segments: shore,
+                segments: shore.clone(),
             },
-        );
+        ));
     }
 
     BankGeometry {
@@ -417,8 +456,8 @@ pub fn build_banks(water: &WaterGrid, corners: &[i32]) -> BankGeometry {
         cell_cm,
         body,
         patch_mask,
-        patches,
-        segments,
+        patches: patches.into_iter().collect(),
+        segments: segments.into_iter().collect(),
         area2,
     }
 }

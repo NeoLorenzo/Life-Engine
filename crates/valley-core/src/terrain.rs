@@ -1,7 +1,7 @@
 //! Immutable young-moraine landscape generation ported from
 //! `archive/ts-browser-life19:src/valley/terrain.ts`, using pure integer arithmetic.
 
-use crate::banks::{build_banks, triangle_height};
+use crate::banks::{build_banks, triangle_height, water_area2};
 use crate::config::ValleyConfig;
 use crate::geometry::distance_sq_xy;
 use crate::rng::{mix_seed, normalize_seed, random_int};
@@ -921,8 +921,8 @@ pub fn generate_terrain(config: &ValleyConfig) -> Result<Terrain, TerrainError> 
     )
     .map_err(|e| TerrainError(e.0))?;
     // Pools are judged by their true surface, which only their banks give.
-    let banks = build_banks(&water, &height);
-    dry_small_pools(&mut water, &banks.area2, i64::from(config.pool_min_area_m2));
+    let area2 = water_area2(&water, &height);
+    dry_small_pools(&mut water, &area2, i64::from(config.pool_min_area_m2));
     let shore = build_banks(&water, &height);
     for (index, body) in water.bodies.iter_mut().enumerate() {
         body.area_m2 = (shore.area2[index] / 20_000) as i64;

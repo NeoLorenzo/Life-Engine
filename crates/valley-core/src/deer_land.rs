@@ -428,6 +428,9 @@ impl DeerLand {
     /// Visits the plants and stones near `p`, with how far a deer keeps from each.
     fn plants_near(&self, p: PointCm, reach: i32, mut visit: impl FnMut(PointCm, i32)) {
         let places = &self.places;
+        let low_x = p.x.0 - reach;
+        let low_y = p.y.0 - reach;
+        let wide = (2 * reach) as u32;
         let mut seen = [usize::MAX; 4];
         let corners = [
             (-reach, -reach),
@@ -449,10 +452,14 @@ impl DeerLand {
                     PlaceKind::StoneOutcrop => STONE_CM,
                     PlaceKind::Burdock | PlaceKind::Reedmace => continue,
                 };
-                for plant in places.plants(id) {
-                    let q = places.plant_point(plant);
-                    if (q.x.0 - p.x.0).abs() <= reach && (q.y.0 - p.y.0).abs() <= reach {
-                        visit(q, keep);
+                let range = places.plants(id);
+                let xs = &places.plant_x[range.clone()];
+                let ys = &places.plant_y[range];
+                for (&x, &y) in xs.iter().zip(ys) {
+                    if (x.wrapping_sub(low_x) as u32) <= wide
+                        && (y.wrapping_sub(low_y) as u32) <= wide
+                    {
+                        visit(PointCm::new(Cm(x), Cm(y)), keep);
                     }
                 }
             }

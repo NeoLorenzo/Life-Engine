@@ -260,8 +260,9 @@ fn grown(deer: &Deer, state: &ValleyState, cs: i64) -> i64 {
 fn bodies_near(state: &ValleyState, from: PointCm, cs: i64) -> Vec<Body> {
     let near = |p: PointCm| distance_sq(p, from) <= (NEAR_CM * NEAR_CM) as u64;
     let mut bodies = Vec::new();
-    for herd in &state.deer.herds {
-        if !near(state.deer.centre(herd, cs.div_euclid(100))) {
+    let second = cs.div_euclid(100);
+    for herd in state.deer.herds_near(from, NEAR_CM, (second, second)) {
+        if !near(state.deer.centre(herd, second)) {
             continue;
         }
         for deer in herd.members.iter().filter_map(|&m| state.deer.get(m)) {
@@ -272,7 +273,8 @@ fn bodies_near(state: &ValleyState, from: PointCm, cs: i64) -> Vec<Body> {
             });
         }
     }
-    for (hare, pose) in state.hares.poses(&state.config, cs.div_euclid(100)) {
+    let hares = &state.hares;
+    for (hare, pose) in hares.poses_near(&state.config, second, from, NEAR_CM) {
         if near(pose.point) {
             bodies.push(Body {
                 mark: Mark::Hare(hare.id),

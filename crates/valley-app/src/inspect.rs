@@ -10,6 +10,7 @@ use crate::camp::{Camps, Goods, Hung, Item, Plot, household_goods, plan};
 use crate::flora;
 use crate::goods::{Flesh, food_hanging};
 use crate::ground::Ground;
+use crate::pick::Drawn;
 use crate::plants::{PlantKind, PlantState};
 use crate::shelter;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
@@ -21,6 +22,8 @@ use crate::work::Works;
 const LEAVES_IN_A_KG: f32 = 1_000.0;
 /// Things further from the camera are too small to point at.
 const REACH_M: f32 = 160.0;
+/// People are marked with dots from further up than this, because the trees hide them.
+pub const MARKED_M: f32 = 350.0;
 
 fn kind_name(tier: Tier) -> &'static str {
     match tier {
@@ -33,6 +36,15 @@ fn kind_name(tier: Tier) -> &'static str {
 /// Something that can be pointed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {
+    Person(usize),
+    Hare(u32),
+    Deer(u32),
+    /// What is left of a hunted deer, by the number it had.
+    Carcass(u32),
+    /// A whole camp, by its group.
+    Camp(usize),
+    /// A bush or a stone.
+    Plant(usize),
     /// Dropped sticks of someone.
     Loose(usize),
     /// Their stacked firewood.
@@ -54,6 +66,18 @@ pub enum Found {
     Trap(i32, i32),
 }
 
+impl Found {
+    pub fn fire(at: Vec2) -> Self {
+        let (x, z) = key_of(at);
+        Self::Fire(x, z)
+    }
+
+    pub fn trap(at: Vec2) -> Self {
+        let (x, z) = key_of(at);
+        Self::Trap(x, z)
+    }
+}
+
 /// What there is to say of it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Facts {
@@ -69,6 +93,8 @@ pub struct Scene<'a> {
     pub snap: &'a LiveSnapshot,
     pub camps: &'a Camps,
     pub works: &'a Works,
+    /// The second of the run that is shown.
+    pub second: f64,
 }
 
 /// Its place in centimetres.
@@ -84,11 +110,11 @@ fn part(plot: &Plot, z: f32, half: Vec2) -> Plot {
     }
 }
 
-fn count(n: usize, one: &str, many: &str) -> String {
+pub fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-fn kilos(kg: f32) -> String {
+pub fn kilos(kg: f32) -> String {
     if kg >= 9.95 || (kg - kg.round()).abs() < 0.05 {
         format!("{kg:.0} kg")
     } else {
@@ -144,6 +170,32 @@ impl Scene<'_> {
     /// Its outline on the plan and its height.
     pub fn outline(&self, thing: Found) -> Option<(Plot, f32)> {
         Some(match thing {
+            // They have a shape of their own, or are too large for one.
+            Found::Person(_) | Found::Hare(_) | Found::Deer(_) | Found::Camp(_) => return None,
+            Found::Carcass(id) => {
+                let cut = self.carcass(id)?;
+                let long = cut.carcass.tall_mm as f32 * 0.001;
+                let plot = Plot {
+                    mid: cut.at,
+                    way: Vec2::Y,
+                    half: Vec2::splat(0.75 * long),
+                };
+                (plot, 0.4)
+            }
+            Found::Plant(i) => {
+                let plant = self.world.plants.get(i)?;
+                let (wide, high) = match plant.kind {
+                    PlantKind::Hazel => (1.3, 3.0),
+                    PlantKind::Berry => (0.8, 0.5),
+                    _ => (0.4, 0.3),
+                };
+                let plot = Plot {
+                    mid: plan(plant.pos),
+                    way: Vec2::Y,
+                    half: Vec2::splat(wide * plant.size),
+                };
+                (plot, high * plant.size)
+            }
             Found::Loose(id) => (*self.camps.place(Item::Loose(id))?, 0.2),
             Found::Stack(id) => {
                 let store = self.camps.place(Item::Store(id))?;
@@ -234,19 +286,61 @@ impl Scene<'_> {
         let sleepers = (self.snap.persons.iter()).filter(|p| p.goods.in_bed_of.is_none());
         all.extend(sleepers.map(|p| Found::Bed(p.id)));
         all.extend((0..self.snap.huts.len()).map(Found::Hut));
-        all.extend(self.camps.fires.iter().map(|f| {
-            let (x, z) = key_of(f.at);
-            Found::Fire(x, z)
-        }));
-        all.extend(self.snap.traps.iter().map(|t| {
-            let (x, z) = key_of(t.at);
-            Found::Trap(x, z)
-        }));
+        all.extend(self.camps.fires.iter().map(|f| Found::fire(f.at)));
+        all.extend(self.snap.traps.iter().map(|t| Found::trap(t.at)));
+        let fallen = self.snap.hunt.carcasses.iter();
+        all.extend(fallen.map(|c| Found::Carcass(c.carcass.deer)));
         all.extend(self.world.plants.near_index(near, 12.0).filter_map(|i| {
             let kind = self.world.plants.get(i)?.kind;
             (kind == PlantKind::WoodPile).then_some(Found::Pile(i))
         }));
         all
+    }
+
+    /// How far along the way from the eye something of a shelter is met that one cannot see through.
+    fn wall(&self, i: usize, eye: Vec3, way: Vec3, foot: f32) -> Option<f32> {
+        let (plot, high) = self.outline(Found::Hut(i))?;
+        let hut = &self.snap.huts[i];
+        if hut.now().is_some_and(|s| s.tier.closed()) {
+            return enters(eye, way, &plot, [foot - 0.4, foot + high]);
+        }
+        let covered = hut.covered > 0.5;
+        shelter::roof_hit(eye - Vec3::Y * foot, way, &plot).filter(|_| covered)
+    }
+
+    /// Whether neither the ground nor a shelter hides a place from the eye. From high up everybody
+    /// is marked, hidden or not.
+    pub fn seen(&self, camera: &Camera, at: Vec3) -> bool {
+        if camera.distance > MARKED_M {
+            return true;
+        }
+        let eye = camera.eye();
+        let (far, way) = (at.distance(eye), (at - eye).normalize_or(Vec3::NEG_Y));
+        let mut ground = Ground::new(&self.world.nav.mesh, self.world.half_cm);
+        let walls = (0..self.snap.huts.len()).any(|i| {
+            let mid = plan(Vec3::from_array(self.snap.huts[i].world_pos));
+            let foot = ground.height(mid.x, mid.y);
+            let wall = self.wall(i, eye, way, foot);
+            wall.is_some_and(|w| w < far - 0.4)
+        });
+        // Up to a little above them, for what lies on the ground.
+        let mut on = 0.0;
+        while !walls && on < far - 1.5 {
+            let p = eye + way * on;
+            let above = p.y - ground.height(p.x, p.z);
+            if above < -0.3 {
+                return false;
+            }
+            on += (above * 0.7).max(0.5);
+        }
+        !walls
+    }
+
+    /// Who or what the pointer is on, whoever is in view before the things behind them.
+    pub fn pointed(&self, drawn: &Drawn, camera: &Camera, px: Vec2, size: Vec2) -> Option<Found> {
+        let body = drawn.under(camera, px, size, |at| self.seen(camera, at));
+        body.map(|hit| hit.who)
+            .or_else(|| self.under(camera, px, size))
     }
 
     /// The thing the pointer is on, `px` from the top left of a view of `size`.
@@ -284,16 +378,7 @@ impl Scene<'_> {
             // Beds are found through the open front of their shelter, not through its roof, and
             // anything else among fallen sticks.
             let at = match thing {
-                Found::Hut(i) => {
-                    let hut = &self.snap.huts[i];
-                    let covered = hut.covered > 0.5;
-                    let roof = shelter::roof_hit(eye - Vec3::Y * foot, way, &plot);
-                    if hut.now().is_some_and(|s| s.tier.closed()) {
-                        at
-                    } else {
-                        roof.filter(|_| covered).unwrap_or(at + 3.0)
-                    }
-                }
+                Found::Hut(i) => self.wall(i, eye, way, foot).unwrap_or(at + 3.0),
                 Found::Pile(_) => at + 1_000.0,
                 _ => at,
             };
@@ -306,12 +391,21 @@ impl Scene<'_> {
 
     /// What there is of it, or nothing when it is gone.
     pub fn facts(&self, thing: Found) -> Option<Facts> {
+        if let Some(facts) = self.living(thing) {
+            return Some(facts);
+        }
         self.outline(thing)?;
         let of = |id: usize| format!("Forager {}", id + 1);
         let mut lines: Vec<(String, String)> = Vec::new();
         let mut line = |what: &str, much: String| lines.push((what.to_string(), much));
         let sticks = |kg: usize| count(kg, "stick", "sticks");
         let (title, short) = match thing {
+            Found::Person(_)
+            | Found::Hare(_)
+            | Found::Deer(_)
+            | Found::Carcass(_)
+            | Found::Camp(_)
+            | Found::Plant(_) => return None,
             Found::Loose(id) => {
                 let n = self.goods(id)?.loose_kg.max(0) as usize;
                 line("Sticks", n.to_string());
@@ -570,7 +664,7 @@ pub fn bed_name(leaves: bool, hides: bool) -> &'static str {
     }
 }
 
-fn capital(what: &str) -> String {
+pub fn capital(what: &str) -> String {
     let (first, rest) = what.split_at(1);
     first.to_uppercase() + rest
 }
@@ -695,6 +789,7 @@ mod tests {
             snap: &snap,
             camps: &camps,
             works: &works,
+            second: snap.minute as f64 * 60.0,
         };
         let size = Vec2::new(1_200.0, 800.0);
         let mut ground = Ground::new(&world.nav.mesh, half_cm);
@@ -767,5 +862,61 @@ mod tests {
         println!("{found} of {all}, {shared} of a household");
         assert!(shared > 0);
         assert!(all > 20 && found * 10 >= all * 9, "{found} of {all}");
+    }
+
+    #[test]
+    fn a_roof_hides_who_is_under_it_from_behind_and_not_from_the_open_front() {
+        let settings = crate::settings::RunSettings {
+            world_km: 2,
+            founders: 12,
+            ..Default::default()
+        };
+        let cfg = settings.to_valley_config().expect("valid").skilled();
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = valley_core::engine::create_valley_with_shore(cfg, true).expect("valley");
+        let bed = crate::snapshot::take_bed(&mut state);
+        let mut workspace = valley_core::engine::ValleyWorkspace::for_valley(&state);
+        let noon = valley_core::units::Minute(3 * 1_440 + 720);
+        valley_core::engine::advance_valley_with_cache(&mut state, noon, &mut workspace);
+        let world = crate::snapshot::extract_static_world(1, &state, bed);
+        let mut seen = crate::plants::PlantsSeen::new(&state);
+        let history = &mut crate::snapshot::HistoryCache::default();
+        let mut snap =
+            crate::snapshot::extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+        for hut in &mut snap.huts {
+            hut.covered = 1.0;
+        }
+        let (camps, works) = (Camps::default(), Works::default());
+        let scene = Scene {
+            world: &world,
+            snap: &snap,
+            camps: &camps,
+            works: &works,
+            second: 0.0,
+        };
+        let mut open = 0;
+        for (i, hut) in snap.huts.iter().enumerate() {
+            let Some((plot, _)) = scene.outline(Found::Hut(i)) else {
+                continue;
+            };
+            let Some(stands) = hut.now() else {
+                continue;
+            };
+            let closed = stands.tier.closed();
+            let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+            let foot = Ground::new(&world.nav.mesh, half_cm).height(plot.mid.x, plot.mid.y);
+            let sleeper = Vec3::new(plot.mid.x, foot + 0.3, plot.mid.y);
+            (camera.target, camera.distance, camera.pitch) = (sleeper, 8.0, 0.35);
+            camera.yaw = plot.way.x.atan2(plot.way.y);
+            assert_eq!(
+                scene.seen(&camera, sleeper),
+                !closed,
+                "from the front of {i}"
+            );
+            camera.yaw += std::f32::consts::PI;
+            assert!(!scene.seen(&camera, sleeper), "from behind {i}");
+            open += usize::from(!closed);
+        }
+        assert!(open > 0, "{} shelters", snap.huts.len());
     }
 }
