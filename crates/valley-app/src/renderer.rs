@@ -20,6 +20,7 @@ use valley_core::terrain::{Terrain, height_at};
 use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
 use crate::deer::{DeerView, draw_deer};
+use crate::evening::{LAP_M, look, on_lap, seat};
 use crate::fibre::{draw_fibre, draw_wound};
 use crate::flora;
 use crate::geometry::{
@@ -331,6 +332,12 @@ impl FrameScratch {
         if person.carried_by.is_some() {
             return goal;
         }
+        if let Some(lap) = person.on_lap_of.and_then(|id| self.animator.get(id))
+            && !lap.motion.moving
+        {
+            (goal.pos, goal.facing) = on_lap(lap.pos, lap.facing());
+            return goal;
+        }
         if let Some(route) = &person.route {
             let here = route.sample(display_minute).filter(|_| allow_smooth);
             goal.pos = here.map_or(base, Vec3::from_array);
@@ -391,6 +398,10 @@ impl FrameScratch {
                 goal.pos = flat(bed.unwrap_or_else(|| home.bed(k)).mid);
                 let roof = if own { self.camps.roof(person) } else { None };
                 goal.hut = roof.map(|(mid, open)| (flat(mid), flat(open) - Vec3::Y * base.y));
+            } else if goal.with.sitting.is_some_and(|s| s.company)
+                && (self.camps.fires.iter()).any(|f| f.at == home.fire && f.camp.is_none())
+            {
+                self.sit_down(&mut goal, flat(home.fire), k, person.id);
             } else if let Some((at, face)) = self.camps.work_place(person, home) {
                 goal.pos = flat(at);
                 goal.facing = flat(face) - Vec3::Y * base.y;
@@ -427,6 +438,12 @@ impl FrameScratch {
             .iter()
             .map(|g| Vec3::from_array(g.flag_pos))
             .find(|f| f.distance_squared(base) < 1.5 * 1.5);
+        if let Some(fire) = hearth
+            && goal.with.sitting.is_some()
+        {
+            self.sit_down(&mut goal, fire, k, person.id);
+            return goal;
+        }
         if let Some(fire) = hearth {
             let a = k as f32 * 2.4;
             let out = Vec3::new(a.sin(), 0.0, a.cos());
@@ -436,6 +453,18 @@ impl FrameScratch {
         }
         goal.pos = base + across(facing) * side * 0.95;
         goal
+    }
+}
+
+impl FrameScratch {
+    /// Gives someone place `k` round `fire`, looking at whoever talks.
+    fn sit_down(&self, goal: &mut Goal, fire: Vec3, k: usize, id: usize) {
+        (goal.pos, goal.facing) = seat(fire, k, id);
+        if let Some(sitting) = &mut goal.with.sitting
+            && let Some(teller) = sitting.teller.and_then(|t| self.animator.get(t))
+        {
+            sitting.look = look(goal.pos, goal.facing, teller.pos);
+        }
     }
 }
 
@@ -1941,7 +1970,10 @@ pub fn build_frame_data(
             let lying = lie_down(Quat::from_mat3(&terrain_basis(n, facing)));
             let own = person.goods.in_bed_of.unwrap_or(person.id);
             let bed = snap.persons.iter().find(|p| p.id == own);
-            let soft = bed.map_or(0.0, |p| bed_lift(p.goods.bed_share));
+            let soft = match person.on_lap_of {
+                Some(_) => LAP_M * person_visual_boost,
+                None => bed.map_or(0.0, |p| bed_lift(p.goods.bed_share)),
+            };
             let down = asleep_at(draw_pos, n, lying, [w_scale, h_scale], soft);
             let size = Vec3::new(w_scale, h_scale, w_scale);
             root = half_lying(&figure, (yaw, draw_pos), (lying, down), n, size, soft);
@@ -4900,6 +4932,81 @@ mod tests {
 
     /// Pictures of sticks, logs, stones, a camp and people on steep ground, saved as
     /// `target/slope-*.png`. The camp is moved there and the trees felled for the picture only.
+    /// `cargo test --release -p valley-app evening_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn evening_pictures() {
+        use crate::evening::told_of;
+        use valley_core::evenings::sitting_at;
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        state.record_events = true;
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        let mut wishes = vec![("small", 2..4), ("large", 6..99)];
+        for step in 1..=90 * 1440 / 5 {
+            advance_valley_with_cache(&mut state, Minute(step * 5), &mut workspace);
+            let sits = |t: &valley_core::evenings::Talk| sitting_at(&state, t.fire).len();
+            let Some((k, talk)) = (state.talks.iter())
+                .find_map(|t| Some((wishes.iter().position(|w| w.1.contains(&sits(t)))?, t)))
+            else {
+                continue;
+            };
+            let (name, _) = wishes.remove(k);
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            println!(
+                "{name}: day {}, minute {}, {} sit there, {} tells {:?}",
+                day_of(state.minute),
+                snap.minute % 1440,
+                sits(talk),
+                talk.teller,
+                told_of(&state, &talk.tale, state.minute)
+            );
+            studio.scratch = FrameScratch::default();
+            studio.scratch.camps.update(&world, &snap);
+            let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+            studio.frame(&mut world, &snap, &camera, 0.0);
+            studio.frame(&mut world, &snap, &camera, 0.0);
+            let around: Vec<Vec3> = sitting_at(&state, talk.fire)
+                .iter()
+                .filter_map(|&id| studio.scratch.animator.get(id))
+                .map(|f| f.pos)
+                .collect();
+            camera.target = around.iter().sum::<Vec3>() / around.len() as f32 + Vec3::Y * 0.5;
+            for (shot, distance, pitch, yaw) in [
+                ("round", 8.5, 0.62, 0.4),
+                ("close", 5.0, 0.22, 2.2),
+                ("camp", 24.0, 0.45, 1.2),
+            ] {
+                (camera.distance, camera.pitch, camera.yaw) = (distance, pitch, yaw);
+                let frames = if shot == "camp" { 1 } else { 3 };
+                for k in 0..frames {
+                    for _ in 0..60 {
+                        studio.frame(&mut world, &snap, &camera, 1.0 / 40.0);
+                    }
+                    let path = dir.join(format!("evening-{name}-{shot}-{k}.png"));
+                    let all = studio.picture();
+                    image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8)
+                        .expect("saved");
+                }
+            }
+            if wishes.is_empty() {
+                return;
+            }
+        }
+        panic!("no such evening: {wishes:?}");
+    }
+
     /// `cargo test --release -p valley-app slope_pictures -- --ignored --nocapture`
     #[test]
     #[ignore = "pictures to look at; needs a graphics card"]

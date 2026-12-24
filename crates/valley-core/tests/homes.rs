@@ -189,7 +189,10 @@ fn someone_who_resents_their_camp_goes_to_live_with_friends() {
     }
     let next = step_valley(&s, Minute(NEXT_NIGHT));
     assert_eq!(camp_of(&next, 0), Some(1));
-    assert_eq!(next.foragers[0].position, next.foragers[0].hearth);
+    assert!(
+        next.foragers[0].position == next.foragers[0].hearth
+            || next.foragers[0].position == next.groups[1].flag
+    );
     assert!(distance(next.foragers[0].hearth, next.groups[1].flag).0 < 4_000);
     assert!([1, 2, 3].iter().all(|&id| camp_of(&next, id) == Some(0)));
     books_balance(&next);

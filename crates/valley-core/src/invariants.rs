@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::cooking::built_wood;
 use crate::engine::{DeathCause, Forager, ValleyEvent, ValleyState};
+use crate::evenings::talk_violations;
 use crate::food::carried_kcal;
 use crate::gathering::Picking;
 use crate::geometry::distance;
@@ -22,6 +23,7 @@ use crate::skills::{MakingCheck, skill_violations};
 use crate::spear::held;
 use crate::store_tiers::overfull;
 use crate::stores::store_kcal;
+use crate::tales::tale_violations;
 use crate::tasks::TaskKind;
 use crate::ties::tie_violations;
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
@@ -389,7 +391,10 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             format!("valley spears do not add up: {spears:?}"),
         ));
     }
-    for err in lore_violations(state) {
+    let told = tale_violations(state)
+        .into_iter()
+        .chain(talk_violations(state));
+    for err in lore_violations(state).into_iter().chain(told) {
         violations.push(InvariantViolation::new(
             InvariantKind::StructuralBounds,
             err,

@@ -21,6 +21,7 @@ use valley_core::units::PointCm;
 use valley_core::view::PlaceKind;
 
 use crate::camp::{Camps, Goods, Hung, Item, Piece, plan, right_of, skins_carried, tied_m};
+use crate::evening::Sitting;
 use crate::fibre::cut_spot;
 use crate::flora;
 use crate::goods::{Flesh, hung_at, loose_at};
@@ -196,6 +197,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         fruit_up: None,
         thrust: None,
         act: Act::of(state, p),
+        sitting: Sitting::of(state, p),
         throwing: None,
         with_bow: false,
         spears: if goods.spears > 0 {

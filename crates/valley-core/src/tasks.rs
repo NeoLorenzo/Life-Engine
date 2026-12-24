@@ -75,8 +75,10 @@ pub enum ActionReason {
     NoKnownRoute,
     GoingHome,
     Sleepy,
-    /// Awake at home in the dark.
+    /// Awake in the dark, at home or at a fire where others sit.
     ByTheFire,
+    /// On the way to a fire to sit with whoever is there.
+    GoingToTheFire,
     FillingALoad,
     Satiated,
     WaitingToSwap,

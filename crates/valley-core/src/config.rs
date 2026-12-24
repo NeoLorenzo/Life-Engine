@@ -287,6 +287,12 @@ pub struct ValleyConfig {
     pub company_radius_cm: Cm,
     pub ways_remembered: u32,
     pub ties_remembered: u32,
+    /// How many tales someone holds on to.
+    pub tales_remembered: u32,
+    /// How far people trust what they are told, against what they saw. Again for each further mouth.
+    pub hearsay_trust_per_mille: PerMille,
+    /// How far off people hear that others sit at a fire of an evening.
+    pub earshot_cm: Cm,
     pub trust_per_mille: PerMille,
     pub arrival_per_mille: PerMille,
 
@@ -635,6 +641,11 @@ pub struct ValleyConfig {
     pub way_recheck_minutes: Minute,
     pub pair_familiarity_minutes: Minute,
     pub kin_goodwill_minutes: Minute,
+    /// What one tale of someone's giving, or of what they can do, is worth in minutes of
+    /// acquaintance with them. One of their refusing costs as much.
+    pub said_goodwill_minutes: Minute,
+    /// About how long a tale by the fire takes.
+    pub tale_minutes: Minute,
     pub refusal_grievance_minutes: Minute,
     /// The goodwill a stranger who asks for a place meets with, as minutes together.
     pub welcome_minutes: Minute,
@@ -861,6 +872,9 @@ impl Default for ValleyConfig {
             company_radius_cm: Cm(60_000),
             ways_remembered: 64,
             ties_remembered: 150,
+            tales_remembered: 60,
+            hearsay_trust_per_mille: PerMille(700),
+            earshot_cm: Cm(20_000),
             trust_per_mille: PerMille(100),
             arrival_per_mille: PerMille(330),
 
@@ -1237,6 +1251,8 @@ impl Default for ValleyConfig {
             way_recheck_minutes: Minute(1_440),
             pair_familiarity_minutes: Minute(10_080),
             kin_goodwill_minutes: Minute(1_440),
+            said_goodwill_minutes: Minute(120),
+            tale_minutes: Minute(12),
             refusal_grievance_minutes: Minute(60),
             welcome_minutes: Minute(120),
             fire_sight_cm: Cm(250_000),
@@ -1437,6 +1453,24 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 100_000,
         default: 1_440,
         get: |c| c.kin_goodwill_minutes.0,
+    },
+    TimingSpec {
+        name: "said_goodwill_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 10_000,
+        default: 120,
+        get: |c| c.said_goodwill_minutes.0,
+    },
+    TimingSpec {
+        name: "tale_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 2,
+        max: 60,
+        default: 12,
+        get: |c| c.tale_minutes.0,
     },
     TimingSpec {
         name: "refusal_grievance_minutes",
@@ -3242,6 +3276,15 @@ impl ValleyConfig {
         }
         if self.ties_remembered == 0 || self.ties_remembered > 10_000 {
             errors.push("ties_remembered must be in 1..=10,000".to_string());
+        }
+        if self.tales_remembered == 0 || self.tales_remembered > 1_000 {
+            errors.push("tales_remembered must be in 1..=1,000".to_string());
+        }
+        if !(0..=1_000).contains(&self.hearsay_trust_per_mille.0) {
+            errors.push("hearsay_trust_per_mille must be in 0..=1,000".to_string());
+        }
+        if !(0..=100_000).contains(&self.earshot_cm.0) {
+            errors.push("earshot_cm must be in 0..=100,000".to_string());
         }
     }
 

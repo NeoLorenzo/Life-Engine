@@ -7,6 +7,7 @@
 //! call to [`wonder`] where someone's situation could give them the idea, and what watching a task
 //! shows in [`shown_by`]. Whatever does the thing asks `person.knows(skill)` first.
 
+use crate::calendar::is_daylight;
 use crate::config::ValleyConfig;
 use crate::cooking::{Structure, by_hand_per_hour};
 use crate::cord::{hands_full, stick_load};
@@ -17,9 +18,11 @@ use crate::geometry::distance;
 use crate::growth::age_milli;
 use crate::hares::away_from_line;
 use crate::hides::skin_work_of;
+use crate::kin::fire_warms;
 use crate::rng::{RngStream, StreamKind};
 use crate::shelter_ideas::skill_of;
 use crate::skills::skills_of;
+use crate::tales::{Happening, live_through};
 use crate::tasks::{ActionReason, TaskKind, TaskRecord};
 use crate::units::{Cm, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
@@ -473,7 +476,7 @@ pub(crate) fn master(
 }
 
 fn announce(
-    state: &ValleyState,
+    state: &mut ValleyState,
     id: usize,
     skill: Skill,
     minute: Minute,
@@ -490,6 +493,7 @@ fn announce(
         from: l.from,
         first: !state.foragers.iter().any(|p| p.id != id && p.knows(skill)),
     }));
+    live_through(state, id, id, Happening::Learned { skill }, minute);
 }
 
 /// The whole of one occasion, hour or night, for [`wonder`].
@@ -720,7 +724,7 @@ fn shown_by(state: &ValleyState, person: &Forager, task: &TaskRecord) -> Option<
 }
 
 /// How near someone has to be to follow what another's hands are doing.
-const WATCHING: Cm = Cm(2_000);
+pub(crate) const WATCHING: Cm = Cm(2_000);
 
 /// Whether somebody at `task` stays in one place with their eyes open.
 fn in_place(task: &TaskRecord) -> bool {
@@ -763,6 +767,15 @@ pub(crate) fn beside_others(
     }
 }
 
+/// Whether two people near each other since `began` had the ease to show each other things: at home
+/// by day, and after dark at the same fire. Whoever rests at home turns to something else at dusk.
+fn idle_together(state: &ValleyState, a: &Forager, b: &Forager, began: Minute) -> bool {
+    if is_daylight(&state.config, began) {
+        return at_hearth(a) && at_hearth(b);
+    }
+    a.position == b.position && fire_warms(&state.foragers, &state.groups, a)
+}
+
 /// `pupil` spent `minutes` beside `teacher`, who was at `task`.
 fn lesson(
     state: &mut ValleyState,
@@ -779,6 +792,7 @@ fn lesson(
     if age < config.learns_from_age_milli {
         return;
     }
+    let began = Minute(minute.0 - minutes);
     let theirs = to.lore.known_set();
     let open = |skill: Skill| !to.lore.has_idea(skill) && theirs.allows(skill);
     let mut rng = RngStream::for_substream(
@@ -796,10 +810,14 @@ fn lesson(
         }
         Some(_) => return,
         // Someone with nothing in their hands shows one thing that the other does not know.
-        None if task.kind == TaskKind::Rest && at_hearth(from) && at_hearth(to) => {
-            let new: Vec<Skill> = from.lore.known_set().iter().filter(|&s| open(s)).collect();
+        None if task.kind == TaskKind::Rest && idle_together(state, from, to, began) => {
+            let mut new: Vec<Skill> = from.lore.known_set().iter().filter(|&s| open(s)).collect();
             if new.is_empty() {
                 return;
+            }
+            // They ask for what they have heard the other can do.
+            if new.iter().any(|&s| to.tales.told_of_skill(teacher, s)) {
+                new.retain(|&s| to.tales.told_of_skill(teacher, s));
             }
             let skill = new[rng.int(new.len() as u32) as usize];
             let rule = &config.skill_rules[skill as usize];
@@ -955,6 +973,61 @@ mod tests {
         assert_eq!(way(1), Some((How::Parent, Some(0))));
         assert_eq!(way(2), None);
         assert_eq!(way(3), Some((How::Seen, Some(0))));
+    }
+
+    #[test]
+    fn an_afternoon_at_neighbouring_hearths_counts_though_it_ends_at_dusk() {
+        let mut state = quick();
+        let mut events = Vec::new();
+        (state.foragers[0].lore).gain(Skill::Spit, How::Invented, None, Minute(0), true);
+        let at_home = state.foragers[0].hearth;
+        for (k, p) in state.foragers[..2].iter_mut().enumerate() {
+            p.hearth = PointCm::new(Cm(at_home.x.0 + 1_000 * k as i32), at_home.y);
+            p.position = p.hearth;
+        }
+        let dusk = Minute(crate::calendar::dusk_minute(&state.config, Minute(1)));
+        let resting = at(&state, TaskKind::Rest, ActionReason::ByTheFire);
+        // An hour later the same two sit in the dark at different fires.
+        let later = Minute(dusk.0 + 60);
+        lesson(&mut state, 0, &resting, 1, 60, later, &mut events);
+        assert_eq!(state.foragers[1].lore.known_set(), ASSUMED);
+        lesson(&mut state, 0, &resting, 1, 60, dusk, &mut events);
+        let new = state.foragers[1].lore.known_set();
+        assert_eq!(new, ASSUMED.with(Skill::Spit));
+    }
+
+    #[test]
+    fn they_ask_to_be_shown_what_they_heard_someone_can_do() {
+        let night = Minute(23 * 60);
+        // Any of these three is open to someone who can only make a fire.
+        let open = [Skill::FishSpear, Skill::Spit, Skill::Flakes];
+        for skill in open {
+            let mut state = quick();
+            let mut events = Vec::new();
+            for s in open {
+                (state.foragers[0].lore).gain(s, How::Invented, None, Minute(0), true);
+            }
+            let told = crate::tales::Tale {
+                minute: Minute(0),
+                who: 0,
+                what: Happening::Learned { skill },
+            };
+            state.foragers[1].tales.0.push(crate::tales::Held {
+                tale: told,
+                from: Some(2),
+                minute: Minute(1),
+                mouths: 1,
+                told: None,
+            });
+            let at_home = state.foragers[0].hearth;
+            for p in &mut state.foragers[..2] {
+                (p.hearth, p.position, p.group_id, p.warm) = (at_home, at_home, None, true);
+            }
+            let sitting = at(&state, TaskKind::Rest, ActionReason::ByTheFire);
+            lesson(&mut state, 0, &sitting, 1, 60, night, &mut events);
+            let new = state.foragers[1].lore.known_set();
+            assert_eq!(new, ASSUMED.with(skill));
+        }
     }
 
     #[test]

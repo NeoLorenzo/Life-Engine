@@ -281,7 +281,15 @@ fn deer_drink_with_the_water_before_them() {
 
 #[test]
 fn no_deer_stands_in_deep_water_in_a_plant_or_in_a_hut() {
-    let mut s = valley(3);
+    // People who can build from the start, so that there are huts whoever has which idea.
+    let mut s = create_valley(
+        ValleyConfig {
+            seed: 3,
+            ..ValleyConfig::default()
+        }
+        .skilled(),
+    )
+    .expect("create valley");
     let mut workspace = ValleyWorkspace::new();
     let mut huts = 0;
     for _ in 0..12 {
