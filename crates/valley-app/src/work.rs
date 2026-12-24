@@ -46,7 +46,8 @@ pub struct Work {
     /// Leaves laid, where they go.
     pub lays: Vec<(LeafPlace, i32)>,
     pub full_bed: i32,
-    /// Kcal picked in an hour, and what they had of the next one when they began.
+    /// Kcal picked in an hour, and what they had of the next one when they began, or below 0 as long
+    /// as they crack what they ate.
     pub per_hour: f32,
     pub ahead: f32,
     /// The fish they land, and in which minute.
@@ -475,7 +476,8 @@ impl Works {
     ) {
         let all: i32 = work.takes.iter().map(|s| s.takes).sum();
         let hours = (minute - work.start as f64) / 60.0;
-        let got = f64::from(work.ahead) + f64::from(work.per_hour) * hours.max(0.0);
+        // Whoever still cracks what they ate has picked nothing yet.
+        let got = (f64::from(work.ahead) + f64::from(work.per_hour) * hours.max(0.0)).max(0.0);
         let kind = |t: &PlantShare| world.plants.get(t.plant).map(|p| p.kind);
         let of = work.takes.first().and_then(kind);
         let heavy = |kg: f32| f64::from((kg * work.kcal_per_kg).round());
@@ -1253,6 +1255,31 @@ mod tests {
         }
         println!("{checked} bushes, {shared} times shared");
         assert!(checked > 500 && shared > 0, "{checked} {shared}");
+    }
+
+    #[test]
+    fn whoever_still_cracks_what_they_ate_has_picked_nothing() {
+        let mut checked = 0;
+        watch_from(20, |_, world, _, before, _| {
+            for p in before.persons.iter().filter(|p| picks(p.task)) {
+                let Some(mut work) = p.work.clone() else {
+                    continue;
+                };
+                // It takes them until the next minute.
+                work.ahead = -work.per_hour * (before.minute + 1 - work.start) as f32 / 60.0;
+                let mut works = Works::default();
+                let mut doing = Doing {
+                    with: p.carrying.clone(),
+                    ..Doing::default()
+                };
+                works.pick(world, p, &work, before.minute as f64 + 0.37, &mut doing);
+                let kg = |c: &Carrying| c.food_kg() + roots_kg(c);
+                assert_eq!(kg(&doing.with), kg(&p.carrying), "{}", p.id);
+                assert!(works.picked.is_empty(), "{:?}", works.picked);
+                checked += 1;
+            }
+        });
+        assert!(checked > 50, "{checked}");
     }
 
     #[test]
