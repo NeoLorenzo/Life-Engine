@@ -767,10 +767,10 @@ pub(crate) fn beside_others(
     }
 }
 
-/// Whether two people near each other have the ease to show each other things: at home by day, and
-/// after dark at the same fire.
-fn idle_together(state: &ValleyState, a: &Forager, b: &Forager, minute: Minute) -> bool {
-    if is_daylight(&state.config, minute) {
+/// Whether two people near each other since `began` had the ease to show each other things: at home
+/// by day, and after dark at the same fire. Whoever rests at home turns to something else at dusk.
+fn idle_together(state: &ValleyState, a: &Forager, b: &Forager, began: Minute) -> bool {
+    if is_daylight(&state.config, began) {
         return at_hearth(a) && at_hearth(b);
     }
     a.position == b.position && fire_warms(&state.foragers, &state.groups, a)
@@ -792,6 +792,7 @@ fn lesson(
     if age < config.learns_from_age_milli {
         return;
     }
+    let began = Minute(minute.0 - minutes);
     let theirs = to.lore.known_set();
     let open = |skill: Skill| !to.lore.has_idea(skill) && theirs.allows(skill);
     let mut rng = RngStream::for_substream(
@@ -809,7 +810,7 @@ fn lesson(
         }
         Some(_) => return,
         // Someone with nothing in their hands shows one thing that the other does not know.
-        None if task.kind == TaskKind::Rest && idle_together(state, from, to, minute) => {
+        None if task.kind == TaskKind::Rest && idle_together(state, from, to, began) => {
             let mut new: Vec<Skill> = from.lore.known_set().iter().filter(|&s| open(s)).collect();
             if new.is_empty() {
                 return;
@@ -972,6 +973,27 @@ mod tests {
         assert_eq!(way(1), Some((How::Parent, Some(0))));
         assert_eq!(way(2), None);
         assert_eq!(way(3), Some((How::Seen, Some(0))));
+    }
+
+    #[test]
+    fn an_afternoon_at_neighbouring_hearths_counts_though_it_ends_at_dusk() {
+        let mut state = quick();
+        let mut events = Vec::new();
+        (state.foragers[0].lore).gain(Skill::Spit, How::Invented, None, Minute(0), true);
+        let at_home = state.foragers[0].hearth;
+        for (k, p) in state.foragers[..2].iter_mut().enumerate() {
+            p.hearth = PointCm::new(Cm(at_home.x.0 + 1_000 * k as i32), at_home.y);
+            p.position = p.hearth;
+        }
+        let dusk = Minute(crate::calendar::dusk_minute(&state.config, Minute(1)));
+        let resting = at(&state, TaskKind::Rest, ActionReason::ByTheFire);
+        // An hour later the same two sit in the dark at different fires.
+        let later = Minute(dusk.0 + 60);
+        lesson(&mut state, 0, &resting, 1, 60, later, &mut events);
+        assert_eq!(state.foragers[1].lore.known_set(), ASSUMED);
+        lesson(&mut state, 0, &resting, 1, 60, dusk, &mut events);
+        let new = state.foragers[1].lore.known_set();
+        assert_eq!(new, ASSUMED.with(Skill::Spit));
     }
 
     #[test]

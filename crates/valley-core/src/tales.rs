@@ -49,17 +49,18 @@ pub enum Happening {
 }
 
 impl Happening {
-    /// How much there is to tell, and for how many days it stays news.
+    /// How much there is to tell, and for how many days it stays news. By the fire people tell of
+    /// each other far more than of food and work (`docs/CALIBRATION.md`, evenings by the fire).
     const fn weight(self) -> (i64, i64) {
         match self {
-            Self::Picked { .. } => (12, 2),
-            Self::Fished { .. } => (15, 3),
-            Self::CutMeat { .. } => (60, 20),
-            Self::Learned { .. } => (60, 60),
-            Self::Born => (80, 120),
+            Self::Picked { .. } => (8, 2),
+            Self::Fished { .. } => (10, 3),
+            Self::CutMeat { .. } => (100, 30),
+            Self::Learned { .. } => (20, 10),
+            Self::Born => (100, 120),
             Self::Died => (100, 360),
-            Self::Visited { .. } => (40, 15),
-            Self::Gave { .. } | Self::Refused { .. } => (30, 20),
+            Self::Visited { .. } => (60, 20),
+            Self::Gave { .. } | Self::Refused { .. } => (40, 20),
         }
     }
 
