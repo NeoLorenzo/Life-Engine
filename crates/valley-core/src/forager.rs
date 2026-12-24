@@ -534,6 +534,20 @@ struct StockExpecter {
     regrows: Option<(i64, i64)>,
 }
 
+/// What is left on `today` of what hung there on `day`, where `losses` are as in `StockExpecter`.
+fn dwindled(stock: i64, day: i64, today: i64, dpy: i64, losses: [i64; 2]) -> i64 {
+    let mut left = stock;
+    for day in day + 1..=today {
+        if left == 0 {
+            break;
+        }
+        let nature = nature_days(dpy, day);
+        let more = nature.end - nature.start - REAL_DAYS / dpy;
+        left = left * (MILLION - losses[more as usize]) / MILLION;
+    }
+    left
+}
+
 impl StockExpecter {
     fn new(config: &ValleyConfig, kind: PlaceKind, minute: Minute) -> Self {
         let Some(rule) = crop_rule(config, kind) else {
@@ -549,11 +563,21 @@ impl StockExpecter {
         let normal = i64::from(crop_of(config, kind, rule.factors.normal).0);
         let capacity = i64::from(thicket_capacity(config, kind).0);
         let start_minute = crate::calendar::last_window_start_minute(config, window, minute).0;
+        let losses = [0, 1].map(|more| {
+            loss_over(
+                REAL_DAYS / dpy + more,
+                i64::from(rule.loss_per_day.0) * 1_000,
+            )
+        });
         let grown_today = match index {
-            Some(day_idx) if day_idx >= 0 => {
+            Some(day_idx) => {
                 (i128::from(normal) * i128::from(day_idx + 1)).div_euclid(i128::from(days)) as i64
             }
-            _ => 0,
+            // What is left of it since the season ended.
+            None => {
+                let last_day = start_minute.div_euclid(MINUTES_PER_DAY) + days - 1;
+                dwindled(1_000 * normal, last_day, minute.day(), dpy, losses) / 1_000
+            }
         };
         Self {
             in_window: index.is_some(),
@@ -571,12 +595,7 @@ impl StockExpecter {
             counted_from: start_minute,
             today: minute.day(),
             today_start_minute: minute.day() * MINUTES_PER_DAY,
-            losses: [0, 1].map(|more| {
-                loss_over(
-                    REAL_DAYS / dpy + more,
-                    i64::from(rule.loss_per_day.0) * 1_000,
-                )
-            }),
+            losses,
             regrows: None,
         }
     }
@@ -640,12 +659,8 @@ impl StockExpecter {
     /// What `plants` bushes nobody has checked this season hold, if others left `share_per_mille`.
     #[inline]
     fn unchecked_stock(&self, plants: i32, share_per_mille: PerMille) -> i32 {
-        if !self.in_window {
-            0
-        } else {
-            (self.capacity.min(self.grown_today) * i64::from(plants) * i64::from(share_per_mille.0))
-                .div_euclid(1_000) as i32
-        }
+        (self.capacity.min(self.grown_today) * i64::from(plants) * i64::from(share_per_mille.0))
+            .div_euclid(1_000) as i32
     }
 
     /// What a place of `plants` bushes holds, given a `seen` entry already known to be from this season.
@@ -658,7 +673,7 @@ impl StockExpecter {
             return (held + a_year * days / (1_000 * self.dpy)).min(full) as i32;
         }
         if !self.in_window {
-            let mut left = i64::from(seen.stock);
+            let left = i64::from(seen.stock);
             if left <= 0 || seen.minute >= self.today_start_minute {
                 return left as i32;
             }
@@ -667,15 +682,7 @@ impl StockExpecter {
             } else {
                 seen.minute.div_euclid(MINUTES_PER_DAY)
             };
-            for day in seen_day + 1..=self.today {
-                if left == 0 {
-                    break;
-                }
-                let nature = nature_days(self.dpy, day);
-                let more = nature.end - nature.start - REAL_DAYS / self.dpy;
-                left = left * (MILLION - self.losses[more as usize]) / MILLION;
-            }
-            return left as i32;
+            return dwindled(left, seen_day, self.today, self.dpy, self.losses) as i32;
         }
         let plants = i64::from(plants);
         if seen.minute >= self.today_start_minute {
@@ -4859,5 +4866,37 @@ mod tests {
         };
         assert!(left(2) < 10_000);
         assert!(left(10) < left(2));
+    }
+
+    #[test]
+    fn bushes_nobody_has_looked_at_are_not_bare_the_day_after_the_season() {
+        let config = ValleyConfig::default().skilled();
+        let hazel = PlaceKind::HazelThicket;
+        let year = Minute::from_days(i64::from(config.days_per_year) * 2);
+        let start = crate::calendar::last_window_start_minute(&config, config.nut_season, year);
+        let (first, end) = crate::calendar::window_days(config.days_per_year, config.nut_season);
+        let last_day = start.0 + (end - first - 1) * MINUTES_PER_DAY;
+        let expected = |days: i64, seen: Option<&Checked>| {
+            let now = Minute(last_day + days * MINUTES_PER_DAY);
+            i64::from(expected_food_stock(&config, hazel, 1_000, seen, FULL, now))
+        };
+        // They dwindle as those do that somebody looked at on the last day.
+        let full = expected(0, None);
+        let looked = Checked {
+            minute: last_day,
+            stock: full as i32,
+            logs: 0,
+            leaves_gone: 0,
+            fibre_gone: 0,
+        };
+        for days in [1, 4, 12] {
+            let (unseen, seen) = (expected(days, None), expected(days, Some(&looked)));
+            // As much, to a kcal a bush.
+            assert!(
+                seen > 0 && (unseen - seen).abs() <= 1_000,
+                "{unseen} {seen}"
+            );
+        }
+        assert_eq!(expected(i64::from(config.days_per_year) - 20, None), 0);
     }
 }
