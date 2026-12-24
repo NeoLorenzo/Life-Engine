@@ -69,6 +69,7 @@ const SETTINGS: &[(&str, Clock)] = &[
     ("bow_lasts_shots", Day),
     ("trap_catch_per_mille", Day),
     ("walk_cm_per_second", Day),
+    ("welcome_minutes", Day),
     ("drink_ml_per_second", Day),
     ("hand_fish_kcal_per_hour", Day),
     ("night_fire_rule", Day),

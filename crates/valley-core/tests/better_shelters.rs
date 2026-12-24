@@ -39,9 +39,9 @@ fn each_tier_takes_more_and_stands_longer() {
     assert_eq!(
         table,
         [
-            ((360, 21, 720, 0, 0), (72, 180)),
-            ((360, 36, 1_440, 37_200, 0), (288, 360)),
-            ((480, 120, 2_880, 37_200, 9), (1_440, 900)),
+            ((360, 21, 720, 0, 0), (72, 44)),
+            ((360, 36, 1_440, 37_200, 0), (288, 89)),
+            ((480, 120, 2_880, 37_200, 9), (1_440, 222)),
         ]
     );
     for tier in [Tier::LeanTo, Tier::BarkHut, Tier::PostHouse] {
@@ -236,7 +236,7 @@ fn a_better_shelter_is_learned_by_seeing_it_more_than_once() {
 fn ready_for_a_house(axe: bool) -> ValleyState {
     let mut s = people(1, spring(), false);
     // As long as this, it is worth the work for that alone.
-    s.config.post_house_days = 3_650;
+    s.config.post_house_days = 14_800;
     let hut = give_shelter(&mut s, 0, 1);
     let (old, new) = (
         parts(&s.config, Tier::LeanTo, 1),

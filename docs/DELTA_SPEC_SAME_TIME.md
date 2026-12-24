@@ -19,10 +19,10 @@ Every timing belongs to one of five groups.
 
 | Group | What belongs to it | What it keeps to | Ratio that stays right |
 |---|---|---|---|
-| **Body and work** | Meals, sleep, walking, making things, wear by use, fresh food going off, favours | The day | Food and work a person needs in a day |
+| **Body and work** | Meals, sleep, walking, making things, wear by use, fresh food going off, favours, getting to know someone | The day | Food and work a person needs in a day |
 | **Nature's clock** | Growing, breeding, ageing, rotting and losses over a season, how long shelters and nuts last | The year | Generations of hares in a childhood, winters a hut stands, share of the autumn store left in spring |
 | **Yearly amounts used up by the day** | Berries, hazelnuts, fish, fallen wood | The amount of a real year × days per year / 365, both what grows and what stands there, with the yearly rate of growth unchanged | Food for each person and day; years to fish a lake down and years until it is full again |
-| **Learning and getting to know** | Experience, ideas, lessons, knowing someone | An hour counts for 365 / days-per-year hours | What somebody of a given age has learned, whom they know |
+| **Learning** | Experience, ideas, lessons | An hour counts for 365 / days-per-year hours | What somebody of a given age has learned |
 | **Animals and plants met one by one** | Trees, bushes, deer, hares | Numbers never thinned; they live by the year | Food for an hour's hunting; generations and recovery |
 
 **How it is written down.** A setting always holds the real-life number with its real-life source: a
@@ -50,7 +50,7 @@ real year.
 | Years a lean-to, a bark hut, a post house stand | 0.5, 1, 2.5 | 2, 4, 10 | 0.5, 1, 2.5 | year |
 | Hours of practice by a given age | set by the skill | right | right | × 365 / D |
 | Ideas and lessons by a given age | set by the skill | a quarter | right | × 365 / D |
-| Time until two people who meet daily know each other well | months | years | months | × 365 / D |
+| Days and hours together until two people are a couple | weeks, 100 to 200 hours | 10 to 15 days, about 170 hours | the same | day |
 
 ## Do children arrive four times too fast for the food?
 
@@ -113,6 +113,104 @@ longer year mends them:
 The way out is the setting `days_per_year`, which was there before. Everything in this table is right
 at 365, less wrong at 180, and history takes longer to watch.
 
+## What changed
+
+Five years of 90 days in seeds 1, 2 and 3: the desktop version of 2026-12-24 against a build of this
+branch from before it was joined with the latest `living-valley-visuals`.
+
+| | Before | After |
+|---|---|---|
+| Alive after five years, of about 40 | 60, 52, 51 | 0, 0, 3 |
+| Starved in five years | 1, 1, 2 | 47, 41, 39 |
+| Hares born in five years | 913, 805, 842 | 2,815, 1,703, 2,294 |
+| Hares trapped, of those born | 66%, 94%, 77% | 25%, 49%, 33% |
+| Fish left after two years, of what the lakes hold | 92%, 90%, 94% | 52%, 55%, 57% |
+
+Animals now breed in step with people, and lakes are used up in as many years as they would be over real
+years. The famine is not new: the desktop version has it in years 9 and 10 (43 starved in seed 1, 29 in
+seed 2, none in seed 3 in ten years). It comes in years 2 to 5 now.
+
+## Why people starve
+
+Measured on 2026-12-24 in seeds 1, 2 and 3 over four years of 90 days, with `examples/seasons_food.rs`
+and a probe that looked every ten minutes at what each grown person did in the nut season. No
+behaviour was changed for it.
+
+**The land grows enough; picking it is too slow.** A normal year grows about 90,000 Mcal of hazelnuts,
+and 45 people need about 9,700 Mcal of food in all. They pick 2,400 to 2,600 Mcal of the nuts, about 3%. They spend
+7 to 9 hours a day at it and bring in 430 to 780 kcal an hour, though they could pick 3,500 at a full
+bush. Most of that is eaten at once, so 540 to 680 Mcal lie in store when the season ends: 5 to 7 days
+of food.
+
+| Seed 3 | Year 1, good | Year 2, normal | Year 3, poor |
+|---|---|---|---|
+| Nuts grown, Mcal | 144,800 | 90,400 | 27,100 |
+| Still on the bushes when the season ends | 48,700 | 30,300 | 9,300 |
+| Kcal an hour, late in the season | 1,050 | 680 | 250 |
+| Picked, until 60‰ of a year after the season | 3,210 | 2,370 | 220 |
+| In store at the season's end | 1,090 | 550 | 0 |
+| Starved from this autumn to the next | 0 | 17 | 19 |
+
+Famine follows normal years too: in seeds 1 and 2 nothing worse than a normal year came before it.
+
+**Why picking is slow.** The rate falls with how full a bush is, and full means the whole crop of a good
+year hanging at once (`thicket_capacity`). That never happens. The crop ripens evenly over 47 real days
+while 4.8% of what is there is lost on each of them, so the most a bush ever holds, on the last
+day of the season, is 42% of a good crop in a good year, 26% in a normal one and 8% in a poor one. Nobody can ever pick at the 3,500 kcal an
+hour that [the sources](CALIBRATION.md) give for a full bush; the best there is, is about 900 in a
+normal year. Berries work the same way.
+
+**What this fix did to it.** Before, the same 4.8% was lost each game day, 12 times in a season instead of
+47, so a bush held up to about 77% of its crop. The loss is right by the year now, and that made picking
+about 2.3 times slower. A year of 365 days has always been like this, which is why people die out there
+too. The mistake is in what the rate is measured against, not in the loss.
+
+**What it is not:**
+
+- *Not known, or too far:* somebody knows of every hazel; a fifth to a half of the nuts lie within a
+  kilometre of a camp, and people pick 400 to 1,300 m from home.
+- *No room:* stores are full for 0 to 1 of the 11 hours awake by day in a normal year, but for up
+  to 3.9 in a good one. Nobody built a crib. Room would be the next limit if picking were faster.
+- *No wish to store:* nobody had as much as they wanted.
+- *Busy with the day's food:* partly. Early in the season people are hungry for 2.5 to 12 of 13 hours.
+- *Lakes fished out near the camps:* no. Great and small lakes alike mostly stand at 40 to 60% by the
+  third year. Fishing then brings about half as much an hour, and all lakes together can grow at most
+  about 2,200 Mcal a year, food for ten people. In the short days people catch less than they burn.
+
+### Picking measured against a laden bush
+
+Corrected on 2026-12-24. The rate is now measured against the most that ever hangs on a bush at once, at
+the peak of a good year (`laden_bush`). It is worked out from the crop, the season and the daily loss, so
+there is no new number, and it holds at every length of the year. The rates, crops and losses of the
+sources are as they were. At the peak a normal year gives 62% of the full rate and a poor one 19%, as
+their crops do, and a picked-over bush is still slow. A test checks this at 90, 180 and 365 days.
+
+Fish never had this mistake: lakes begin full, so their full rate is one people do meet. Nothing else is
+gathered at a rate that falls with what is left.
+
+Five years of 90 days, before and after this correction, with `examples/seasons_food.rs`:
+
+| | Seed 1 | Seed 2 | Seed 3 |
+|---|---|---|---|
+| Nut years | normal ×3, poor, normal | normal ×2, good ×2, poor | good, normal, poor, normal ×2 |
+| Nuts picked in the season, first two years, Mcal | 4,200 → 7,700 | 4,300 → 7,700 | 4,800 → 8,300 |
+| Days of food in store at the season's end, each year | 6, 6, 1, 0, – → 14, 24, 14, 0, 60 | 7, 6, 8, 7, 0 → 17, 22, 38, 42, 0 | 12, 6, 0, 2, 13 → 23, 23, 2, 17, 16 |
+| Starved by the spring before the first poor nut year | 34 → 26 | 28 → 0 | 10 → 0 |
+| Starved in all | 45 → 49 | 40 → 42 | 36 → 33 |
+| Alive at the end, of about 40 | 0 → 1 | 2 → 2 | 8 → 11 |
+
+The 60 days in seed 1 are those of the one person left. In seeds 2 and 3 famine now begins with a
+poor nut year (in seed 2 the first 4 starve in the summer before those nuts are ripe), as in the desktop
+version, whose famines are in years 9 and 10, poor nut years too. It does not end there: in seed 3 another
+6 of 19 starve two years later, after a normal season. In seed 1 it still begins after a normal one. A poor year still kills most people: there are then 27,000 Mcal of nuts for
+40 to 50 people, but at 19% of the full rate nobody can pick much more than they eat, the stores hold 0 to
+2 days, and the lakes are down to a third or half. The stores of the best year held 42 days.
+
+**Room is the next limit, but not the only one.** When the first season ends 11 to 13 of about 30
+household stores are full, later 2 to 12 of 20 to 30, and in good and normal seasons some 500 to 1,800
+kcal spoil for each person and day while more than 20 people live there. Left alone
+here: bigger stores are a step of their own.
+
 ## All timings
 
 "Day" is body and work, "year" is nature's clock, "amount", "learning" as above. *D* is days per year.
@@ -165,7 +263,7 @@ A row says "kept" where nothing changes.
 | `tree_deadfall_kg_per_year` 2, `tree_wood_kg` 16 | full | × D / 365 | Fires burn by the night; what lies there is eight years of fall, as before |
 | `leaf_kg_per_year`, `logs_per_tree`, `bark_cm_per_tree`, `nettles_per_bush`, `fell_wood` | full | kept | What one tree offers whoever comes to it; see [What no choice keeps](#what-no-choice-keeps) |
 
-### Learning and getting to know
+### Learning, and getting to know someone
 
 | Setting or code | Was | Now | Why |
 |---|---|---|---|
@@ -173,13 +271,13 @@ A row says "kept" where nothing changes.
 | `invent_per_million_per_hour` | × 365 / D | kept | |
 | `skill_rules`: ideas (`idea_per_million`) | an hour, night or occasion | × 365 / D | As with the line above |
 | `skill_rules`: seen and shown (`seen_`, `shown_per_mille`), `trap_idea_per_mille`, `shelter_seen_per_mille` | an hour or occasion | × 365 / D | Known by the same age |
-| Familiarity: minutes together, and its part of `tie_fade_per_million_per_day` | a game day | × 365 / D, fading each natural day | Two people who meet daily end up knowing each other as well as in life, after the same part of a year |
-| `pair_familiarity_minutes` | minutes | kept | A mark on that scale |
+| Familiarity: minutes together, and `tie_fade_per_million_per_day` | a day | kept | Decided by the owner on 2026-12-24. People live their hours together by the day. A casual friend takes about 50 hours together and a close one 200 (Hall 2018), and the owner sees those days pass. Counted by the year, couples formed after two or three days and 44 hours. What fades must keep to the same clock as what grows, or two people who spend an hour a day together would end up a quarter as close |
+| `pair_familiarity_minutes` 168 h, `welcome_minutes` | minutes | kept | Marks on that scale |
+| `help_watch_days`, `help_again_days`, `guest_days` | day | kept | Going hungry and being fed go by the day |
 
 ### Neither
 
-`days_per_year` itself, and `EVENT_HISTORY_DAYS`, which only says how long records are kept for the
-screen.
+`days_per_year` itself.
 
 ## Checks
 

@@ -691,6 +691,10 @@ fn hunters_who_see_bows_and_arrows_at_home_know_of_them() {
         let other = grown(&s).into_iter().find(|&id| id != 0).unwrap();
         s.foragers[other].hearth = hearth;
         s.foragers[other].position = hearth;
+        // Nobody takes up hunting that day.
+        let rule = &mut s.config.skill_rules[Skill::Hunting as usize];
+        rule.idea_per_million = 0;
+        (rule.seen_per_mille, rule.shown_per_mille) = (PerMille(0), PerMille(0));
         if hunts {
             teach(&mut s.foragers[other], Skill::Hunting);
         }

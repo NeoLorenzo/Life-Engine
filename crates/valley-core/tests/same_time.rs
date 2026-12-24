@@ -7,6 +7,7 @@ use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::fish::{FishStock, grow_lake, lake_capacity};
 use valley_core::food::{FoodKind, shelf_life_of};
+use valley_core::huts::{Tier, stand_days};
 use valley_core::places::{PlaceStocks, harvest_of, regrow_places};
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 use valley_core::view::PlaceKind;
@@ -198,5 +199,19 @@ fn nuts_last_a_year() {
     for y in YEARS {
         let config = &small(y).config;
         assert_eq!(shelf_life_of(config, FoodKind::Nuts), 24 * y);
+    }
+}
+
+#[test]
+fn shelters_last_as_many_winters() {
+    for (tier, real) in [
+        (Tier::LeanTo, 493),
+        (Tier::BarkHut, 986),
+        (Tier::PostHouse, 2_466),
+    ] {
+        for y in YEARS {
+            let years = i64::from(stand_days(&small(y).config, tier)) * 1_000 / i64::from(y);
+            assert!((years - real).abs() <= 12, "{tier:?} at {y}: {years}");
+        }
     }
 }

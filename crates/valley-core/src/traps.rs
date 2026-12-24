@@ -17,6 +17,7 @@ use crate::rng::{RngStream, StreamKind};
 use crate::tasks::ActionReason;
 use crate::units::{Cm, Kcal, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
+use crate::year::in_a_day;
 
 /// Runs someone keeps in mind to set a trap on.
 const MAX_SIGNS: usize = 8;
@@ -362,6 +363,7 @@ pub fn notice_signs(
                 let nature = &state.foragers[id].nature;
                 let chance = i64::from(state.config.trap_idea_per_mille.0)
                     * i64::from(nature.openness_invent.0);
+                let chance = in_a_day(&state.config, chance);
                 let mut rng = RngStream::for_substream(
                     state.config.seed,
                     StreamKind::TrapIdea {

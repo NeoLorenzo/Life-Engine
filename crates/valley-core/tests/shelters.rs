@@ -12,8 +12,8 @@ use valley_core::engine::{
 };
 use valley_core::geometry::distance;
 use valley_core::huts::{
-    HelpEvent, Hut, hut_floor_dm2, hut_leaves, hut_minutes, hut_over, hut_ties, hut_wood,
-    settle_places,
+    HelpEvent, Hut, Tier, hut_floor_dm2, hut_leaves, hut_minutes, hut_over, hut_ties, hut_wood,
+    settle_places, stand_days,
 };
 use valley_core::kin::can_walk;
 use valley_core::lifecycle::{deliver, nature_at, set_nature};
@@ -383,8 +383,9 @@ fn someone_who_is_owed_already_helps_for_food() {
 fn a_shelter_falls_down_in_the_end() {
     let mut s = people(1, spring(), false);
     let hut = give_shelter(&mut s, 0, 1);
-    s.huts[hut].begun_minute =
-        Minute(s.minute.0 - i64::from(s.config.hut_days) * MINUTES_PER_DAY + HOUR);
+    s.huts[hut].begun_minute = Minute(
+        s.minute.0 - i64::from(stand_days(&s.config, Tier::LeanTo)) * MINUTES_PER_DAY + HOUR,
+    );
     run(&mut s, 18 * HOUR);
     assert_eq!((s.huts[hut].sleeps, s.huts[hut].wood), (0, Kg(0)));
     assert_eq!(hut_over(&s, 0), None);

@@ -126,7 +126,8 @@ fn by_the_camp_fire(comfort: i64, neuroticism: i32) -> ValleyState {
     let mut s = people(2, spring(), true);
     give_shelter(&mut s, 0, 1);
     give_shelter(&mut s, 1, 1);
-    // One that lasts no longer, so that nothing is saved by it.
+    // Half a year of nights to enjoy it, and it lasts no longer, so that nothing is saved by it.
+    s.config.hut_days = 730;
     s.config.bark_hut_days = s.config.hut_days;
     idea(&mut s, Skill::PostHouse, NONE);
     let p = &mut s.foragers[0];
