@@ -937,18 +937,19 @@ fn vs_fall(@builtin(vertex_index) corner: u32, @builtin(instance_index) i: u32) 
     let at = u.eye_pos.xyz + off;
     let far = length(off);
     let to_eye = -off / max(far, 0.01);
+    let lit = light + campfire_glow(at, vec3<f32>(0.0, 1.0, 0.0));
     if (flake) {
         let right = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), to_eye));
         let size = max(0.012 + 0.014 * hash1(i + 5u), far * 0.0022);
         out.clip_pos = u.view_proj * vec4<f32>(at + (right * q.x + cross(to_eye, right) * q.y) * size, 1.0);
-        out.color = light * 0.95;
+        out.color = lit * 0.95;
         out.alpha = 0.85;
     } else {
         let along = normalize(way);
         let side = normalize(cross(along, to_eye));
         let wide = max(0.0025, far * 0.0007);
         out.clip_pos = u.view_proj * vec4<f32>(at + along * q.y * 0.24 + side * q.x * wide, 1.0);
-        out.color = light * 0.85;
+        out.color = lit * 0.85;
         out.alpha = 0.30;
     }
     out.round = f32(flake);

@@ -5527,14 +5527,14 @@ mod tests {
                 image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8)
                     .expect("saved");
                 println!(
-                    "{name}: day {}, {:02}:{:02}, {:.1} C, {}, snow {:.0} mm, ice {:.0} mm, wet {:.2}",
+                    "{name}: day {}, {:02}:{:02}, {:.1} C, {}, snow {:.0} mm, ice up to {:.0} mm, wet {:.2}",
                     day_of(state.minute),
                     of_day / 60,
                     of_day % 60,
                     look.air,
                     look.words(),
                     look.snow_m[0] * 1e3,
-                    look.ice_mm[0],
+                    look.ice_mm.iter().fold(0.0, |most: f32, &mm| most.max(mm)),
                     look.wet
                 );
                 false
