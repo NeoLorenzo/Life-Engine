@@ -134,8 +134,8 @@ fn soft_skins_keep_a_sleeper_warm() {
             leaves: Kg(leaves),
         };
 
-        // They start rested, and sleep the second night.
-        let morning = Minute(s.minute.0 + MINUTES_PER_DAY + 14 * 60);
+        // They start rested, and sleep the second night. By seven they have eaten what it cost.
+        let morning = Minute(s.minute.0 + MINUTES_PER_DAY + 13 * 60);
         advance_valley(&mut s, morning);
         s.foragers[0].energy_kcal.0
     };
