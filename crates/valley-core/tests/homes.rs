@@ -14,7 +14,7 @@ use valley_core::social::{choose_camp_flag, new_group};
 use valley_core::ties::{NO_TIE, Tie};
 use valley_core::units::{Cm, Kcal, Kg, Minute, PerMille, PointCm};
 
-use crate::common::{give_shelter, teach};
+use crate::common::{give_shelter, make_it, teach};
 
 const EVENING: i64 = 1_440 + 1_200;
 const NEXT_NIGHT: i64 = 2 * 1_440 + 1_300;
@@ -284,8 +284,7 @@ fn good_houses_do_not_hold_a_camp_to_empty_water_when_no_bark_peels() {
     fish_out(&mut s, 340_000);
     for id in 0..8 {
         let hut = give_shelter(&mut s, id, 1);
-        s.huts[hut].tier = Tier::PostHouse;
-        s.huts[hut].becomes = Tier::PostHouse;
+        make_it(&mut s, hut, Tier::PostHouse);
         teach(&mut s.foragers[id], Skill::LeanTo);
         teach(&mut s.foragers[id], Skill::BarkHut);
         teach(&mut s.foragers[id], Skill::PostHouse);

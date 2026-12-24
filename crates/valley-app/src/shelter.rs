@@ -23,6 +23,7 @@ use crate::goods::{
     part_of, pole, shade,
 };
 use crate::ground::Ground;
+use crate::ruin::{BARK, LOGS, POLES as OF_POLES, Part, TIES, aged, draw_heap, loose, slipped};
 use crate::snapshot::HutSnap;
 
 /// Room for a sleeper along the ridge. The first place has as much again to get in and turn round.
@@ -615,7 +616,7 @@ impl Shape {
         }
     }
 
-    fn house(self) -> bool {
+    pub fn house(self) -> bool {
         self.tier == Tier::PostHouse
     }
 
@@ -930,6 +931,14 @@ pub fn draw_hut(
         shade(c, 0.72 + 0.46 * hash(id + i, 84))
     };
 
+    if hut.ruin.is_some() {
+        let kg = hut.frame_kg[0] as f32;
+        draw_heap(seat, hut.will(), kg, &hut.wear, id, &mut put);
+        return;
+    }
+    let wear = hut.wear;
+    let seat = seat * wear.lean(id);
+
     let (now, will) = (hut.now(), hut.will());
     let [old_kg, new_kg] = hut.frame_kg.map(|kg| kg as f32);
     let up = hut.up;
@@ -950,7 +959,10 @@ pub fn draw_hut(
     let new_logs: Vec<Pole> = logs.into_iter().filter(|l| !old_logs.contains(l)).collect();
     let posts_up = some_of(new_logs.len(), (frame_up * 3.0).min(1.0));
     for (i, &(a, b, r)) in old_logs.iter().chain(&new_logs[..posts_up]).enumerate() {
-        put(Thing::Pole, seat * pole(a, b, r), wood(i + 40));
+        let part = wear.part(LOGS, id, i);
+        if i >= old_logs.len() || part != Part::Gone {
+            put(Thing::Pole, seat * pole(a, b, r), aged(wood(i + 40), part));
+        }
     }
 
     let standing = now.map(|s| s.frame(old_kg)).unwrap_or_default();
@@ -965,7 +977,13 @@ pub fn draw_hut(
     };
     let poles_up = some_of(new.len(), share);
     for (i, &(a, b, r)) in standing.iter().enumerate() {
-        put(Thing::Pole, seat * pole(a, b, r), wood(i));
+        let part = wear.part(OF_POLES, id, i);
+        let (a, b) = match part {
+            Part::Gone => continue,
+            Part::Bad => slipped(a, b, id + i),
+            Part::Old | Part::New => (a, b),
+        };
+        put(Thing::Pole, seat * pole(a, b, r), aged(wood(i), part));
     }
     for (i, &(a, b)) in new[..poles_up].iter().enumerate() {
         put(Thing::Pole, seat * pole(a, b, r), wood(standing.len() + i));
@@ -982,7 +1000,18 @@ pub fn draw_hut(
     };
     let more = some_of(joints.len() - kept, share.max(up.floor()));
     for (i, tie) in tied.iter().chain(&joints[kept..kept + more]).enumerate() {
-        let c = shade(TIE, 0.85 + 0.25 * hash(id + i, 78));
+        let part = wear.part(TIES, id, i);
+        let c = aged(shade(TIE, 0.85 + 0.25 * hash(id + i, 78)), part);
+        if i < tied.len() && part == Part::Gone {
+            continue;
+        }
+        if i < tied.len() && part == Part::Bad {
+            // It came undone, and an end of it hangs down.
+            if let Some(&(a, _, r)) = tie.first() {
+                put(Thing::Pole, seat * pole(a, a - Vec3::Y * 0.14, r), c);
+            }
+            continue;
+        }
         for &(a, b, r) in tie {
             put(Thing::Pole, seat * pole(a, b, r), c);
         }
@@ -993,7 +1022,13 @@ pub fn draw_hut(
     let on_new = if barked { will.sheets() } else { Vec::new() };
     let laid = some_of(on_new.len().saturating_sub(on_now.len()), bark_up);
     for (i, m) in on_now.iter().chain(&on_new[..laid]).enumerate() {
-        put(Thing::Sheet, seat * *m, rind(i));
+        let part = wear.part(BARK, id, i);
+        let m = match part {
+            Part::Gone if i < on_now.len() => continue,
+            Part::Bad if i < on_now.len() => loose(*m, id + i),
+            _ => *m,
+        };
+        put(Thing::Sheet, seat * m, aged(rind(i), part));
     }
 
     // The rest of what was brought lies behind it.
@@ -1014,8 +1049,14 @@ pub fn draw_hut(
         });
         put(Thing::Pole, pole(ends[0], ends[1], r), c);
     };
-    let left_kg = hut.wood_kg as f32 - old_kg - each * poles_up as f32;
-    let lying = if each > 0.0 {
+    // What was brought to mend it lies there too until it is in its place.
+    let [out_kg, _, out_bark, out_logs] = if wear.mending.is_some() {
+        wear.gone
+    } else {
+        [0.0; 4]
+    };
+    let left_kg = hut.wood_kg as f32 - old_kg * (1.0 - out_kg) - each * poles_up as f32;
+    let lying = if each > 0.0 || wear.mending.is_some() {
         (left_kg / (PI * r * r * 1.4 * FIREWOOD_KG_M3))
             .round()
             .max(0.0) as usize
@@ -1030,14 +1071,15 @@ pub fn draw_hut(
         lie([x - 0.7, x + 0.7], z, y, r, wood(i + 90));
     }
     let used = posts_up as f32 / new_logs.len().max(1) as f32;
-    let brought = hut.logs - old_logs.len().min(hut.logs);
+    let in_place = |all: usize, out: f32| (all as f32 * (1.0 - out)).round() as usize;
+    let brought = hut.logs.saturating_sub(in_place(old_logs.len(), out_logs));
     for i in 0..(brought as f32 * (1.0 - used)).round() as usize {
         let z = -behind - 0.60 - 2.05 * LOG_R * (i % 5) as f32;
         let y = LOG_R * (1.0 + 1.8 * (i / 5) as f32);
         lie([middle - 1.2, middle + 1.2], z, y, LOG_R, wood(i + 140));
     }
     let sheets = (hut.bark_m2 / (SHEET_M.x * SHEET_M.y)).round() as usize;
-    for i in 0..sheets.saturating_sub(on_now.len() + laid) {
+    for i in 0..sheets.saturating_sub(in_place(on_now.len(), out_bark) + laid) {
         let (pile, k) = (i % 2, i / 2);
         let p = plot.at(hi + 0.55, -0.30 - 1.05 * pile as f32);
         let y = ground.height(p.x, p.y) + 0.02 + 0.016 * k as f32;

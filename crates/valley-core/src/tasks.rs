@@ -157,6 +157,10 @@ pub enum ActionReason {
     ImprovingAShelter(Tier),
     GoingHomeToImprove(Tier),
     FetchingPolesToImprove(Tier),
+    /// Putting new poles, ties or bark in the shelter they have.
+    MendingAShelter(Tier),
+    GoingHomeToMend(Tier),
+    FetchingPolesToMend(Tier),
     CuttingNettles,
     TwistingCord,
     GoingHomeToTwistCord,

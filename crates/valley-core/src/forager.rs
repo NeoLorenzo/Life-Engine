@@ -189,6 +189,8 @@ pub struct ForagerView<'a> {
     /// Whether somebody they live with is building at the store, and at a rack.
     others_build: [bool; 2],
     roof: Roof,
+    mend: Roof,
+    old_poles: Option<(PointCm, Kg)>,
     hunt: Option<HuntSeen>,
     help_near: Vec<HelpNear>,
 }
@@ -236,6 +238,8 @@ impl<'a> ForagerView<'a> {
             wood_target: person.nature.wood_stock_target,
             others_build: [false; 2],
             roof: Roof::default(),
+            mend: Roof::default(),
+            old_poles: None,
             hunt: None,
             help_near: Vec::new(),
             fire: HomeFire {
@@ -318,6 +322,14 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_roof(mut self, roof: Roof) -> Self {
         self.roof = roof;
+        self
+    }
+
+    /// What the shelter over them needs mended, and the nearest one in sight that nobody uses, with
+    /// the good poles in it.
+    #[inline]
+    pub fn with_wear(mut self, mend: Roof, old_poles: Option<(PointCm, Kg)>) -> Self {
+        (self.mend, self.old_poles) = (mend, old_poles);
         self
     }
 
@@ -3228,11 +3240,11 @@ fn shelter_work(
 
 /// Bark they could still take home for the shelter they are closing: what it lacks, or as much as
 /// they can carry.
-fn sheets_wanted(view: &ForagerView<'_>) -> i32 {
+fn sheets_wanted(view: &ForagerView<'_>, roof: &Roof) -> i32 {
     let (config, person) = (view.config, view.person);
     let load = stick_load(config, person).0 * config.bark_cm_per_kg.0;
-    if view.roof.better && bark_peels(config, view.minute) {
-        view.roof.bark.0.min(load) - person.bark.0
+    if (roof.better || roof.mends) && bark_peels(config, view.minute) {
+        roof.bark.0.min(load) - person.bark.0
     } else {
         0
     }
@@ -3246,33 +3258,52 @@ fn expected_trunks(view: &ForagerView<'_>, id: usize) -> i32 {
     }
 }
 
-/// Making the shelter over them the next kind they know. They set about it once the food it saves
-/// at night, the work on the next shelter that it puts off by lasting longer, and the comfort it
-/// gives are worth more than what it takes.
+/// Making the shelter over them the next kind they know, or mending it. They set about it once the
+/// food it saves at night, the work on the next shelter that it puts off by lasting longer, and the
+/// comfort it gives are worth more than what it takes.
 fn better_work(
     view: &ForagerView<'_>,
+    roof: Roof,
     speed: i32,
     kcache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
     first_tri: &mut Option<Option<usize>>,
 ) -> Option<TaskChoice> {
-    let (config, person, roof) = (view.config, view.person, view.roof);
+    let (config, person) = (view.config, view.person);
     let (skills, tier) = (&person.skills, roof.tier);
-    if !roof.better || roof.others_at_it || person.move_to.is_some() || skills.wood_rate <= 0 {
+    if !(roof.better || roof.mends)
+        || roof.others_at_it
+        || person.move_to.is_some()
+        || skills.wood_rate <= 0
+    {
         return None;
     }
-    let job = Job::Better {
-        tier,
-        sleeps: roof.to,
+    let (job, building, going, fetching) = if roof.mends {
+        (
+            Job::Mend { ties: roof.ties },
+            ActionReason::MendingAShelter(tier),
+            ActionReason::GoingHomeToMend(tier),
+            ActionReason::FetchingPolesToMend(tier),
+        )
+    } else {
+        (
+            Job::Better {
+                tier,
+                sleeps: roof.to,
+            },
+            ActionReason::ImprovingAShelter(tier),
+            ActionReason::GoingHomeToImprove(tier),
+            ActionReason::FetchingPolesToImprove(tier),
+        )
     };
     let build = || {
         if at_hearth(person) {
             TaskChoice {
                 kind: TaskKind::Build,
-                ..TaskChoice::rest(ActionReason::ImprovingAShelter(tier))
+                ..TaskChoice::rest(building)
             }
         } else {
-            TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToImprove(tier))
+            TaskChoice::walk_to(person.hearth, going)
         }
     };
     if roof.begun && at_hearth(person) && (person.bark.0 > 0 || person.log > 0) {
@@ -3349,7 +3380,7 @@ fn better_work(
     if roof.ready > 0 {
         return Some(build());
     }
-    let sheets = sheets_wanted(view);
+    let sheets = sheets_wanted(view, &roof);
     if sheets > 0 {
         let peel = match gear_step(view, Job::PeelSheets, speed, kcache, shared, first_tri) {
             GearStep::Ready => cut_fibre(view, trees, sheets, speed, kcache, shared, first_tri)
@@ -3386,7 +3417,7 @@ fn better_work(
         }
         if let Some(goal) = wood_goal(view, speed, kcache, shared, first_tri) {
             return Some(TaskChoice {
-                reason: ActionReason::FetchingPolesToImprove(tier),
+                reason: fetching,
                 ..goal
             });
         }
@@ -3467,20 +3498,34 @@ fn wood_goal(
     let person = view.person;
     let expected = |id: usize| expected_wood(view, id);
     let trees = PlaceKind::WoodStand;
-    nearest_stand(view, trees, speed, expected, kcache, shared, first_tri).map(|(id, _)| {
-        work_at(
-            view,
-            id,
-            TaskKind::Gather,
-            if person.trip_wood.0 > 0 {
-                ActionReason::FillingALoad
+    let reason = if person.trip_wood.0 > 0 {
+        ActionReason::FillingALoad
+    } else {
+        ActionReason::Gathering
+    };
+    let rate = person.skills.wood_rate;
+    let stand = nearest_stand(view, trees, speed, expected, kcache, shared, first_tri);
+    // The good poles of a shelter nobody uses, when that is no farther.
+    if let Some((at, poles)) = view.old_poles
+        && rate > 0
+        && can_visit(view, at, speed, &mut shared.height_cache)
+    {
+        let minutes = |from, to| estimate_minutes(view.config, from, to, speed, 0).0;
+        let there = minutes(person.position, at) + minutes(at, person.hearth);
+        if stand.is_none_or(|(_, trip)| there <= trip) {
+            return Some(if person.position == at {
+                TaskChoice {
+                    kind: TaskKind::Gather,
+                    production_per_hour: rate,
+                    expected_stock: poles.0,
+                    ..TaskChoice::rest(reason)
+                }
             } else {
-                ActionReason::Gathering
-            },
-            person.skills.wood_rate,
-            expected(id),
-        )
-    })
+                TaskChoice::walk_to(at, reason)
+            });
+        }
+    }
+    stand.map(|(id, _)| work_at(view, id, TaskKind::Gather, reason, rate, expected(id)))
 }
 
 fn non_walker_task(view: &ForagerView<'_>, severe: bool) -> TaskChoice {
@@ -3748,7 +3793,12 @@ pub fn decide_task_with_workspace(
     if person.log > 0 && !at_hearth(person) {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingALogHome);
     }
-    if person.bark.0 > 0 && !at_hearth(person) && sheets_wanted(view) <= 0 {
+    let bark_for = if view.mend.begun {
+        &view.mend
+    } else {
+        &view.roof
+    };
+    if person.bark.0 > 0 && !at_hearth(person) && sheets_wanted(view, bark_for) <= 0 {
         return TaskChoice::walk_to(person.hearth, ActionReason::TakingBarkHome);
     }
     if !person.hungry && carrying_full_load(view.config, person) && !at_hearth(person) {
@@ -3855,7 +3905,9 @@ pub fn decide_task_with_workspace(
         && !person.short_of_wood
         && family == 0
         && !raw
-        && let Some(better) = better_work(view, speed, kcache, shared, &mut first_tri)
+        && let Some(better) = [view.roof, view.mend]
+            .into_iter()
+            .find_map(|roof| better_work(view, roof, speed, kcache, shared, &mut first_tri))
     {
         return better;
     }

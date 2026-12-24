@@ -82,6 +82,7 @@ const SIZES_BY_NAME: &[&str] = &[
     "trap_wood",
     "spear_wood",
     "fell_wood",
+    "hut_fall_per_mille",
     "wood_load",
     "wood_armful",
     "logs_per_tree",
@@ -156,6 +157,8 @@ const TIME_WORDS: &[&str] = &[
 const CONSTANTS: &[(&str, &str, Clock)] = &[
     ("asking.rs", "SETS_OUT_FROM", Day),
     ("asking.rs", "WAITS_AFTER_DUSK", Day),
+    ("burial.rs", "SPELL_MINUTES", Day),
+    ("burial.rs", "DAY_OF_WORK", Day),
     ("comfort.rs", "NIGHTS", Day),
     ("comfort.rs", "NIGHT_MINUTES", Day),
     ("comfort.rs", "WORTH_MINUTES", Day),

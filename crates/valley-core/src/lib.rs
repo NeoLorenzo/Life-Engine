@@ -68,6 +68,7 @@ pub mod wake;
 pub mod water;
 pub mod ways;
 pub mod weapons;
+pub mod wear;
 pub mod work;
 pub mod world;
 pub mod wounds;

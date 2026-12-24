@@ -12,6 +12,7 @@ use crate::goods::{Flesh, food_hanging};
 use crate::ground::Ground;
 use crate::pick::Drawn;
 use crate::plants::{PlantKind, PlantState};
+use crate::ruin::{BARK, LOGS, POLES, TIES};
 use crate::shelter;
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 use crate::traps::TrapSnap;
@@ -107,6 +108,15 @@ fn part(plot: &Plot, z: f32, half: Vec2) -> Plot {
         mid: plot.at(0.0, z),
         way: plot.way,
         half,
+    }
+}
+
+/// How long ago something was, in whole days.
+fn days_ago(days: f32) -> String {
+    match days as i32 {
+        ..=0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        n => format!("{n} days ago"),
     }
 }
 
@@ -583,7 +593,43 @@ impl Scene<'_> {
                     line("Cover", leaves(share * hut.cover_kg as f32));
                     line("Covered", format!("{:.0}%", share * 100.0));
                 }
+                if let Some(ruin) = hut.ruin {
+                    line("Came down", days_ago(ruin.days));
+                    line("Poles left", kilos(hut.wood_kg as f32));
+                    if hut.whole[0] > 0.0 {
+                        line("Bark left", format!("{:.0} m²", hut.bark_m2));
+                    }
+                    if hut.whole[1] > 0.0 {
+                        line("Logs left", hut.logs.to_string());
+                    }
+                    line("Built by", of(hut.builder_id));
+                    return Some(Facts {
+                        title: format!("Fallen {}", kind_name(hut.tier).to_lowercase()),
+                        short: days_ago(ruin.days),
+                        lines,
+                    });
+                }
                 let (now, will) = (hut.now(), hut.will());
+                if now.is_some() {
+                    let wear = &hut.wear;
+                    for (what, k, there) in [
+                        ("Poles gone bad", POLES, true),
+                        ("Ties gone loose", TIES, true),
+                        ("Bark split", BARK, hut.whole[0] > 0.0),
+                        ("Posts rotted", LOGS, hut.whole[1] > 0.0),
+                    ] {
+                        if there {
+                            line(what, format!("{:.0}%", wear.bad[k] * 100.0));
+                        }
+                    }
+                    if let Some(up) = wear.mending {
+                        line("Being mended", format!("{:.0}% done", up * 100.0));
+                    }
+                    let new = wear.renewed.into_iter().fold(0.0, f32::max);
+                    if new > 0.0 {
+                        line("Mended so far", format!("{:.0}% new parts", new * 100.0));
+                    }
+                }
                 if hut.becomes != hut.tier {
                     line("Becomes", kind_name(will.tier).to_string());
                 }
@@ -857,7 +903,8 @@ mod tests {
         let mut state = valley_core::engine::create_valley_with_shore(cfg, true).expect("valley");
         let bed = crate::snapshot::take_bed(&mut state);
         let mut workspace = valley_core::engine::ValleyWorkspace::for_valley(&state);
-        let noon = valley_core::units::Minute(3 * 1_440 + 720);
+        // Later they have closed all their shelters, or used the poles of the open ones again.
+        let noon = valley_core::units::Minute(1_440 + 720);
         valley_core::engine::advance_valley_with_cache(&mut state, noon, &mut workspace);
         let world = crate::snapshot::extract_static_world(1, &state, bed);
         let mut seen = crate::plants::PlantsSeen::new(&state);

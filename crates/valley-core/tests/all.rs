@@ -36,4 +36,5 @@ mod timings;
 mod traps;
 mod trunks;
 mod wading;
+mod wear;
 mod wounds;

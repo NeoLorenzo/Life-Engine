@@ -9,13 +9,16 @@ use valley_core::engine::{
     Forager, ValleyEvent, ValleyState, ValleyWorkspace, advance_valley_with_cache,
 };
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
-use valley_core::huts::{Hut, Tier, hut_leaves, hut_ties, hut_wood, settle_places};
+use valley_core::huts::{
+    Hut, Tier, hut_leaves, hut_ties, hut_wood, parts, settle_places, stand_days,
+};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;
 use valley_core::lore::{Lore, Skill, SkillSet};
 use valley_core::nature::Sex;
 use valley_core::shelter_ideas::notice_shelters;
 use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
+use valley_core::wear::Stuff;
 
 /// A whole shelter at the hearth of `id`, who knows how to make one, with all its leaves.
 pub fn give_shelter(s: &mut ValleyState, id: usize, sleeps: i32) -> usize {
@@ -41,6 +44,10 @@ pub fn give_shelter(s: &mut ValleyState, id: usize, sleeps: i32) -> usize {
         leaves,
         begun_minute: s.minute,
         abandoned_minute: None,
+        worn: Stuff::default(),
+        mending: None,
+        renewed: Stuff::default(),
+        fallen: None,
     });
     s.totals.initial_wood += i64::from(wood.0);
     s.totals.gathered_leaves += i64::from(leaves.0);
@@ -50,6 +57,38 @@ pub fn give_shelter(s: &mut ValleyState, id: usize, sleeps: i32) -> usize {
     s.totals.cord.strips_tied += i64::from(ties.0);
     settle_places(s, hearth);
     hut
+}
+
+/// Makes `hut` a whole shelter of this kind.
+pub fn make_it(s: &mut ValleyState, hut: usize, tier: Tier) {
+    let whole = parts(&s.config, tier, s.huts[hut].sleeps);
+    let h = &mut s.huts[hut];
+    s.totals.initial_wood += i64::from(whole.wood.0 - h.wood.0);
+    s.totals.initial_logs += i64::from(whole.logs - h.logs);
+    let (ties, bark) = (
+        i64::from(whole.ties.0 - h.ties.0),
+        i64::from(whole.bark.0 - h.bark.0),
+    );
+    s.totals.cord.bark_cut += ties + bark;
+    s.totals.cord.bark_regrown += ties + bark;
+    s.totals.cord.strips_tied += ties;
+    (h.tier, h.becomes) = (tier, tier);
+    (h.wood, h.ties) = (whole.wood, whole.ties);
+    (h.bark, h.logs) = (whole.bark, whole.logs);
+}
+
+/// Makes `hut` one that was begun `days` ago, and nobody mended since.
+pub fn grow_old(s: &mut ValleyState, hut: usize, days: i64) {
+    let whole = parts(&s.config, s.huts[hut].tier, s.huts[hut].sleeps);
+    let lasts = i64::from(stand_days(&s.config, s.huts[hut].tier));
+    let gone = |part: i32| (i64::from(part) * 500 * days / (1_000 * lasts)) as i32;
+    s.huts[hut].begun_minute = Minute((s.minute.0 / MINUTES_PER_DAY - days) * MINUTES_PER_DAY);
+    s.huts[hut].worn = Stuff {
+        wood: Kg(gone(whole.wood.0)),
+        ties: Cm(gone(whole.ties.0)),
+        bark: Cm(gone(whole.bark.0)),
+        logs: gone(whole.logs),
+    };
 }
 
 pub const HOUR: i64 = 60;
