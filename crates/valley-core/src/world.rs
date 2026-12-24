@@ -2,7 +2,7 @@
 //! seasonal crops, fish growth, lifecycle events, campfires, and mid-sleep rate updates
 //! ported from `archive/ts-browser-life19:src/valley/world.ts`.
 
-use crate::body::first_threshold_minute_map;
+use crate::body::first_threshold_minute_for_nature_map;
 use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
 use crate::carcass::age_carcasses;
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
@@ -26,7 +26,6 @@ use crate::huts::weather_huts;
 use crate::kin::fire_warms;
 use crate::leaves::{crush_beds_and_covers, night_rate};
 use crate::lifecycle::lifecycle;
-use crate::nature::person_config;
 use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
 use crate::store_tiers::think_of_stores;
@@ -263,9 +262,8 @@ pub(crate) fn world_wake_with_workspace(
         }
         let fire = fire_warms(&state.foragers, &state.groups, &state.foragers[id]);
         let sheltered = state.sheltered_at(id);
-        let pcfg = person_config(&state.config, &state.foragers[id].nature);
         let task = state.foragers[id].task.as_ref().unwrap();
-        let rate = night_rate(state, &pcfg, id, task.kind, daylight, fire);
+        let rate = night_rate(state, id, task.kind, daylight, fire);
         let previous = task
             .rate_changes
             .last()
@@ -283,7 +281,12 @@ pub(crate) fn world_wake_with_workspace(
                 energy_per_hour: rate,
             }));
             let end_minute = task.end_minute;
-            let threshold = first_threshold_minute_map(&pcfg, task, Some(&state.body_routes));
+            let threshold = first_threshold_minute_for_nature_map(
+                &state.config,
+                &state.foragers[id].nature,
+                state.foragers[id].task.as_ref().unwrap(),
+                Some(&state.body_routes),
+            );
             state
                 .queue
                 .cancel_person(id as u32, Some(WakeKind::Threshold));

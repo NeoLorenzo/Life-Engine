@@ -5,7 +5,7 @@ use crate::body::TIME_UNITS_PER_MINUTE;
 use crate::config::ValleyConfig;
 use crate::cooking::Structure;
 use crate::huts::Tier;
-use crate::nature::{PersonNature, person_config};
+use crate::nature::{EnergyRates, PersonNature};
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 
 /// Task kinds corresponding 1:1 to TypeScript `TaskKind`.
@@ -97,6 +97,8 @@ pub enum ActionReason {
     OutForAWalk,
     Visiting,
     GoingHomeToRest,
+    GoingToAskForHelp,
+    AskingForHelp,
     /// Stopped halfway through a ford, and out of it before anything else.
     WadingAshore,
     TakingALoadHome,
@@ -435,6 +437,29 @@ pub(crate) fn loaded_speed(config: &ValleyConfig, body: Kg, unladen: Cm, load_ma
     Cm(1.max(speed as i32))
 }
 
+/// Hourly sleep energy cost for derived [`EnergyRates`] without cloning [`ValleyConfig`].
+#[inline]
+pub(crate) const fn sleep_cost_of_rates(rates: &EnergyRates, warmth: Option<Warmth>) -> Kcal {
+    match warmth {
+        Some(Warmth::Fire) => rates.fire_sleep_kcal_per_hour,
+        Some(Warmth::Hut) => rates.hut_sleep_kcal_per_hour,
+        Some(Warmth::ClosedHut) => rates.closed_sleep_kcal_per_hour,
+        Some(Warmth::Cold) => rates.cold_sleep_kcal_per_hour,
+        Some(Warmth::FireAndHut) | None => rates.sleep_kcal_per_hour,
+    }
+}
+
+/// Hourly energy cost of sleeping, or of sitting up in the dark, using derived [`EnergyRates`].
+#[inline]
+pub(crate) fn night_cost_of_rates(rates: &EnergyRates, kind: TaskKind, warmth: Warmth) -> Kcal {
+    let asleep = sleep_cost_of_rates(rates, Some(warmth));
+    if kind == TaskKind::Sleep {
+        asleep
+    } else {
+        asleep.max(rates.rest_kcal_per_hour)
+    }
+}
+
 /// Hourly energy cost of sleeping, or of sitting up in the dark, which is never cheaper than
 /// resting by day and costs as much as sleep where the cold would.
 #[inline]
@@ -454,15 +479,15 @@ pub fn task_rates(
     kind: TaskKind,
     warmth: Warmth,
 ) -> TaskRates {
-    let personal = person_config(config, nature);
+    let rates = &nature.rates;
     let energy_per_hour = match kind {
-        TaskKind::Sleep => sleep_cost_of(&personal, Some(warmth)),
-        TaskKind::Walk => personal.walk_kcal_per_hour,
+        TaskKind::Sleep => sleep_cost_of_rates(rates, Some(warmth)),
+        TaskKind::Walk => rates.walk_kcal_per_hour,
         TaskKind::Pick | TaskKind::Nuts | TaskKind::Fish | TaskKind::Store => {
-            personal.pick_kcal_per_hour
+            rates.pick_kcal_per_hour
         }
-        TaskKind::Gather | TaskKind::Leaves | TaskKind::Strip => personal.gather_kcal_per_hour,
-        TaskKind::Cut => personal.chop_kcal_per_hour,
+        TaskKind::Gather | TaskKind::Leaves | TaskKind::Strip => rates.gather_kcal_per_hour,
+        TaskKind::Cut => rates.chop_kcal_per_hour,
         TaskKind::Make
         | TaskKind::Cook
         | TaskKind::Hang
@@ -475,17 +500,17 @@ pub fn task_rates(
         | TaskKind::Twist
         | TaskKind::Shape
         | TaskKind::Throw
-        | TaskKind::Butcher => personal.make_kcal_per_hour,
+        | TaskKind::Butcher => rates.make_kcal_per_hour,
         TaskKind::Rest
         | TaskKind::Wait
         | TaskKind::Drink
         | TaskKind::EatStore
-        | TaskKind::Carried => personal.rest_kcal_per_hour,
+        | TaskKind::Carried => rates.rest_kcal_per_hour,
     };
-    let activity = i64::from(personal.water_extra_ml_per_kcal.0)
-        * i64::from((energy_per_hour.0 - personal.rest_kcal_per_hour.0).max(0));
+    let activity = i64::from(config.water_extra_ml_per_kcal.0)
+        * i64::from((energy_per_hour.0 - rates.rest_kcal_per_hour.0).max(0));
     let water_per_hour =
-        Ml((i64::from(personal.water_base_ml_per_day.0).div_euclid(24) + activity) as i32);
+        Ml((i64::from(nature.water_base_ml_per_day.0).div_euclid(24) + activity) as i32);
     TaskRates {
         energy_per_hour,
         water_per_hour,
@@ -503,8 +528,8 @@ pub fn start_task(
     }
     let mut rates = task_rates(config, actor.nature, params.kind, params.warmth);
     if params.reason == ActionReason::ByTheFire {
-        let personal = person_config(config, actor.nature);
-        rates.energy_per_hour = night_cost_of(&personal, params.kind, params.warmth);
+        rates.energy_per_hour =
+            night_cost_of_rates(&actor.nature.rates, params.kind, params.warmth);
     }
     let active_load = load_of(actor);
     Ok(TaskRecord {

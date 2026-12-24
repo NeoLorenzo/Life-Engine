@@ -25,6 +25,7 @@ fn empty_meadow() -> ValleyState {
     for p in &mut s.foragers {
         p.alive = false;
     }
+    s.record_events = false; // nobody reads what happens in years
     s
 }
 

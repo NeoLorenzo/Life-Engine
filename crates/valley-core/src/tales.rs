@@ -439,6 +439,11 @@ impl Hearsay {
         swayed(own, told as i32, w.trust)
     }
 
+    /// Whether they were told of the food at a thicket.
+    pub(crate) fn tells_of(&self, place: usize) -> bool {
+        self.places.iter().any(|p| p.place == place)
+    }
+
     /// The food they expect at a thicket where they would count on `own`. `then` says what is
     /// there now of what was left there in a given minute.
     pub(crate) fn stock(&self, place: usize, own: i32, then: impl Fn(Minute, i32) -> i32) -> i32 {

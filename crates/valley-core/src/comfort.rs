@@ -167,8 +167,13 @@ pub(crate) fn feel_the_night(
 /// Work a day, in thousandths of a minute, that `gain` more comfort is worth to someone. The less
 /// they have, the more it is worth, and people high in neuroticism feel it more.
 pub(crate) fn worth(config: &ValleyConfig, person: &Forager, gain: i64) -> i64 {
+    worth_when(config, person, person.discomfort(), gain)
+}
+
+/// The same, were they to miss `discomfort`.
+fn worth_when(config: &ValleyConfig, person: &Forager, discomfort: i64, gain: i64) -> i64 {
     let felt = trait_factor(config.neuroticism_rule, person.nature.traits.neuroticism);
-    WORTH_MINUTES * gain * person.discomfort() * i64::from(felt) / (FULL * 1_000)
+    WORTH_MINUTES * gain * discomfort * i64::from(felt) / (FULL * 1_000)
 }
 
 /// What `kcal` an hour less lost to the cold is in comfort, for a grown body.
@@ -229,7 +234,6 @@ pub(crate) fn of_leaving(
     let loss = roof_part(Some((hut.tier, cover)), floor(hut.tier)) - after
         + warmer(config, wind_kcal_per_hour(config, person)) * i64::from(wind) / 1_000;
     let loss = loss.max(0);
-    let mut later = person.clone();
-    later.set_comfort(person.comfort().unwrap_or(FULL) - loss);
-    worth(config, &later, loss)
+    let later = (person.comfort().unwrap_or(FULL) - loss).clamp(0, FULL);
+    worth_when(config, person, FULL - later, loss)
 }

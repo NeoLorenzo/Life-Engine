@@ -215,10 +215,16 @@ pub fn fire_warms(foragers: &[Forager], groups: &[Group], person: &Forager) -> b
         Some(group_id) => groups[group_id].fire_lit,
         None => {
             person.warm
-                || parents_at_hearth(foragers, person).into_iter().any(|id| {
-                    let parent = &foragers[id];
-                    parent.group_id.is_none() && parent.warm
-                })
+                || [person.mother_id, person.father_id]
+                    .into_iter()
+                    .flatten()
+                    .any(|id| {
+                        let parent = &foragers[id];
+                        parent.alive
+                            && same_hearth(parent.hearth, person.hearth)
+                            && parent.group_id.is_none()
+                            && parent.warm
+                    })
         }
     }
 }

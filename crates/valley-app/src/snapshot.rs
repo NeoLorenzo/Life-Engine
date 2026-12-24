@@ -33,7 +33,7 @@ use valley_core::water::WaterGrid;
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
 use crate::evening::{EveningDetail, lap_of};
-use crate::fibre::{Fibre, STRIP_WIDE_M};
+use crate::fibre::Fibre;
 use crate::ground::Ground;
 use crate::hunt::HuntSnap;
 use crate::inspect::bed_name;
@@ -45,6 +45,7 @@ use crate::season::SkyParams;
 use crate::shelter::Shape;
 use crate::traps::{TrapSnap, traps_of};
 use crate::work::{Work, carrying_of};
+use crate::wound::STRIP_WIDE_M;
 use valley_core::weapons::Weapons;
 
 /// Minimap texture resolution (baked once per run).
@@ -1136,7 +1137,7 @@ pub fn extract_live_snapshot(
         deer: state.deer.clone(),
         traps: traps_of(state, half_cm),
         hunt: HuntSnap::of(state, half_cm),
-        fibre: Fibre::of(state),
+        fibre: Fibre::of(state, plants_seen),
         plant_changes,
         active_trails,
         followed,
@@ -1397,6 +1398,8 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Searching) => "Searching",
         Some(ActionReason::OutForAWalk) => "Out for a walk",
         Some(ActionReason::Visiting) => "Visiting another camp",
+        Some(ActionReason::GoingToAskForHelp) => "Going to ask for help",
+        Some(ActionReason::AskingForHelp) => "Asking for help",
         Some(ActionReason::GoingHomeToRest) => "Going home to rest",
         Some(ActionReason::WadingAshore) => "Wading ashore",
         Some(ActionReason::TakingALoadHome) => "Taking load home",

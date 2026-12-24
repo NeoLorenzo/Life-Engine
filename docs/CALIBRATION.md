@@ -1123,3 +1123,37 @@ Sources added for step 19.15:
 139. Morin and Winterhalder, 2024: running down prey. https://escholarship.org/content/qt09p20578/qt09p20578.pdf
 140. Making a point: wood- versus stone-tipped projectiles, Antiquity.
 141. Hawkes, O'Connell and Blurton Jones, 2014: more lessons from the Hadza about men's work.
+
+## Step 19.17: going to others for help, 2026-12-23
+
+People driven by hunger go to a camp they know of, ask, and may come to live there ([spec](DELTA_SPEC_ASKING_FOR_HELP.md)).
+
+| Quantity | Value | Source and range | Basis |
+| --- | --- | --- | --- |
+| Taking in people from elsewhere in hard times | The usual answer of someone of average kindness who is not hungry | Ju/'hoansi in hard times "would disperse and live with hxaro kin, contributing their hunting abilities and gaining the resources of their hosts" [142]; visits spread people over the food there was, and most visitors were brothers, sisters, parents or children of the hosts [143] | From sources that were read; the scale is a judgment |
+| How seldom a plea is refused | One yes is enough; each person answers for themselves | 1 of 218 Maasai asked in an experiment refused to help [144] | Read; cattle herders, not foragers |
+| Food for whoever asks | By the rules of step 19.1 | Mbendjele expect whoever has food to share it on demand [145] | Read |
+| Work in return | Firewood a guest gives pays off what they owe, at the time it takes to gather | Guests hunted for their hosts [142] | Judgment |
+| Sending guests away | Never | Only 14% of punishments among the Ju/'hoansi were aimed at able people who did not pull their weight, and one group of families was made to leave after months of tension [143] | Simplified: left out |
+| `guest_days` | 5 | Partners were lived with "for months at a time" [142] | Judgment: the least time; a guest stays as long as anybody in the household is hungry |
+| `fire_sight_cm` | 2.5 km | A candle at 2.6 km is as bright as the faintest star seen with the naked eye [146] | Calculated, not tested, and read as a search summary. A camp fire is far brighter, so this is cautious |
+| `help_watch_days`, `help_again_days`, `welcome_minutes`, `endure_rule` | 3; 5; 120; 500 ± 250 per unit | None found | Judgment |
+
+How far the smoke of a camp is seen by day was not found, so smoke is left out.
+
+Two valleys over two years (730 days, 40 founders, measured on `95dc155` before it was joined):
+
+| | Seed 3 before | Seed 3 after | Seed 5 before | Seed 5 after |
+| --- | --- | --- | --- | --- |
+| Starved, adults and children | 2 and 3 | 2 and 0 | 1 and 0 | 0 and 0 |
+| Other deaths | 25 | 26 | 16 | 16 |
+| Alive | 55 | 58 | 70 | 71 |
+| Biggest camp | 20 | 37 | 25 | 43 |
+
+Sources added for step 19.17:
+
+142. University of Utah on Wiessner and Huang: money and hunter-gatherers. https://attheu.utah.edu/facultystaff/money-hunter-gatherers/
+143. Wiessner, 2005: norm enforcement among the Ju/'hoansi Bushmen. https://doi.org/10.1007/s12110-005-1000-9
+144. Lightner, Pisor and Hagen, 2023: need-based transfers among the Maasai. https://anthro.vancouver.wsu.edu/documents/769/LightnerPisorHagen2023.pdf
+145. Lewis, 2019: sharing pleasures, on the Mbendjele. https://discovery.ucl.ac.uk/10177703/1/Lewis%202019%20Sharing_Pleasures_ch7.pdf
+146. Krisciunas and Carona, 2015: at what distance can the human eye detect a candle flame? Read as a search summary. https://arxiv.org/abs/1507.06270
