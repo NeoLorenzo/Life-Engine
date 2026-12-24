@@ -35,10 +35,20 @@ pub struct SkyLook {
     pub ice_mm: [f32; LAKES],
 }
 
-/// The lakes whose ice is drawn.
+/// Mesh body indices of the lakes whose ice is drawn, in the order of [`SkyLook::ice_mm`].
+/// `mesh.body[t]` indexes `terrain.water.bodies` (the same order as `state.fish`), whereas
+/// `Lake::body_id` holds `WaterBody::id`.
 pub fn lake_ids(state: &ValleyState) -> Vec<i32> {
     let lakes = state.sky.lakes.iter().take(LAKES);
-    lakes.map(|lake| lake.body_id).collect()
+    lakes
+        .map(|lake| {
+            state
+                .fish
+                .iter()
+                .position(|water| water.body_id == lake.body_id)
+                .map_or(-1, |idx| idx as i32)
+        })
+        .collect()
 }
 
 impl SkyLook {
@@ -232,6 +242,25 @@ mod tests {
             assert!(dull.sun_intensity < clear.sun_intensity * 0.1);
             let brighter = dull.sky_color[0] > clear.sky_color[0] + 0.02;
             assert_eq!(brighter, day, "{:?} {:?}", dull.sky_color, clear.sky_color);
+        }
+    }
+
+    #[test]
+    fn lake_ids_match_lake_triangles_in_the_mesh() {
+        let cfg = valley_core::config::ValleyConfig {
+            founders: 4,
+            ..valley_core::config::ValleyConfig::default()
+        }
+        .sized(valley_core::units::Cm(280_000));
+        let state = valley_core::engine::create_valley(cfg).expect("valley");
+        let ids = lake_ids(&state);
+        let mesh = &state.nav.mesh;
+        assert!(!ids.is_empty(), "expected at least one lake");
+        for &id in &ids {
+            assert!(id >= 0, "lake body_id not found in state.fish");
+            let has_tri = (0..mesh.triangles)
+                .any(|t| mesh.area[t] == valley_core::mesh::LAKE_AREA && mesh.body[t] == id);
+            assert!(has_tri, "mesh has no lake triangles for body index {id}");
         }
     }
 }

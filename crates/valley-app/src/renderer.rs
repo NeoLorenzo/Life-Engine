@@ -33,8 +33,8 @@ use crate::hares::{HareView, coat, draw_hares};
 use crate::hunt::draw_hunt;
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
-    Animator, Goal, PARTS, Tick, asleep_at, chop_reach_m, ease, lie_down, part_mesh, place_parts,
-    roast_turn, spell, step_m, work_spot,
+    Animator, Goal, PARTS, Part, Tick, asleep_at, chop_reach_m, ease, lie_down, part_mesh,
+    place_parts, roast_turn, spell, step_m, work_spot,
 };
 use crate::plants::{
     PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, is_felled, plant_meshes,
@@ -1215,6 +1215,7 @@ impl ValleyGpuState {
             plant_vb: None,
             line_pipeline,
             overlay_pipeline,
+            fall_pipeline,
             blit_pipeline,
             blit_layout,
             blit_sampler,

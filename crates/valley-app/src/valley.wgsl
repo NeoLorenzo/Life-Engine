@@ -138,7 +138,7 @@ fn snow_albedo(p: vec2<f32>) -> vec3<f32> {
 /// Millimetres of ice on the lake with this number, counted from 1.
 fn ice_of(lake: f32) -> f32 {
     let i = i32(lake + 0.5) - 1;
-    if (i < 0) {
+    if (i < 0 || i >= 64) {
         return 0.0;
     }
     return u.ice[i / 4][i & 3];
