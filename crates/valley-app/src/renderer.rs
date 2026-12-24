@@ -34,7 +34,7 @@ use crate::hunt::draw_hunt;
 use crate::inspect::Found;
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
-    Animator, Goal, PARTS, Part, Tick, asleep_at, chop_reach_m, ease, half_lying, lie_down,
+    Animator, Figure, Goal, PARTS, Part, Tick, asleep_at, chop_reach_m, ease, half_lying, lie_down,
     part_mesh, place_parts, roast_turn, spell, step_m, work_spot,
 };
 use crate::pick::Drawn;
@@ -170,7 +170,17 @@ pub struct FrameScratch {
     pub drawn: Drawn,
 }
 
+/// Depth of the water at a point, or `None` on land.
+pub fn water_depth_m(world: &StaticWorld, x: f32, z: f32) -> Option<f32> {
+    Shallows::of(world).depth_m(x, z)
+}
+
 impl FrameScratch {
+    /// Everyone as last drawn.
+    pub fn figures(&self) -> impl Iterator<Item = (usize, &Figure)> {
+        self.animator.iter()
+    }
+
     /// Where a person was last drawn, which for someone at work is beside the plant of their place.
     pub fn drawn_pos(&self, id: usize) -> Option<Vec3> {
         let slot = *self.person_slot_by_id.get(id)?;

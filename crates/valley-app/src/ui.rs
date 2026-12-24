@@ -37,6 +37,7 @@ use crate::snapshot::{
     FollowedDetail, LiveSnapshot, MINIMAP_SIZE, StaticWorld, age_label, death_cause_label,
     reason_label, task_label,
 };
+use crate::sound::{self, SoundOutput};
 
 // Crisp slate/charcoal dark mode palette (comfortable at both night and daylight).
 const PANEL_BG: Color32 = Color32::from_rgb(20, 24, 30);
@@ -59,7 +60,7 @@ const ACCENT_PLUM: Color32 = Color32::from_rgb(204, 136, 190);
 const ACCENT_COBALT: Color32 = Color32::from_rgb(116, 160, 234);
 const ACCENT_RUST: Color32 = Color32::from_rgb(228, 106, 112);
 
-const SPEED_PRESETS: [(&str, f64); 9] = [
+pub const SPEED_PRESETS: [(&str, f64); 9] = [
     ("Real time", REAL_TIME),
     ("1 min/s", 1.0),
     ("10 min/s", 10.0),
@@ -186,6 +187,7 @@ pub struct ValleyApp {
     /// What was just found, and until when it is marked.
     marked: Option<(Found, f64)>,
     screenshot: Option<ScreenshotState>,
+    sound: SoundOutput,
 }
 
 impl ValleyApp {
@@ -283,6 +285,11 @@ impl ValleyApp {
             marked: None,
             chosen: None,
             screenshot: ss_state,
+            sound: if is_screenshot {
+                SoundOutput::silent()
+            } else {
+                SoundOutput::start()
+            },
         }
     }
 
@@ -772,6 +779,7 @@ impl ValleyApp {
                         ui.toggle_value(&mut self.show_analytics_panel, "Analytics");
                         ui.toggle_value(&mut self.show_feed, "Events");
                         ui.toggle_value(&mut self.finder.open, "Find (G)");
+                        draw_volume(ui, &mut self.sound);
                     });
                 });
 
@@ -1951,8 +1959,36 @@ impl eframe::App for ValleyApp {
 
         self.draw_new_run_modal(&ctx);
 
+        if let (Some(world), Some(snap)) = (&self.world, &self.snap) {
+            self.sound.hear(&sound::Scene {
+                world,
+                snap,
+                people: &self.frame_scratch,
+                camera: &self.camera,
+                minute: self.display_minute,
+                pace: self.tick.pace,
+                dt,
+                paused: self.paused,
+            });
+        }
+
         // Keep frame loop silky smooth for animations, lighting flicker, and camera motion.
         ctx.request_repaint();
+    }
+}
+
+/// The loudspeaker, which mutes, and beside it how loud.
+fn draw_volume(ui: &mut Ui, sound: &mut SoundOutput) {
+    ui.separator();
+    ui.spacing_mut().slider_width = 64.0;
+    let slider = egui::Slider::new(&mut sound.volume, 0.0..=1.0).show_value(false);
+    if ui.add(slider).on_hover_text("Volume").changed() {
+        sound.muted = false;
+    }
+    let silent = sound.muted || sound.volume <= 0.0;
+    let label = if silent { "🔇" } else { "🔊" };
+    if ui.button(label).on_hover_text("Sound on or off").clicked() {
+        sound.muted = !sound.muted;
     }
 }
 

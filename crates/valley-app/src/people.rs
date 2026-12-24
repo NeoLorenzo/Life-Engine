@@ -2549,6 +2549,10 @@ impl Animator {
         self.people.get(&id)
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (usize, &Figure)> {
+        self.people.iter().map(|(&id, f)| (id, f))
+    }
+
     /// Start a new picture. `None` when nobody moves in it: while paused, and until the next still
     /// is due.
     pub fn begin(&mut self, tick: Tick) -> Option<Tick> {

@@ -564,6 +564,18 @@ pub fn is_felled(state: PlantState) -> bool {
 }
 
 impl PlantScene {
+    /// The standing trees within `reach` of `at` on the plan.
+    pub fn trees_near(&self, at: Vec3, reach: f32) -> impl Iterator<Item = &DrawnPlant> {
+        let away = move |p: Vec3| Vec2::new(p.x - at.x, p.z - at.z).length();
+        self.chunks
+            .iter()
+            .filter(move |c| away(c.center) < c.radius + reach)
+            .flat_map(|c| &c.ranges[..TREE_LOOKS])
+            .flat_map(|&(first, count)| &self.order[first as usize..(first + count) as usize])
+            .map(|&i| &self.plants[i as usize])
+            .filter(move |p| !is_felled(p.state) && away(p.pos) < reach)
+    }
+
     /// The scene and its instance buffer. Without a `ground` everything is taken to be level.
     pub fn new(plants: Vec<DrawnPlant>, ground: Option<&Ground<'_>>) -> (Self, Vec<f32>) {
         let cell = |p: &DrawnPlant| {

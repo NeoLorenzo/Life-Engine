@@ -31,6 +31,7 @@ mod settings;
 mod shelter;
 mod sim_thread;
 mod snapshot;
+mod sound;
 mod traps;
 mod tree;
 mod ui;
