@@ -189,7 +189,8 @@ their crops do, and a picked-over bush is still slow. A test checks this at 90, 
 Fish never had this mistake: lakes begin full, so their full rate is one people do meet. Nothing else is
 gathered at a rate that falls with what is left.
 
-Five years of 90 days, before and after this correction, with `examples/seasons_food.rs`:
+Five years of 90 days, before and after this correction, with `examples/seasons_food.rs`.
+Measured before shelters wore out bit by bit; not run again since:
 
 | | Seed 1 | Seed 2 | Seed 3 |
 |---|---|---|---|
