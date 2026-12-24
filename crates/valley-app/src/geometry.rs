@@ -218,17 +218,17 @@ impl ModelMeshData {
             center + Vec3::new(-half.x, half.y, half.z),
         ];
         // Front (+Z)
-        self.push_quad(p[4], p[7], p[6], p[5], color, mat_kind);
+        self.push_quad(p[5], p[6], p[7], p[4], color, mat_kind);
         // Back (-Z)
-        self.push_quad(p[1], p[2], p[3], p[0], color, mat_kind);
+        self.push_quad(p[0], p[3], p[2], p[1], color, mat_kind);
         // Right (+X)
-        self.push_quad(p[5], p[6], p[2], p[1], color, mat_kind);
+        self.push_quad(p[1], p[2], p[6], p[5], color, mat_kind);
         // Left (-X)
-        self.push_quad(p[0], p[3], p[7], p[4], color, mat_kind);
+        self.push_quad(p[4], p[7], p[3], p[0], color, mat_kind);
         // Top (+Y)
-        self.push_quad(p[7], p[3], p[2], p[6], color, mat_kind);
+        self.push_quad(p[6], p[2], p[3], p[7], color, mat_kind);
         // Bottom (-Y)
-        self.push_quad(p[0], p[4], p[5], p[1], color, mat_kind);
+        self.push_quad(p[1], p[5], p[4], p[0], color, mat_kind);
     }
 
     /// Oriented tapered cylindrical pole spanning from `a` to `b`.
@@ -261,13 +261,40 @@ impl ModelMeshData {
             let p10 = a + n1 * r0;
             let p01 = b + n0 * r1;
             let p11 = b + n1 * r1;
-            self.push_quad(p00, p01, p11, p10, color, mat_kind);
+            self.push_quad(p00, p10, p11, p01, color, mat_kind);
             if r1 > 0.001 {
-                self.push_tri(b, p11, p01, color, mat_kind);
+                self.push_tri(b, p01, p11, color, mat_kind);
             }
             if r0 > 0.001 {
-                self.push_tri(a, p00, p10, color, mat_kind);
+                self.push_tri(a, p10, p00, color, mat_kind);
             }
+        }
+    }
+}
+
+impl ModelMeshData {
+    /// A closed shape through rings: of each its middle, half its width and half its depth.
+    pub fn push_tube(&mut self, rings: &[[Vec3; 3]], sides: usize, color: [f32; 3]) {
+        let on = |[at, x, z]: [Vec3; 3], i: usize| {
+            // A flat side faces along each half axis when there are eight.
+            let (s, c) = (((i % sides) as f32 + 0.5) * TAU / sides as f32).sin_cos();
+            at + x * c + z * s
+        };
+        let [first, last] = [rings[0], rings[rings.len() - 1]];
+        let turned = first[1].cross(first[2]).dot(last[0] - first[0]) > 0.0;
+        let mut tri = |a: Vec3, b: Vec3, c: Vec3| {
+            let (b, c) = if turned { (b, c) } else { (c, b) };
+            self.push_tri(a, b, c, color, 0.0);
+        };
+        for i in 0..sides {
+            for pair in rings.windows(2) {
+                let (a, b) = (on(pair[0], i), on(pair[0], i + 1));
+                let (c, d) = (on(pair[1], i + 1), on(pair[1], i));
+                tri(a, b, c);
+                tri(a, c, d);
+            }
+            tri(first[0], on(first, i + 1), on(first, i));
+            tri(last[0], on(last, i), on(last, i + 1));
         }
     }
 }
@@ -430,4 +457,125 @@ pub fn mesh_flame() -> ModelMeshData {
         m.push_pole(waist, tip, r, 0.0, 6, color, 2.0);
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    /// How many of the closed shapes in a mesh there are, and how many the light falls on from
+    /// within.
+    fn inside_out(m: &ModelMeshData) -> (usize, usize) {
+        let v = m.floats.as_chunks::<MODEL_FLOATS_PER_VERT>().0;
+        let key = |v: &[f32; MODEL_FLOATS_PER_VERT]| {
+            [v[0], v[1], v[2]].map(|x| (x * 20_000.0).round() as i32)
+        };
+        let mut ids = BTreeMap::new();
+        let at: Vec<usize> = v
+            .iter()
+            .map(|v| {
+                let next = ids.len();
+                *ids.entry(key(v)).or_insert(next)
+            })
+            .collect();
+        // Corners that hang together.
+        let mut shape: Vec<usize> = (0..ids.len()).collect();
+        fn top(shape: &[usize], mut i: usize) -> usize {
+            while shape[i] != i {
+                i = shape[i];
+            }
+            i
+        }
+        for t in at.chunks(3) {
+            for j in [t[1], t[2]] {
+                let (a, b) = (top(&shape, t[0]), top(&shape, j));
+                shape[a.max(b)] = a.min(b);
+            }
+        }
+        let mut edges: BTreeMap<usize, BTreeMap<(usize, usize), usize>> = BTreeMap::new();
+        let mut volume: BTreeMap<usize, f32> = BTreeMap::new();
+        for (t, v) in at.chunks(3).zip(v.chunks(3)) {
+            let of = top(&shape, t[0]);
+            let p = [0, 1, 2].map(|i| Vec3::from_slice(&v[i]));
+            let across = (p[1] - p[0]).cross(p[2] - p[0]);
+            if across.length() < 1e-9 {
+                continue;
+            }
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *edges
+                    .entry(of)
+                    .or_default()
+                    .entry((a.min(b), a.max(b)))
+                    .or_default() += 1;
+            }
+            // Leaves are lit as if their crown were round.
+            let n: Vec3 = v.iter().map(|v| Vec3::from_slice(&v[3..])).sum();
+            let turned = across.dot(n).signum();
+            *volume.entry(of).or_default() += turned * across.dot(p[0]);
+        }
+        let closed = |of: &usize| edges[of].values().all(|n| *n == 2);
+        let closed: Vec<f32> = volume
+            .iter()
+            .filter(|(of, _)| closed(of))
+            .map(|v| *v.1)
+            .collect();
+        (closed.len(), closed.iter().filter(|v| **v < 0.0).count())
+    }
+
+    /// Of two sides in the same place only one shows, and which one can change from frame to frame.
+    #[test]
+    fn bark_has_a_side_of_each_colour() {
+        use crate::people::Part;
+        for part in [Part::Ribbon, Part::BarkRoll, Part::Tray] {
+            let mesh = crate::people::part_mesh(part);
+            let mut faces: Vec<(Vec<[i32; 3]>, [i32; 3])> = mesh
+                .floats
+                .chunks(30)
+                .map(|t| {
+                    let at = |v: &[f32]| [0, 1, 2].map(|i| (v[i] * 10_000.0).round() as i32);
+                    let mut corners: Vec<_> = t.chunks(10).map(at).collect();
+                    corners.sort_unstable();
+                    (corners, [6, 7, 8].map(|i| (t[i] * 255.0) as i32))
+                })
+                .collect();
+            faces.sort_unstable();
+            for two in faces.windows(2) {
+                assert!(two[0].0 != two[1].0 || two[0].1 == two[1].1, "{part:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn light_falls_on_the_outside_of_everything() {
+        let mut m = ModelMeshData::default();
+        let c = [1.0; 3];
+        m.push_pole(Vec3::ZERO, Vec3::new(0.3, -1.0, 0.2), 0.2, 0.1, 7, c, 0.0);
+        m.push_pole(Vec3::X, Vec3::new(3.0, 0.4, 0.2), 0.2, 0.0, 5, c, 0.0);
+        m.push_cylinder(Vec3::X * 5.0, 0.3, 0.2, 1.0, 6, c, 0.0);
+        m.push_cone(Vec3::X * 7.0, 0.3, 1.0, 6, c, 0.0);
+        m.push_blob(Vec3::X * 9.0, 0.3, 0.2, 0.4, 7, 4, c, 0.0);
+        m.push_box(Vec3::X * 11.0, Vec3::splat(0.3), c, 0.0);
+        let ring = |y: f32, r: f32| [Vec3::Y * y, Vec3::X * r, Vec3::Z * r];
+        m.push_tube(&[ring(-3.0, 0.1), ring(-2.0, 0.3), ring(-1.5, 0.2)], 8, c);
+        m.push_tube(&[ring(5.0, 0.1), ring(4.0, 0.3), ring(3.0, 0.2)], 8, c);
+        assert_eq!(inside_out(&m), (8, 0));
+        let mut wrong = Vec::new();
+        let parts = crate::people::PARTS.map(crate::people::part_mesh);
+        for (what, meshes) in [
+            ("part", parts.to_vec()),
+            ("thing", crate::goods::thing_meshes()),
+            ("plant", crate::plants::plant_meshes()),
+            ("fire", vec![mesh_hearth()]),
+        ] {
+            for (i, m) in meshes.iter().enumerate() {
+                let (all, bad) = inside_out(m);
+                if bad > 0 {
+                    wrong.push(format!("{what} {i}: {bad} of {all}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 }

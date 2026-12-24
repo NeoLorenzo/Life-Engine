@@ -178,6 +178,8 @@ pub struct PlantsSeen {
     food: Vec<i32>,
     /// Trees that were used, and stones that were taken.
     used: Vec<u32>,
+    /// By tree: cm of strip that were off it, and in which minute the last of them came off.
+    peeled: BTreeMap<usize, Vec<(i32, i64)>>,
 }
 
 impl PlantsSeen {
@@ -186,7 +188,24 @@ impl PlantsSeen {
             states: plant_states(state).collect(),
             food: state.stocks.food.clone(),
             used: used_plants(state),
+            peeled: BTreeMap::new(),
         }
+    }
+
+    /// Remembers when which part of a wound was made. The simulation only knows the last time.
+    pub fn peeled(&mut self, state: &ValleyState) -> &BTreeMap<usize, Vec<(i32, i64)>> {
+        let trees = &state.stocks.trees;
+        let bare = |i: usize| trees.get(&(i as u32)).is_some_and(|t| t.bark_taken > 0);
+        self.peeled.retain(|i, _| bare(*i));
+        for (&i, tree) in trees.iter().filter(|(_, t)| t.bark_taken > 0) {
+            let steps = self.peeled.entry(i as usize).or_default();
+            let off = steps.last().map_or(0, |s| s.0);
+            if tree.bark_taken != off {
+                steps.retain(|s| s.0 < tree.bark_taken);
+                steps.push((tree.bark_taken, tree.peeled.unwrap_or(state.minute).0));
+            }
+        }
+        &self.peeled
     }
 
     /// Lists what has changed since the last call as `(index, new state)`. Only bushes whose food
@@ -494,7 +513,7 @@ fn roll_of(plant: &DrawnPlant, k: u32) -> f32 {
 }
 
 /// The way the plant is turned about its foot.
-fn yaw_of(plant: &DrawnPlant) -> f32 {
+pub fn yaw_of(plant: &DrawnPlant) -> f32 {
     roll_of(plant, 1) * std::f32::consts::TAU
 }
 
@@ -525,11 +544,16 @@ fn instance(plant: &DrawnPlant, look: usize) -> [f32; 8] {
     [x, y, z, yaw_of(plant), width, height, state, look]
 }
 
+/// How much taller than its mesh the plant is.
+pub fn tall_of(plant: &DrawnPlant) -> f32 {
+    plant.size * (0.88 + 0.24 * roll_of(plant, 2))
+}
+
 fn shape_of(plant: &DrawnPlant, look: usize) -> [f32; 4] {
     let roll = |k: u32| roll_of(plant, k);
     [
         plant.size,
-        plant.size * (0.88 + 0.24 * roll(2)),
+        tall_of(plant),
         state_value(plant.state),
         look as f32 + 0.9 * roll(3),
     ]

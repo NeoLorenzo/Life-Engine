@@ -32,7 +32,7 @@ use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
-use crate::fibre::{Fibre, STRIP_WIDE_M};
+use crate::fibre::Fibre;
 use crate::ground::Ground;
 use crate::hunt::HuntSnap;
 use crate::inspect::bed_name;
@@ -44,6 +44,7 @@ use crate::season::SkyParams;
 use crate::shelter::Shape;
 use crate::traps::{TrapSnap, traps_of};
 use crate::work::{Work, carrying_of};
+use crate::wound::STRIP_WIDE_M;
 use valley_core::weapons::Weapons;
 
 /// Minimap texture resolution (baked once per run).
@@ -1131,7 +1132,7 @@ pub fn extract_live_snapshot(
         deer: state.deer.clone(),
         traps: traps_of(state, half_cm),
         hunt: HuntSnap::of(state, half_cm),
-        fibre: Fibre::of(state),
+        fibre: Fibre::of(state, plants_seen),
         plant_changes,
         active_trails,
         followed,
