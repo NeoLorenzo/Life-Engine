@@ -716,6 +716,45 @@ fn a_father_fetches_a_toddler_left_where_their_mother_died() {
 }
 
 #[test]
+fn a_fed_parent_gathers_for_the_family_and_leaves_the_store_alone() {
+    let mut s = family(2, 45 * MINUTES_PER_DAY + 600);
+    let child = spawn_child(&mut s, 0, 1, 5_000);
+    for id in [0, 1, child] {
+        s.foragers[id].memory.own_knowledge().fill_all();
+        s.foragers[id].energy_kcal = s.foragers[id].nature.reserve_max_kcal;
+        s.foragers[id].hungry = false;
+        // Wood enough, stacked, so that nothing else comes first.
+        s.foragers[id].wood = s.foragers[id].nature.wood_stock_target;
+        s.foragers[id].stacked = s.foragers[id].wood;
+        s.foragers[id].short_of_wood = false;
+    }
+    // They have been around, and know where the bushes are.
+    for patch in 0..s.foragers[0].memory.known_patches.len() {
+        s.foragers[0].memory.learn_patch(&s.layout.places, patch);
+    }
+    let (day, _) = s.family_need(0, s.minute);
+    assert!(day > 0);
+    // Too little for three days, so there is food to get for the child.
+    let holder = s.foragers[0].household;
+    s.foragers[holder].store = nuts(day as i32);
+    s.foragers[holder].store_at = s.foragers[holder].hearth;
+    rebalance(&mut s);
+    let choice = decide_task(&s.local_view_of(0, s.minute));
+    assert_ne!(choice.kind, TaskKind::EatStore, "{:?}", choice.reason);
+    assert!(
+        matches!(
+            choice.reason,
+            ActionReason::GatheringFoodForTheFamily
+                | ActionReason::GatheringNuts
+                | ActionReason::DiggingRoots
+        ),
+        "{:?} {:?}",
+        choice.kind,
+        choice.reason
+    );
+}
+
+#[test]
 fn a_parent_does_not_go_back_for_a_bite_they_ate_on_the_way() {
     let s = family(2, 10 * 60);
     let mut parent = s.foragers[0].clone();
