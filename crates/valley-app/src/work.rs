@@ -1113,8 +1113,8 @@ mod tests {
         }
     }
 
-    /// Days on which people pick nuts to store, and berries and nuts to eat.
-    const RIPE: [i64; 2] = [12, 101];
+    /// Days from which on people pick berries, and nuts to store.
+    const RIPE: [i64; 2] = [9, 11];
 
     #[test]
     fn hands_fill_as_the_engine_says_minute_by_minute() {
