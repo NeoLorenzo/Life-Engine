@@ -836,7 +836,10 @@ pub fn tie_violations(config: &ValleyConfig, people: &[TiePerson], minute: Minut
             {
                 errors.push(format!("person {}: an impossible tie", p.id));
             }
+            // The dead forget nothing more, while the living go on forgetting them.
             if let Some(other) = people.iter().find(|o| o.id == other_id)
+                && p.alive
+                && other.alive
                 && let Some(&theirs) = other.ties.get(&p.id)
                 && theirs.familiarity_remainder == tie.familiarity_remainder
                 && (theirs.familiarity != tie.familiarity
@@ -973,6 +976,23 @@ mod tests {
         let mut walk_task = again.clone();
         walk_task.kind = TaskKind::Walk;
         assert!(count_together(&c, &mut people, 0, Some(&walk_task), &[1], Minute(640)).is_empty());
+    }
+
+    #[test]
+    fn only_the_living_must_agree_on_their_time_together() {
+        let c = ValleyConfig::flat_land();
+        let mut people = vec![person(0, Sex::Female), person(1, Sex::Male)];
+        for (id, familiarity) in [(0, 58_476), (1, 104_604)] {
+            let tie = Tie {
+                familiarity,
+                familiarity_remainder: 92_408,
+                ..NO_TIE
+            };
+            know(&mut people, id, 1 - id, tie);
+        }
+        assert_eq!(tie_violations(&c, &people, Minute(600)).len(), 2);
+        people[1].alive = false;
+        assert_eq!(tie_violations(&c, &people, Minute(600)), [""; 0]);
     }
 
     #[test]
