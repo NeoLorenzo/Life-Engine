@@ -58,7 +58,7 @@ it. A tale is never changed on the way: there are no lies and no mistakes in thi
   What they saw themselves stays apart and is never overwritten.
 - *Skills.* The rule in `lore.rs` stays the only one. In the dark it now asks that both sit at the
   same fire, and someone who has heard that the other can do a thing asks to be shown that thing first.
-  The chance an hour is the same as before.
+  The chance an hour is the same as before. An afternoon side by side that ends at dusk counts as by day.
 - *Ties.* Sitting together counts as time together, as it always has.
 - *Regard.* Hearing that somebody gave, or came to a skill, is worth some minutes of acquaintance with them, and hearing
   that they refused costs as many. It fades the better the two know each other. It sways whom people

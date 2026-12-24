@@ -1157,3 +1157,46 @@ Sources added for step 19.17:
 144. Lightner, Pisor and Hagen, 2023: need-based transfers among the Maasai. https://anthro.vancouver.wsu.edu/documents/769/LightnerPisorHagen2023.pdf
 145. Lewis, 2019: sharing pleasures, on the Mbendjele. https://discovery.ucl.ac.uk/10177703/1/Lewis%202019%20Sharing_Pleasures_ch7.pdf
 146. Krisciunas and Carona, 2015: at what distance can the human eye detect a candle flame? Read as a search summary. https://arxiv.org/abs/1507.06270
+
+## Evenings by the fire, 2026-12-24
+
+After dark people go and sit at one fire, their own camp's or another's, and tell each other what happened ([spec](DELTA_SPEC_EVENINGS.md)). Wiessner's paper itself was not read (it is behind a check for robots): her figures come from the press release and a review [147, 148].
+
+| Quantity | Value | Source and range | Basis |
+| --- | --- | --- | --- |
+| Who sits together | Families keep their hearth; whoever likes the company at another fire better goes there | Ju/'hoansi hearths are one for each family, and people often gathered at one of them at night, up to 15 on most nights [147] | Read; how strongly company draws is a judgment |
+| What is told at night | See below | Stories 81%, complaints and gossip 7%, economic matters 4%; by day 6%, 34% and 31% [147] | Read |
+| Whom stories are about | People they know, living and dead | Mostly known people: hunts, marriages, births, getting lost, disputes, travels; told by men and women [147, 148] | Read |
+| When people go to sleep | As before this step: 459 minutes asleep | 5.7 to 7.1 hours asleep, from about 3.3 hours after sunset (sources of step 17.3) | Read |
+| How much there is to tell, and for how many days it is news | Death 100, 360 days; birth 100, 120; hunt 100, 30; journey 60, 20; gave or refused 40, 20; new skill 20, 10; catch 10, 3; picking 8, 2 | Set until people outweigh food, as above | Judgment |
+| `tale_minutes` | 12, half to one and a half times | None found; Wiessner counted only talks of more than 20 to 30 minutes, which may hold several tales | Judgment |
+| `hearsay_trust_per_mille` | 700, again for each further mouth | None found | Judgment |
+| `tales_remembered`; what a good or bad word is worth | 60; 120 minutes of acquaintance | None found | Judgment |
+
+Agta camps with more good storytellers cooperate more, and good storytellers are named nearly twice as often as people to live with [149]. Nothing in the simulation says so: it is something to look for.
+
+**Six valleys (seeds 1 to 6), without evenings (`4694c8b`) and with them:**
+
+| | 90 days, without | 90 days, with | 3 years, without | 3 years, with |
+| --- | --- | --- | --- | --- |
+| Alive, all six | 256 | 254 | 148 | 138 |
+| Starved, all six | 0 | 1 | 253 | 253 |
+| Minutes asleep; awake in the dark | 459; 288 | 458; 288 | 460; 280 | 460; 281 |
+| Minutes in the dark with four or more others within 3 m | 0 | 63 | 20 | 118 |
+| Skills of a grown-up | 12.5 | 10.5 | 21.0 | 20.7 |
+| People a grown-up has spent over 5 days with | 9.3 | 11.7 | 53.9 | 46.3 |
+| Wakes, all six | 2.16 million | 3.31 million | 54.0 million | 66.3 million |
+| Processor time, all six | 262 s | 225 s | 5,575 s | 5,603 s |
+| Peak memory, three valleys at once | 1,446 MB | 1,447 MB | 1,496 MB | 1,482 MB |
+
+- **Lives:** no difference that six valleys can show. Single valleys swing by up to 18 people either way.
+- **Skills spread a little slower at first.** People used to teach each other after dark from hearth to hearth, up to 20 m apart. Now they must sit at the same fire. With the old rule kept beside the gatherings a grown-up has 11.9 skills after 90 days. After three years there is no difference. The spread between valleys is wide (7 to 18 skills), so take these as rough.
+- **What is told over three years:** births, deaths, hunts, skills and journeys 72%, who gave or refused 17%, food 7%. In the first 90 days, when little has happened yet, it is about 40%, 31% and 26%. Gossip stays above Wiessner's 7%: there are no marriages, disputes or adventures to tell of, and no jokes.
+- **Stories outlive people:** after three years grown-ups hold tales of people now dead, passed on through up to seven mouths.
+- **Processor time** was measured on a busy computer: trust the wakes, not the seconds. How fast places with food become known was not measured.
+
+Sources added for this step:
+
+147. University of Utah on Wiessner, 2014, Embers of society: firelight talk among the Ju/'hoansi Bushmen. https://www.eurekalert.org/news-releases/518005 ; the paper, not read: https://doi.org/10.1073/pnas.1404212111
+148. Peaceful Societies, review of the same paper. https://peacefulsocieties.uncg.edu/?p=1001
+149. Smith et al., 2017: cooperation and the evolution of hunter-gatherer storytelling. https://pmc.ncbi.nlm.nih.gov/articles/PMC5717173
