@@ -230,6 +230,21 @@ impl Skill {
 /// What everybody has from the start, founder or born here, without finding it out.
 pub const ASSUMED: SkillSet = SkillSet::of(&[Skill::Fire]);
 
+/// What founders bring with them from those they grew up with: how to stay alive. Children born here
+/// learn it from the people around them.
+pub const BROUGHT: SkillSet = SkillSet::of(&[
+    Skill::Fire,
+    Skill::Spit,
+    Skill::Flakes,
+    Skill::Bark,
+    Skill::Cord,
+    Skill::DiggingStick,
+    Skill::FishSpear,
+    Skill::Spear,
+    Skill::LeanTo,
+    Skill::SoftSkins,
+]);
+
 /// A set of skills.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SkillSet(u64);
@@ -961,7 +976,10 @@ mod tests {
 
     /// A valley where every idea and every lesson catches on at once.
     fn quick() -> ValleyState {
-        let mut config = ValleyConfig::default();
+        let mut config = ValleyConfig {
+            founder_skills: ASSUMED,
+            ..ValleyConfig::default()
+        };
         for rule in &mut config.skill_rules {
             rule.idea_per_million = 1_000_000;
             rule.seen_per_mille = PerMille(1_000);

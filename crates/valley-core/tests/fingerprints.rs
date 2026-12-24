@@ -238,7 +238,7 @@ fn verify_recorded(rec: RecordedScenario, check_every_day: bool) {
             rec.days_per_year
         );
         // Those who arrive with every skill make axes to build huts with. Of those who arrive with
-        // fire and their hands, some come to an axe in this time and some do not.
+        // the usual skills, some come to an axe in this time and some do not.
         let skilled = matches!(
             rec.kind,
             ScenarioKind::Spread | ScenarioKind::Talent | ScenarioKind::Alike

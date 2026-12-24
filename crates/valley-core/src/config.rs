@@ -6,7 +6,7 @@
 
 use crate::ducks::DuckRules;
 use crate::geometry::{isqrt_u64, ring_of};
-use crate::lore::{ASSUMED, SKILL_RULES, Skill, SkillRule, SkillSet};
+use crate::lore::{ASSUMED, BROUGHT, SKILL_RULES, Skill, SkillRule, SkillSet};
 use crate::nets::NetRules;
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PerMille};
 use crate::wild_foods::WildFoods;
@@ -1018,7 +1018,7 @@ impl Default for ValleyConfig {
             soften_minutes: Minute(60),
             bed_skins: 10,
 
-            founder_skills: ASSUMED,
+            founder_skills: BROUGHT,
             skill_rules: SKILL_RULES,
             learns_from_age_milli: 4_000,
             spear_wood: Kg(2),

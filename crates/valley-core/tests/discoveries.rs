@@ -5,7 +5,7 @@ use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyRunner;
 use valley_core::forager::carrying_full_load;
 use valley_core::invariants::check_valley_invariants;
-use valley_core::lore::{How, Skill, SkillSet, first_found};
+use valley_core::lore::{ASSUMED, BROUGHT, How, Skill, SkillSet, first_found};
 use valley_core::tasks::TaskKind;
 use valley_core::units::{Cm, Kcal, Kg, Minute, PerMille};
 
@@ -14,10 +14,31 @@ fn settle(config: ValleyConfig) -> ValleyRunner {
     ValleyRunner::from_state(create_valley(config).unwrap())
 }
 
+/// Founders bring what keeps people alive, from those they grew up with.
+#[test]
+fn people_arrive_knowing_how_to_survive() {
+    let s = create_valley(ValleyConfig::default()).unwrap();
+    for p in &s.foragers {
+        assert_eq!(p.lore.known_set(), BROUGHT);
+        assert_eq!(p.lore.learned(Skill::LeanTo).unwrap().how, How::Start);
+        assert!(p.knows(Skill::FishSpear) && p.knows(Skill::Cord));
+        assert!(!p.knows(Skill::Traps) && !p.knows(Skill::Hunting));
+        assert_eq!((p.ideas(), p.known()), (0, 0));
+    }
+}
+
+/// People who know nothing but fire, as everybody born here does.
+fn with_fire_alone() -> ValleyConfig {
+    ValleyConfig {
+        founder_skills: ASSUMED,
+        ..ValleyConfig::default()
+    }
+}
+
 /// What an ape does with its bare body is no skill: everyone can. Fire is assumed.
 #[test]
-fn people_arrive_with_fire_and_what_a_bare_body_can_do() {
-    let s = create_valley(ValleyConfig::default()).unwrap();
+fn whoever_knows_fire_alone_does_what_a_bare_body_can_do() {
+    let s = create_valley(with_fire_alone()).unwrap();
     let skilled = create_valley(ValleyConfig::default().skilled()).unwrap();
     for (p, with_spear) in s.foragers.iter().zip(&skilled.foragers) {
         assert_eq!(p.lore.known_set(), SkillSet::of(&[Skill::Fire]));
@@ -29,9 +50,9 @@ fn people_arrive_with_fire_and_what_a_bare_body_can_do() {
     }
 }
 
-/// Somebody born in the valley can do from the start what the founders could.
+/// Somebody born in the valley has all but fire to learn, though their parents brought more.
 #[test]
-fn children_are_born_with_the_same() {
+fn children_are_born_with_fire_alone() {
     let mut s = settle(ValleyConfig::default());
     s.state.record_events = false; // a hundred days of them are gigabytes
     s.advance_days(100);
@@ -45,6 +66,7 @@ fn children_are_born_with_the_same() {
     for p in born {
         let fire = p.lore.learned(Skill::Fire).unwrap();
         assert_eq!((fire.how, fire.minute), (How::Start, p.birth_minute));
+        assert_eq!(p.lore.known_set(), ASSUMED);
     }
 }
 
@@ -58,7 +80,7 @@ fn every_skill_needs_only_skills_before_it() {
 
 #[test]
 fn nobody_does_what_they_do_not_know() {
-    let mut config = ValleyConfig::default();
+    let mut config = with_fire_alone();
     for rule in &mut config.skill_rules {
         rule.idea_per_million = 0;
     }
@@ -148,7 +170,7 @@ fn new_spear(config: ValleyConfig) {
 /// having, however slowly it comes.
 #[test]
 fn the_hungry_fish_by_hand_even_when_it_is_slow() {
-    let mut config = ValleyConfig::default().sized(Cm(300_000));
+    let mut config = with_fire_alone().sized(Cm(300_000));
     config.founders = 1;
     config.trap_idea_per_mille = PerMille(0);
     // Fish is all there is to eat.
