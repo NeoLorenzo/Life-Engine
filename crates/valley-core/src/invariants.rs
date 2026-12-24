@@ -468,7 +468,11 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         ));
     }
     let hunting = crate::weapons::faults(state);
-    for fault in hunting.into_iter().chain(crate::carcass::faults(state)) {
+    for fault in hunting
+        .into_iter()
+        .chain(crate::carcass::faults(state))
+        .chain(crate::burial::faults(state))
+    {
         violations.push(InvariantViolation::new(
             InvariantKind::HuntingConservation,
             fault,

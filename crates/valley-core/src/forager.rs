@@ -14,6 +14,7 @@ use crate::bank_search::{
     body_box, body_distance_bound, is_puddle, knows_bank_within, nearest_banks_scratch,
 };
 use crate::body::water_thresholds;
+use crate::burial::Duty;
 use crate::calendar::{day_of_year, days_to_window, dusk_minute, is_warm_half, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
@@ -190,6 +191,8 @@ pub struct ForagerView<'a> {
     roof: Roof,
     mend: Roof,
     old_poles: Option<(PointCm, Kg)>,
+    duty: Option<Duty>,
+    mourns: bool,
     hunt: Option<HuntSeen>,
     help_near: Vec<HelpNear>,
 }
@@ -239,6 +242,8 @@ impl<'a> ForagerView<'a> {
             roof: Roof::default(),
             mend: Roof::default(),
             old_poles: None,
+            duty: None,
+            mourns: false,
             hunt: None,
             help_near: Vec::new(),
             fire: HomeFire {
@@ -329,6 +334,13 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_wear(mut self, mend: Roof, old_poles: Option<(PointCm, Kg)>) -> Self {
         (self.mend, self.old_poles) = (mend, old_poles);
+        self
+    }
+
+    /// What they mean to do for one of the dead, and whether they mourn someone.
+    #[inline]
+    pub fn with_the_dead(mut self, duty: Option<Duty>, mourns: bool) -> Self {
+        (self.duty, self.mourns) = (duty, mourns);
         self
     }
 
@@ -3438,6 +3450,30 @@ fn better_work(
     }))
 }
 
+/// What they do next for one of the dead, by daylight.
+fn for_the_dead(
+    view: &ForagerView<'_>,
+    speed: i32,
+    height_cache: &mut BTreeMap<(i32, i32), i32>,
+) -> Option<TaskChoice> {
+    let duty = view.duty?;
+    if !can_visit(view, duty.at, speed, height_cache) {
+        return None;
+    }
+    Some(if duty.walk {
+        TaskChoice::walk_to(duty.at, duty.reason)
+    } else {
+        TaskChoice {
+            kind: if duty.reason == ActionReason::StandingAtAGrave {
+                TaskKind::Rest
+            } else {
+                TaskKind::Build
+            },
+            ..TaskChoice::rest(duty.reason)
+        }
+    })
+}
+
 /// Work someone gets done in a day on a thing that can wait for food and firewood, in minutes.
 const WORK_IN_A_DAY: i64 = 240;
 
@@ -3893,6 +3929,14 @@ pub fn decide_task_with_workspace(
         && !person.short_of_wood
         && family == 0
         && !raw
+        && let Some(duty) = for_the_dead(view, speed, &mut shared.height_cache)
+    {
+        return duty;
+    }
+    if !person.hungry
+        && !person.short_of_wood
+        && family == 0
+        && !raw
         && let Some(leaves) = leaf_work(view, speed, kcache, shared, &mut first_tri)
     {
         return leaves;
@@ -4018,7 +4062,9 @@ pub fn decide_task_with_workspace(
                 && person.spare_axe.is_some();
         }
 
-        if let Some(mut visit) = visit_choice(view, speed, &mut shared.height_cache) {
+        if !view.mourns
+            && let Some(mut visit) = visit_choice(view, speed, &mut shared.height_cache)
+        {
             visit.promote_spare_axe = promote_spare_axe;
             return visit;
         }
@@ -4077,7 +4123,9 @@ pub fn decide_task_with_workspace(
                 return c;
             }
         }
-        if let Some(mut practice) = practice_choice(view, speed, kcache, shared, &mut first_tri) {
+        if !view.mourns
+            && let Some(mut practice) = practice_choice(view, speed, kcache, shared, &mut first_tri)
+        {
             practice.promote_spare_axe = promote_spare_axe;
             return practice;
         }
@@ -4086,7 +4134,9 @@ pub fn decide_task_with_workspace(
             c.promote_spare_axe = promote_spare_axe;
             return c;
         }
-        if let Some(mut walk) = leisure_walk(view, speed, kcache, shared) {
+        if !view.mourns
+            && let Some(mut walk) = leisure_walk(view, speed, kcache, shared)
+        {
             walk.promote_spare_axe = promote_spare_axe;
             return walk;
         }

@@ -10,6 +10,7 @@ use crate::axes::{
     WornEvent,
 };
 use crate::body::{BodyRoute, energy_at_map, water_at_map};
+use crate::burial::{duty_of, mourns};
 use crate::calendar::{day_of, minute_of_day, year_of};
 use crate::carcass::Carcasses;
 use crate::clock::{WakeKind, WakePhase, WakeQueue};
@@ -294,6 +295,7 @@ pub enum ValleyEvent {
     Abandon(AbandonEvent),
     Fall(FallEvent),
     Mended(crate::wear::MendedEvent),
+    Buried(crate::burial::BuriedEvent),
     Stored(StoredEvent),
     FromStore {
         minute: Minute,
@@ -353,6 +355,7 @@ impl ValleyEvent {
             Self::Abandon(e) => Some(e.forager_id),
             Self::Fall(e) => Some(e.builder_id),
             Self::Mended(e) => Some(e.forager_id),
+            Self::Buried(e) => e.by.first().copied(),
             Self::Stored(e) => Some(e.forager_id),
             Self::FromStore { forager_id, .. } => Some(*forager_id),
             Self::StoreSpoiled(e) => Some(e.forager_id),
@@ -1041,6 +1044,8 @@ pub struct ValleyState {
     pub traps: Traps,
     /// Deer that people killed, where they fell.
     pub carcasses: Carcasses,
+    /// People who died, in that order, and their graves.
+    pub dead: Vec<crate::burial::Dead>,
     /// Spears and arrows, and what they were thrown or shot at.
     pub arms: crate::weapons::Arms,
     pub stocks: PlaceStocks,
@@ -1477,6 +1482,7 @@ impl ValleyState {
         .with_skin_work(skin_work(self, id, firelight))
         .with_roof(roof_of(self, id, minute))
         .with_wear(mend_of(self, id, minute), old_poles(self, id))
+        .with_the_dead(duty_of(self, id, minute), mourns(self, id, minute))
         .with_hunt(crate::hunting::hunt_seen(self, id, minute))
         .with_help_near(crate::asking::help_near(self, id, minute))
     }
@@ -2066,6 +2072,7 @@ fn settle_valley(
         deer,
         traps: Traps::default(),
         carcasses: Carcasses::default(),
+        dead: Vec::new(),
         arms: crate::weapons::Arms::default(),
         stocks,
         foragers,
@@ -2903,6 +2910,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     state.traps.digest(&mut |v| combined_h.write_i64(v));
     state.arms.digest(&mut |v| combined_h.write_i64(v));
     state.carcasses.digest(&mut |v| combined_h.write_i64(v));
+    crate::burial::digest(state, &mut |v| combined_h.write_i64(v));
     for person in &state.foragers {
         person.skins.digest(&mut |v| combined_h.write_i64(v));
         person.lore.digest(&mut |v| combined_h.write_i64(v));

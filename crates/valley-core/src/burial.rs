@@ -212,7 +212,10 @@ fn clear(state: &ValleyState, p: PointCm) -> bool {
     let limit = state.config.valley_size_cm.0 - GRAVE_ROOM_CM;
     p.x.0.min(p.y.0) >= GRAVE_ROOM_CM
         && p.x.0.max(p.y.0) <= limit
-        && state.foragers.iter().all(|o| !o.alive || far(o.hearth, away))
+        && state
+            .foragers
+            .iter()
+            .all(|o| !o.alive || far(o.hearth, away))
         && state
             .dead
             .iter()
@@ -296,7 +299,8 @@ fn way_of(state: &ValleyState, id: usize, dead: &Dead) -> (Way, i64) {
         return pit;
     }
     // They have to gather the wood again.
-    let wood = i64::from(config.grave_cover_wood.0) * 60 / i64::from(person.skills.wood_rate.max(1));
+    let wood =
+        i64::from(config.grave_cover_wood.0) * 60 / i64::from(person.skills.wood_rate.max(1));
     let cover = minutes(Way::Cover);
     if cover + wood < pit.1 {
         (Way::Cover, cover)
@@ -449,7 +453,11 @@ pub(crate) fn work_at_grave(
     if task.reason == ActionReason::StandingAtAGrave {
         let at = state.foragers[id].position;
         let here = |d: &&mut Dead| d.buried.is_some() && d.at == at && !d.stood.contains(&id);
-        state.dead.iter_mut().filter(here).for_each(|d| d.stood.push(id));
+        state
+            .dead
+            .iter_mut()
+            .filter(here)
+            .for_each(|d| d.stood.push(id));
         return Vec::new();
     }
     let Some(i) = beside(state, id) else {

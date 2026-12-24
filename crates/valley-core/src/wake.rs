@@ -10,6 +10,7 @@ use crate::axes::{
 use crate::body::{
     energy_at_map, first_threshold_minute_for_nature_map, water_at_map, water_thresholds,
 };
+use crate::burial::{begin_grave, dies, give_up, look_and_tell, take_up_the_dead, work_at_grave};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::carcass::{cut_up, cutting_left};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
@@ -352,6 +353,13 @@ fn schedule_task(
                 if record {
                     before_events.push(hunt_news(minute, id, HuntNews::LostTheTrail));
                 }
+            }
+        }
+        if choice.reason.is_burial() {
+            if stuck || choice.target != Some(target) {
+                give_up(state, id, target);
+            } else if choice.reason == ActionReason::CarryingTheDead {
+                take_up_the_dead(state, id, target);
             }
         }
         if walk.is_none()
@@ -703,6 +711,13 @@ fn schedule_task(
         let work = begin_work(state, id, minute, mends);
         end = minute.0 + work.map_or(1, |(_, minutes)| minutes);
         frame = work.map(|(hut, _)| hut);
+    } else if matches!(
+        choice.reason,
+        ActionReason::DiggingAGrave | ActionReason::CoveringTheDead
+    ) {
+        end = minute.0 + begin_grave(state, id);
+    } else if choice.reason == ActionReason::StandingAtAGrave {
+        end = minute.0 + i64::from(state.config.graveside_minutes);
     } else if let ActionReason::Building(what) = choice.reason {
         if what == Structure::Spear {
             let burns = light_fire(state, id, minute, &mut before_events);
@@ -1189,6 +1204,12 @@ fn credit_task(
     if let Some(hut) = task.hut {
         for other in work_on_frame(state, id, hut, elapsed, minute, events) {
             address(state, other, minute);
+        }
+    } else if task.reason.is_burial() {
+        if task.kind != TaskKind::Walk {
+            for other in work_at_grave(state, id, task, elapsed, minute, events) {
+                address(state, other, minute);
+            }
         }
     } else if task.kind == TaskKind::Build
         && task.reason != ActionReason::Building(Structure::Hut)
@@ -1795,6 +1816,8 @@ fn wake_up(
         events.push(ValleyEvent::Born(deliver(state, id, minute)));
     }
 
+    look_and_tell(state, id, minute);
+
     // At the end of their strength they eat what they have with them.
     let spent = state.foragers[id].energy_kcal <= Kcal::ZERO;
     let starved = spent && !could_eat(state, id, minute);
@@ -1844,6 +1867,7 @@ fn wake_up(
             state.foragers[pid].partner_id = None;
         }
         leave_home_to_family(state, id, partner, minute);
+        dies(state, id, partner, minute);
         leave_places(state, minute, &mut events);
         events.push(ValleyEvent::Death(DeathEvent {
             minute,

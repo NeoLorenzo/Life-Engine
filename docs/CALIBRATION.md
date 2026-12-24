@@ -1193,7 +1193,7 @@ Measured with wear and mending (`cargo run --release -p valley-cli --example wea
 | 1 | 270 | 55 (1 / 5) | 629 | 55 | [2, 8, 6] | [21, 16, 2] | 54 / 55 | 337.0 |
 | 2 | 270 | 48 (0 / 7) | 239 | 55 | [0, 13, 0] | [7, 9, 0] | 39 / 48 | 333.0 |
 
-Mending stays a small share of building hours (21 h against 322 h over 90 days across seeds 1 to 6; 55 h against 629 h and 239 h over 270 days in seeds 1 and 2). Side-by-side 10-year and speed comparisons are not run yet.
+Mending stays a small share of building hours (21 h against 322 h over 90 days across seeds 1 to 6; 55 h against 629 h and 239 h over 270 days in seeds 1 and 2). Side-by-side speed is not measured yet.
 
 Building takes off around day 80 to 90, so how many have a roof on day 90 hangs on a few days and says little. Over
 120 days in the joined valley, with wear and with next to none (`hut_fall_per_mille` at 999), the same build:
@@ -1209,3 +1209,11 @@ Building takes off around day 80 to 90, so how many have a roof on day 90 hangs 
 
 More in three valleys and fewer in three: six valleys show no lasting loss of roofs to wear, only that small
 changes send a valley another way.
+
+Five years of 90 days, seeds 1 to 3, with wear (joined at f24920c) and before it:
+
+| Seed | Alive, wear | before | Starved, wear | before | Died, wear | before |
+|---|---|---|---|---|---|---|
+| 1 | 57 | 60 | 3 | 1 | 7 | 6 |
+| 2 | 52 | 52 | 0 | 1 | 12 | 15 |
+| 3 | 53 | 51 | 0 | 2 | 13 | 14 |

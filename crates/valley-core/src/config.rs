@@ -721,6 +721,21 @@ pub struct ValleyConfig {
     pub post_house_days: i32,
     /// A shelter comes down once no more than this share of its poles, ties or posts is good.
     pub hut_fall_per_mille: PerMille,
+    /// Work to dig a grave for a grown body with an antler, how much longer it takes with bare
+    /// hands, and the work to heap branches and earth over one instead.
+    pub grave_minutes: i32,
+    pub grave_bare_hands_per_mille: PerMille,
+    pub grave_cover_minutes: i32,
+    pub grave_cover_wood: Kg,
+    /// How far from where they live people bury their dead.
+    pub grave_away_cm: Cm,
+    /// A body nearer than this is bad to live beside, by so many minutes of work a day.
+    pub body_near_cm: Cm,
+    pub body_minutes_per_day: i32,
+    /// Days in which someone who lost a person close to them keeps to themselves.
+    pub mourning_days: i32,
+    /// How long people stand at a grave.
+    pub graveside_minutes: i32,
     /// Opening the cover of a shelter and closing it again, however little is mended.
     pub hut_mend_minutes: i32,
     /// Days in which the whole cover of a shelter rots away.
@@ -1278,6 +1293,15 @@ impl Default for ValleyConfig {
             bark_hut_days: 360,
             post_house_days: 900,
             hut_fall_per_mille: PerMille(500),
+            grave_minutes: 240,
+            grave_bare_hands_per_mille: PerMille(2_000),
+            grave_cover_minutes: 120,
+            grave_cover_wood: Kg(40),
+            grave_away_cm: Cm(4_000),
+            body_near_cm: Cm(6_000),
+            body_minutes_per_day: 60,
+            mourning_days: 7,
+            graveside_minutes: 30,
             hut_mend_minutes: 30,
             hut_cover_days: 200,
             bed_kg_days: 3,
@@ -1656,6 +1680,51 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 240,
         default: 30,
         get: |c| i64::from(c.hut_mend_minutes),
+    },
+    TimingSpec {
+        name: "grave_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 30,
+        max: 2000,
+        default: 240,
+        get: |c| i64::from(c.grave_minutes),
+    },
+    TimingSpec {
+        name: "grave_cover_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 10,
+        max: 1000,
+        default: 120,
+        get: |c| i64::from(c.grave_cover_minutes),
+    },
+    TimingSpec {
+        name: "body_minutes_per_day",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 480,
+        default: 60,
+        get: |c| i64::from(c.body_minutes_per_day),
+    },
+    TimingSpec {
+        name: "mourning_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 7,
+        get: |c| i64::from(c.mourning_days),
+    },
+    TimingSpec {
+        name: "graveside_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 240,
+        default: 30,
+        get: |c| i64::from(c.graveside_minutes),
     },
     TimingSpec {
         name: "hut_days",
@@ -2634,6 +2703,15 @@ impl ValleyConfig {
             ("arrow_minutes", self.arrow_minutes.0 as i32, 10, 1_440),
             ("bow_cord_cm", self.bow_cord_cm.0, 150, 3_000),
             ("bow_lasts_shots", self.bow_lasts_shots, 1, 100_000),
+            (
+                "grave_bare_hands_per_mille",
+                self.grave_bare_hands_per_mille.0,
+                1_000,
+                5_000,
+            ),
+            ("grave_cover_wood", self.grave_cover_wood.0, 1, 200),
+            ("grave_away_cm", self.grave_away_cm.0, 500, 20_000),
+            ("body_near_cm", self.body_near_cm.0, 500, 50_000),
             ("hut_fall_per_mille", self.hut_fall_per_mille.0, 100, 900),
             (
                 "shelter_seen_per_mille",

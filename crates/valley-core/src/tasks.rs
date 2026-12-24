@@ -161,6 +161,13 @@ pub enum ActionReason {
     MendingAShelter(Tier),
     GoingHomeToMend(Tier),
     FetchingPolesToMend(Tier),
+    /// What people do for their dead.
+    GoingToBuryTheDead,
+    CarryingTheDead,
+    DiggingAGrave,
+    CoveringTheDead,
+    GoingToAGrave,
+    StandingAtAGrave,
     CuttingNettles,
     TwistingCord,
     GoingHomeToTwistCord,
@@ -194,6 +201,18 @@ pub enum ActionReason {
 
 impl ActionReason {
     /// Whether somebody does this to get at animals with a weapon.
+    pub const fn is_burial(self) -> bool {
+        matches!(
+            self,
+            Self::GoingToBuryTheDead
+                | Self::CarryingTheDead
+                | Self::DiggingAGrave
+                | Self::CoveringTheDead
+                | Self::GoingToAGrave
+                | Self::StandingAtAGrave
+        )
+    }
+
     pub const fn is_hunting(self) -> bool {
         matches!(
             self,

@@ -8,6 +8,7 @@ pub mod axes;
 pub mod bank_search;
 pub mod banks;
 pub mod body;
+pub mod burial;
 pub mod calendar;
 pub mod carcass;
 pub mod clock;

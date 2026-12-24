@@ -38,6 +38,7 @@ second approval. Choices made on the way are marked **Choice**.
 - **Clock & Streams:** the midnight pass. No chance, so no new stream.
 - **Conservation & Invariants:** every kilo of wood that rots or is cleared goes to `left_wood`, ties
   to `ties_gone`, bark to `strips_lost`, logs to `rotted_logs`. Nothing is put in that nobody brought.
+  Each shelter remembers in `renewed` all the new parts that were ever put in.
 - **Pattern Checks:** an untouched shelter falls on its day; a mended one outlives it; hours spent
   mending stay small beside those spent building; empty camps turn into ruins and then nothing.
 - **Sources:**
@@ -78,7 +79,7 @@ second approval. Choices made on the way are marked **Choice**.
   `grave_minutes` (30, 2,000, 240), `grave_bare_hands_per_mille` (1,000, 5,000, 2,000),
   `grave_cover_minutes` (10, 1,000, 120), `grave_cover_wood` (1, 200, 40 kg), `grave_away_cm`
   (500, 20,000, 4,000), `body_near_cm` (500, 50,000, 6,000), `body_minutes_per_day` (0, 480, 60),
-  `mourning_days` (0, 60, 7), `graveside_minutes` (0, 240, 30).
+  `mourning_days` (1, 60, 7), `graveside_minutes` (0, 240, 30).
 - **Clock & Streams:** noticed on arriving somewhere and on waking; no new stream.
 - **Conservation & Invariants:** each dead person has exactly one record, lying, buried or never found;
   gifts and covering wood are counted out of the stock into the graves.
@@ -106,7 +107,8 @@ down as a custom. People go back to a grave they know because it is a known, qui
 
 Shelters drawn from what is in them now: gaps, missing sheets, a frame that sags, then a heap that
 shrinks. Mending, digging, carrying and standing at a grave use poses that exist. A body lies still
-under a cover; it is never drawn decaying. A grave is a low mound that sinks and grows over. Clicking
+under a cover; it is never drawn decaying. Leaves slowly hide one that nobody buries, within 60 days,
+which only the drawing knows. A grave is a low mound that sinks and grows over. Clicking
 it tells who lies there, who buried them and what they laid in.
 
 ## Explicitly Left Out

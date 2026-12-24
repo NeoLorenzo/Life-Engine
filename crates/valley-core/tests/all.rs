@@ -4,6 +4,7 @@
 mod architecture_rules;
 mod asking;
 mod better_shelters;
+mod burial;
 mod comfort;
 mod common;
 mod company;
