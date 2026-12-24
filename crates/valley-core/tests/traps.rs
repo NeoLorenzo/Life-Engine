@@ -2,7 +2,7 @@
 //! whoever built it skins it, or it rots.
 
 use crate::shared_land::create_valley;
-use valley_core::calendar::dusk_minute;
+use valley_core::calendar::{dusk_minute, year_start_minute};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::cord::food_room_kcal;
@@ -409,6 +409,7 @@ fn with_a_hare_to_fetch(set_up: impl Fn(&mut ValleyState, Sign), hours: i64) -> 
     // A trap that has worked is worth going to.
     s.foragers[0].trapping.nights = 200;
     s.foragers[0].trapping.caught = 200;
+    s.foragers[0].trapping.year = year_start_minute(&s.config, s.minute);
     s.record_events = true;
     set_up(&mut s, sign);
     let mut done = Vec::new();

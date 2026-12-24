@@ -3151,10 +3151,10 @@ const TRAP_NIGHTS: i64 = 10;
 /// their traps more.
 fn trap_night_worth(view: &ForagerView<'_>) -> i64 {
     let nature = &view.person.nature;
-    let hares = view
-        .person
-        .trapping
-        .expected_per_mille(nature.expected_stock_per_mille);
+    let hares = view.person.trapping.expected_per_mille(
+        nature.expected_stock_per_mille,
+        crate::calendar::year_start_minute(view.config, view.minute),
+    );
     let care = trait_factor(
         view.config.conscientiousness_rule,
         nature.traits.conscientiousness,
