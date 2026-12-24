@@ -15,7 +15,7 @@ use valley_core::weapons::Lying;
 
 use crate::camp::Goods;
 use crate::deer::{self, Dead, DeerPart, Stride, deer_meshes, look_of_dead, place_dead};
-use crate::geometry::ModelMeshData;
+use crate::geometry::{MODEL_FLOATS_PER_VERT, ModelMeshData};
 use crate::goods::{BARK, PEELED, Thing, hash, pole, shade};
 use crate::ground::Ground;
 use crate::hares::{HareView, Stance, draw_hares, lying_dead, place_hare, size_of_grams};
@@ -64,9 +64,12 @@ pub enum HuntPart {
     Bow,
     /// A peeled stem for a bow, along y.
     Stave,
+    /// The two pieces of a spear that broke, lying where it would lie.
+    BrokenSpear,
+    BrokenArrow,
 }
 
-pub const HUNT_PARTS: usize = 10;
+pub const HUNT_PARTS: usize = 12;
 
 /// In the order of [`HuntPart`].
 pub fn hunt_meshes() -> [ModelMeshData; HUNT_PARTS] {
@@ -81,6 +84,8 @@ pub fn hunt_meshes() -> [ModelMeshData; HUNT_PARTS] {
         arrow_mesh(),
         bow_mesh(),
         stave_mesh(),
+        broken_mesh(&spear_mesh(), HALF_SPEAR_M, 0.0140),
+        broken_mesh(&arrow_mesh(), HALF_ARROW_M, 0.0050),
     ]
 }
 
@@ -101,6 +106,35 @@ pub fn spear_mesh() -> ModelMeshData {
         0.0,
     );
     m.push_pole(z(0.99), z(HALF_SPEAR_M), 0.0095, 0.001, 7, CHARRED, 0.0);
+    m
+}
+
+/// The two pieces of a spear or an arrow `thick` in the middle that broke there, one across the
+/// other's end, with splinters where it broke.
+fn broken_mesh(whole: &ModelMeshData, half: f32, thick: f32) -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    // The fore piece turned about its point.
+    let point = Vec3::Z * half;
+    let fore = Mat4::from_translation(point)
+        * Mat4::from_rotation_y(0.32)
+        * Mat4::from_translation(-point);
+    for (piece, side) in [(Mat4::IDENTITY, -1.0), (fore, 1.0)] {
+        // Everything past the break is drawn in to it.
+        let mut part = whole.clone();
+        for corner in part.floats.as_chunks_mut::<MODEL_FLOATS_PER_VERT>().0 {
+            if corner[2] * side < 0.0 {
+                corner[..3].fill(0.0);
+            }
+        }
+        m.push_mesh(&part, piece, WHITE);
+        for (turn, long) in [(0.4, 5.0), (2.6, 8.0), (4.5, 3.5)] {
+            let (x, y) = f32::sin_cos(turn);
+            let at = Vec3::new(x, y, 0.0) * thick * 0.5;
+            let tip = at + Vec3::new(0.0, 0.0, -side * long * thick);
+            let (at, tip) = (piece.transform_point3(at), piece.transform_point3(tip));
+            m.push_pole(at, tip, thick * 0.45, thick * 0.05, 3, PEELED, 0.0);
+        }
+    }
     m
 }
 
@@ -340,6 +374,8 @@ pub struct HuntSnap {
     /// Throws of the last minutes, and of this one to its end.
     pub shots: Vec<Shot>,
     pub lying: Vec<Lying>,
+    /// Throws of the last day that broke what was thrown.
+    pub broken: Vec<Shot>,
     pub carcasses: Vec<Cut>,
     /// Hares that a throw of this minute hits, each with the moment, as they are until then.
     pub hit: Vec<(i64, Hares)>,
@@ -387,6 +423,7 @@ impl HuntSnap {
                 .map(|c| cut(state, c, half_cm))
                 .collect(),
             lying: state.arms.lying.clone(),
+            broken: state.arms.log.iter().filter(|s| s.broke).copied().collect(),
             hit: dead
                 .iter()
                 .filter_map(|d| {
@@ -545,6 +582,32 @@ fn pointing(at: Vec3, way: Vec2, steep: f32) -> Mat4 {
     Mat4::from_rotation_translation(turn, at)
 }
 
+/// A spear or its pieces on the ground with the point at `at`, after `shot` brought it there: it
+/// falls from where it struck and drops flat over the point.
+fn dropped(
+    at: Vec2,
+    way: Vec2,
+    half: f32,
+    shot: Option<&Shot>,
+    cs: f64,
+    ground: &mut Ground<'_>,
+) -> Mat4 {
+    let (steep, high) = shot.map_or((0.0, 0.0), |s| {
+        let after = ((cs - s.lands as f64) * 0.01) as f32;
+        let came = flight(s, (s.lands - 1) as f64).map_or(0.0, |f| f.2);
+        let fell = 4.905 * after * after;
+        (
+            came * (1.0 - after / 0.35).clamp(0.0, 1.0),
+            (s.end_up as f32 * 0.01 - fell).max(0.0),
+        )
+    });
+    let (middle, tail) = (at - way * half, at - way * half * 2.0);
+    let (a, b) = (ground.height(tail.x, tail.y), ground.height(at.x, at.y));
+    let steep = ((b - a) / (2.0 * half)).atan() + steep;
+    let y = b + 0.03 + high - half * steep.sin();
+    pointing(Vec3::new(middle.x, y, middle.y), way, steep)
+}
+
 /// What draws the hunt.
 pub fn draw_hunt(
     hunt: &HuntSnap,
@@ -590,19 +653,20 @@ pub fn draw_hunt(
             put(part, pointing(at, way, 0.0), WHITE);
             continue;
         }
-        // It drops flat over the point as it comes down.
-        let steep = shot.map_or(0.0, |s| {
-            let after = ((cs - s.lands as f64) * 0.01) as f32;
-            let came = flight(s, (s.lands - 1) as f64).map_or(0.0, |f| f.2);
-            came * (1.0 - after / 0.35).clamp(0.0, 1.0)
+        put(part, dropped(at, way, half, shot, cs, ground), WHITE);
+    }
+    for shot in &hunt.broken {
+        let at = place(shot.to, view.half_cm);
+        if cs < shot.lands as f64 || !seen(at, SPEAR_M) {
+            continue;
+        }
+        let part = thing(match shot.missile {
+            Missile::Spear => HuntPart::BrokenSpear,
+            Missile::Arrow => HuntPart::BrokenArrow,
         });
-        let (tail, tip) = (middle - way * half, at);
-        let (a, b) = (ground.height(tail.x, tail.y), ground.height(tip.x, tip.y));
-        let slope = ((b - a) / (2.0 * half)).atan();
-        let steep = slope + steep;
-        let y = b + 0.03 - half * steep.sin();
-        let at = Vec3::new(middle.x, y, middle.y);
-        put(part, pointing(at, way, steep), WHITE);
+        let way = (at - place(shot.from, view.half_cm)).normalize_or(Vec2::Y);
+        let half = size(shot.missile).0;
+        put(part, dropped(at, way, half, Some(shot), cs, ground), WHITE);
     }
 
     for (lands, hares) in &hunt.hit {
@@ -790,6 +854,26 @@ mod tests {
         // It leaves the hand of whoever throws it.
         let (far, up, _) = flight(&shot, AT as f64).expect("in the air");
         assert!((far - AHEAD_M).abs() < 0.01 && (up - 1.7).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_broken_spear_lies_in_two_pieces_as_long_as_the_whole() {
+        let ends = |m: &ModelMeshData| {
+            let z = m
+                .floats
+                .as_chunks::<MODEL_FLOATS_PER_VERT>()
+                .0
+                .iter()
+                .map(|c| c[2]);
+            (z.clone().fold(0.0, f32::min), z.fold(0.0, f32::max))
+        };
+        for (whole, half) in [(spear_mesh(), HALF_SPEAR_M), (arrow_mesh(), HALF_ARROW_M)] {
+            let (tail, tip) = ends(&broken_mesh(&whole, half, 0.01));
+            assert!(
+                (tail + half).abs() < 0.001 && (tip - half).abs() < 0.01,
+                "{tail} {tip}"
+            );
+        }
     }
 
     #[test]

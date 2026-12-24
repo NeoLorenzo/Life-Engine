@@ -2110,8 +2110,7 @@ pub fn place_parts(
         Part::Head,
         neck * head_turn * Mat4::from_scale(Vec3::splat(head_scale)),
     );
-    let mut hands = [Mat4::IDENTITY; 2];
-    for i in 0..2 {
+    let hands = [0, 1].map(|i| {
         let side = if i == 0 { 1.0 } else { -1.0 };
         for (part, m) in [Part::Thigh, Part::Shin, Part::Foot]
             .into_iter()
@@ -2123,8 +2122,8 @@ pub fn place_parts(
         let clear = torso * elbow_out(side, [upper, fore, hand].map(|m| m.w_axis.truncate()));
         put(Part::UpperArm, clear * upper);
         put(Part::Forearm, clear * fore);
-        hands[i] = torso * hand;
-    }
+        torso * hand
+    });
     let palm = |i: usize| (root.inverse() * hands[i]).transform_point3(Vec3::ZERO);
     let turn = Mat4::from_rotation_y(pose.twist);
     for held in props(task, motion, with) {

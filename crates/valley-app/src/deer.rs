@@ -639,7 +639,7 @@ fn leg_turns(
     floor: &mut impl FnMut(f32, f32) -> f32,
 ) -> (f32, f32) {
     let fore = leg > 1;
-    let side = if leg % 2 == 0 { 1.0 } else { -1.0 };
+    let side = if leg.is_multiple_of(2) { 1.0 } else { -1.0 };
     let halves = if fore { FORE_M } else { HIND_M };
     let apart = if fore { stance.spread } else { 0.045 };
     let still = side * apart * (1.0 - stride.amount);
@@ -707,8 +707,8 @@ pub fn place_dead(
     stance.lie += (1.0 - stance.lie) * (dead.fallen * 2.0).min(1.0);
     stance.turn *= 1.0 - limp;
     stride.amount *= 1.0 - ease(0.0, 0.4, dead.fallen);
-    let (up, _) = trunk(pitch, &stance, &stride);
-    let tilt = pitch + stance.tip * (1.0 - limp);
+    let (up, rock) = trunk(pitch, &stance, &stride);
+    let tilt = pitch + stance.tip * (1.0 - limp) + rock;
     let y = up.w_axis.y + (0.150 * look.bulk - up.w_axis.y) * over;
     let body = root
         * Mat4::from_translation(Vec3::Y * y)
@@ -736,7 +736,7 @@ pub fn place_dead(
     let neck = body
         * Mat4::from_translation(NECK_AT)
         * Mat4::from_rotation_y(stance.turn * 0.65)
-        * turn(nape);
+        * turn(nape - rock);
     let thin = if look.red { 1.0 } else { 0.86 };
     let thick = thin * look.mane * if dead.left < 0.34 { 0.55 } else { 1.0 };
     let wide = Mat4::from_scale(Vec3::new(thick, 1.0, thick));
@@ -1246,13 +1246,14 @@ mod tests {
                     parts
                 };
                 let mut before = collect(None);
-                for k in 0..=160 {
-                    let now = collect(Some(k as f32 / 160.0));
+                // So finely that only a jump is far: a hoof at a run goes 5 m/s.
+                for k in 0..=640 {
+                    let now = collect(Some(k as f32 / 640.0));
                     assert_eq!(now.len(), before.len());
                     for ((part, a), (other, b)) in now.iter().zip(&before) {
                         assert_eq!(part, other);
                         let went = a.w_axis.distance(b.w_axis);
-                        assert!(went < 0.05, "{doing:?} {k}: {part:?} jumps {went:.3} m");
+                        assert!(went < 0.015, "{doing:?} {k}: {part:?} jumps {went:.3} m");
                     }
                     for hoof in hooves(&now) {
                         assert!(hoof.y > -0.05, "{doing:?} {k}: hoof at {:.3}", hoof.y);

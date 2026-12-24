@@ -33,8 +33,8 @@ use crate::hares::{HareView, coat, draw_hares};
 use crate::hunt::draw_hunt;
 use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
 use crate::people::{
-    Animator, Goal, PARTS, Tick, asleep_at, chop_reach_m, ease, half_lying, lie_down, part_mesh,
-    place_parts, roast_turn, spell, step_m, work_spot,
+    Animator, Goal, PARTS, Part, Tick, asleep_at, chop_reach_m, ease, half_lying, lie_down,
+    part_mesh, place_parts, roast_turn, spell, step_m, work_spot,
 };
 use crate::plants::{
     PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, is_felled, plant_meshes,
@@ -1930,7 +1930,7 @@ pub fn build_frame_data(
         // Children have larger heads for their height.
         let head = 1.0 + 0.55 * (1.0 - person.height_cm as f32 / 160.0).clamp(0.0, 0.6);
         let buckets = &mut scratch.buckets;
-        let standing = figure.lying == 0.0;
+        let standing = figure.lying == 0.0 && figure.riding == 0.0;
         place_parts(
             &figure.pose,
             root,
@@ -1941,7 +1941,8 @@ pub fn build_frame_data(
             |part, m| {
                 // What has been put down beside someone rests on the ground there, not at their feet.
                 let foot = m.w_axis;
-                let m = if standing && (foot.y - draw_pos.y).abs() < 0.01 {
+                let prop = part as usize > Part::Foot as usize;
+                let m = if standing && prop && (foot.y - draw_pos.y).abs() < 0.01 {
                     let mut turned = m;
                     turned.w_axis = Vec4::W;
                     ground.lay(foot.x, foot.z, 0.15) * turned
@@ -2699,7 +2700,7 @@ mod tests {
     fn camp_pictures() {
         use crate::goods::Flesh;
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 60] = [
+        let wishes: [(&str, i64, Wish); 61] = [
             ("pick-berries", 10, |c, s| {
                 let v = at_plant(c, s, TaskKind::Pick)?;
                 Some(View {
@@ -3033,6 +3034,12 @@ mod tests {
                     p.carrying.tray && p.carrying.nuts_kg + p.carrying.berries_kg > 1.0
                 })
             }),
+            ("child", 0, |_, s| {
+                let with_child =
+                    |p: &&PersonSnap| s.persons.iter().any(|c| c.carried_by == Some(p.id));
+                let walks = |p: &&PersonSnap| by_day(s) && p.walking;
+                passing(s, s.persons.iter().filter(walks).find(with_child)?)
+            }),
             ("strap", 1, |_, s| walking(s, |p| p.carrying.on_back > 8)),
             ("cord-at-home", 1, |c, s| {
                 let p = s.persons.iter().find(|p| {
@@ -3089,7 +3096,12 @@ mod tests {
             )
         }
         fn walking(s: &LiveSnapshot, is: fn(&PersonSnap) -> bool) -> Option<View> {
-            let p = s.persons.iter().find(|p| by_day(s) && p.walking && is(p))?;
+            passing(
+                s,
+                s.persons.iter().find(|p| by_day(s) && p.walking && is(p))?,
+            )
+        }
+        fn passing(s: &LiveSnapshot, p: &PersonSnap) -> Option<View> {
             let r = p.route.as_ref()?;
             let at = r.sample(s.minute as f64)?;
             let way = plan(r.heading(s.minute as f64)?);
@@ -3102,7 +3114,7 @@ mod tests {
             )
         }
         /// Pictures in the strip, and frames of a fortieth of a second between them.
-        const STRIPS: [(&str, usize, usize); 31] = [
+        const STRIPS: [(&str, usize, usize); 32] = [
             ("pick-berries", 8, 30),
             ("strip-berries", 8, 1_200),
             ("strip-hazel", 8, 3_000),
@@ -3113,6 +3125,7 @@ mod tests {
             ("twist", 4, 30),
             ("tie-hut", 4, 30),
             ("tray", 4, 8),
+            ("child", 6, 8),
             ("strap", 4, 8),
             ("gather", 8, 60),
             ("spit", 4, 30),
@@ -3368,7 +3381,7 @@ mod tests {
             };
             is(p, R::ShootingAnArrow) && s.arms.log.iter().any(shot)
         }
-        let wishes: [(&str, Wish); 40] = [
+        let wishes: [(&str, Wish); 41] = [
             ("stave", |_, p| is(p, R::CuttingAStave)),
             ("bow-scrape", |_, p| is(p, R::MakingABow)),
             ("shafts", |_, p| is(p, R::CuttingShafts)),
@@ -3473,6 +3486,12 @@ mod tests {
             ("carry", |_, p| {
                 is(p, R::CarryingMeatHome)
                     && p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Walk)
+            }),
+            ("broken", |s, p| {
+                s.arms
+                    .log
+                    .iter()
+                    .any(|l| l.broke && l.who == p.id && l.lands <= s.minute.0 * 6_000)
             }),
             ("roast", |_, p| {
                 p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Cook)
@@ -3632,6 +3651,15 @@ mod tests {
                         let c = all.find(|c| c.by.contains(&id)).expect("it lies there");
                         at = metres(c.at);
                         from = (0.2, 4.5, 0.55, 0.9);
+                        seconds = vec![1.0];
+                    }
+                    "broken" => {
+                        let mut log = state.arms.log.iter();
+                        let l = log
+                            .find(|l| l.broke && l.who == id && l.lands <= minute * 6_000)
+                            .expect("it broke");
+                        at = metres(l.to);
+                        from = (0.0, 2.6, 0.75, 0.9);
                         seconds = vec![1.0];
                     }
                     "kept" | "bow-kept" => {

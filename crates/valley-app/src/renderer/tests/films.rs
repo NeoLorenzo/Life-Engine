@@ -525,7 +525,7 @@ fn peeled_trunks() {
         let mut pictures = Vec::new();
         let days = i64::from(set.snap.fibre.days_per_year as i32);
         for (cm, days) in [(750, 3), (1_350, days / 4), (2_000, days * 2)] {
-            let minute = set.snap.minute as i64;
+            let minute = set.snap.minute;
             // Two strips are fresh every time.
             let ages = vec![(cm - 400, minute - days * 1_440), (cm, minute)];
             set.snap.fibre.peeled.insert(tree, ages);
