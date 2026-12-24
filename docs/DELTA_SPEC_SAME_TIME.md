@@ -113,6 +113,70 @@ longer year mends them:
 The way out is the setting `days_per_year`, which was there before. Everything in this table is right
 at 365, less wrong at 180, and history takes longer to watch.
 
+## What changed
+
+Five years of 90 days in seeds 1, 2 and 3: the desktop version of 2026-12-24 against a build of this
+branch from before it was joined with the latest `living-valley-visuals`.
+
+| | Before | After |
+|---|---|---|
+| Alive after five years, of about 40 | 60, 52, 51 | 0, 0, 3 |
+| Starved in five years | 1, 1, 2 | 47, 41, 39 |
+| Hares born in five years | 913, 805, 842 | 2,815, 1,703, 2,294 |
+| Hares trapped, of those born | 66%, 94%, 77% | 25%, 49%, 33% |
+| Fish left after two years, of what the lakes hold | 92%, 90%, 94% | 52%, 55%, 57% |
+
+Animals now breed in step with people, and lakes are used up in as many years as they would be over real
+years. The famine is not new: the desktop version has it in years 9 and 10 (43 starved in seed 1, 29 in
+seed 2, none in seed 3 in ten years). It comes in years 2 to 5 now.
+
+## Why people starve
+
+Measured on 2026-12-24 in seeds 1, 2 and 3 over four years of 90 days, with `examples/seasons_food.rs`
+and a probe that looked every ten minutes at what each grown person did in the nut season. No
+behaviour was changed for it.
+
+**The land grows enough; picking it is too slow.** A normal year grows about 90,000 Mcal of hazelnuts,
+and 45 people need about 9,700 Mcal of food in all. They pick 2,400 to 2,600 Mcal of the nuts, about 3%. They spend
+7 to 9 hours a day at it and bring in 430 to 780 kcal an hour, though they could pick 3,500 at a full
+bush. Most of that is eaten at once, so 540 to 680 Mcal lie in store when the season ends: 5 to 7 days
+of food.
+
+| Seed 3 | Year 1, good | Year 2, normal | Year 3, poor |
+|---|---|---|---|
+| Nuts grown, Mcal | 144,800 | 90,400 | 27,100 |
+| Most on the bushes at once | 48,700 | 30,300 | 9,300 |
+| Kcal an hour, late in the season | 1,050 | 680 | 250 |
+| Picked, until 60‰ of a year after the season | 3,210 | 2,370 | 220 |
+| In store at the season's end | 1,090 | 550 | 0 |
+| Starved from this autumn to the next | 0 | 17 | 19 |
+
+Famine follows normal years too: in seeds 1 and 2 nothing worse than a normal year came before it.
+
+**Why picking is slow.** The rate falls with how full a bush is, and full means the whole crop of a good
+year hanging at once (`thicket_capacity`). That never happens. The crop ripens evenly over 47 real days
+while 4.8% of what is there is lost on each of them, so the most a bush ever holds is 34% of a good
+crop in a good year, 21% in a normal one and 6% in a poor one. Nobody can ever pick at the 3,500 kcal an
+hour that [the sources](CALIBRATION.md) give for a full bush; the best there is, is 730 in a normal
+year. Berries work the same way.
+
+**What this fix did to it.** Before, the same 4.8% was lost each game day, 12 times in a season instead of
+47, so a bush held up to about 77% of its crop. The loss is right by the year now, and that made picking
+about 2.3 times slower. A year of 365 days has always been like this, which is why people die out there
+too. The mistake is in what the rate is measured against, not in the loss.
+
+**What it is not:**
+
+- *Not known, or too far:* somebody knows of every hazel; a fifth to a half of the nuts lie within a
+  kilometre of a camp, and people pick 400 to 1,300 m from home.
+- *No room:* stores are full for 0 to 1 of the 11 hours awake by day in a normal year, but for up
+  to 3.9 in a good one. Nobody built a crib. Room would be the next limit if picking were faster.
+- *No wish to store:* nobody had as much as they wanted.
+- *Busy with the day's food:* partly. Early in the season people are hungry for 2.5 to 12 of 13 hours.
+- *Lakes fished out near the camps:* no. Great and small lakes alike mostly stand at 40 to 60% by the
+  third year. Fishing then brings about half as much an hour, and all lakes together can grow at most
+  about 2,200 Mcal a year, food for ten people. In the short days people catch less than they burn.
+
 ## All timings
 
 "Day" is body and work, "year" is nature's clock, "amount", "learning" as above. *D* is days per year.
