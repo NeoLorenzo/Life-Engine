@@ -5,8 +5,9 @@ use crate::shared_land::create_valley;
 use valley_core::calendar::run_day_of;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
+use valley_core::cooking::by_hand_per_hour;
 use valley_core::digging::DiggingStick;
-use valley_core::engine::{ValleyState, step_valley};
+use valley_core::engine::{FishMemory, ValleyState, step_valley};
 use valley_core::food::{
     FoodKind, FoodLot, carried_by_food, carried_kcal, count_eaten, keeps_hours, raw_kcal,
 };
@@ -14,6 +15,7 @@ use valley_core::forager::load_of_forager;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::layout::generate_layout;
 use valley_core::lore::{Skill, SkillSet};
+use valley_core::perception::Checked;
 use valley_core::places::{PlaceStocks, PlaceTable, regrow_places};
 use valley_core::store_tiers::store_ml;
 use valley_core::tasks::{ActionReason, TaskKind, load_kg};
@@ -294,6 +296,67 @@ fn whoever_finds_place_after_place_dug_out_stops_looking_for_roots() {
     let found = ROOTS.map(|kind| end.foragers[0].memory.crops[kind as usize]);
     assert!(found.iter().any(|crop| crop.places > 0 && crop.seen == 0));
     assert!(walks.len() <= 12, "set out for roots {} times", walks.len());
+}
+
+/// Roasting takes as long whatever a clump holds, so a thin one is worth more of the hour than its
+/// share of a full one.
+#[test]
+fn the_hungry_dig_thin_clumps_that_still_pay() {
+    let mut start = digger(800, &[Skill::DiggingStick]);
+    let stick = DiggingStick {
+        made: start.minute,
+        used: 0,
+    };
+    if start.foragers[0].digging_stick.replace(stick).is_none() {
+        start.totals.digging_sticks.made += 1;
+    }
+    let person = &start.foragers[0];
+    let cooks = i64::from(by_hand_per_hour(&start.config));
+    let digs = i64::from(dig_rate(&start.config, person, PlaceKind::Burdock));
+    // Dug and roasted, an hour there brings a fifth more than it takes out of them.
+    let pays = i64::from(person.nature.rates.effort_kcal_per_hour()) * 6 / 5;
+    let thin = pays * cooks / (cooks - pays);
+    let places = std::sync::Arc::clone(&start.layout.places);
+    for id in 0..places.count {
+        let kind = places.kind[id];
+        if !ROOTS.contains(&kind) {
+            continue;
+        }
+        let holds = match kind {
+            PlaceKind::Burdock => {
+                (i64::from(places.capacity(&start.config, id)) * thin / digs + 1) as i32
+            }
+            _ => 0,
+        };
+        start.stocks.set_food(&places, id, holds);
+        let seen = Checked {
+            minute: start.minute.0,
+            stock: start.stocks.food_stock[id],
+            logs: 0,
+            leaves_gone: 0,
+            fibre_gone: 0,
+        };
+        start.foragers[0].memory.checked[kind as usize].insert(id as u32, seen);
+    }
+    // They have fished every lake empty.
+    for fish in &start.fish {
+        let bare = FishMemory {
+            stock: 0,
+            capacity: fish.capacity as i32,
+            minute: start.minute,
+        };
+        start.foragers[0].fish_memory.insert(fish.body_id, bare);
+    }
+    balance(&mut start);
+    let mut dug = false;
+    hours(start, 6, |s| {
+        let task = s.foragers[0].task.as_ref();
+        dug |= task.is_some_and(|t| t.reason == ActionReason::DiggingRoots);
+    });
+    assert!(
+        dug,
+        "a clump that gives {thin} kcal an hour stays in the ground"
+    );
 }
 
 #[test]

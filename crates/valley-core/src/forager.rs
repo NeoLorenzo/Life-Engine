@@ -1301,15 +1301,27 @@ pub fn food_sources(
         }
     });
 
-    let dug = |kind| with_cooking(dig_rate(config, person, kind), cook_rate);
+    let once_ready = |kind: PlaceKind, picks| match kind {
+        PlaceKind::HazelThicket => {
+            with_cooking(picks, cracked_per_hour(config, person.skills.nut_rate))
+        }
+        kind if kind.is_root() => with_cooking(picks, cook_rate),
+        _ => picks,
+    };
     for (kind, full) in [
         (
             PlaceKind::HazelThicket,
             unshelled_per_hour(config, person.skills.nut_rate),
         ),
         (PlaceKind::BerryThicket, person.skills.forage_rate),
-        (PlaceKind::Burdock, dug(PlaceKind::Burdock)),
-        (PlaceKind::Reedmace, dug(PlaceKind::Reedmace)),
+        (
+            PlaceKind::Burdock,
+            dig_rate(config, person, PlaceKind::Burdock),
+        ),
+        (
+            PlaceKind::Reedmace,
+            dig_rate(config, person, PlaceKind::Reedmace),
+        ),
     ] {
         let expect = StockExpecter::for_person(config, person, kind, minute);
         if !expect.in_window {
@@ -1365,11 +1377,7 @@ pub fn food_sources(
                 let picks = pick_rate(full, stock, plants, laden);
                 out.push(FoodSource {
                     at: PointCm::new(Cm(places.x[id]), Cm(places.y[id])),
-                    rate: i64::from(if kind == PlaceKind::HazelThicket {
-                        with_cooking(picks, cracked_per_hour(config, person.skills.nut_rate))
-                    } else {
-                        picks
-                    }),
+                    rate: i64::from(once_ready(kind, picks)),
                     stock_kcal: stock,
                     body_id: None,
                 });
@@ -1519,6 +1527,8 @@ struct BushSearch<'v, 'a> {
     floor: Score,
     /// Nuts they crack in an hour, in kcal: here, or at home if these are for the store.
     cracks: i32,
+    /// Roots they roast in an hour, in kcal.
+    roasts: i32,
 }
 
 impl BushSearch<'_, '_> {
@@ -1528,6 +1538,7 @@ impl BushSearch<'_, '_> {
         match kind {
             PlaceKind::Oak => once_sweet(self.view.config, rate),
             PlaceKind::HazelThicket => with_cooking(rate, self.cracks),
+            kind if kind.is_root() => with_cooking(rate, self.roasts),
             PlaceKind::Mushrooms => rate - risk_per_hour(self.view.config, self.view.person),
             _ => rate,
         }
@@ -2465,7 +2476,7 @@ fn food_goal_body(
     };
     let dug = |kind: PlaceKind| {
         if can_carry && !for_store && !to_pay {
-            cooked(dig_rate(view.config, person, kind))
+            dig_rate(view.config, person, kind)
         } else {
             0
         }
@@ -2593,6 +2604,7 @@ fn food_goal_body(
         } else {
             cracked_per_hour(view.config, person.skills.nut_rate)
         },
+        roasts: cook_rate,
     };
     let mut found = BestBushes {
         score: Score::NEG_ONE,
@@ -2695,7 +2707,10 @@ fn food_goal_body(
     if found.id != usize::MAX {
         let (task_kind, reason) = match (found.kind, for_store) {
             (PlaceKind::BerryThicket, _) => (TaskKind::Pick, ActionReason::Foraging),
-            (kind, _) if kind.is_root() => (TaskKind::Pick, ActionReason::DiggingRoots),
+            (kind, _) if kind.is_root() => {
+                found.rate = search.worth(kind, found.rate);
+                (TaskKind::Pick, ActionReason::DiggingRoots)
+            }
             (PlaceKind::Oak, _) => (TaskKind::Store, ActionReason::GatheringAcorns),
             (PlaceKind::Mushrooms, _) => (TaskKind::Pick, ActionReason::PickingMushrooms),
             (_, true) => (TaskKind::Store, ActionReason::GatheringNutsForTheStore),
