@@ -276,6 +276,21 @@ fn feels_cold(person: &Forager) -> bool {
 
 /// The next step that `id` could do at home now towards something their household has not got.
 pub(crate) fn clothes_work(state: &ValleyState, id: usize, firelight: bool) -> Option<Making> {
+    step_towards(&Garment::ALL, state, id, firelight)
+}
+
+/// The next step that `id` could do at home now towards a cape for one of their household without.
+pub(crate) fn cape_work(state: &ValleyState, id: usize) -> Option<Making> {
+    // A cape may be stiff, so none of its steps waits for a fire.
+    step_towards(&[Garment::Cape], state, id, false)
+}
+
+fn step_towards(
+    garments: &[Garment],
+    state: &ValleyState,
+    id: usize,
+    firelight: bool,
+) -> Option<Making> {
     let (config, person) = (&state.config, &state.foragers[id]);
     let knows = |skill: Skill| person.knows(skill);
     if !config.weather
@@ -294,7 +309,7 @@ pub(crate) fn clothes_work(state: &ValleyState, id: usize, firelight: bool) -> O
             || person.gear.cord.0 > 0
             || (knows(Skill::Sinew) && kept.sinew_grams * THREAD_PER_GRAM >= THREAD_ROLLED.0));
     // The first garment that somebody here lacks and that there is hide for.
-    let lacking = Garment::ALL.into_iter().filter(|g| knows(g.skill()));
+    let lacking = garments.iter().copied().filter(|g| knows(g.skill()));
     for garment in lacking {
         let sewn = garment != Garment::Cape;
         if (sewn && !can_sew) || (garment == Garment::Tunic && !knows(Skill::Needle)) {
@@ -577,8 +592,10 @@ pub(crate) fn wonder_about_clothes(
 mod tests {
     use super::*;
     use crate::engine::{advance_valley, create_valley};
+    use crate::forager::decide_task;
+    use crate::heat::Nights;
     use crate::lore::{How, learn};
-    use crate::units::Kcal;
+    use crate::units::{Kcal, Kg};
 
     const SKILLS: [Skill; 7] = [
         Skill::Cape,
@@ -656,6 +673,95 @@ mod tests {
         assert_eq!(steps, [Making::CleanHide, cape]);
         assert_eq!(state.foragers[0].worn_clo(), Garment::Cape.clo());
         assert_eq!(state.clothes_used.hides, 1);
+    }
+
+    /// What the first of them does at `hour` after nights of frost, with a deer hide at home, half a bed
+    /// and wood till morning. They know the cape.
+    fn choice(hour: i64, change: impl Fn(&mut ValleyState)) -> ActionReason {
+        let mut state = camp(1);
+        teach(&mut state, &[Skill::Flakes, Skill::Cape]);
+        state.nights = Nights {
+            air: -500,
+            wind: 500,
+        };
+        (state.sky.now.air, state.sky.now.wind) = (0, 200);
+        let leaves = Kg(state.config.bed_leaves.0 / 2);
+        let person = &mut state.foragers[0];
+        person.task = None;
+        person.bed.at = person.hearth;
+        person.bed.leaves = leaves;
+        person.wood = Kg(60);
+        person.short_of_wood = false;
+        person.heat.owed = 0;
+        change(&mut state);
+        decide_task(&state.local_view_of(0, Minute(hour * 60))).reason
+    }
+
+    const SCRAPING: ActionReason = ActionReason::MakingClothes(Making::CleanHide);
+
+    #[test]
+    fn the_hungry_make_a_cape_first_only_when_they_would_freeze_without_one() {
+        let hungry = |change: fn(&mut ValleyState)| {
+            choice(10, |state| {
+                let person = &mut state.foragers[0];
+                person.energy_kcal = Kcal(person.nature.hungry_below_kcal.0 - 1);
+                person.hungry = true;
+                // They have made their bed, and it is not enough.
+                person.bed.leaves = state.config.bed_leaves;
+                state.nights.air = -2_500;
+                change(state);
+            })
+        };
+        assert_eq!(hungry(|_| ()), SCRAPING, "frost");
+        assert_ne!(hungry(|s| s.nights.air = 2_000), SCRAPING, "mild nights");
+        assert_ne!(
+            hungry(|s| s.foragers[0].wood = Kg(0)),
+            SCRAPING,
+            "wood first"
+        );
+        let bare = hungry(|s| s.foragers[0].bed.leaves = Kg(0));
+        assert_eq!(bare, ActionReason::GatheringLeaves, "a bed first");
+        assert_ne!(
+            hungry(|s| s.foragers[0].hunting.kept.hides = 0),
+            SCRAPING,
+            "no hide"
+        );
+        let starving = hungry(|s| {
+            let person = &mut s.foragers[0];
+            person.energy_kcal = Kcal(person.nature.reserve_max_kcal.0 / 5);
+        });
+        assert_ne!(starving, SCRAPING, "nearly starved");
+    }
+
+    #[test]
+    fn who_shivers_works_on_a_cape_by_a_fire_that_is_warm_enough_and_else_goes_to_bed() {
+        let shivering = |change: fn(&mut ValleyState)| {
+            choice(19, |state| {
+                state.foragers[0].warm = true;
+                state.foragers[0].heat.owed = 60;
+                change(state);
+            })
+        };
+        let bed = ActionReason::WarmingUp;
+        assert_eq!(shivering(|_| ()), SCRAPING, "by the fire");
+        assert_eq!(shivering(|s| s.foragers[0].warm = false), bed, "no fire");
+        let bitter = shivering(|s| (s.sky.now.air, s.sky.now.wind) = (-2_500, 1_500));
+        assert_eq!(bitter, bed, "too cold even there");
+        let chilled = shivering(|s| s.foragers[0].heat.owed = 9_000);
+        assert_eq!(chilled, bed, "chilled through");
+    }
+
+    #[test]
+    fn nobody_lies_down_by_day_beside_a_hide_and_a_fire_that_is_warm_enough() {
+        let bitter = |warm| {
+            choice(10, |state| {
+                let person = &mut state.foragers[0];
+                (person.hungry, person.warm) = (false, warm);
+                person.energy_kcal = person.nature.reserve_max_kcal;
+            })
+        };
+        assert_eq!(bitter(true), SCRAPING);
+        assert_eq!(bitter(false), ActionReason::WarmingUp);
     }
 
     #[test]

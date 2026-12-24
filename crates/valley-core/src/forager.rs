@@ -3730,6 +3730,9 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
     if let Some(meal) = meal_at_home(view) {
         return meal;
     }
+    if let Some(cape) = cape_by_the_fire(view) {
+        return cape;
+    }
     if let Some(bed) = back_to_bed(&view.feel) {
         return bed;
     }
@@ -3778,6 +3781,19 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
         }
         _ => TaskChoice::rest(ActionReason::ByTheFire),
     }
+}
+
+/// The next step towards a cape, for whoever would freeze in the night.
+fn cape_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    view.feel.cape.map(|step| TaskChoice {
+        kind: TaskKind::Skins,
+        ..TaskChoice::rest(ActionReason::MakingClothes(step))
+    })
+}
+
+/// The same instead of lying down, if the fire is warm enough to sit up by.
+fn cape_by_the_fire(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    cape_choice(view).filter(|_| view.feel.warm_by_the_fire)
 }
 
 /// Working on clothes, or on a skin the household has a use for, with nothing better to do.
@@ -3940,6 +3956,11 @@ pub fn decide_task_with_workspace(
         return wood;
     }
     if let Some(shelter) = away_from_the_weather(person, &view.feel) {
+        if shelter.reason == ActionReason::WarmingUp
+            && let Some(cape) = cape_by_the_fire(view)
+        {
+            return cape;
+        }
         return shelter;
     }
     if too_late {
@@ -4082,6 +4103,13 @@ pub fn decide_task_with_workspace(
         && let Some(leaves) = leaf_work(view, speed, kcache, shared, &mut first_tri)
     {
         return leaves;
+    }
+    // A cape takes hours where a roof takes days.
+    if family == 0
+        && !raw
+        && let Some(cape) = cape_choice(view)
+    {
+        return cape;
     }
     if !person.hungry
         && !person.short_of_wood

@@ -3,12 +3,13 @@
 //!
 //! They go by their own skin and by what they know of home. Nobody knows what the weather will do.
 
+use crate::clothes::{Making, cape_work};
 use crate::config::ValleyConfig;
 use crate::cooking::home_fire;
 use crate::engine::{Forager, ValleyState};
 use crate::fire::{campfire_burn, day_hours_left, fire_care, night_hours_left};
 use crate::forager::{TaskChoice, at_hearth};
-use crate::heat::{leaf_shelter, nights_freeze};
+use crate::heat::{fire_is_warm_enough, leaf_shelter, nights_freeze};
 use crate::household::home_wood;
 use crate::huts::hut_over;
 use crate::leaves::bed_share;
@@ -48,6 +49,10 @@ pub struct Feel {
     pub fire_dies: bool,
     /// They have no fire at home and nothing to burn, and fat enough to go and fetch some.
     pub wood_first: bool,
+    /// What they could do at home now towards a cape, if such nights are ahead.
+    pub cape: Option<Making>,
+    /// They can sit up at work by the fire where they are without cooling.
+    pub warm_by_the_fire: bool,
 }
 
 /// Part of a whole bed, in per mille, that covers someone who creeps into it.
@@ -98,6 +103,8 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
     let strong = i64::from(person.energy_kcal.0) * 4 > i64::from(person.nature.reserve_max_kcal.0);
     let fire = home_fire(state, id, minute).ready;
     let wood = wood_for_the_fire(state, id, minute);
+    let freezing_nights = strong && nights_freeze(state, id);
+    let cape = freezing_nights.then(|| cape_work(state, id)).flatten();
     Feel {
         chilled: person.chilled(config),
         shivering: person.heat.owed > 0,
@@ -113,13 +120,15 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
                 .as_ref()
                 .is_some_and(|task| task.reason == ActionReason::WarmingUp)
             && person.heat.need - person.heat.made > (person.heat.open - at_work).max(0),
-        freezing_nights: strong && nights_freeze(state, id),
+        freezing_nights,
         fire_dies: wood
             < (burn_until_dark(state, id, minute) + burn_until_dawn(state, id, minute))
                 * i64::from(fire_care(config, &person.nature.traits).0)
                 / 1_000,
         // Rain would put out whatever they lit.
         wood_first: strong && !fire && wood < fire_burn(state, id) && !fire_drowns(state, id),
+        cape,
+        warm_by_the_fire: cape.is_some() && fire_is_warm_enough(state, id, minute),
     }
 }
 

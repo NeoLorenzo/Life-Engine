@@ -538,6 +538,22 @@ pub(crate) fn nights_freeze(state: &ValleyState, id: usize) -> bool {
         > by_weight(config, &person.nature, SHIVER)
 }
 
+/// Whether `id` can work sitting up by the fire that burns where they are without cooling, by shivering
+/// if they must.
+pub(crate) fn fire_is_warm_enough(state: &ValleyState, id: usize, minute: Minute) -> bool {
+    let (config, person) = (&state.config, &state.foragers[id]);
+    // Awake at work, nobody lies in a bed or close against others.
+    let place = Place {
+        cover: i64::from(person.worn_clo()),
+        beside: 0,
+        ..place_of(state, id, minute)
+    };
+    place.fire > 0
+        && !person.chilled(config)
+        && heat_need(&place) * skin(config, &person.nature) / 1_000
+            <= by_weight(config, &person.nature, SHIVER)
+}
+
 /// Whether the dark hours of the night are running.
 pub(crate) fn is_night(config: &ValleyConfig, minute: Minute) -> bool {
     !is_daylight(config, minute)
