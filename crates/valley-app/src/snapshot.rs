@@ -32,7 +32,7 @@ use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
-use crate::fibre::{Fibre, STRIP_WIDE_M};
+use crate::fibre::Fibre;
 use crate::ground::Ground;
 use crate::hunt::HuntSnap;
 use crate::inspect::bed_name;
@@ -45,6 +45,7 @@ use crate::shelter::Shape;
 use crate::sky_look::{SkyLook, lake_ids};
 use crate::traps::{TrapSnap, traps_of};
 use crate::work::{Work, carrying_of};
+use crate::wound::STRIP_WIDE_M;
 use valley_core::weapons::Weapons;
 
 /// Minimap texture resolution (baked once per run).
@@ -125,6 +126,8 @@ pub struct PersonSnap {
     pub hearth_pos: [f32; 3],
     pub facing_xz: [f32; 2],
     pub task: Option<TaskKind>,
+    /// At home, keeping out of the cold.
+    pub warming: bool,
     pub group_id: Option<usize>,
     pub height_cm: i32,
     pub weight_kg: i32,
@@ -964,6 +967,10 @@ pub fn extract_live_snapshot(
             hearth_pos,
             facing_xz,
             task: task_kind,
+            warming: !walking
+                && p.task
+                    .as_ref()
+                    .is_some_and(|t| t.reason == ActionReason::WarmingUp),
             group_id: p.group_id,
             height_cm: p.nature.height_cm.0,
             weight_kg: p.nature.weight_kg.0,
@@ -1158,7 +1165,7 @@ pub fn extract_live_snapshot(
         deer: state.deer.clone(),
         traps: traps_of(state, half_cm),
         hunt: HuntSnap::of(state, half_cm),
-        fibre: Fibre::of(state),
+        fibre: Fibre::of(state, plants_seen),
         plant_changes,
         active_trails,
         followed,
@@ -1423,6 +1430,8 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Searching) => "Searching",
         Some(ActionReason::OutForAWalk) => "Out for a walk",
         Some(ActionReason::Visiting) => "Visiting another camp",
+        Some(ActionReason::GoingToAskForHelp) => "Going to ask for help",
+        Some(ActionReason::AskingForHelp) => "Asking for help",
         Some(ActionReason::GoingHomeToRest) => "Going home to rest",
         Some(ActionReason::WadingAshore) => "Wading ashore",
         Some(ActionReason::TakingALoadHome) => "Taking load home",

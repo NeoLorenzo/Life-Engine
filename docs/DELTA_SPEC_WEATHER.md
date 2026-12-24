@@ -61,6 +61,19 @@ Fresh snow is about ten times as deep as its water, settled about four (*estimat
 a pond, 15 for a big lake). At 0 °C it freezes: ice in cm is 2 times the root of the degree-days of
 frost under some snow [7]. It melts by half a cm for each degree-day (*estimate*). Running water stays open.
 
+**Clocks.** How each timing fits the length of the game year (90 days here, 365 in truth):
+
+| Timing | Clock |
+|---|---|
+| Monthly normals, the leaning of spells to the cold side in winter | share of the year |
+| Warm and cold spells (9, 3 and 1 days), fronts (34 and 7 hours), warmest hour | real days and hours |
+| Snow: melting for each degree-day, hours to settle | real days and hours |
+| Ice: lag of the water, freezing and melting for each degree-day | real days |
+| Body: heat, wetness, the nights people go by, memory of ice | real hours and days |
+
+So a shower and a cold night last as long as in truth, and a short year has fewer of them. A winter of 90
+days in truth is 22 here: snow and ice reach the depth of a shorter winter.
+
 **Wind** at a person's height is about 0.6 of that at 10 m in the open, 0.25 among trees (*estimate*).
 
 ## 2. Bodies
@@ -80,8 +93,9 @@ at 27 °C, the measured limit of comfort for the naked [8], and 192 kcal, 3.2 ti
 | A lit fire near by | +10 °C on whoever lies or sits by it, less in wind (half at 6 m/s) | *estimate*; measured: enough for naked sleepers to rest in balance on windless nights [10] |
 | Roof | no rain; wind × 0.4 (lean-to), 0.1 (bark hut), 0 (post house); air +2, +4, +5 °C from the people inside; with fire, bark hut and post house +5 more | *estimate* |
 | Bed of leaves, soft skins | up to 0.8 clo | *estimate* |
+| Someone lying close by | 15 % less heat lost on each side, two sides at most | what animals in a huddle use falls with their number to the power −0.33 [15]: 30 % less for three |
 | Bare ground | −0.2 clo asleep without a bed | *estimate*, from the 10 kcal used before |
-| A small child held by a grown-up | needs half | *estimate* |
+| A small child held by a grown-up | needs half, and is given up to 10 kcal an hour by the skin it lies against | *estimate*; newborns warm up on a parent's skin about as well as in an incubator [16] |
 | Shelter of a wood | wind as above; a tree in leaf holds back a third of the rain [11] | |
 
 A person can shiver up to 3.5 times rest, about 60 % of the peak, for hours [9]; below a fifth of the
@@ -115,10 +129,17 @@ The weighing of minutes and food stays as it is; weather only changes the prices
 - An hour's food outdoors is less the extra food that cold burns there compared with home.
 - Whoever is chilled through, or soaked and cold, goes home, or sits by the fire until warm.
 - In heavy rain those outdoors go to a roof or under trees and wait, unless they are hungry.
+- Once they shiver nobody goes on sitting under a tree: walking and work are warmer.
 - By day a fire burns when someone sits by it and it is cold.
+- Whoever is chilled by day, or shivers while sitting up at night, creeps into their bed until warm.
+- Whoever would freeze in a night like the last ones without a fire sees to bed and roof before they eat, as long
+  as a quarter of their fat is left.
+- Whoever goes on cooling in bed or by the fire faster than they would at work gets up and works.
+- Nobody moves camp in bitter cold: a move leaves bed, roof and fire behind.
 - The worth of a roof, a bed, a cover and firewood comes from how cold their own last nights were.
   As nights grow colder they gather more. The careful and the worried do it sooner, by the traits
-  that govern this already.
+  that govern this already. The price is all the heat a night takes, also what a body cannot make at once: that
+  is owed, and made later. (Capped at what a body can make, a bed seemed worth less the colder it got.)
 
 ## 5. Drawing
 
@@ -159,3 +180,7 @@ swimming animals; sunstroke; wind direction. Deer and hares keep the winters the
 12. Tikuisis 1995, PubMed 8530210.
 13. en.wikipedia.org/wiki/Pandolf_equation; Richmond 2019, PubMed 30487109.
 14. Burton and Edholm 1955, *Man in a Cold Environment*: the still air on the skin in wind.
+15. Gilbert et al. 2010, *One for all and all for one: the energetic benefits of huddling in endotherms*,
+    Biological Reviews 85, as later papers on huddling cite it; read as a search summary, not the paper itself.
+16. Christensson 1996, *Fathers can effectively achieve heat conservation in healthy newborn infants*,
+    Acta Paediatrica: read as an abstract.

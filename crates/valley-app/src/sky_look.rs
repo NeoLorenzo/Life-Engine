@@ -143,7 +143,7 @@ impl SkyLook {
     /// How much light the air takes away in a metre, beyond what clear air does. Heavy rain leaves
     /// some 4 km of sight, snow of 1 mm an hour about 1 km.
     pub fn haze(&self) -> f32 {
-        0.00012 * self.rain + 0.0022 * self.snowfall
+        0.00012 * self.rain + 0.0009 * self.snowfall
     }
 
     /// For the shader, in the order of `SceneUniforms`.
@@ -178,7 +178,7 @@ impl SkyLook {
         };
         [
             of(self.rain, 1_200.0, 1_300.0, 9_000.0),
-            of(self.snowfall, 1_500.0, 6_000.0, 14_000.0),
+            of(self.snowfall, 3_000.0, 9_000.0, 18_000.0),
         ]
     }
 }

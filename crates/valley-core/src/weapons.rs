@@ -373,6 +373,7 @@ fn land(state: &mut ValleyState, shot: &Shot) -> bool {
             Mark::Hare(id) => {
                 let i = state.hares.list.iter().position(|h| h.id == id);
                 let hare = state.hares.list.remove(i.expect("the hare that was hit"));
+                state.hares.reindex();
                 state.arms.hares_hit += 1;
                 state.arms.hares.push(DeadHare {
                     at: shot.to,

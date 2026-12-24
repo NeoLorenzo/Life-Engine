@@ -115,12 +115,18 @@ fn keeper(state: &ValleyState, id: usize) -> usize {
         }
         let next = parents.into_iter().flatten().find(here).or_else(|| {
             let shares = |a: Option<usize>, b: Option<usize>| a.is_some() && a == b;
-            let sibling = people
-                .iter()
-                .filter(|o| here(&o.id) && (o.birth_minute, o.id) < (p.birth_minute, p.id))
-                .filter(|o| shares(o.mother_id, p.mother_id) || shares(o.father_id, p.father_id))
-                .min_by_key(|o| (o.birth_minute, o.id));
-            sibling.map(|o| o.id).or_else(|| {
+            let mut best_sib: Option<(Minute, usize)> = None;
+            for o in people {
+                if o.alive
+                    && o.hearth == p.hearth
+                    && (o.birth_minute, o.id) < (p.birth_minute, p.id)
+                    && (shares(o.mother_id, p.mother_id) || shares(o.father_id, p.father_id))
+                    && best_sib.is_none_or(|b| (o.birth_minute, o.id) < b)
+                {
+                    best_sib = Some((o.birth_minute, o.id));
+                }
+            }
+            best_sib.map(|(_, oid)| oid).or_else(|| {
                 let orphan = p.nature.work_per_mille.0 < 1_000
                     && !parents.into_iter().flatten().any(|o| people[o].alive);
                 orphan.then(|| state.guardian_of(p)).flatten().filter(here)
@@ -137,11 +143,50 @@ fn keeper(state: &ValleyState, id: usize) -> usize {
 /// Joins the stocks of people who have come to live together, divides those of people who have
 /// parted, and puts each with whoever keeps it for their household.
 pub(crate) fn settle(state: &mut ValleyState, minute: Minute) {
-    let in_place = |p: &Forager| {
-        !p.alive || p.household == keeper(state, p.id) && (p.household == p.id || !holds_stock(p))
-    };
-    if state.foragers.iter().all(in_place) {
+    // Fast scan: check whether everything is already settled, or whether exactly one household
+    // simply hands its whole stock back to a single keeper (the common case after `take_up`).
+    let mut stray_stock = false;
+    let mut single_change: Option<(usize, usize)> = None;
+    let mut multi_change = false;
+    for p in &state.foragers {
+        if !p.alive {
+            continue;
+        }
+        let k = keeper(state, p.id);
+        if p.household != p.id && holds_stock(p) {
+            stray_stock = true;
+        }
+        if p.household != k {
+            match single_change {
+                None => single_change = Some((p.household, k)),
+                Some((old, new)) if old == p.household && new == k => {}
+                _ => multi_change = true,
+            }
+        }
+    }
+    if !stray_stock && single_change.is_none() {
         return;
+    }
+    if !stray_stock
+        && !multi_change
+        && let Some((old_home, new_home)) = single_change
+    {
+        // Confirm every living member of `old_home` moves to `new_home` (no split).
+        let all_same = state
+            .foragers
+            .iter()
+            .filter(|p| p.alive && p.household == old_home)
+            .all(|p| keeper(state, p.id) == new_home);
+        if all_same {
+            let stock = lift(&mut state.foragers[old_home]);
+            for p in &mut state.foragers {
+                if p.alive && p.household == old_home {
+                    p.household = new_home;
+                }
+            }
+            give(state, new_home, stock, minute);
+            return;
+        }
     }
     // Whatever came into somebody's hands for home belongs with the rest.
     for id in 0..state.foragers.len() {
@@ -399,23 +444,104 @@ pub(crate) fn wood_target(state: &ValleyState, id: usize) -> Kg {
         })
 }
 
-/// Whether somebody else of the household is putting up `what`, or fetching what it takes.
-pub(crate) fn others_build(state: &ValleyState, id: usize, what: Structure) -> bool {
-    members(state, id).any(|o| {
-        o.id != id
-            && (o
-                .building
-                .is_some_and(|b| b.what == what && b.at == o.hearth)
-                || o.job == Some(crate::cord::Job::Build(what))
-                || o.task.as_ref().is_some_and(|t| {
-                    [
-                        ActionReason::Building(what),
-                        ActionReason::GoingHomeToBuild(what),
-                        ActionReason::FetchingWoodToBuild(what),
-                    ]
-                    .contains(&t.reason)
-                }))
-    })
+/// Everything [`ValleyState::local_view_of`] needs about a person's household, gathered in one pass.
+pub(crate) struct HouseholdSummary {
+    pub(crate) winter_target: i64,
+    pub(crate) day_need_kcal: i64,
+    pub(crate) wood_target: Kg,
+    pub(crate) others_build: [bool; 2],
+}
+
+/// Computes `winter_target`, `day_need_kcal`, `wood_target`, and `others_build` without heap
+/// allocation or repeated scans over `state.foragers`.
+pub(crate) fn view_summary(state: &ValleyState, id: usize, minute: Minute) -> HouseholdSummary {
+    let config = &state.config;
+    let home = state.foragers[id].household;
+    let mut hands = 0i64;
+    let mut children_kcal = 0i64;
+    let mut day_need_total = 0i64;
+    let mut best_wood: Option<(bool, Kg)> = None;
+    let mut others_store = false;
+    let mut others_rack = false;
+
+    for p in &state.foragers {
+        if !p.alive || p.household != home {
+            continue;
+        }
+        let is_grown = p.nature.work_per_mille.0 >= 1_000;
+        if is_grown {
+            hands += 1;
+            let unborn = if p.nature.pregnant {
+                i64::from(config.pregnancy_kcal_per_day.0)
+            } else {
+                0
+            };
+            day_need_total += day_kcal(config, p.nature.weight_kg) + unborn;
+            children_kcal += unborn;
+        } else {
+            let age_now = age_milli(config, p.birth_minute, state.minute);
+            day_need_total += i64::from(day_need(config, p.nature.weight_kg, age_now).0);
+            let age_at = if minute == state.minute {
+                age_now
+            } else {
+                age_milli(config, p.birth_minute, minute)
+            };
+            children_kcal += i64::from(day_need(config, p.nature.weight_kg, age_at).0);
+            if p.nature.pregnant {
+                children_kcal += i64::from(config.pregnancy_kcal_per_day.0);
+            }
+        }
+        let cand_wood = (is_grown, p.nature.wood_stock_target);
+        if best_wood.is_none_or(|b| cand_wood > b) {
+            best_wood = Some(cand_wood);
+        }
+        if p.id != id {
+            let check = |what: Structure| {
+                p.building
+                    .is_some_and(|b| b.what == what && b.at == p.hearth)
+                    || p.job == Some(crate::cord::Job::Build(what))
+                    || p.task.as_ref().is_some_and(|t| {
+                        matches!(
+                            t.reason,
+                            ActionReason::Building(w)
+                                | ActionReason::GoingHomeToBuild(w)
+                                | ActionReason::FetchingWoodToBuild(w)
+                                if w == what
+                        )
+                    })
+            };
+            if !others_store && (check(Structure::Floor) || check(Structure::Crib)) {
+                others_store = true;
+            }
+            if !others_rack && check(Structure::Rack) {
+                others_rack = true;
+            }
+        }
+    }
+
+    let winter_target = if hands == 0 {
+        state
+            .foragers
+            .iter()
+            .filter(|p| p.alive && p.household == home)
+            .map(|p| store_target(config, p.nature.weight_kg, &p.nature.traits, minute, 0))
+            .sum()
+    } else {
+        let share = children_kcal / hands;
+        state
+            .foragers
+            .iter()
+            .filter(|p| p.alive && p.household == home && p.nature.work_per_mille.0 >= 1_000)
+            .map(|p| store_target(config, p.nature.weight_kg, &p.nature.traits, minute, share))
+            .sum()
+    };
+
+    HouseholdSummary {
+        winter_target,
+        day_need_kcal: day_need_total,
+        wood_target: best_wood.map_or(Kg::ZERO, |(_, target)| target),
+        others_build: [others_store, others_rack],
+    }
 }
 
 /// Gives up what `id` has begun of a store once it no longer goes on top of the one there is.

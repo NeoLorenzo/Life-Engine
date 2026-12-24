@@ -21,9 +21,10 @@ use crate::charts::{
     draw_demographics_tab, draw_food_tab, draw_macro_tab, draw_skills_relations_tab, draw_work_tab,
 };
 use crate::feed::{Feed, News, Part, degrees};
+use crate::find::{self, Finder, Kind, Shown};
 use crate::ground::Ground;
 use crate::icons::{ICON_SIZE, Icon, draw_icon};
-use crate::inspect::{Found, Scene};
+use crate::inspect::{Found, MARKED_M, Scene};
 use crate::people::Tick;
 use crate::renderer::{
     FrameScratch, Scenery, SizedValleyCallback, ValleyGpuState, build_frame_data,
@@ -36,6 +37,9 @@ use crate::snapshot::{
     FollowedDetail, LiveSnapshot, MINIMAP_SIZE, StaticWorld, age_label, death_cause_label,
     reason_label, task_label,
 };
+use crate::sound::{self, SoundOutput};
+use crate::story::Asked;
+use crate::story_ui::{Go, StoryView, top_line};
 
 // Crisp slate/charcoal dark mode palette (comfortable at both night and daylight).
 const PANEL_BG: Color32 = Color32::from_rgb(20, 24, 30);
@@ -44,19 +48,21 @@ pub const CARD_INNER: Color32 = Color32::from_rgb(33, 39, 49);
 pub const BORDER_COL: Color32 = Color32::from_rgb(56, 66, 82);
 pub const INK_MAIN: Color32 = Color32::from_rgb(226, 232, 240);
 pub const INK_MUTED: Color32 = Color32::from_rgb(148, 160, 178);
-/// The words around the names in the events list.
 /// Behind what is written over the valley.
 const PLATE: Color32 = Color32::from_rgba_premultiplied(15, 18, 24, 236);
-const FEED_SAY: Color32 = Color32::from_rgb(186, 196, 210);
+/// Round what is pointed at, chosen or found.
+const FOUND: Color32 = Color32::from_rgb(255, 214, 92);
+/// The words around the names in the events list.
+pub const FEED_SAY: Color32 = Color32::from_rgb(186, 196, 210);
 const ACCENT_TEAL: Color32 = Color32::from_rgb(66, 188, 200);
 const ACCENT_TERRA: Color32 = Color32::from_rgb(232, 134, 88);
 const ACCENT_OCHRE: Color32 = Color32::from_rgb(236, 190, 76);
-const ACCENT_MOSS: Color32 = Color32::from_rgb(112, 198, 120);
+pub const ACCENT_MOSS: Color32 = Color32::from_rgb(112, 198, 120);
 const ACCENT_PLUM: Color32 = Color32::from_rgb(204, 136, 190);
 const ACCENT_COBALT: Color32 = Color32::from_rgb(116, 160, 234);
-const ACCENT_RUST: Color32 = Color32::from_rgb(228, 106, 112);
+pub const ACCENT_RUST: Color32 = Color32::from_rgb(228, 106, 112);
 
-const SPEED_PRESETS: [(&str, f64); 9] = [
+pub const SPEED_PRESETS: [(&str, f64); 9] = [
     ("Real time", REAL_TIME),
     ("1 min/s", 1.0),
     ("10 min/s", 10.0),
@@ -83,6 +89,8 @@ pub enum InitialPanel {
     None,
     Analytics(AnalyticsTab),
     Person,
+    Story,
+    Dead,
 }
 
 pub struct ScreenshotConfig {
@@ -95,6 +103,8 @@ pub struct ScreenshotConfig {
     pub camp_closeup: bool,
     /// Frame someone doing this task.
     pub watch: Option<String>,
+    /// Whose story to open.
+    pub person: usize,
     pub distance: Option<f32>,
     pub pitch: Option<f32>,
     pub play_frames: u32,
@@ -102,6 +112,11 @@ pub struct ScreenshotConfig {
     pub frames: u32,
     pub frame_step: f32,
     pub everyday: bool,
+    /// Go to the nearest of a kind, and on to the next so many times in all.
+    pub find: Option<(Kind, usize)>,
+    pub find_open: bool,
+    /// Put the pointer on what was found, or on the person nearest to the middle.
+    pub point: bool,
 }
 
 /// Plays a run in step with the pictures taken of it, however long each takes to draw.
@@ -119,6 +134,7 @@ struct ScreenshotState {
     cfg: ScreenshotConfig,
     ff_sent: bool,
     ff_done: bool,
+    found: bool,
     settle_frames: u32,
     request_sent: bool,
     captured: Arc<Mutex<Option<Arc<ColorImage>>>>,
@@ -159,6 +175,7 @@ pub struct ValleyApp {
     fps_ewma: f32,
     followed_id: Option<usize>,
     show_person_panel: bool,
+    story: StoryView,
     show_analytics_panel: bool,
     analytics_tab: AnalyticsTab,
     show_new_run_modal: bool,
@@ -168,8 +185,16 @@ pub struct ValleyApp {
     frame_scratch: FrameScratch,
     /// The thing under the pointer, and the one that was clicked.
     pointed: Option<Found>,
+    /// Where the pointer is over the valley.
+    pointer: Option<Pos2>,
+    /// What the mouse button went down on.
+    pressed: Option<Found>,
     chosen: Option<Found>,
+    finder: Finder,
+    /// What was just found, and until when it is marked.
+    marked: Option<(Found, f64)>,
     screenshot: Option<ScreenshotState>,
+    sound: SoundOutput,
 }
 
 impl ValleyApp {
@@ -186,6 +211,7 @@ impl ValleyApp {
         }
 
         apply_theme(&cc.egui_ctx);
+        forgive_clicks(&cc.egui_ctx);
 
         let is_screenshot = screenshot.is_some();
         let initial_speed_idx = screenshot
@@ -202,7 +228,9 @@ impl ValleyApp {
 
         let (show_person, show_analytics, tab) = match screenshot.as_ref().map(|s| s.open_panel) {
             Some(InitialPanel::Analytics(tab)) => (false, true, tab),
-            Some(InitialPanel::Person) => (true, false, AnalyticsTab::Macroeconomy),
+            Some(InitialPanel::Person | InitialPanel::Story | InitialPanel::Dead) => {
+                (true, false, AnalyticsTab::Macroeconomy)
+            }
             _ => (false, false, AnalyticsTab::Macroeconomy),
         };
 
@@ -214,6 +242,7 @@ impl ValleyApp {
             cfg,
             ff_sent: false,
             ff_done: false,
+            found: false,
             settle_frames: 0,
             request_sent: false,
             captured: Arc::new(Mutex::new(None)),
@@ -251,6 +280,7 @@ impl ValleyApp {
             fps_ewma: 60.0,
             followed_id: None,
             show_person_panel: show_person,
+            story: StoryView::default(),
             show_analytics_panel: show_analytics,
             analytics_tab: tab,
             show_new_run_modal: false,
@@ -259,8 +289,17 @@ impl ValleyApp {
             panel_height,
             frame_scratch: FrameScratch::default(),
             pointed: None,
+            pointer: None,
+            pressed: None,
+            finder: Finder::default(),
+            marked: None,
             chosen: None,
             screenshot: ss_state,
+            sound: if is_screenshot {
+                SoundOutput::silent()
+            } else {
+                SoundOutput::start()
+            },
         }
     }
 
@@ -292,10 +331,13 @@ impl ValleyApp {
                     self.display_minute = snapshot.minute as f64;
                     self.last_snap_minute = snapshot.minute;
                     self.followed_id = None;
+                    self.story = StoryView::default();
                     self.feed.clear();
                     self.marks.clear();
                     self.world = Some(*world);
                     self.pointed = None;
+                    self.marked = None;
+                    self.finder.forget();
                     self.chosen = None;
                     self.snap = Some(*snapshot);
                 }
@@ -311,6 +353,7 @@ impl ValleyApp {
                     }));
                     self.feed.add(news);
                 }
+                SimMessage::Story(story) => self.story.receive(story),
                 SimMessage::Snapshot(snapshot) => {
                     self.apply_plant_changes(&snapshot);
                     let m = snapshot.minute;
@@ -423,6 +466,13 @@ impl ValleyApp {
                             self.camera.pitch = 0.52;
                             self.camera.yaw = 0.42;
                         }
+                        let asked = match ss.cfg.open_panel {
+                            InitialPanel::Story => Asked::Life(ss.cfg.person),
+                            InitialPanel::Dead => Asked::Dead,
+                            _ => Asked::Nothing,
+                        };
+                        self.story.open(asked);
+                        self.sim.send(SimCommand::SetStory(asked));
                         if let Some(task) = &ss.cfg.watch {
                             let found = snapshot.persons.iter().find(|p| {
                                 task_label(p.task).to_lowercase().contains(task.as_str())
@@ -502,6 +552,9 @@ impl ValleyApp {
                 .map(|f| f.id)
                 != Some(fid)
         {
+            return;
+        }
+        if self.story.asked() != Asked::Nothing && !self.story.is_here() {
             return;
         }
         // Check if captured screenshot arrived.
@@ -613,11 +666,59 @@ impl ValleyApp {
     fn set_followed(&mut self, id: Option<usize>) {
         self.followed_id = id;
         self.sim.send(SimCommand::SetFollowed(id));
-        if id.is_some() {
+        if let Some(id) = id {
             self.show_person_panel = true;
+            // An open story turns to whoever is chosen.
+            if self.story.asked() != Asked::Nothing {
+                self.open_story(Asked::Life(id));
+            }
         } else {
             self.camera.follow_lock = false;
         }
+    }
+
+    fn open_story(&mut self, asked: Asked) {
+        self.show_person_panel |= asked != Asked::Nothing;
+        self.story.open(asked);
+        self.sim.send(SimCommand::SetStory(asked));
+    }
+
+    fn draw_story(&mut self, ui: &mut Ui) {
+        let widest = ui.available_width() * 0.6;
+        Panel::right("life-story")
+            .default_size(400.0_f32.min(widest))
+            .min_size(340.0_f32.min(widest))
+            .max_size(widest)
+            .resizable(true)
+            .frame(
+                UiFrame::new()
+                    .fill(PANEL_BG)
+                    .inner_margin(Margin::same(10))
+                    .stroke(Stroke::new(1.0, BORDER_COL)),
+            )
+            .show(ui, |ui| {
+                let (back, close) = top_line(ui, self.story.asked());
+                let go = self.story.show(ui);
+                if back || close {
+                    self.show_person_panel = !close;
+                    self.open_story(Asked::Nothing);
+                }
+                match go {
+                    Some(Go::Person { id, alive }) => {
+                        self.set_followed(Some(id));
+                        let snap = self.snap.as_ref().filter(|_| alive);
+                        let person = snap.and_then(|s| s.persons.iter().find(|p| p.id == id));
+                        if let Some(p) = person {
+                            self.camera.focus_closeup(Vec3::from_array(p.world_pos));
+                        }
+                    }
+                    Some(Go::Place(at)) => {
+                        self.camera.follow_lock = false;
+                        self.camera.focus_closeup(at);
+                    }
+                    None => {}
+                }
+            });
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context, dt: f32) {
@@ -641,6 +742,9 @@ impl ValleyApp {
             }
             if i.key_pressed(Key::F) && self.followed_id.is_some() {
                 self.camera.follow_lock = !self.camera.follow_lock;
+            }
+            if i.key_pressed(Key::G) {
+                self.finder.open = !self.finder.open;
             }
             let pan_speed = self.camera.distance * 0.85 * dt;
             let mut right = 0.0;
@@ -744,6 +848,8 @@ impl ValleyApp {
                         ui.toggle_value(&mut self.show_person_panel, "Person");
                         ui.toggle_value(&mut self.show_analytics_panel, "Analytics");
                         ui.toggle_value(&mut self.show_feed, "Events");
+                        ui.toggle_value(&mut self.finder.open, "Find (G)");
+                        draw_volume(ui, &mut self.sound);
                     });
                 });
 
@@ -816,6 +922,9 @@ impl ValleyApp {
         if !self.show_person_panel {
             return;
         }
+        if self.story.asked() != Asked::Nothing {
+            return self.draw_story(ui);
+        }
         Panel::right("person-inspector")
             .default_size(310.0)
             .resizable(true)
@@ -836,6 +945,16 @@ impl ValleyApp {
                             self.set_followed(None);
                         }
                     });
+                });
+                ui.horizontal(|ui| {
+                    if let Some(id) = self.followed_id
+                        && ui.button("Life story").clicked()
+                    {
+                        self.open_story(Asked::Life(id));
+                    }
+                    if ui.button("Those who died").clicked() {
+                        self.open_story(Asked::Dead);
+                    }
                 });
                 ui.separator();
 
@@ -1298,6 +1417,15 @@ impl ValleyApp {
         let pointer_pos = ui.input(|i| i.pointer.interact_pos());
         let over_minimap = pointer_pos.is_some_and(|p| mini_rect.contains(p));
 
+        let size = GVec2::new(rect.width(), rect.height());
+        let local = |p: Pos2| GVec2::new(p.x - rect.left(), p.y - rect.top());
+        // At high speeds they are gone by the time the button comes up, so what counts is what was
+        // shown under the pointer when it went down.
+        if response.contains_pointer() && !over_minimap && ui.input(|i| i.pointer.primary_pressed())
+        {
+            self.pressed = pointer_pos.and_then(|p| self.pointed_at(local(p), size));
+        }
+
         let fast_mode = SPEED_PRESETS[self.speed_idx].1 >= MINUTES_PER_DAY as f64;
         if let (Some(world), Some(snap)) = (&self.world, &self.snap) {
             let minute = self.display_minute;
@@ -1347,38 +1475,14 @@ impl ValleyApp {
                     self.camera.zoom(factor);
                 }
             }
-            if response.clicked_by(egui::PointerButton::Primary)
-                && let Some(click) = response.interact_pointer_pos()
-                && let Some(snap) = &self.snap
-            {
-                let local_click = GVec2::new(click.x - rect.left(), click.y - rect.top());
-                let vp_size = GVec2::new(rect.width(), rect.height());
-                let candidates = snap.persons.iter().map(|p| {
-                    let wp = self.frame_scratch.drawn_pos(p.id).unwrap_or_else(|| {
-                        interpolated_person_pos(p, &snap.persons, self.display_minute, !fast_mode)
-                    });
-                    (p.id, wp + Vec3::new(0.0, 1.0, 0.0))
-                });
-                let pick = self
-                    .camera
-                    .pick_nearest_screen(local_click, vp_size, 22.0, candidates);
-                if let Some(pid) = pick {
-                    self.set_followed(Some(pid));
-                    self.chosen = None;
-                } else {
-                    let scene = self.scene();
-                    let found = scene.and_then(|s| s.under(&self.camera, local_click, vp_size));
-                    self.chosen = found;
-                }
+            if response.clicked_by(egui::PointerButton::Primary) {
+                let click = response.interact_pointer_pos();
+                let found = (self.pressed.take()).or_else(|| self.pointed_at(local(click?), size));
+                self.choose(found);
             }
         }
 
-        let pointer = response.hover_pos().filter(|_| !over_minimap);
-        self.pointed = pointer.and_then(|p| {
-            let px = GVec2::new(p.x - rect.left(), p.y - rect.top());
-            let size = GVec2::new(rect.width(), rect.height());
-            self.scene()?.under(&self.camera, px, size)
-        });
+        self.steer_to_found(ui);
 
         // Emit custom wgpu 3D callback covering the exact viewport rect.
         if let (Some(world), Some(snap)) = (&mut self.world, &self.snap) {
@@ -1414,7 +1518,7 @@ impl ValleyApp {
             ui.painter().add(cb);
 
             // From high up the trees hide people, so mark where everyone is.
-            if self.camera.distance > 350.0 {
+            if self.camera.distance > MARKED_M {
                 let size = GVec2::new(rect.width(), rect.height());
                 let painter = ui.painter().with_clip_rect(rect);
                 for p in &snap.persons {
@@ -1432,6 +1536,14 @@ impl ValleyApp {
                 }
             }
 
+            self.pointer = response.hover_pos().filter(|_| !over_minimap);
+            if let Some(ss) = self.screenshot.as_ref().filter(|ss| ss.cfg.point) {
+                self.pointer = self.place_to_point_at(rect, ss.cfg.find.is_some());
+            }
+            self.pointed = self.pointer.and_then(|p| self.pointed_at(local(p), size));
+            if self.pointed.is_some() && !response.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
             self.draw_found(ui, rect);
             self.draw_marks(ui, rect);
             let (Some(_), Some(snap)) = (&self.world, &self.snap) else {
@@ -1468,6 +1580,7 @@ impl ValleyApp {
                 INK_MAIN,
             );
             self.draw_feed(ui, rect);
+            self.draw_find_list(ui, rect, mini_rect);
         } else {
             ui.painter().rect_filled(rect, CornerRadius::ZERO, PANEL_BG);
             let msg = self.error_text.as_deref().unwrap_or(&self.status_text);
@@ -1487,7 +1600,183 @@ impl ValleyApp {
             snap: self.snap.as_ref()?,
             camps: &self.frame_scratch.camps,
             works: &self.frame_scratch.works,
+            second: self.display_minute * 60.0,
         })
+    }
+
+    /// Who or what is at a place of the view, as it was last drawn.
+    fn pointed_at(&self, px: GVec2, size: GVec2) -> Option<Found> {
+        self.scene()?
+            .pointed(&self.frame_scratch.drawn, &self.camera, px, size)
+    }
+
+    fn shown(&self) -> Option<Shown<'_>> {
+        Some(Shown {
+            scene: self.scene()?,
+            scratch: &self.frame_scratch,
+        })
+    }
+
+    /// The top of the middle of something, to put a mark over.
+    fn top_of(&self, thing: Found) -> Option<Vec3> {
+        if let Some((low, high)) = self.frame_scratch.drawn.bounds(thing) {
+            return Some(((low + high) * 0.5).with_y(high.y));
+        }
+        let shown = self.shown()?;
+        let at = shown.place(thing)?;
+        let high = shown.scene.outline(thing).map_or(2.5, |(_, high)| high);
+        let mut ground = Ground::new(&shown.scene.world.nav.mesh, shown.scene.world.half_cm);
+        Some(Vec3::new(at.x, ground.height(at.x, at.y) + high, at.y))
+    }
+
+    /// Sets out to the next nearest of a kind and shows what there is to say of it.
+    fn find(&mut self, kind: Kind, now: f64) {
+        let mut finder = std::mem::take(&mut self.finder);
+        let here = self.looked_at();
+        let found = self
+            .shown()
+            .and_then(|shown| finder.go(&shown, kind, &self.camera, here));
+        self.finder = finder;
+        if found.is_some() {
+            self.camera.follow_lock = false;
+            self.choose(found);
+            self.marked = found.map(|thing| (thing, now + find::MARK_S));
+        }
+    }
+
+    /// What the panels tell about.
+    fn looked_at(&self) -> Option<Found> {
+        self.chosen.or(self.followed_id.map(Found::Person))
+    }
+
+    /// Moves the camera on to what was found and keeps that in view.
+    fn steer_to_found(&mut self, ui: &Ui) {
+        let mut find = None;
+        if let Some(ss) = self.screenshot.as_mut().filter(|ss| ss.ff_done)
+            && !ss.found
+        {
+            ss.found = true;
+            find = ss.cfg.find;
+            self.finder.open |= ss.cfg.find_open;
+        }
+        let now = ui.input(|i| i.time);
+        if let Some((kind, times)) = find {
+            for _ in 0..times {
+                self.find(kind, now);
+            }
+            self.marked = self.marked.map(|(thing, _)| (thing, f64::INFINITY));
+        }
+        let dt = if self.screenshot.is_some() {
+            0.1
+        } else {
+            ui.input(|i| i.stable_dt).min(0.1)
+        };
+        let mut finder = std::mem::take(&mut self.finder);
+        let mut camera = self.camera;
+        let arrived = self
+            .shown()
+            .and_then(|shown| finder.steer(&shown, &mut camera, dt));
+        (self.finder, self.camera) = (finder, camera);
+        if arrived.is_some() && self.screenshot.is_none() {
+            self.marked = arrived.map(|thing| (thing, now + find::MARK_S));
+        }
+        if matches!(arrived, Some(Found::Person(_))) {
+            self.camera.follow_lock = true;
+        }
+    }
+
+    /// Where the pointer goes in a picture: onto what was found, or else the person nearest to the
+    /// middle.
+    fn place_to_point_at(&self, rect: Rect, found: bool) -> Option<Pos2> {
+        let size = GVec2::new(rect.width(), rect.height());
+        let snap = self.snap.as_ref()?;
+        let people = snap.persons.iter().map(|p| Found::Person(p.id));
+        let whom: Vec<Found> = match self.looked_at().filter(|_| found) {
+            Some(thing) => vec![thing],
+            None => people.collect(),
+        };
+        let places = whom.into_iter().filter_map(|who| {
+            let (low, high) = self.frame_scratch.drawn.bounds(who)?;
+            let (px, _) = self.camera.project_to_screen((low + high) * 0.5, size)?;
+            Some(px)
+        });
+        let nearest = places.min_by(|a, b| {
+            let off = |p: &GVec2| p.distance(size * 0.5);
+            off(a).total_cmp(&off(b))
+        })?;
+        Some(rect.min + Vec2::new(nearest.x, nearest.y))
+    }
+
+    /// The list of what can be found, under the hint at the top left.
+    fn draw_find_list(&mut self, ui: &Ui, rect: Rect, mini_rect: Rect) {
+        if !self.finder.open {
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let mut finder = std::mem::take(&mut self.finder);
+        let look = GVec2::new(self.camera.target.x, self.camera.target.z);
+        let here = self.looked_at();
+        if let Some(shown) = self.shown() {
+            finder.refresh(&shown, look, here, now);
+        }
+        let from = Pos2::new(rect.left() + 12.0, rect.top() + 40.0);
+        let mut picked = None;
+        egui::Area::new(Id::unique("find-list"))
+            .fixed_pos(from)
+            .order(egui::Order::Middle)
+            .show(ui.ctx(), |ui| {
+                UiFrame::new()
+                    .fill(PLATE)
+                    .corner_radius(CornerRadius::same(5))
+                    .inner_margin(Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(find::LIST_W - 16.0);
+                        egui::ScrollArea::vertical()
+                            .max_height((mini_rect.top() - from.y - 26.0).max(80.0))
+                            .show(ui, |ui| picked = find::list(ui, &finder));
+                    });
+            });
+        self.finder = finder;
+        if let Some(kind) = picked {
+            self.find(kind, now);
+        }
+    }
+
+    /// People get their own panel and are followed, anything else a small one.
+    fn choose(&mut self, found: Option<Found>) {
+        if let Some(Found::Person(id)) = found {
+            self.set_followed(Some(id));
+            self.chosen = None;
+        } else {
+            self.chosen = found;
+        }
+    }
+
+    /// Draws the outline of somebody as they are drawn, or a ring round them when they are tiny.
+    fn draw_rim(&self, painter: &egui::Painter, rect: Rect, who: Found, strong: bool) {
+        let size = GVec2::new(rect.width(), rect.height());
+        let drawn = &self.frame_scratch.drawn;
+        let place = |p: GVec2| rect.min + Vec2::new(p.x, p.y);
+        let rim = drawn.rim(who, &self.camera, size);
+        let mut around = Rect::NOTHING;
+        for p in rim.iter().flatten() {
+            around.extend_with(place(*p));
+        }
+        let width = if strong { 2.2 } else { 1.6 };
+        if around.is_positive() && around.height().max(around.width()) >= 14.0 {
+            for [a, b] in &rim {
+                let line = [place(*a), place(*b)];
+                painter.line_segment(
+                    line,
+                    Stroke::new(width + 2.0, Color32::from_black_alpha(90)),
+                );
+            }
+            for [a, b] in &rim {
+                painter.line_segment([place(*a), place(*b)], Stroke::new(width, FOUND));
+            }
+        } else if around.is_positive() {
+            painter.circle_stroke(around.center(), 10.0, Stroke::new(width, FOUND));
+        }
     }
 
     /// Outlines the thing under the pointer and the chosen one, and tells what is in them.
@@ -1498,8 +1787,15 @@ impl ValleyApp {
         let painter = ui.painter().with_clip_rect(rect);
         let size = GVec2::new(rect.width(), rect.height());
         let mut ground = Ground::new(&scene.world.nav.mesh, scene.world.half_cm);
-        for (thing, strong) in [(self.chosen, true), (self.pointed, false)] {
-            let Some((plot, _)) = thing.and_then(|t| scene.outline(t)) else {
+        let now = ui.input(|i| i.time);
+        let marked = self.marked.filter(|&(_, until)| now < until);
+        let person = marked.map(|(t, _)| t).filter(|&t| Some(t) != self.chosen);
+        for (thing, strong) in [(self.chosen, true), (person, true), (self.pointed, false)] {
+            let Some(thing) = thing else {
+                continue;
+            };
+            let Some((plot, _)) = scene.outline(thing) else {
+                self.draw_rim(&painter, rect, thing, strong);
                 continue;
             };
             let rim: Option<Vec<Pos2>> = (plot.rounded(0.10).into_iter())
@@ -1510,17 +1806,31 @@ impl ValleyApp {
                 })
                 .collect();
             if let Some(rim) = rim {
-                let colour = Color32::from_rgb(255, 214, 92);
                 let width = if strong { 2.5 } else { 1.8 };
                 painter.add(egui::Shape::convex_polygon(
                     rim,
-                    colour.gamma_multiply(0.16),
-                    Stroke::new(width, colour),
+                    FOUND.gamma_multiply(0.16),
+                    Stroke::new(width, FOUND),
                 ));
             }
         }
+        if let Some(at) = marked.and_then(|(thing, _)| self.top_of(thing))
+            && let Some((px, _)) = self.camera.project_to_screen(at, size)
+        {
+            // An arrow over it, bobbing to catch the eye.
+            let tip = rect.min + Vec2::new(px.x, px.y - 10.0 - 5.0 * (now * 5.0).sin() as f32);
+            for (grow, colour) in [(3.0, Color32::from_black_alpha(170)), (0.0, FOUND)] {
+                let (wide, high) = (11.0 + grow, 20.0 + grow);
+                let points = vec![
+                    tip + Vec2::new(0.0, grow * 1.6),
+                    tip + Vec2::new(-wide, -high),
+                    tip + Vec2::new(wide, -high),
+                ];
+                painter.add(egui::Shape::convex_polygon(points, colour, Stroke::NONE));
+            }
+        }
         if let Some(facts) = self.pointed.and_then(|t| scene.facts(t))
-            && let Some(at) = ui.input(|i| i.pointer.hover_pos())
+            && let Some(at) = self.pointer
         {
             let text = format!("{}: {}", facts.title, facts.short);
             let ink = painter.layout_no_wrap(text, FontId::proportional(13.0), INK_MAIN);
@@ -1531,8 +1841,14 @@ impl ValleyApp {
             painter.galley(from, ink, INK_MAIN);
         }
         if let Some(facts) = self.chosen.and_then(|t| scene.facts(t)) {
+            let list = if self.finder.open {
+                find::LIST_W + 10.0
+            } else {
+                0.0
+            };
+            let beside = rect.left() + 12.0 + list;
             egui::Area::new(Id::unique("chosen-thing"))
-                .fixed_pos(Pos2::new(rect.left() + 12.0, rect.top() + 40.0))
+                .fixed_pos(Pos2::new(beside, rect.top() + 40.0))
                 .order(egui::Order::Middle)
                 .show(ui.ctx(), |ui| {
                     UiFrame::new()
@@ -1641,6 +1957,10 @@ impl ValleyApp {
             });
             if let Some((id, _)) = person {
                 self.set_followed(Some(id));
+            } else if let Some(id) = id {
+                // They have died since, or this is the news of it.
+                self.set_followed(Some(id));
+                self.open_story(Asked::Life(id));
             }
             if let Some(at) = person.map(|(_, at)| at).or(place) {
                 self.camera.follow_lock = false;
@@ -1755,8 +2075,36 @@ impl eframe::App for ValleyApp {
 
         self.draw_new_run_modal(&ctx);
 
+        if let (Some(world), Some(snap)) = (&self.world, &self.snap) {
+            self.sound.hear(&sound::Scene {
+                world,
+                snap,
+                people: &self.frame_scratch,
+                camera: &self.camera,
+                minute: self.display_minute,
+                pace: self.tick.pace,
+                dt,
+                paused: self.paused,
+            });
+        }
+
         // Keep frame loop silky smooth for animations, lighting flicker, and camera motion.
         ctx.request_repaint();
+    }
+}
+
+/// The loudspeaker, which mutes, and beside it how loud.
+fn draw_volume(ui: &mut Ui, sound: &mut SoundOutput) {
+    ui.separator();
+    ui.spacing_mut().slider_width = 64.0;
+    let slider = egui::Slider::new(&mut sound.volume, 0.0..=1.0).show_value(false);
+    if ui.add(slider).on_hover_text("Volume").changed() {
+        sound.muted = false;
+    }
+    let silent = sound.muted || sound.volume <= 0.0;
+    let label = if silent { "🔇" } else { "🔊" };
+    if ui.button(label).on_hover_text("Sound on or off").clicked() {
+        sound.muted = !sound.muted;
     }
 }
 
@@ -1877,12 +2225,12 @@ fn contact_sheet(pictures: &[Arc<ColorImage>]) -> ColorImage {
     sheet
 }
 
-fn group_colour(group_id: Option<usize>) -> Color32 {
+pub fn group_colour(group_id: Option<usize>) -> Color32 {
     let [r, g, b] = group_rgb_u8(group_id);
     Color32::from_rgb(r, g, b)
 }
 
-fn season_heading(ui: &mut Ui, (year, season): (i64, u8)) {
+pub fn season_heading(ui: &mut Ui, (year, season): (i64, u8)) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
     let text = ui.painter().text(
         rect.left_center(),
@@ -1973,11 +2321,11 @@ fn feed_row(ui: &mut Ui, news: &News) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn camp_name(group_id: Option<usize>) -> String {
+pub fn camp_name(group_id: Option<usize>) -> String {
     group_id.map_or("No group".to_string(), |id| format!("Group {}", id + 1))
 }
 
-fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+pub fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     UiFrame::new()
         .fill(CARD_INNER)
         .corner_radius(CornerRadius::same(4))
@@ -2082,9 +2430,58 @@ fn apply_theme(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
 }
 
+/// A hand moves the mouse a little while it clicks, and egui would take that for a drag.
+fn forgive_clicks(ctx: &egui::Context) {
+    ctx.options_mut(|o| {
+        o.input_options.max_click_dist = 12.0;
+        o.input_options.max_click_duration = 1.5;
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_with_a_slightly_moving_hand_is_a_click_and_not_a_drag() {
+        let click = |ctx: &egui::Context, moved: f32| {
+            let at = Pos2::new(200.0, 200.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let to = at + Vec2::new(moved, 0.0);
+            let mut told = (false, false);
+            for events in [
+                vec![],
+                vec![egui::Event::PointerMoved(at)],
+                vec![button(at, true)],
+                vec![egui::Event::PointerMoved(to)],
+                vec![button(to, false)],
+            ] {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0))),
+                    events,
+                    ..Default::default()
+                };
+                let mut drawn = ctx.run_ui(input, |ui| {
+                    let rect = ui.available_rect_before_wrap();
+                    let view = ui.allocate_rect(rect, Sense::click_and_drag());
+                    told = (told.0 || view.clicked(), told.1 || view.dragged());
+                });
+                drawn.textures_delta.clear();
+            }
+            told
+        };
+        // As egui comes, the click is lost.
+        assert_eq!(click(&egui::Context::default(), 9.0), (false, true));
+        let ctx = egui::Context::default();
+        forgive_clicks(&ctx);
+        assert_eq!(click(&ctx, 9.0), (true, false));
+        assert_eq!(click(&ctx, 40.0), (false, true));
+    }
 
     /// Runs one headless frame and returns the analytics panel's height.
     fn frame(ctx: &egui::Context, events: Vec<egui::Event>) -> f32 {

@@ -305,19 +305,72 @@ pub fn water_at_map(
     water_at_with(task, minute, |id| routes.and_then(|map| map.get(&id)))
 }
 
-fn first_threshold_minute_with<'a>(
-    config: &ValleyConfig,
+#[inline]
+fn energy_kcal_from(task: &TaskRecord, energy: i128) -> Kcal {
+    let time_units = i128::from(TIME_UNITS_PER_MINUTE);
+    let unit = 60 * time_units;
+    let owed = i128::from(task.start_energy_remainder) * time_units
+        + i128::from(task.start_energy_time_remainder)
+        + energy;
+    Kcal((i128::from(task.start_energy_kcal.0) - owed.div_euclid(unit)) as i32)
+}
+
+#[inline]
+fn water_ml_from(task: &TaskRecord, minute: Minute, raw_activity: i128) -> Ml {
+    let time_units = i128::from(TIME_UNITS_PER_MINUTE);
+    let unit = 60 * time_units;
+    let elapsed = (minute.min(task.end_minute).0 - task.start_minute.0).max(0);
+    let base = i128::from(task.start_water_remainder)
+        + i128::from(elapsed) * i128::from(task.water_base_ml_per_day.0);
+    let activity = i128::from(task.start_water_activity_remainder) * time_units
+        + i128::from(task.start_water_time_remainder)
+        + raw_activity;
+    let loss = (base.div_euclid(i128::from(MINUTES_PER_DAY)) + activity.div_euclid(unit)) as i32;
+    let drink = if task.kind == TaskKind::Drink {
+        let cap = i128::from(task.start_water_ml.0) + i128::from(loss);
+        let rate_total = i128::from(elapsed) * i128::from(task.drink_ml_per_minute.0);
+        cap.min(rate_total) as i32
+    } else {
+        0
+    };
+    Ml(task.start_water_ml.0 + loss - drink)
+}
+
+fn first_threshold_minute_core<'a>(
+    water: WaterThresholds,
+    hungry_below_kcal: Kcal,
     task: &TaskRecord,
     lookup: impl Fn(usize) -> Option<&'a BodyRoute> + Copy,
 ) -> Option<ThresholdCrossing> {
-    let water = water_thresholds_ref(config);
-    let crossed = |name: Crossing, m: Minute| -> bool {
+    let route = if task.kind == TaskKind::Walk {
+        task.route_id.and_then(lookup)
+    } else {
+        None
+    };
+    let fast_lookup = |_: usize| route;
+    let start_e = energy_kcal_from(task, 0);
+    let start_w = water_ml_from(task, task.start_minute, 0);
+    let (end_energy, end_activity) = integral_with(task, task.end_minute, fast_lookup);
+    let end_e = energy_kcal_from(task, end_energy);
+    let end_w = water_ml_from(task, task.end_minute, end_activity);
+
+    let crossed_vals = |name: Crossing, e: Kcal, w: Ml| -> bool {
         match name {
-            Crossing::FatalEnergy => energy_at_with(task, m, lookup).kcal <= Kcal::ZERO,
-            Crossing::FatalWater => water_at_with(task, m, lookup).ml >= water.fatal,
-            Crossing::Severe => water_at_with(task, m, lookup).ml >= water.urgent,
-            Crossing::Hungry => energy_at_with(task, m, lookup).kcal < config.hungry_below_kcal,
-            Crossing::Thirsty => water_at_with(task, m, lookup).ml >= water.thirsty,
+            Crossing::FatalEnergy => e <= Kcal::ZERO,
+            Crossing::FatalWater => w >= water.fatal,
+            Crossing::Severe => w >= water.urgent,
+            Crossing::Hungry => e < hungry_below_kcal,
+            Crossing::Thirsty => w >= water.thirsty,
+        }
+    };
+    let crossed_at = |name: Crossing, m: Minute| -> bool {
+        let (en, ac) = integral_with(task, m, fast_lookup);
+        match name {
+            Crossing::FatalEnergy => energy_kcal_from(task, en) <= Kcal::ZERO,
+            Crossing::FatalWater => water_ml_from(task, m, ac) >= water.fatal,
+            Crossing::Severe => water_ml_from(task, m, ac) >= water.urgent,
+            Crossing::Hungry => energy_kcal_from(task, en) < hungry_below_kcal,
+            Crossing::Thirsty => water_ml_from(task, m, ac) >= water.thirsty,
         }
     };
     let candidates: &[Crossing] = if task.kind != TaskKind::Sleep {
@@ -341,14 +394,14 @@ fn first_threshold_minute_with<'a>(
     let mut causes = Vec::new();
 
     for &name in candidates {
-        if crossed(name, task.start_minute) || !crossed(name, task.end_minute) {
+        if crossed_vals(name, start_e, start_w) || !crossed_vals(name, end_e, end_w) {
             continue;
         }
         let mut low = task.start_minute.0 + 1;
         let mut high = task.end_minute.0;
         while low < high {
             let mid = low + (high - low) / 2;
-            if crossed(name, Minute(mid)) {
+            if crossed_at(name, Minute(mid)) {
                 high = mid;
             } else {
                 low = mid + 1;
@@ -370,6 +423,35 @@ fn first_threshold_minute_with<'a>(
         crossing,
         causes,
     })
+}
+
+fn first_threshold_minute_with<'a>(
+    config: &ValleyConfig,
+    task: &TaskRecord,
+    lookup: impl Fn(usize) -> Option<&'a BodyRoute> + Copy,
+) -> Option<ThresholdCrossing> {
+    first_threshold_minute_core(
+        water_thresholds_ref(config),
+        config.hungry_below_kcal,
+        task,
+        lookup,
+    )
+}
+
+/// Finds the earliest minute inside `(start_minute, end_minute]` where a body threshold crosses
+/// for `nature`, without cloning [`ValleyConfig`].
+pub(crate) fn first_threshold_minute_for_nature_map(
+    config: &ValleyConfig,
+    nature: &crate::nature::PersonNature,
+    task: &TaskRecord,
+    routes: Option<&BTreeMap<usize, BodyRoute>>,
+) -> Option<ThresholdCrossing> {
+    first_threshold_minute_core(
+        water_thresholds(config, nature.weight_kg),
+        nature.hungry_below_kcal,
+        task,
+        |id| routes.and_then(|map| map.get(&id)),
+    )
 }
 
 /// Finds the earliest minute inside `(start_minute, end_minute]` where a body threshold crosses.

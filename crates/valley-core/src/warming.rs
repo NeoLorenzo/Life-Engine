@@ -8,8 +8,9 @@ use crate::cooking::home_fire;
 use crate::engine::{Forager, ValleyState};
 use crate::fire::{campfire_burn, night_hours_left};
 use crate::forager::{TaskChoice, at_hearth};
-use crate::heat::leaf_shelter;
+use crate::heat::{leaf_shelter, nights_freeze};
 use crate::huts::hut_over;
+use crate::leaves::bed_share;
 use crate::nature::trait_factor;
 use crate::tasks::{ActionReason, TaskKind};
 use crate::units::{Kg, Minute};
@@ -24,6 +25,8 @@ const DROWNS: i32 = 3_000;
 pub struct Feel {
     /// Cold to the core.
     pub chilled: bool,
+    /// Colder than they were, and shivering.
+    pub shivering: bool,
     /// They would go on cooling out of doors, however they moved.
     pub bitter: bool,
     /// More rain than they like to be out in.
@@ -33,7 +36,17 @@ pub struct Feel {
     /// Their place at home is under a roof, and has a fire or the wood for one.
     pub roof: bool,
     pub fire: bool,
+    /// They have a bed there to creep into.
+    pub bed: bool,
+    /// Lying at home they go on cooling faster than they would at work out of doors.
+    pub warmer_at_work: bool,
+    /// The nights are colder than they can bear without a fire, and they have fat enough to see to
+    /// that before they eat.
+    pub freezing_nights: bool,
 }
+
+/// Part of a whole bed, in per mille, that covers someone who creeps into it.
+const COVERS: i64 = 500;
 
 /// Whether it rains too hard for a fire in the open.
 fn pours(state: &ValleyState) -> bool {
@@ -74,24 +87,52 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
     }
     let person = &state.foragers[id];
     let air = state.sky.now.air;
+    let at_work = i64::from(person.nature.rates.gather_kcal_per_hour.0);
     let nerves = trait_factor(config.neuroticism_rule, person.nature.traits.neuroticism);
     let rain = i64::from(state.sky.now.rain(air)) * i64::from(nerves) / 1_000;
     Feel {
         chilled: person.chilled(config),
-        bitter: person.heat.open > i64::from(person.nature.rates.gather_kcal_per_hour.0),
+        shivering: person.heat.owed > 0,
+        bitter: person.heat.open > at_work,
         pouring: rain >= DOWNPOUR,
         tree: leaf_shelter(state, person.position, minute),
         roof: hut_over(state, id).is_some(),
         fire: home_fire(state, id, minute).ready,
+        bed: bed_share(state, id) >= COVERS,
+        warmer_at_work: at_hearth(person)
+            && person
+                .task
+                .as_ref()
+                .is_some_and(|task| task.reason == ActionReason::WarmingUp)
+            && person.heat.need - person.heat.made > (person.heat.open - at_work).max(0),
+        freezing_nights: i64::from(person.energy_kcal.0) * 4
+            > i64::from(person.nature.reserve_max_kcal.0)
+            && nights_freeze(state, id),
     }
 }
 
-/// What the weather makes someone do by day before anything else, if it makes them do anything.
+/// Whether it is too cold to leave bed and fire behind and carry everything to another camp.
+pub(crate) fn too_cold_to_move(state: &ValleyState, id: usize, minute: Minute) -> bool {
+    let feel = feel_of(state, id, minute);
+    feel.chilled || feel.bitter
+}
+
+/// What someone sitting up at home in the dark does when they shiver: they creep into their
+/// bed until they are warm again.
+pub fn back_to_bed(feel: &Feel) -> Option<TaskChoice> {
+    (feel.shivering && feel.bed).then(|| TaskChoice::rest(ActionReason::WarmingUp))
+}
+
+/// What the weather makes someone do by day before anything else, if it makes them do anything. Whoever
+/// has a roof but no wood does better to go for some: work warms them, and so will the fire.
 /// Hunger and thirst drive people out in the rain, but nobody can go on once they are chilled.
 pub fn away_from_the_weather(person: &Forager, feel: &Feel) -> Option<TaskChoice> {
     let home = at_hearth(person);
     let driven = person.hungry || person.thirsty;
-    if feel.chilled && (feel.roof || feel.fire) {
+    if feel.warmer_at_work {
+        return None;
+    }
+    if feel.chilled && (feel.fire || feel.bed || (feel.roof && !person.short_of_wood)) {
         return Some(if home {
             TaskChoice::rest(ActionReason::WarmingUp)
         } else {
@@ -105,12 +146,13 @@ pub fn away_from_the_weather(person: &Forager, feel: &Feel) -> Option<TaskChoice
         if home && feel.roof {
             return Some(TaskChoice::rest(ActionReason::OutOfTheRain));
         }
-        if !home && feel.tree {
+        // Sitting still under a tree is no way to get warm.
+        if !home && feel.tree && !feel.shivering {
             return Some(TaskChoice::rest(ActionReason::OutOfTheRain));
         }
     }
     // Wood is worth going out for in any cold.
-    (feel.bitter && home && feel.fire && !person.short_of_wood)
+    (feel.bitter && home && (feel.fire || feel.bed) && !person.short_of_wood)
         .then(|| TaskChoice::rest(ActionReason::WarmingUp))
 }
 
@@ -176,7 +218,8 @@ pub(crate) fn more_wood_for_the_cold(state: &ValleyState, target: Kg) -> Kg {
 mod tests {
     use super::*;
     use crate::engine::{advance_valley, create_valley};
-    use crate::heat::Nights;
+    use crate::heat::{Nights, feel_the_air, heat_need, place_of};
+    use crate::units::{Cm, Kcal, PerMille, PointCm};
 
     /// A camp sitting at home before its first dawn, with so much wood for each.
     fn camp(wood: i32) -> ValleyState {
@@ -203,6 +246,108 @@ mod tests {
         let mut state = camp(1);
         state.foragers[0].heat.unwarmed = 300;
         assert!(!wants_a_day_fire(&state, 0, noon), "wood for the night");
+    }
+
+    #[test]
+    fn who_shivers_creeps_into_bed_and_is_warmer_there_than_sitting_up() {
+        let mut state = camp(0);
+        (state.sky.now.air, state.sky.now.wind) = (-500, 500);
+        let person = &mut state.foragers[0];
+        person.bed.at = person.hearth;
+        person.bed.leaves = state.config.bed_leaves;
+        assert!(
+            back_to_bed(&feel_of(&state, 0, state.minute)).is_none(),
+            "warm"
+        );
+        state.foragers[0].heat.owed = 60;
+        let choice = back_to_bed(&feel_of(&state, 0, state.minute)).expect("shivers");
+        let mut need = |reason| {
+            let task = state.foragers[0].task.as_mut().expect("at something");
+            (task.kind, task.reason) = (TaskKind::Rest, reason);
+            heat_need(&place_of(&state, 0, state.minute))
+        };
+        assert!(need(choice.reason) * 4 < need(ActionReason::ByTheFire) * 3);
+    }
+
+    #[test]
+    fn the_colder_the_nights_the_more_a_bed_and_a_roof_are_worth() {
+        let config = ValleyConfig::default();
+        let worth = |air| {
+            let felt = Nights { air, wind: 900 }.prices(&config);
+            let roof = felt.cold_sleep_kcal_per_hour.0 - felt.hut_sleep_kcal_per_hour.0;
+            (felt.bare_ground_kcal_per_hour.0, roof)
+        };
+        let nights = [1_000, 0, -500, -1_000].map(worth);
+        assert!(
+            nights
+                .windows(2)
+                .all(|w| w[0].0 < w[1].0 && w[0].1 <= w[1].1),
+            "{nights:?}"
+        );
+    }
+
+    #[test]
+    fn frost_makes_a_bare_sleeper_see_to_their_bed_and_a_bed_makes_it_bearable() {
+        let mut state = camp(0);
+        let at = state.foragers[0].hearth;
+        state.nights = Nights { air: 0, wind: 500 };
+        assert!(feel_of(&state, 0, state.minute).freezing_nights);
+        state.foragers[0].bed = crate::leaves::Bed {
+            at,
+            leaves: state.config.bed_leaves,
+        };
+        assert!(!feel_of(&state, 0, state.minute).freezing_nights);
+        state.foragers[0].bed.leaves = Kg(0);
+        state.nights.air = 1_800;
+        assert!(!feel_of(&state, 0, state.minute).freezing_nights, "mild");
+    }
+
+    #[test]
+    fn a_newborn_against_the_skin_stays_warm_in_a_cool_wind_but_not_in_frost() {
+        let cools = |air| {
+            let mut state = camp(0);
+            (state.sky.now.air, state.sky.now.wind) = (air, 600);
+            state.foragers[0].nature.weight_kg = Kg(4);
+            state.foragers[0].nature.walk_per_mille = PerMille(0);
+            state.foragers[0].task.as_mut().unwrap().energy_per_hour = Kcal(8);
+            let minute = state.minute;
+            feel_the_air(&mut state, 0, minute);
+            let heat = &state.foragers[0].heat;
+            heat.need > heat.made
+        };
+        assert!(!cools(800));
+        assert!(cools(-2_000));
+    }
+
+    #[test]
+    fn people_who_lie_side_by_side_keep_each_other_warm() {
+        let mut state = camp(0);
+        (state.sky.now.air, state.sky.now.wind) = (-500, 500);
+        let (at, hearth) = (state.foragers[0].position, state.foragers[0].hearth);
+        let mut need_among = |others: usize| {
+            for person in &mut state.foragers {
+                if person.id <= others {
+                    (person.position, person.hearth) = (at, hearth);
+                    person.task.as_mut().expect("at something").kind = TaskKind::Sleep;
+                } else {
+                    person.hearth = PointCm::new(Cm(0), Cm(0));
+                }
+            }
+            heat_need(&place_of(&state, 0, state.minute))
+        };
+        let (alone, two, three, many) =
+            (need_among(0), need_among(1), need_among(2), need_among(5));
+        assert!(two < alone && three < two);
+        assert_eq!(many, three, "nobody has more than two sides");
+    }
+
+    #[test]
+    fn nobody_moves_camp_in_bitter_cold() {
+        let mut state = camp(0);
+        state.foragers[0].heat.open = 100;
+        assert!(!too_cold_to_move(&state, 0, state.minute));
+        state.foragers[0].heat.open = 400;
+        assert!(too_cold_to_move(&state, 0, state.minute));
     }
 
     #[test]

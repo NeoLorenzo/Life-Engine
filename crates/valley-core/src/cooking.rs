@@ -264,18 +264,6 @@ pub(crate) fn burns_for(state: &ValleyState, id: usize, minute: Minute) -> bool 
     }
 }
 
-fn company_at_fire(state: &ValleyState, id: usize) -> i32 {
-    let up = |o: &&Forager| {
-        o.id != id
-            && o.alive
-            && o.group_id == state.foragers[id].group_id
-            && at_hearth(o)
-            && can_walk(&state.config, o)
-            && o.task.as_ref().is_some_and(|t| t.kind != TaskKind::Sleep)
-    };
-    state.foragers.iter().filter(up).count() as i32
-}
-
 /// Whether someone who is not hungry leaves the cooking for later in the day: the outgoing want
 /// company at the fire, and the quiet wait until the crowd has gone. Both get on with their day while
 /// they are away and cannot see who is there.
@@ -311,19 +299,31 @@ pub fn home_fire(state: &ValleyState, id: usize, minute: Minute) -> HomeFire {
         };
         let burn = campfire_burn(config).0;
         let wood = Kg(pile.0 + person.wood.0);
-        let used = || {
-            state
-                .foragers
-                .iter()
-                .filter(|o| o.group_id == Some(gid) && on_spit(o))
-                .count() as i32
-        };
+        let mut used = 0i32;
+        let mut company = 0i32;
+        if home {
+            let need_spit = group.spits > 0;
+            for o in &state.foragers {
+                if o.id == id || !o.alive || o.group_id != Some(gid) {
+                    continue;
+                }
+                if need_spit && on_spit(o) {
+                    used += 1;
+                }
+                if at_hearth(o)
+                    && can_walk(config, o)
+                    && o.task.as_ref().is_some_and(|t| t.kind != TaskKind::Sleep)
+                {
+                    company += 1;
+                }
+            }
+        }
         return HomeFire {
             ready: free || (!drowned && ((home && group.fire_lit) || wood.0 >= burn)),
             wood,
             spits: group.spits,
-            spit_free: group.spits > 0 && home && used() < group.spits,
-            company: home.then(|| company_at_fire(state, id)),
+            spit_free: group.spits > 0 && home && used < group.spits,
+            company: home.then_some(company),
         };
     }
     let keepers = fire_keepers(state, id);

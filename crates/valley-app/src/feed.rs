@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use glam::Vec3;
+use valley_core::asking::{PleaEvent, PleaNews};
 use valley_core::calendar::{season_of, year_of};
 use valley_core::cooking::Structure;
 use valley_core::engine::{DeathCause, ValleyEvent, ValleyState};
@@ -75,11 +76,11 @@ pub struct Reporter {
     news: Vec<News>,
 }
 
-fn say(text: impl Into<String>) -> Part {
+pub fn say(text: impl Into<String>) -> Part {
     Part::Say(text.into())
 }
 
-fn who(id: usize) -> Part {
+pub fn who(id: usize) -> Part {
     Part::Name(format!("Forager {}", id + 1))
 }
 
@@ -221,6 +222,61 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
                 at: Some(e.flag),
             }
         }
+        ValleyEvent::Plea(e) => {
+            let me = || who(e.forager_id);
+            let there = e.group_id.map_or(say("others"), Part::Camp);
+            let (icon, text) = match e.news {
+                PleaNews::SetOut => (
+                    Icon::Walk,
+                    vec![
+                        me(),
+                        say(" is hungry and went to ask "),
+                        there,
+                        say(" for help"),
+                    ],
+                ),
+                PleaNews::TakenIn { host_id, .. } => (
+                    Icon::Join,
+                    vec![
+                        who(host_id),
+                        say(" took "),
+                        me(),
+                        say(" in as a guest at "),
+                        there,
+                    ],
+                ),
+                PleaNews::TurnedAway => (
+                    Icon::Refused,
+                    vec![
+                        me(),
+                        say(" left "),
+                        there,
+                        say(", where nobody took them in"),
+                    ],
+                ),
+                PleaNews::Stays => (
+                    Icon::Join,
+                    vec![me(), say(" is no longer a guest and stays with "), there],
+                ),
+                PleaNews::GoesHome => (
+                    Icon::Hut,
+                    vec![
+                        me(),
+                        say(" has recovered and will leave "),
+                        there,
+                        say(" for home"),
+                    ],
+                ),
+                PleaNews::Refused { .. } => return None,
+            };
+            Told {
+                icon,
+                text,
+                camps: vec![e.group_id],
+                forager_id: Some(e.forager_id),
+                at: None,
+            }
+        }
         // Told as a move when they all went to live elsewhere.
         ValleyEvent::GroupDissolved(e)
             if e.survivor_id.is_none() && moved_on(state, e.group_id) =>
@@ -326,7 +382,7 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
     })
 }
 
-const fn death_icon(cause: DeathCause) -> Icon {
+pub const fn death_icon(cause: DeathCause) -> Icon {
     match cause {
         DeathCause::Starvation => Icon::Starved,
         DeathCause::Dehydration => Icon::Thirst,
@@ -415,7 +471,11 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::Gathering | R::SeekingWood | R::TakingALogHome | R::CuttingALog | R::SeekingATree => {
             Icon::Wood
         }
-        R::SeekingCompany | R::WaitingForCompany | R::Visiting => Icon::People,
+        R::SeekingCompany
+        | R::WaitingForCompany
+        | R::Visiting
+        | R::GoingToAskForHelp
+        | R::AskingForHelp => Icon::People,
         R::Exploring | R::Searching | R::OutForAWalk | R::WadingAshore => Icon::Walk,
         R::MakingAnAxe | R::GoingHomeToMakeAnAxe | R::Practising | R::GoingHomeToPractise => {
             Icon::Axe
@@ -530,6 +590,21 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
                     say(" refused "),
                     who(e.asker_id),
                     say(what),
+                ],
+            )
+        }
+        ValleyEvent::Plea(e) => {
+            let PleaNews::Refused { host_id } = e.news else {
+                return None;
+            };
+            told(
+                Icon::Refused,
+                &[host_id, e.forager_id],
+                vec![
+                    who(host_id),
+                    say(" refused "),
+                    who(e.forager_id),
+                    say(" a place to stay"),
                 ],
             )
         }
@@ -648,6 +723,8 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
         }
         ValleyEvent::Hunt(e) => {
             let (icon, text) = match e.news {
+                // Told when they find it.
+                HuntNews::Killed { .. } => return None,
                 HuntNews::MadeASpear => (Icon::Spear, " made a spear".to_string()),
                 HuntNews::MadeABow => (Icon::Bow, " made a bow".to_string()),
                 HuntNews::MadeAnArrow => (Icon::Arrow, " made an arrow".to_string()),
@@ -681,7 +758,7 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
 
 /// Follows people from group to group, so that news read a day at a time still names the group
 /// they were in when it happened.
-fn follow_homes(homes: &mut Vec<Option<usize>>, event: &ValleyEvent) {
+pub fn follow_homes(homes: &mut Vec<Option<usize>>, event: &ValleyEvent) {
     let mut settle = |people: &[usize], group: Option<usize>| {
         for &id in people {
             if homes.len() <= id {
@@ -700,6 +777,12 @@ fn follow_homes(homes: &mut Vec<Option<usize>>, event: &ValleyEvent) {
             settle(&e.children, Some(e.group_id));
         }
         ValleyEvent::Moved(e) if !e.whole_camp => settle(&e.people, e.to_group),
+        ValleyEvent::Plea(PleaEvent {
+            forager_id,
+            group_id,
+            news: PleaNews::TakenIn { at_once: true, .. },
+            ..
+        }) => settle(&[*forager_id], *group_id),
         ValleyEvent::GroupDissolved(e) => settle(e.survivor_id.as_slice(), None),
         ValleyEvent::Born(e) => settle(&[e.forager_id], e.group_id),
         _ => {}
@@ -806,6 +889,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Fed(e) => e.minute,
         ValleyEvent::Gift(e) => e.minute,
         ValleyEvent::Refusal(e) => e.minute,
+        ValleyEvent::Plea(e) => e.minute,
         ValleyEvent::Stored(e) => e.minute,
         ValleyEvent::Built(e) => e.minute,
         ValleyEvent::Help(e) => e.minute,
@@ -1001,6 +1085,38 @@ mod tests {
             told(None, None, false, false),
             (Icon::TentMoved, vec![None])
         );
+    }
+
+    #[test]
+    fn asking_for_help_is_told_and_a_refusal_is_everyday_news() {
+        let state = four_people();
+        let homes = [None, Some(4)];
+        let plea = |news| {
+            ValleyEvent::Plea(PleaEvent {
+                minute: Minute(0),
+                forager_id: 0,
+                group_id: Some(4),
+                news,
+            })
+        };
+        let big = |news| big_news(&state, &homes, &plea(news)).map(|t| (t.icon, t.camps));
+        let taken_in = PleaNews::TakenIn {
+            host_id: 1,
+            at_once: true,
+        };
+        assert_eq!(big(PleaNews::SetOut), Some((Icon::Walk, vec![Some(4)])));
+        assert_eq!(big(taken_in), Some((Icon::Join, vec![Some(4)])));
+        let refused = PleaNews::Refused { host_id: 1 };
+        assert_eq!(big(refused), None);
+        let small = small_news(&state, &homes, &plea(refused)).unwrap();
+        assert_eq!(
+            (small.icon, small.camps),
+            (Icon::Refused, vec![Some(4), None])
+        );
+
+        let mut homes = homes.to_vec();
+        follow_homes(&mut homes, &plea(taken_in));
+        assert_eq!(homes[0], Some(4));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::calendar::is_daylight;
 use crate::carcass::Remains;
 use crate::cord::hands_full;
-use crate::deer::{Doing, walk_past_quietly};
+use crate::deer::{Doing, Species, walk_past_quietly};
 use crate::deer_land::DeerLand;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::forager::food_per_hour;
@@ -201,6 +201,15 @@ pub enum HuntNews {
     MadeABow,
     MadeAnArrow,
     BrokeABow,
+    /// A deer they hit has died, at once or after running off.
+    Killed {
+        species: Species,
+        female: bool,
+        missile: Missile,
+        at: PointCm,
+        /// Who hunted with them.
+        with: Option<usize>,
+    },
     /// They have come upon the deer they hit, dead.
     FoundADeer,
     LostTheTrail,
@@ -292,39 +301,112 @@ pub(crate) fn aim(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mar
     let (good, most) = state.foragers[id].hunts_with().reach();
     let (start, end) = (minute.0 * 6_000 + 150, minute.0 * 6_000 + 5_000);
     let far = |p: PointCm| i64::from(distance(p, here).0);
-    let mut marks: Vec<Mark> = Vec::new();
-    for herd in &state.deer.herds {
-        if far(state.deer.centre(herd, minute.0 * 60)) < 12_000 {
-            marks.extend(herd.members.iter().map(|&m| Mark::Deer(m)));
+    let second = minute.0 * 60;
+    let s0 = start.div_euclid(100);
+    let s1 = end.div_euclid(100) + 1;
+
+    enum Target<'a> {
+        Still(Mark, Option<PointCm>),
+        Deer(Mark, &'a crate::deer::Deer, &'a crate::deer::Herd),
+        Hare(Mark, &'a hares::Hare),
+    }
+
+    let mut targets: Vec<Target<'_>> = Vec::new();
+    for herd in state.deer.herds_near(here, 12_000, (second, second)) {
+        if far(state.deer.centre(herd, second)) < 12_000 {
+            for &m in &herd.members {
+                let Some(body) = state.deer.get(m) else {
+                    continue;
+                };
+                if let Some(pose) = state.deer.constant_pose_in(herd, body, start, end) {
+                    let pt = (pose.doing != Doing::Dead).then_some(pose.point);
+                    targets.push(Target::Still(Mark::Deer(m), pt));
+                } else {
+                    targets.push(Target::Deer(Mark::Deer(m), body, herd));
+                }
+            }
         }
     }
     let hares = &state.hares;
-    for (hare, pose) in hares.poses_near(&state.config, minute.0 * 60, here, 2 * most) {
+    for (hare, pose) in hares.poses_near(&state.config, second, here, 2 * most) {
         if far(pose.point) < 2 * most {
-            marks.push(Mark::Hare(hare.id));
+            if let Some(const_pose) = hares.constant_pose_in(&state.config, hare, s0, s1) {
+                let runs = const_pose.doing == hares::Doing::Running;
+                let pt =
+                    (!runs && const_pose.doing != hares::Doing::Caught).then_some(const_pose.point);
+                targets.push(Target::Still(Mark::Hare(hare.id), pt));
+            } else {
+                targets.push(Target::Hare(Mark::Hare(hare.id), hare));
+            }
         }
     }
-    let place = |mark: Mark, cs: i64| match mark {
-        Mark::Deer(deer) => {
-            let pose = state.deer.pose_cs(state.deer.get(deer)?, cs);
-            (pose.doing != Doing::Dead).then_some(pose.point)
-        }
-        Mark::Hare(hare) => {
-            let pose = state
-                .hares
-                .pose_cs(&state.config, state.hares.get(hare)?, cs);
-            let runs = pose.doing == hares::Doing::Running;
-            (!runs && pose.doing != hares::Doing::Caught).then_some(pose.point)
-        }
-        Mark::Place(p) => Some(p),
-    };
-    let mut before: Vec<i64> = marks.iter().map(|_| i64::MAX).collect();
-    for cs in (start..=end).step_by(50) {
-        for (i, &mark) in marks.iter().enumerate() {
-            let Some(p) = place(mark, cs) else { continue };
+    if targets.is_empty() {
+        return None;
+    }
+
+    let mut moving: Vec<(usize, i64)> = Vec::new();
+    for (i, target) in targets.iter().enumerate() {
+        let (mark, pt, is_moving) = match *target {
+            Target::Still(mark, pt) => (mark, pt, false),
+            Target::Deer(mark, body, herd) => {
+                let pose = state.deer.pose_cs_in_herd(herd, body, start);
+                (
+                    mark,
+                    (pose.doing != Doing::Dead).then_some(pose.point),
+                    true,
+                )
+            }
+            Target::Hare(mark, hare) => {
+                let pose = state.hares.pose_cs(&state.config, hare, start);
+                let runs = pose.doing == hares::Doing::Running;
+                (
+                    mark,
+                    (!runs && pose.doing != hares::Doing::Caught).then_some(pose.point),
+                    true,
+                )
+            }
+        };
+        let mut before = i64::MAX;
+        if let Some(p) = pt {
             let now = far(p);
-            let leaves = before[i] <= most && now > before[i];
-            before[i] = now;
+            before = now;
+            if now <= good
+                && plants_ahead(state, here, p)
+                    .iter()
+                    .all(|plant| plant.2 < 150)
+            {
+                return Some((mark, start));
+            }
+        }
+        if is_moving {
+            moving.push((i, before));
+        }
+    }
+    if moving.is_empty() {
+        return None;
+    }
+
+    for cs in (start + 50..=end).step_by(50) {
+        for &mut (idx, ref mut before) in &mut moving {
+            let (mark, pt) = match targets[idx] {
+                Target::Deer(mark, body, herd) => {
+                    let pose = state.deer.pose_cs_in_herd(herd, body, cs);
+                    (mark, (pose.doing != Doing::Dead).then_some(pose.point))
+                }
+                Target::Hare(mark, hare) => {
+                    let pose = state.hares.pose_cs(&state.config, hare, cs);
+                    let runs = pose.doing == hares::Doing::Running;
+                    (
+                        mark,
+                        (!runs && pose.doing != hares::Doing::Caught).then_some(pose.point),
+                    )
+                }
+                Target::Still(_, _) => unreachable!(),
+            };
+            let Some(p) = pt else { continue };
+            let now = far(p);
+            let leaves = *before <= most && now > *before;
+            *before = now;
             if (now <= good || (leaves && now <= most))
                 && plants_ahead(state, here, p)
                     .iter()
@@ -350,7 +432,7 @@ fn game(state: &ValleyState, id: usize, minute: Minute) -> Option<(Mark, PointCm
     };
     let deer = &state.deer;
     let saw = state.foragers[id].hunting.saw;
-    for herd in &deer.herds {
+    for herd in deer.herds_near(here, SEE_DEER_CM, (second, second)) {
         let centre = deer.centre(herd, second);
         let away = far(centre);
         if away > SEE_DEER_CM
@@ -528,27 +610,35 @@ fn notice_tracks(state: &mut ValleyState, id: usize, minute: Minute, way: &[(Poi
     };
     let now = minute.0 * 60;
     let mut read: Vec<(u16, u16)> = Vec::new();
-    // Nearly all ways of deer lie wholly to one side of the walk.
-    let ends = |points: &mut dyn Iterator<Item = PointCm>| {
-        points.fold([i32::MAX, i32::MAX, i32::MIN, i32::MIN], |b, p| {
-            [
-                b[0].min(p.x.0),
-                b[1].min(p.y.0),
-                b[2].max(p.x.0),
-                b[3].max(p.y.0),
-            ]
-        })
-    };
-    let walk = ends(&mut way.iter().map(|w| w.0));
+    let mut walk = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+    for &(p, _) in way {
+        walk[0] = walk[0].min(p.x.0);
+        walk[1] = walk[1].min(p.y.0);
+        walk[2] = walk[2].max(p.x.0);
+        walk[3] = walk[3].max(p.y.0);
+    }
+    let walk_mid = between(first, last, 1, 2);
+    let walk_bound = 2 * i64::from(distance(first, last).0) + 10_000;
+    let pad = crate::deer::GROUND_RADIUS_CM;
     for herd in &state.deer.herds {
+        if herd.roams.low.x.0 - pad > walk[2]
+            || herd.roams.high.x.0 + pad < walk[0]
+            || herd.roams.low.y.0 - pad > walk[3]
+            || herd.roams.high.y.0 + pad < walk[1]
+        {
+            continue;
+        }
         for (from, to, second) in herd.went(now - MINUTES_PER_DAY * 60, now) {
             let (c, d) = (land.node(from), land.node(to));
-            let deer = ends(&mut [c, d].into_iter());
-            if (0..2).any(|i| deer[i] > walk[i + 2] || deer[i + 2] < walk[i]) {
+            if c.x.0.min(d.x.0) > walk[2]
+                || c.x.0.max(d.x.0) < walk[0]
+                || c.y.0.min(d.y.0) > walk[3]
+                || c.y.0.max(d.y.0) < walk[1]
+            {
                 continue;
             }
-            let (off, _, _) = away_from_line(between(first, last, 1, 2), c, d);
-            if off > 2 * i64::from(distance(first, last).0) + 10_000 {
+            let (off, _, _) = away_from_line(walk_mid, c, d);
+            if off > walk_bound {
                 continue;
             }
             let Some(p) = way.windows(2).find_map(|w| crossing(w[0].0, w[1].0, c, d)) else {
@@ -646,8 +736,16 @@ pub(crate) fn watch(state: &mut ValleyState, id: usize, minute: Minute, until: M
     let (good, _) = state.foragers[id].hunts_with().reach();
     let mut ends = until.0 * 60;
     let mut leave: Vec<(i64, u32)> = Vec::new();
-    for herd in &state.deer.herds {
+    let whole = (minute.0 * 60, ends.max(minute.0 * 60));
+    for herd in state.deer.herds_near(here, 8_000, whole) {
         let hush = Quiet::Hidden.hush(state.config.seed, id, herd.id, minute);
+        let flight_cm = herd.species.flight_cm();
+        let members: Vec<&crate::deer::Deer> = herd
+            .members
+            .iter()
+            .filter_map(|&m| state.deer.get(m))
+            .collect();
+        let mut cached_noticed: Option<(PointCm, i64)> = None;
         let mut second = minute.0 * 60;
         while second < ends {
             let centre = state.deer.centre(herd, second);
@@ -656,26 +754,31 @@ pub(crate) fn watch(state: &mut ValleyState, id: usize, minute: Minute, until: M
                 second += ((far - 8_000) / 300).max(5);
                 continue;
             }
-            let near = herd.members.iter().filter_map(|&m| {
-                let pose = state.deer.pose(state.deer.get(m)?, second);
-                (pose.doing != Doing::Dead).then(|| i64::from(distance(pose.point, here).0))
-            });
-            let near = near.min().unwrap_or(i64::MAX);
+            let mut near = i64::MAX;
+            for &body in &members {
+                let pose = state.deer.pose_cs_in_herd(herd, body, second * 100);
+                if pose.doing != Doing::Dead {
+                    near = near.min(i64::from(distance(pose.point, here).0));
+                }
+            }
             if armed && near <= good {
                 ends = second;
                 break;
             }
             let least = near * 1_000 / hush;
-            let calm = herd.is_calm(&state.deer.land, second);
-            if calm
-                && least
-                    <= state
-                        .deer
-                        .land
-                        .noticed_from(herd.species, centre, here, least)
-            {
-                leave.push((second, herd.id));
-                break;
+            if least <= flight_cm && herd.is_calm(&state.deer.land, second) {
+                let noticed = match cached_noticed {
+                    Some((at, dist)) if at == centre => dist,
+                    _ => {
+                        let dist = state.deer.land.noticed_from(herd.species, centre, here, 0);
+                        cached_noticed = Some((centre, dist));
+                        dist
+                    }
+                };
+                if least <= noticed {
+                    leave.push((second, herd.id));
+                    break;
+                }
             }
             second += 2;
         }

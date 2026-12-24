@@ -60,15 +60,21 @@ fn by_age(table: &[(i64, i64)], age: i64) -> i64 {
 }
 
 /// `value * exp(-minutes / constant)`, for a `value` of at most [`FULL`].
+#[inline]
 fn decay(value: i64, minutes: i64, constant: i64) -> i64 {
-    let mut step = FULL - FULL / constant + FULL / (2 * constant * constant);
+    let step = FULL - FULL / constant + FULL / (2 * constant * constant);
+    decay_step(value, minutes, step)
+}
+
+#[inline]
+fn decay_step(value: i64, minutes: i64, mut step: i64) -> i64 {
     let mut left = minutes.max(0);
     let mut out = value;
     while left > 0 {
         if left & 1 == 1 {
-            out = out * step / FULL;
+            out = (out * step) >> 30;
         }
-        step = step * step / FULL;
+        step = (step * step) >> 30;
         left >>= 1;
     }
     out
@@ -170,6 +176,17 @@ pub fn next_change(
     asleep: bool,
 ) -> Minute {
     let age = age_of(config, person, minute);
+    let constant = if asleep {
+        DRAIN_MINUTES
+    } else {
+        by_age(&BUILD_MINUTES, age)
+    };
+    let step = FULL - FULL / constant + FULL / (2 * constant * constant);
+    let base = if asleep {
+        person.sleep_pressure
+    } else {
+        FULL - person.sleep_pressure
+    };
     let mut at = minute;
     let mut clock = ClockDay::of(config, age, at);
     while at.0 < minute.0 + MINUTES_PER_DAY {
@@ -177,7 +194,8 @@ pub fn next_change(
         if minute_of_day(at) < GRAIN {
             clock = ClockDay::of(config, age, at);
         }
-        let pressure = pressure_after(age, person.sleep_pressure, at.0 - minute.0, asleep);
+        let decayed = decay_step(base, at.0 - minute.0, step);
+        let pressure = if asleep { decayed } else { FULL - decayed };
         if clock.sleeps(pressure, asleep, at) != asleep {
             break;
         }

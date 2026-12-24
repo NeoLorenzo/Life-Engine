@@ -55,7 +55,7 @@ pub struct Sky {
     pub lakes: Vec<Lake>,
 }
 
-/// Monthly normals, January first. See `docs/DELTA_SPEC_WEATHER.md` for their sources.
+/// Monthly normals, January first, each at its share of a year of any length. See `docs/DELTA_SPEC_WEATHER.md` for their sources.
 struct Climate {
     /// Mean temperature, in hundredths of a degree.
     mean: [i32; 12],
@@ -104,12 +104,12 @@ const LAPSE_PER_KM: i64 = 650;
 const ALL_SNOW: i32 = 0;
 const ALL_RAIN: i32 = 200;
 
-/// Snow melts by this many thousandths of a mm of water for each degree and day.
+/// Snow melts by this many thousandths of a mm of water for each degree and real day.
 const MELT_PER_DEGREE_DAY: i64 = 3_500;
 /// How many times deeper than its water snow is when it falls, and once it has settled.
 const FRESH: i64 = 10;
 const SETTLED: i64 = 4;
-/// Hours in which it settles most of the way.
+/// Hours in which it settles most of the way: real hours, whatever the length of the year.
 const SETTLES_HOURS: i64 = 48;
 
 /// Ice in mm is this times the root of the degree-days of frost.

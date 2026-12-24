@@ -200,6 +200,7 @@ pub(crate) fn own_traps(state: &ValleyState, id: usize, minute: Minute) -> Vec<O
 pub(crate) fn settle_catches(state: &mut ValleyState, minute: Minute) {
     let config = &state.config;
     let traps = &mut state.traps;
+    let before = state.hares.list.len();
     state.hares.list.retain_mut(|hare| {
         let Some(snare) = hare.snare.filter(|s| s.second < minute.0 * 60) else {
             return true;
@@ -215,6 +216,9 @@ pub(crate) fn settle_catches(state: &mut ValleyState, minute: Minute) {
         traps.trapped += 1;
         false
     });
+    if state.hares.list.len() != before {
+        state.hares.reindex();
+    }
 }
 
 /// Every hour: catches fall due and rot, and traps nobody tends fall apart.

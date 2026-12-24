@@ -5,7 +5,7 @@
 //! as well, so only what is missing costs food. Beyond what shivering can make, the body cools:
 //! that is the heat it owes. Sources and estimates are in `docs/DELTA_SPEC_WEATHER.md`.
 
-use crate::body::first_threshold_minute_map;
+use crate::body::first_threshold_minute_for_nature_map;
 use crate::calendar::{is_daylight, window_day_index};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::config::ValleyConfig;
@@ -14,8 +14,8 @@ use crate::forager::at_hearth;
 use crate::huts::{Tier, hut_over};
 use crate::kin::{can_walk, fire_warms};
 use crate::leaves::{bed_share, cover_of};
-use crate::nature::{PersonNature, person_config};
-use crate::tasks::{ActionReason, Demand, TaskKind, position_at_map};
+use crate::nature::PersonNature;
+use crate::tasks::{ActionReason, Demand, TaskKind, TaskRecord, position_at_map};
 use crate::underfoot::pace_in_snow;
 use crate::units::{Kcal, Minute, Ml, PointCm};
 use crate::weather::sun_height;
@@ -29,6 +29,13 @@ const FLESH_CLO: i64 = 900;
 /// A whole bed of dry leaves, and what bare ground takes away.
 const BED_CLO: i64 = 800;
 const BARE_CLO: i64 = 200;
+/// Heat that a body lying close on one side saves, in per mille. What animals in a huddle use falls
+/// with their number to the power -0.33 (after Gilbert and others 2010): 30 % less for three.
+const BESIDE: i64 = 150;
+/// Heat that whoever holds a small child against their skin gives it, in kcal an hour: some 0.06 square
+/// metres that touch, two degrees apart. Newborns warm up against a parent's skin about as well as in
+/// an incubator (Christensson 1996). An estimate.
+const HOLDING: i64 = 10;
 /// Heat to dry one ml of water off the body, in thousandths of a kcal.
 const DRYING: i64 = 580;
 /// Water that stays on naked skin, in ml, for a body of 60 kg.
@@ -98,6 +105,8 @@ pub struct Place {
     pub wet: bool,
     /// Whether someone holds them against their body.
     pub held: bool,
+    /// How many lie close against them.
+    pub beside: i64,
     /// Snow on the ground, in mm.
     pub snow_mm: i32,
 }
@@ -127,7 +136,11 @@ pub fn heat_need(place: &Place) -> i64 {
         0
     };
     let all = dry + drying;
-    if place.held { all / 2 } else { all }
+    if place.held {
+        all / 2
+    } else {
+        all * (1_000 - BESIDE * place.beside.min(2)) / 1_000
+    }
 }
 
 /// Skin of a body against one of 60 kg, in per mille: it grows with the weight to the power 2/3.
@@ -162,6 +175,11 @@ pub(crate) fn leaf_shelter(state: &ValleyState, at: PointCm, minute: Minute) -> 
         && window_day_index(config, config.leaf_season, minute)
             .index
             .is_some()
+}
+
+/// Whether someone at `task` lies in bed.
+fn lies_down(task: &TaskRecord) -> bool {
+    task.kind == TaskKind::Sleep || task.reason == ActionReason::WarmingUp
 }
 
 /// The weather that reaches `id` where they are at `minute`.
@@ -220,9 +238,24 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
     }
     place.fire = fire * 600 / (600 + place.wind);
     place.glow += place.fire;
+    let bed = || if home { bed_share(state, id) } else { 0 };
+    let lying = |bed| (BED_CLO + BARE_CLO) * bed / 1_000 - BARE_CLO;
     if task.is_some_and(|task| task.kind == TaskKind::Sleep) {
-        let bed = if home { bed_share(state, id) } else { 0 };
-        place.cover += (BED_CLO + BARE_CLO) * bed / 1_000 - BARE_CLO;
+        place.cover += lying(bed());
+    } else if task.is_some_and(|task| task.reason == ActionReason::WarmingUp) {
+        // Awake, nobody lies down where sitting up is warmer.
+        place.cover += lying(bed()).max(0);
+    }
+    if home && task.is_some_and(lies_down) {
+        let close = |other: &Forager| {
+            other.id != id
+                && other.alive
+                && other.hearth == person.hearth
+                && other.position == person.position
+                && can_walk(config, other)
+                && other.task.as_ref().is_some_and(lies_down)
+        };
+        place.beside = state.foragers.iter().filter(|other| close(other)).count() as i64;
     }
     place
 }
@@ -299,14 +332,19 @@ pub(crate) fn feel_the_air(state: &mut ValleyState, id: usize, minute: Minute) {
     let work = i64::from(task.energy_per_hour.0);
     // Whoever has cooled shivers until they are warm again.
     let owes = person.heat.owed > 0;
-    let shivering = (need
+    let warmed = need
         + if owes {
             by_weight(config, &person.nature, REWARMS)
         } else {
             0
-        })
-    .min(most);
-    let made = work.max(shivering);
+        };
+    let shivering = warmed.min(most);
+    let given = if place.held {
+        (warmed - work.max(shivering)).clamp(0, HOLDING)
+    } else {
+        0
+    };
+    let made = work.max(shivering) + given;
     // Rain in thousandths of a mm on half a square metre gives thousandths of a litre.
     let caught = place.rain * CATCHES_M2 / 1_000 * size / 1_000;
     let hot = (place.air + place.glow - SWEATS_ABOVE).max(0);
@@ -341,7 +379,7 @@ pub(crate) fn feel_the_air(state: &mut ValleyState, id: usize, minute: Minute) {
         need,
         made,
         wetting,
-        extra: made - work,
+        extra: made - given - work,
         unwarmed,
         open,
         ..person.heat
@@ -366,9 +404,13 @@ pub(crate) fn feel_the_air(state: &mut ValleyState, id: usize, minute: Minute) {
 /// Works out when `id` will be hungry, thirsty or dead, and has them wake then.
 pub(crate) fn look_ahead(state: &mut ValleyState, id: usize, minute: Minute) {
     let person = &state.foragers[id];
-    let personal = person_config(&state.config, &person.nature);
     let task = person.task.as_ref().expect("only those at something feel");
-    let threshold = first_threshold_minute_map(&personal, task, Some(&state.body_routes));
+    let threshold = first_threshold_minute_for_nature_map(
+        &state.config,
+        &person.nature,
+        task,
+        Some(&state.body_routes),
+    );
     let end = task.end_minute;
     state
         .queue
@@ -458,7 +500,8 @@ impl Nights {
             glow: FIRE * 600 / (600 + place.wind),
             ..*place
         };
-        let costs = |place: &Place| heat_need(place).clamp(asleep, SHIVER);
+        // Heat that a sleeper cannot make they owe, and make later.
+        let costs = |place: &Place| heat_need(place).max(asleep);
         let price = |kcal: i64| Kcal(kcal as i32);
         let under_closed = costs(&closed);
         let under_open = costs(&lean_to).max(under_closed);
@@ -474,6 +517,22 @@ impl Nights {
             ..config.clone()
         }
     }
+}
+
+/// Whether nights like the last ones are colder than `id` can shiver against where they sleep, once the
+/// fire is out.
+pub(crate) fn nights_freeze(state: &ValleyState, id: usize) -> bool {
+    let (config, person) = (&state.config, &state.foragers[id]);
+    let roof = hut_over(state, id).is_some();
+    let place = Place {
+        air: i64::from(state.nights.air) + if roof { 200 } else { 0 },
+        wind: i64::from(state.nights.wind) * if roof { 120 } else { 300 } / 1_000,
+        cover: i64::from(person.worn_clo()) + (BED_CLO + BARE_CLO) * bed_share(state, id) / 1_000
+            - BARE_CLO,
+        ..Place::default()
+    };
+    heat_need(&place) * skin(config, &person.nature) / 1_000
+        > by_weight(config, &person.nature, SHIVER)
 }
 
 /// Whether the dark hours of the night are running.

@@ -5,7 +5,9 @@ use crate::shared_land::create_valley;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::cord::tied_cm;
-use valley_core::engine::{ValleyEvent, ValleyState, step_valley};
+use valley_core::engine::{
+    ValleyEvent, ValleyState, ValleyWorkspace, advance_valley_with_cache, step_valley,
+};
 use valley_core::food::{FoodKind, FoodLot, carried_by_food, carried_kcal};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::store_tiers::StoreTier;
@@ -184,10 +186,11 @@ fn nobody_goes_to_and_fro_with_the_same_fish() {
     // Since they last set out for home with fish, whether they went back to the water and fished.
     let mut out = vec![false; s.foragers.len()];
     let mut fished = vec![false; s.foragers.len()];
+    let mut workspace = ValleyWorkspace::new();
     for day in 0..6 {
         let mut idle_trips = vec![0; s.foragers.len()];
         for hour in 1..=24 {
-            s = step_valley(&s, Minute((day * 24 + hour) * 60));
+            advance_valley_with_cache(&mut s, Minute((day * 24 + hour) * 60), &mut workspace);
             for e in &s.last_interval {
                 let ValleyEvent::TaskStart(t) = e else {
                     continue;

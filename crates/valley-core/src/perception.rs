@@ -1,7 +1,6 @@
 //! Wake-up perception, chunk occupancy indexing, survey/resurvey rule, and route arrival scheduling
 //! ported from `archive/ts-browser-life19:src/valley/perception.ts`.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::bank_search::BankMemorySet;
@@ -94,6 +93,85 @@ pub struct Checked {
     pub fibre_gone: i32,
 }
 
+/// Sorted contiguous map from place ID to [`Checked`], replacing `BTreeMap<u32, Checked>`
+/// for cache-friendly scanning in food search and zero per-node heap churn.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CheckedMap {
+    entries: Vec<(u32, Checked)>,
+}
+
+impl CheckedMap {
+    #[inline]
+    pub fn get(&self, id: &u32) -> Option<&Checked> {
+        self.entries
+            .binary_search_by_key(id, |&(k, _)| k)
+            .ok()
+            .map(|i| &self.entries[i].1)
+    }
+
+    #[inline]
+    pub fn contains_key(&self, id: &u32) -> bool {
+        self.entries.binary_search_by_key(id, |&(k, _)| k).is_ok()
+    }
+
+    #[inline]
+    pub fn insert(&mut self, id: u32, value: Checked) -> Option<Checked> {
+        match self.entries.binary_search_by_key(&id, |&(k, _)| k) {
+            Ok(i) => Some(std::mem::replace(&mut self.entries[i].1, value)),
+            Err(i) => {
+                self.entries.insert(i, (id, value));
+                None
+            }
+        }
+    }
+
+    /// Inserts or updates `id` in one lookup, returning `true` if `id` was newly inserted.
+    #[inline]
+    pub fn upsert(&mut self, id: u32, value: Checked) -> bool {
+        match self.entries.binary_search_by_key(&id, |&(k, _)| k) {
+            Ok(i) => {
+                self.entries[i].1 = value;
+                false
+            }
+            Err(i) => {
+                self.entries.insert(i, (id, value));
+                true
+            }
+        }
+    }
+
+    #[inline]
+    pub fn retain(&mut self, mut f: impl FnMut(&u32, &mut Checked) -> bool) {
+        self.entries.retain_mut(|(k, v)| f(k, v));
+    }
+
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (&u32, &Checked)> + '_ {
+        self.entries.iter().map(|(k, v)| (k, v))
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[(u32, Checked)] {
+        &self.entries
+    }
+}
+
+impl<'a> IntoIterator for &'a CheckedMap {
+    type Item = (&'a u32, &'a Checked);
+    type IntoIter = core::iter::Map<
+        core::slice::Iter<'a, (u32, Checked)>,
+        fn(&'a (u32, Checked)) -> (&'a u32, &'a Checked),
+    >;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        fn pair(e: &(u32, Checked)) -> (&u32, &Checked) {
+            (&e.0, &e.1)
+        }
+        self.entries.iter().map(pair)
+    }
+}
+
 /// Mutable spatial memory fields updated by [`observe_at`], using `Arc` copy-on-write for
 /// triangle knowledge and bank memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,7 +185,7 @@ pub struct PersonMemory {
     /// Places they know of each [`PlaceKind`].
     pub known_places: [i64; 4],
     /// Places of each [`PlaceKind`] they have stood in: food this season, wood and stones ever.
-    pub checked: [BTreeMap<u32, Checked>; 4],
+    pub checked: [CheckedMap; 4],
     pub seen_minute: Vec<i64>,
     pub met_minute: Vec<i64>,
     pub met_position: Vec<Option<PointCm>>,
@@ -448,20 +526,28 @@ pub fn observe_at_scratch(
             PlaceKind::StoneOutcrop => ctx.stocks.stone_stock[place_id],
         };
         let logs = ctx.stocks.log_stock[place_id];
-        let leaves_gone = match kind {
+        let (leaves_gone, fibre_gone) = match kind {
             PlaceKind::WoodStand => {
                 let per_tree = leaves_of_a_tree(ctx.config, minute);
-                ctx.stocks.leaves_gone(ctx.places, place_id, per_tree)
+                ctx.stocks
+                    .wood_stand_gone(ctx.config, ctx.places, place_id, per_tree)
             }
-            _ => 0,
+            PlaceKind::BerryThicket => (0, ctx.stocks.fibre_gone(ctx.config, ctx.places, place_id)),
+            PlaceKind::HazelThicket | PlaceKind::StoneOutcrop => (0, 0),
         };
-        let fibre_gone = ctx.stocks.fibre_gone(ctx.config, ctx.places, place_id);
         let season = match kind {
             PlaceKind::BerryThicket => Some((&mut memory.berry_crop, ctx.config.berry_season)),
             PlaceKind::HazelThicket => Some((&mut memory.nut_crop, ctx.config.nut_season)),
             PlaceKind::WoodStand | PlaceKind::StoneOutcrop => None,
         };
         let checked = &mut memory.checked[kind as usize];
+        let entry = Checked {
+            minute: minute.0,
+            stock,
+            logs,
+            leaves_gone,
+            fibre_gone,
+        };
         if let Some((crop, window)) = season {
             let start = last_window_start_minute(ctx.config, window, minute);
             if crop.season != start {
@@ -472,24 +558,19 @@ pub fn observe_at_scratch(
                 // Last season's bushes say nothing about this one's.
                 checked.retain(|_, c| c.minute >= start.0);
             }
-            let plants = ctx.places.plant_count(place_id);
-            let normal = expected_food_stock(ctx.config, kind, plants, None, PerMille::ONE, minute);
-            if !checked.contains_key(&(place_id as u32)) && normal > 0 {
-                crop.seen += i64::from(stock);
-                crop.expected += i64::from(normal);
-                crop.places += 1;
+            if checked.upsert(place_id as u32, entry) {
+                let plants = ctx.places.plant_count(place_id);
+                let normal =
+                    expected_food_stock(ctx.config, kind, plants, None, PerMille::ONE, minute);
+                if normal > 0 {
+                    crop.seen += i64::from(stock);
+                    crop.expected += i64::from(normal);
+                    crop.places += 1;
+                }
             }
+        } else {
+            checked.upsert(place_id as u32, entry);
         }
-        checked.insert(
-            place_id as u32,
-            Checked {
-                minute: minute.0,
-                stock,
-                logs,
-                leaves_gone,
-                fibre_gone,
-            },
-        );
         if record_events {
             observation.stocks.push(ObservedPlaceStock {
                 place_id,

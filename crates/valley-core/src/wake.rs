@@ -1,6 +1,9 @@
 //! Individual wake-up settlement, task scheduling, exchange, carrying, and chunk arrivals
 //! ported from `archive/ts-browser-life19:src/valley/wake.ts`.
 
+use crate::asking::{
+    Host, Plea, PleaEvent, PleaNews, ask_for_a_place, turned_away_lately, waits_until, work_off,
+};
 use crate::axes::{
     AxeExchangeEvent, begin_axe, cut_at, exchange_axes, log_cut, nearest_known, work_axe,
 };
@@ -58,7 +61,6 @@ use crate::kin::{
 use crate::leaves::{bedding_of, drop_leaves, lay_leaves, leaf_load, leaves_of_a_tree, night_rate};
 use crate::lifecycle::{age_of, birth_due, deliver};
 use crate::lore::{self, AXES, How, learn};
-use crate::nature::person_config;
 use crate::nursing::{feed_children, milk_only, wants_feed};
 use crate::perception::{
     GroupFlag, ObservationContext, for_each_person_in_chunk, observe_at_scratch,
@@ -87,7 +89,7 @@ use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 use crate::view::PlaceKind;
 use crate::wading::{in_water, nearest_shore, wades};
 use crate::warming::fire_drowns;
-use crate::ways::{WalkFound, remember_walk};
+use crate::ways::remember_walk;
 use crate::weapons::{
     Craft, edge_lasts, make_weapon, making_left, pass_on_weapons, pick_up, show_weapons, skin_hare,
     throw,
@@ -288,7 +290,7 @@ fn schedule_task(
 
     let mut looks_up: Option<Minute> = None;
     let mut route_id: Option<usize> = None;
-    let mut found: Option<WalkFound> = None;
+    let mut found: Option<(crate::ways::WalkPlan, bool, Option<u64>)> = None;
     let mut end = minute.0 + 60;
     let mut before_events = Vec::new();
 
@@ -348,7 +350,9 @@ fn schedule_task(
             hunting.gave_up.push(target);
             if choice.reason == ActionReason::FollowingATrail {
                 hunting.trail = None;
-                before_events.push(hunt_news(minute, id, HuntNews::LostTheTrail));
+                if record {
+                    before_events.push(hunt_news(minute, id, HuntNews::LostTheTrail));
+                }
             }
         }
         if walk.is_none()
@@ -397,6 +401,22 @@ fn schedule_task(
                     until: Minute(minute.0 + w.route.minutes.0 + VISIT_MINUTES),
                 });
             }
+            if let Some((host, at)) = choice.plea {
+                state.foragers[id].plea = Some(Plea {
+                    host,
+                    at,
+                    since: minute,
+                });
+                before_events.push(ValleyEvent::Plea(PleaEvent {
+                    minute,
+                    forager_id: id,
+                    group_id: match host {
+                        Host::Camp(gid) => Some(gid),
+                        Host::Person(_) => None,
+                    },
+                    news: PleaNews::SetOut,
+                }));
+            }
             if matches!(
                 choice.reason,
                 ActionReason::StalkingAHare | ActionReason::StalkingDeer
@@ -408,7 +428,6 @@ fn schedule_task(
             end = minute.0 + w.route.minutes.0;
             state.body_routes.insert(rid, w.route.to_body_route());
             state.route_paths.insert(rid, w.route.to_route_path());
-            state.routes.insert(rid, w.route.clone());
             let mut way = vec![(state.foragers[id].position, 0)];
             // What someone passes is found by the stretch, and the short steps round a tree make none.
             let mut spent = 0;
@@ -421,6 +440,8 @@ fn schedule_task(
                     way.push((at, spent));
                 }
             }
+            let walk_meta = (w.plan, w.rechecked, w.way_id);
+            state.routes.insert(rid, w.route);
             let hushed = matches!(
                 choice.reason,
                 ActionReason::StalkingAHare | ActionReason::StalkingDeer
@@ -440,7 +461,7 @@ fn schedule_task(
             lore::on_the_way(state, id, minute, &way, &mut before_events);
             notice_shelters(state, id, &way, minute, &mut before_events);
             route_id = Some(rid);
-            found = Some(w);
+            found = Some(walk_meta);
         } else {
             if choice.reason.is_hunting() {
                 end = minute.0 + 5;
@@ -468,6 +489,11 @@ fn schedule_task(
         } else {
             sleep.min(next_dawn(&state.config, minute).0)
         };
+        if choice.reason == ActionReason::AskingForHelp {
+            end = end
+                .min(waits_until(&state.config, minute))
+                .max(minute.0 + 1);
+        }
     }
     if choice.kind == TaskKind::Drink {
         let num = (i64::from(state.foragers[id].water_deficit_ml.0)
@@ -759,7 +785,11 @@ fn schedule_task(
     {
         end = minute.0 + 1;
     }
-    let cold = choice.kind == TaskKind::Sleep || choice.reason == ActionReason::ByTheFire;
+    let cold = choice.kind == TaskKind::Sleep
+        || matches!(
+            choice.reason,
+            ActionReason::ByTheFire | ActionReason::WarmingUp
+        );
     if cold && !light && !fire_drowns(state, id) && state.foragers[id].group_id.is_none() {
         let person = &mut state.foragers[id];
         let burned = tend_fire(
@@ -772,19 +802,20 @@ fn schedule_task(
         if burned.0 > 0 {
             state.totals.burned_wood += i64::from(burned.0);
             state.today.burned_wood += i64::from(burned.0);
-            before_events.push(ValleyEvent::FireTend(FireTendEvent {
-                minute,
-                forager_id: id,
-                burned,
-                lit: person.warm,
-            }));
+            if record {
+                before_events.push(ValleyEvent::FireTend(FireTendEvent {
+                    minute,
+                    forager_id: id,
+                    burned,
+                    lit: person.warm,
+                }));
+            }
         }
     }
 
     let fire = fire_warms(&state.foragers, &state.groups, &state.foragers[id]);
     let sheltered = state.sheltered_at(id);
     let warmth = warmth_at(light, fire, sheltered);
-    let pcfg = person_config(&state.config, &state.foragers[id].nature);
     let mut task = {
         let actor = state.foragers[id].task_actor();
         start_task(
@@ -807,7 +838,7 @@ fn schedule_task(
         .expect("task end minute must exceed start minute")
     };
     if task.feels_the_cold() {
-        task.energy_per_hour = night_rate(state, &pcfg, id, task.kind, light, fire);
+        task.energy_per_hour = night_rate(state, id, task.kind, light, fire);
     }
     task.group_id = state.foragers[id].group_id;
     task.whole_hut = Some(sheltered);
@@ -848,22 +879,23 @@ fn schedule_task(
             forager_id: id,
             task: snap,
             position: pos,
+            reserve_per_mille: state.foragers[id].reserve_per_mille(),
             ate_kcal: None,
             spoiled_kcal: None,
         }));
     }
 
     if choice.kind == TaskKind::Walk
-        && let (Some(rid), Some(w)) = (route_id, found)
+        && let (Some(rid), Some((plan, rechecked, way_id))) = (route_id, found)
     {
         if record {
             events.push(ValleyEvent::Walk(WalkEvent {
                 minute,
                 forager_id: id,
                 route_id: rid,
-                plan: w.plan,
-                rechecked: w.rechecked,
-                way_id: w.way_id,
+                plan,
+                rechecked,
+                way_id,
             }));
         }
         let mut queue = std::mem::take(&mut state.queue);
@@ -1350,7 +1382,16 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
     let silent = speakers(state, id, &near, minute);
     let mut local_idx = 0usize;
     let mut traders = Vec::with_capacity(participants.len());
-    let mut axe_actors = Vec::with_capacity(participants.len());
+    let deals_in_axes = {
+        let person = &state.foragers[id];
+        person.spare_axe.is_some()
+            || person.promised
+            || person.heard_ask.is_some()
+            || (person.axe.is_none()
+                && person.making.is_none()
+                && (person.wants_an_axe() || looks_for_an_axe(state, id)))
+    };
+    let mut axe_actors = Vec::new();
     for (idx, &(oid, point)) in participants.iter().enumerate() {
         if oid == id {
             local_idx = idx;
@@ -1381,12 +1422,14 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
             t.wood = t.wood_stock_target;
         }
         traders.push(t);
-        let mut a = other.axe_actor();
-        a.position = point;
-        a.energy_kcal = energy;
-        a.alive = alive_now;
-        a.needs_axe |= looks_for_an_axe(state, oid);
-        axe_actors.push(a);
+        if deals_in_axes {
+            let mut a = other.axe_actor();
+            a.position = point;
+            a.energy_kcal = energy;
+            a.alive = alive_now;
+            a.needs_axe |= looks_for_an_axe(state, oid);
+            axe_actors.push(a);
+        }
     }
 
     let exchanged = swap(&state.config, local_idx, &mut traders, minute);
@@ -1414,24 +1457,29 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
     }
 
     // Keep axe actors aligned with carried food/wood updated by swaps.
-    for idx in 0..participants.len() {
-        axe_actors[idx].carried = traders[idx].carried.clone();
-        axe_actors[idx].wood = if silent.contains(&near[idx]) {
+    for (idx, actor) in axe_actors.iter_mut().enumerate() {
+        actor.carried = traders[idx].carried.clone();
+        actor.wood = if silent.contains(&near[idx]) {
             state.foragers[state.foragers[near[idx]].household].wood
         } else {
             traders[idx].wood
         };
     }
 
-    let mut world_totals = state.axe_world_totals();
-    let axe_events = exchange_axes(
-        &state.config,
-        &mut world_totals,
-        &mut axe_actors,
-        local_idx,
-        minute,
-    );
-    state.apply_axe_world_totals(world_totals);
+    let axe_events = if deals_in_axes {
+        let mut world_totals = state.axe_world_totals();
+        let axe_events = exchange_axes(
+            &state.config,
+            &mut world_totals,
+            &mut axe_actors,
+            local_idx,
+            minute,
+        );
+        state.apply_axe_world_totals(world_totals);
+        axe_events
+    } else {
+        Vec::new()
+    };
     let mut ideas = Vec::new();
     for ev in axe_events {
         match ev {
@@ -1472,6 +1520,13 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
         let owner = &mut state.foragers[oid];
         owner.swap_totals = traders[idx].swap_totals;
         owner.heard_terms = traders[idx].heard_terms;
+        if !deals_in_axes {
+            owner.carried = std::mem::take(&mut traders[idx].carried);
+            if !silent.contains(&oid) {
+                owner.wood = traders[idx].wood;
+            }
+            continue;
+        }
         // Take carried/wood from axe_actors (which includes both swap and axe-sale updates).
         owner.carried = std::mem::take(&mut axe_actors[idx].carried);
         if !silent.contains(&oid) {
@@ -1864,7 +1919,7 @@ fn wake_up(
         .is_some_and(|t| t.kind == TaskKind::Walk)
     {
         pick_up(state, id);
-        if notice_carcasses(state, id) {
+        if notice_carcasses(state, id) && record {
             events.push(hunt_news(minute, id, HuntNews::FoundADeer));
         }
         let here = state.foragers[id].position;
@@ -1882,6 +1937,7 @@ fn wake_up(
     };
     if ended_task.as_ref().is_some_and(reads)
         && let Some(news) = read_trail(state, id, minute)
+        && record
     {
         events.push(hunt_news(minute, id, news));
     }
@@ -1948,8 +2004,10 @@ fn wake_up(
 
     let (fed_events, waiting) = feed_children(state, id, minute);
     let did_feed = !fed_events.is_empty();
-    for fe in fed_events {
-        events.push(ValleyEvent::Fed(fe));
+    if record {
+        for fe in fed_events {
+            events.push(ValleyEvent::Fed(fe));
+        }
     }
     for child_id in waiting {
         address(state, child_id, minute);
@@ -1960,20 +2018,20 @@ fn wake_up(
 
     state.locate_people_in_place(minute);
     let observation = {
-        let group_flags: Vec<GroupFlag> = state
-            .groups
-            .iter()
-            .map(|g| GroupFlag {
+        workspace.scratch_group_flags.clear();
+        workspace
+            .scratch_group_flags
+            .extend(state.groups.iter().map(|g| GroupFlag {
                 id: g.id,
                 flag: g.flag,
                 dissolved: g.dissolved_minute.is_some(),
-            })
-            .collect();
+            }));
         let pos = state.foragers[id].position;
-        let mut memory = std::mem::replace(
-            &mut state.foragers[id].memory,
-            crate::perception::PersonMemory::new(id, 0, 0, 0),
-        );
+        let placeholder = workspace
+            .scratch_memory
+            .take()
+            .unwrap_or_else(|| crate::perception::PersonMemory::new(0, 0, 0, 0));
+        let mut memory = std::mem::replace(&mut state.foragers[id].memory, placeholder);
         let presences = state.presences();
         let ctx = ObservationContext {
             config: &state.config,
@@ -1984,7 +2042,7 @@ fn wake_up(
             people: &presences,
             routes: &[],
             routes_map: Some(&state.route_paths),
-            groups: &group_flags,
+            groups: &workspace.scratch_group_flags,
         };
         let ev = observe_at_scratch(
             &ctx,
@@ -1995,7 +2053,7 @@ fn wake_up(
             &mut workspace.nav,
             record,
         );
-        state.foragers[id].memory = memory;
+        workspace.scratch_memory = Some(std::mem::replace(&mut state.foragers[id].memory, memory));
         ev
     };
     let seen_people = if record {
@@ -2007,48 +2065,54 @@ fn wake_up(
     };
 
     // Social meeting / founding / joining (only ungrouped people can found or join).
-    let meeting = if state.foragers[id].group_id.is_none() && !state.foragers[id].settled {
-        let mut members = state.social_members();
-        let lives_fn = |pid: usize| lives_with_parent(&state.foragers, &state.foragers[pid]);
-        let children_fn = |pid: usize| children_at_home(&state.foragers, &state.foragers[pid]);
-        let ws_cell = core::cell::RefCell::new(&mut *workspace);
-        let route_fn = |pid: usize, target: PointCm| {
-            let mut ws = ws_cell.borrow_mut();
-            ws.ensure_people(pid + 1);
-            let ValleyWorkspace { nav, persons } = &mut **ws;
-            route_for_scratch(
+    // Someone who has come to ask waits for an answer.
+    let asks_first = {
+        let p = &state.foragers[id];
+        p.plea.is_some() || turned_away_lately(&state.config, p, minute)
+    };
+    let meeting =
+        if state.foragers[id].group_id.is_none() && !state.foragers[id].settled && !asks_first {
+            let mut members = state.social_members();
+            let lives_fn = |pid: usize| lives_with_parent(&state.foragers, &state.foragers[pid]);
+            let children_fn = |pid: usize| children_at_home(&state.foragers, &state.foragers[pid]);
+            let ws_cell = core::cell::RefCell::new(&mut *workspace);
+            let route_fn = |pid: usize, target: PointCm| {
+                let mut ws = ws_cell.borrow_mut();
+                ws.ensure_people(pid + 1);
+                let ValleyWorkspace { nav, persons, .. } = &mut **ws;
+                route_for_scratch(
+                    &state.config,
+                    &state.nav,
+                    &state.foragers[pid],
+                    minute,
+                    target,
+                    false,
+                    &mut persons[pid],
+                    nav,
+                )
+                .is_some()
+            };
+            let hooks = MeetHooks {
+                lives_with_parent: &lives_fn,
+                children_at_home: &children_fn,
+                can_route: &route_fn,
+                places: &state.layout.places,
+                huts: &state.huts,
+            };
+            let ev = meet(
                 &state.config,
                 &state.nav,
-                &state.foragers[pid],
+                &mut state.groups,
+                &mut members,
+                id,
                 minute,
-                target,
-                false,
-                &mut persons[pid],
-                nav,
-            )
-            .is_some()
+                &hooks,
+            );
+            state.apply_social_members(members);
+            ev
+        } else {
+            None
         };
-        let hooks = MeetHooks {
-            lives_with_parent: &lives_fn,
-            children_at_home: &children_fn,
-            can_route: &route_fn,
-            places: &state.layout.places,
-            huts: &state.huts,
-        };
-        let ev = meet(
-            &state.config,
-            &state.nav,
-            &mut state.groups,
-            &mut members,
-            id,
-            minute,
-            &hooks,
-        );
-        state.apply_social_members(members);
-        ev
-    } else {
-        None
-    };
     let mut rehomed = meeting.is_some();
     if let Some(ev) = meeting {
         match &ev {
@@ -2078,6 +2142,8 @@ fn wake_up(
         }
     }
 
+    let place = ask_for_a_place(state, id, minute, &seen_people, workspace, &mut events);
+    rehomed |= place.rehomed;
     rehomed |= move_in_with_partner(state, id, minute);
     if rehomed {
         settle(state, minute);
@@ -2085,7 +2151,7 @@ fn wake_up(
         leave_stores_behind(state);
     }
 
-    weigh_home(state, id, minute, workspace);
+    weigh_home(state, id, minute, workspace, &mut events);
     let went = set_off(state, id, minute, workspace, &mut events);
     if !went.is_empty() {
         settle(state, minute);
@@ -2110,11 +2176,13 @@ fn wake_up(
     drop_help(state, id);
 
     for &other_id in &seen_people {
-        events.push(ValleyEvent::Meet(MeetEvent {
-            minute,
-            forager_id: id,
-            other_id,
-        }));
+        if record {
+            events.push(ValleyEvent::Meet(MeetEvent {
+                minute,
+                forager_id: id,
+                other_id,
+            }));
+        }
         let point = position_at_map(
             &state.route_paths,
             state.foragers[other_id].position,
@@ -2257,31 +2325,52 @@ fn wake_up(
         ids.dedup();
         let local_id = ids.binary_search(&id).expect("id present");
         let silent = speakers(state, id, &ids, minute);
+        // Compute read-only fields before moving `carried`/`store`/`ties` out via `take_tie_person`.
+        let extra_fields: Vec<(Kg, i64, bool, bool, i64, bool)> = ids
+            .iter()
+            .map(|&pid| {
+                let wt = wood_target(state, pid);
+                if pid != id {
+                    let spare = state.spare_store_kcal(pid);
+                    let feeds = state.provided_children(pid, minute).contains(&id);
+                    let first = feeds && state.family_need(pid, minute).1;
+                    (wt, spare, feeds, first, 0, false)
+                } else {
+                    let p = &state.foragers[id];
+                    let store_ask = if (place.asks || p.asks_for_stored_food(&state.config))
+                        && store_kcal(&p.store) + state.shared_store_kcal(id) == 0
+                    {
+                        day_kcal(&state.config, p.nature.weight_kg)
+                            * i64::from(state.config.store_gift_days)
+                    } else {
+                        0
+                    };
+                    let strangers = place.asks || p.hunger_per_mille(&state.config) >= 1_000;
+                    (wt, 0, false, false, store_ask, strangers)
+                }
+            })
+            .collect();
         let mut tie_people: Vec<crate::ties::TiePerson> = ids
             .iter()
-            .map(|&pid| state.foragers[pid].tie_person())
-            .collect();
-        for tp in &mut tie_people {
-            tp.wood_stock_target = wood_target(state, tp.id);
-            if tp.id != id {
-                if silent.contains(&tp.id) {
-                    // Another speaks for their woodpile.
-                    tp.wood = Kg::ZERO;
+            .zip(extra_fields)
+            .map(|(&pid, (wt, spare, feeds, first, store_ask, strangers))| {
+                let mut tp = state.foragers[pid].take_tie_person();
+                tp.wood_stock_target = wt;
+                if pid != id {
+                    if silent.contains(&pid) {
+                        // Another speaks for their woodpile.
+                        tp.wood = Kg::ZERO;
+                    }
+                    tp.store_spare_kcal = spare;
+                    tp.feeds_asker = feeds;
+                    tp.asker_first = first;
+                } else {
+                    tp.store_ask_kcal = store_ask;
+                    tp.asks_strangers = strangers;
                 }
-                tp.store_spare_kcal = state.spare_store_kcal(tp.id);
-                tp.feeds_asker = state.provided_children(tp.id, minute).contains(&id);
-                tp.asker_first = tp.feeds_asker && state.family_need(tp.id, minute).1;
-                continue;
-            }
-            let p = &state.foragers[id];
-            if p.asks_for_stored_food(&state.config)
-                && store_kcal(&p.store) + state.shared_store_kcal(id) == 0
-            {
-                tp.store_ask_kcal = day_kcal(&state.config, p.nature.weight_kg)
-                    * i64::from(state.config.store_gift_days);
-            }
-            tp.asks_strangers = p.hunger_per_mille(&state.config) >= 1_000;
-        }
+                tp
+            })
+            .collect();
         let mut tie_day = state.take_tie_day_totals();
         let mut ctx = TieContext {
             config: &state.config,
@@ -2342,7 +2431,10 @@ fn wake_up(
             minute,
         ) {
             state.today.fire_given_by_id[id] += i64::from(fed.wood.0);
-            events.push(ValleyEvent::FeedFire(fed));
+            work_off(state, id, fed.wood);
+            if record {
+                events.push(ValleyEvent::FeedFire(fed));
+            }
         }
     }
 
@@ -2531,6 +2623,7 @@ fn carried(
             forager_id: id,
             task: task_snapshot,
             position: pos,
+            reserve_per_mille: state.foragers[id].reserve_per_mille(),
             ate_kcal: None,
             spoiled_kcal: None,
         }),

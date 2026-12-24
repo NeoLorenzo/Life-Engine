@@ -171,6 +171,47 @@ fn a_chilled_person_goes_to_the_fire_even_when_hungry() {
         ..Feel::default()
     };
     assert!(away_from_the_weather(&out, &bare).is_none());
+    // A bed of leaves does it without either.
+    let bed = Feel { bed: true, ..bare };
+    assert!(away_from_the_weather(&out, &bed).is_some());
+    // A cold hut without wood warms nobody as well as going for some.
+    let hut = Feel { roof: true, ..bare };
+    let mut p = someone(true);
+    p.short_of_wood = false;
+    assert!(away_from_the_weather(&p, &hut).is_some());
+    p.short_of_wood = true;
+    assert!(away_from_the_weather(&p, &hut).is_none());
+}
+
+#[test]
+fn nobody_lies_cooling_at_home_when_work_would_warm_them() {
+    let feel = Feel {
+        chilled: true,
+        fire: true,
+        bed: true,
+        ..Feel::default()
+    };
+    assert!(away_from_the_weather(&someone(true), &feel).is_some());
+    let cooling = Feel {
+        warmer_at_work: true,
+        ..feel
+    };
+    assert!(away_from_the_weather(&someone(true), &cooling).is_none());
+}
+
+#[test]
+fn nobody_sits_out_the_rain_under_a_tree_once_they_shiver() {
+    let feel = Feel {
+        pouring: true,
+        tree: true,
+        ..Feel::default()
+    };
+    assert!(away_from_the_weather(&someone(false), &feel).is_some());
+    let cold = Feel {
+        shivering: true,
+        ..feel
+    };
+    assert!(away_from_the_weather(&someone(false), &cold).is_none());
 }
 
 #[test]
