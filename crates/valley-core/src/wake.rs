@@ -861,6 +861,7 @@ fn schedule_task(
             forager_id: id,
             task: snap,
             position: pos,
+            reserve_per_mille: state.foragers[id].reserve_per_mille(),
             ate_kcal: None,
             spoiled_kcal: None,
         }));
@@ -2598,6 +2599,7 @@ fn carried(
             forager_id: id,
             task: task_snapshot,
             position: pos,
+            reserve_per_mille: state.foragers[id].reserve_per_mille(),
             ate_kcal: None,
             spoiled_kcal: None,
         }),

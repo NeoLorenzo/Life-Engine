@@ -18,6 +18,7 @@ use crate::settings::RunSettings;
 use crate::snapshot::{
     HistoryCache, LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world, take_bed,
 };
+use crate::story::{Asked, Stories, Story};
 
 /// Simulated minutes per second when the valley runs at the speed of life.
 pub const REAL_TIME: f64 = 1.0 / 60.0;
@@ -33,6 +34,8 @@ pub enum SimCommand {
     StepMinute,
     SetSpeed(f64), // minutes per wall-clock second (`f64::INFINITY` for Max)
     SetFollowed(Option<usize>),
+    /// Which story to send, and to keep sending as it goes on.
+    SetStory(Asked),
     /// Fast-forward directly to `target_days` plus optional `extra_minutes` (used by `--screenshot` mode).
     FastForwardDays {
         days: u32,
@@ -49,6 +52,7 @@ pub enum SimMessage {
     },
     Snapshot(Box<LiveSnapshot>),
     News(Vec<News>),
+    Story(Story),
     FastForwardDone(Box<LiveSnapshot>),
     Error(String),
 }
@@ -108,12 +112,20 @@ struct ActiveSim {
     /// Plant states as last sent to the viewer.
     plants_seen: PlantsSeen,
     reporter: Reporter,
+    stories: Stories,
 }
 
 impl ActiveSim {
     fn advance(&mut self, target: Minute) {
         advance_valley_with_cache(&mut self.state, target, &mut self.workspace);
         self.reporter.read(&self.state, self.half_cm);
+        self.stories.read(&self.state);
+    }
+
+    fn send_story(&self, asked: Asked, msg_tx: &Sender<SimMessage>) {
+        if let Some(story) = self.stories.tell_asked(&self.state, asked, self.half_cm) {
+            let _ = msg_tx.send(SimMessage::Story(story));
+        }
     }
 
     /// Goes on for `minutes`, or as far as it gets in one slice of time, so that pictures and
@@ -138,6 +150,7 @@ fn build_sim(run_id: u64, settings: RunSettings) -> Result<(ActiveSim, StaticWor
     let half_cm = state.config.valley_size_cm.0.max(1) as f32 * 0.5;
     let plants_seen = PlantsSeen::new(&state);
     let reporter = Reporter::new(&state);
+    let stories = Stories::new(&state);
     Ok((
         ActiveSim {
             half_cm,
@@ -146,6 +159,7 @@ fn build_sim(run_id: u64, settings: RunSettings) -> Result<(ActiveSim, StaticWor
             history: HistoryCache::default(),
             plants_seen,
             reporter,
+            stories,
         },
         world,
     ))
@@ -194,6 +208,7 @@ fn sim_worker_loop(
     let mut paused = start_paused;
     let mut speed_min_per_sec = initial_speed.max(REAL_TIME);
     let mut followed_id: Option<usize> = None;
+    let mut asked = Asked::Nothing;
     let mut run_id: u64 = 1;
     let mut sim: Option<ActiveSim> = None;
     let mut minute_accum = 0.0_f64;
@@ -202,6 +217,7 @@ fn sim_worker_loop(
     load_run(&msg_tx, run_id, initial, followed_id, &mut sim);
     let mut last_tick = Instant::now();
     let mut last_emit = Instant::now();
+    let mut last_story = Instant::now();
 
     loop {
         let mut shutdown = false;
@@ -215,6 +231,7 @@ fn sim_worker_loop(
                     SimCommand::Start(settings) => {
                         run_id += 1;
                         followed_id = None;
+                        asked = Asked::Nothing;
                         minute_accum = 0.0;
                         ewma_days_per_sec = 0.0;
                         load_run(&msg_tx, run_id, settings, followed_id, &mut sim);
@@ -244,6 +261,10 @@ fn sim_worker_loop(
                         followed_id = f;
                         emit_now = true;
                     }
+                    SimCommand::SetStory(what) => {
+                        asked = what;
+                        emit_now = true;
+                    }
                     SimCommand::FastForwardDays {
                         days,
                         extra_minutes,
@@ -260,6 +281,7 @@ fn sim_worker_loop(
                 SimCommand::Start(settings) => {
                     run_id += 1;
                     followed_id = None;
+                    asked = Asked::Nothing;
                     minute_accum = minute_accum.fract();
                     ewma_days_per_sec = 0.0;
                     load_run(&msg_tx, run_id, settings, followed_id, &mut sim);
@@ -287,6 +309,10 @@ fn sim_worker_loop(
                 }
                 SimCommand::SetFollowed(f) => {
                     followed_id = f;
+                    emit_now = true;
+                }
+                SimCommand::SetStory(what) => {
+                    asked = what;
                     emit_now = true;
                 }
                 SimCommand::FastForwardDays {
@@ -326,6 +352,7 @@ fn sim_worker_loop(
                 &mut active.plants_seen,
             );
             let _ = msg_tx.send(SimMessage::News(active.reporter.take()));
+            active.send_story(asked, &msg_tx);
             let _ = msg_tx.send(SimMessage::FastForwardDone(Box::new(snap)));
             last_tick = Instant::now();
             last_emit = Instant::now();
@@ -376,6 +403,11 @@ fn sim_worker_loop(
                 &mut active.plants_seen,
             );
             let _ = msg_tx.send(SimMessage::News(active.reporter.take()));
+            // Nobody reads a story again thirty times a second.
+            if emit_now || last_story.elapsed() >= Duration::from_millis(250) {
+                active.send_story(asked, &msg_tx);
+                last_story = Instant::now();
+            }
             let _ = msg_tx.send(SimMessage::Snapshot(Box::new(snap)));
             last_emit = Instant::now();
         }

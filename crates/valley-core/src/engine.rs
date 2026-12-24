@@ -118,6 +118,8 @@ pub struct TaskStartEvent {
     pub forager_id: usize,
     pub task: TaskRecord,
     pub position: PointCm,
+    /// How much of their reserve they had left.
+    pub reserve_per_mille: i32,
     pub ate_kcal: Option<i64>,
     pub spoiled_kcal: Option<i64>,
 }
@@ -724,6 +726,12 @@ pub struct Forager {
 }
 
 impl Forager {
+    /// How much of their reserve they have left.
+    pub(crate) fn reserve_per_mille(&self) -> i32 {
+        let full = i64::from(self.nature.reserve_max_kcal.0).max(1);
+        (i64::from(self.energy_kcal.0) * 1_000).div_euclid(full) as i32
+    }
+
     /// How far hunger has taken over, from 0 (reserve at `weak_per_mille` or more) to 1,000 (at
     /// `starving_per_mille` or less).
     pub fn hunger_per_mille(&self, config: &ValleyConfig) -> i64 {
@@ -2477,7 +2485,9 @@ pub fn advance_valley_with_cache(
         assert!(entry.minute >= start, "a wake-up cannot be in the past");
         state.minute = entry.minute;
         if entry.kind == WakeKind::Dies {
-            crate::wounds::fall(state, entry.id, entry.minute);
+            if let Some(kill) = crate::wounds::fall(state, entry.id, entry.minute) {
+                record(state, vec![ValleyEvent::Hunt(kill)]);
+            }
         } else if entry.kind == WakeKind::Shots {
             crate::weapons::settle_shots(state, entry.minute);
         } else if entry.phase == WakePhase::World {

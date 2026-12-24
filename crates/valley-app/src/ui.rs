@@ -38,6 +38,8 @@ use crate::snapshot::{
     reason_label, task_label,
 };
 use crate::sound::{self, SoundOutput};
+use crate::story::Asked;
+use crate::story_ui::{Go, StoryView, top_line};
 
 // Crisp slate/charcoal dark mode palette (comfortable at both night and daylight).
 const PANEL_BG: Color32 = Color32::from_rgb(20, 24, 30);
@@ -46,19 +48,19 @@ pub const CARD_INNER: Color32 = Color32::from_rgb(33, 39, 49);
 pub const BORDER_COL: Color32 = Color32::from_rgb(56, 66, 82);
 pub const INK_MAIN: Color32 = Color32::from_rgb(226, 232, 240);
 pub const INK_MUTED: Color32 = Color32::from_rgb(148, 160, 178);
-/// The words around the names in the events list.
 /// Behind what is written over the valley.
 const PLATE: Color32 = Color32::from_rgba_premultiplied(15, 18, 24, 236);
 /// Round what is pointed at, chosen or found.
 const FOUND: Color32 = Color32::from_rgb(255, 214, 92);
-const FEED_SAY: Color32 = Color32::from_rgb(186, 196, 210);
+/// The words around the names in the events list.
+pub const FEED_SAY: Color32 = Color32::from_rgb(186, 196, 210);
 const ACCENT_TEAL: Color32 = Color32::from_rgb(66, 188, 200);
 const ACCENT_TERRA: Color32 = Color32::from_rgb(232, 134, 88);
 const ACCENT_OCHRE: Color32 = Color32::from_rgb(236, 190, 76);
-const ACCENT_MOSS: Color32 = Color32::from_rgb(112, 198, 120);
+pub const ACCENT_MOSS: Color32 = Color32::from_rgb(112, 198, 120);
 const ACCENT_PLUM: Color32 = Color32::from_rgb(204, 136, 190);
 const ACCENT_COBALT: Color32 = Color32::from_rgb(116, 160, 234);
-const ACCENT_RUST: Color32 = Color32::from_rgb(228, 106, 112);
+pub const ACCENT_RUST: Color32 = Color32::from_rgb(228, 106, 112);
 
 pub const SPEED_PRESETS: [(&str, f64); 9] = [
     ("Real time", REAL_TIME),
@@ -87,6 +89,8 @@ pub enum InitialPanel {
     None,
     Analytics(AnalyticsTab),
     Person,
+    Story,
+    Dead,
 }
 
 pub struct ScreenshotConfig {
@@ -99,6 +103,8 @@ pub struct ScreenshotConfig {
     pub camp_closeup: bool,
     /// Frame someone doing this task.
     pub watch: Option<String>,
+    /// Whose story to open.
+    pub person: usize,
     pub distance: Option<f32>,
     pub pitch: Option<f32>,
     pub play_frames: u32,
@@ -169,6 +175,7 @@ pub struct ValleyApp {
     fps_ewma: f32,
     followed_id: Option<usize>,
     show_person_panel: bool,
+    story: StoryView,
     show_analytics_panel: bool,
     analytics_tab: AnalyticsTab,
     show_new_run_modal: bool,
@@ -221,7 +228,9 @@ impl ValleyApp {
 
         let (show_person, show_analytics, tab) = match screenshot.as_ref().map(|s| s.open_panel) {
             Some(InitialPanel::Analytics(tab)) => (false, true, tab),
-            Some(InitialPanel::Person) => (true, false, AnalyticsTab::Macroeconomy),
+            Some(InitialPanel::Person | InitialPanel::Story | InitialPanel::Dead) => {
+                (true, false, AnalyticsTab::Macroeconomy)
+            }
             _ => (false, false, AnalyticsTab::Macroeconomy),
         };
 
@@ -271,6 +280,7 @@ impl ValleyApp {
             fps_ewma: 60.0,
             followed_id: None,
             show_person_panel: show_person,
+            story: StoryView::default(),
             show_analytics_panel: show_analytics,
             analytics_tab: tab,
             show_new_run_modal: false,
@@ -321,6 +331,7 @@ impl ValleyApp {
                     self.display_minute = snapshot.minute as f64;
                     self.last_snap_minute = snapshot.minute;
                     self.followed_id = None;
+                    self.story = StoryView::default();
                     self.feed.clear();
                     self.marks.clear();
                     self.world = Some(*world);
@@ -342,6 +353,7 @@ impl ValleyApp {
                     }));
                     self.feed.add(news);
                 }
+                SimMessage::Story(story) => self.story.receive(story),
                 SimMessage::Snapshot(snapshot) => {
                     self.apply_plant_changes(&snapshot);
                     let m = snapshot.minute;
@@ -454,6 +466,13 @@ impl ValleyApp {
                             self.camera.pitch = 0.52;
                             self.camera.yaw = 0.42;
                         }
+                        let asked = match ss.cfg.open_panel {
+                            InitialPanel::Story => Asked::Life(ss.cfg.person),
+                            InitialPanel::Dead => Asked::Dead,
+                            _ => Asked::Nothing,
+                        };
+                        self.story.open(asked);
+                        self.sim.send(SimCommand::SetStory(asked));
                         if let Some(task) = &ss.cfg.watch {
                             let found = snapshot.persons.iter().find(|p| {
                                 task_label(p.task).to_lowercase().contains(task.as_str())
@@ -533,6 +552,9 @@ impl ValleyApp {
                 .map(|f| f.id)
                 != Some(fid)
         {
+            return;
+        }
+        if self.story.asked() != Asked::Nothing && !self.story.is_here() {
             return;
         }
         // Check if captured screenshot arrived.
@@ -644,11 +666,59 @@ impl ValleyApp {
     fn set_followed(&mut self, id: Option<usize>) {
         self.followed_id = id;
         self.sim.send(SimCommand::SetFollowed(id));
-        if id.is_some() {
+        if let Some(id) = id {
             self.show_person_panel = true;
+            // An open story turns to whoever is chosen.
+            if self.story.asked() != Asked::Nothing {
+                self.open_story(Asked::Life(id));
+            }
         } else {
             self.camera.follow_lock = false;
         }
+    }
+
+    fn open_story(&mut self, asked: Asked) {
+        self.show_person_panel |= asked != Asked::Nothing;
+        self.story.open(asked);
+        self.sim.send(SimCommand::SetStory(asked));
+    }
+
+    fn draw_story(&mut self, ui: &mut Ui) {
+        let widest = ui.available_width() * 0.6;
+        Panel::right("life-story")
+            .default_size(400.0_f32.min(widest))
+            .min_size(340.0_f32.min(widest))
+            .max_size(widest)
+            .resizable(true)
+            .frame(
+                UiFrame::new()
+                    .fill(PANEL_BG)
+                    .inner_margin(Margin::same(10))
+                    .stroke(Stroke::new(1.0, BORDER_COL)),
+            )
+            .show(ui, |ui| {
+                let (back, close) = top_line(ui, self.story.asked());
+                let go = self.story.show(ui);
+                if back || close {
+                    self.show_person_panel = !close;
+                    self.open_story(Asked::Nothing);
+                }
+                match go {
+                    Some(Go::Person { id, alive }) => {
+                        self.set_followed(Some(id));
+                        let snap = self.snap.as_ref().filter(|_| alive);
+                        let person = snap.and_then(|s| s.persons.iter().find(|p| p.id == id));
+                        if let Some(p) = person {
+                            self.camera.focus_closeup(Vec3::from_array(p.world_pos));
+                        }
+                    }
+                    Some(Go::Place(at)) => {
+                        self.camera.follow_lock = false;
+                        self.camera.focus_closeup(at);
+                    }
+                    None => {}
+                }
+            });
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context, dt: f32) {
@@ -840,6 +910,9 @@ impl ValleyApp {
         if !self.show_person_panel {
             return;
         }
+        if self.story.asked() != Asked::Nothing {
+            return self.draw_story(ui);
+        }
         Panel::right("person-inspector")
             .default_size(310.0)
             .resizable(true)
@@ -860,6 +933,16 @@ impl ValleyApp {
                             self.set_followed(None);
                         }
                     });
+                });
+                ui.horizontal(|ui| {
+                    if let Some(id) = self.followed_id
+                        && ui.button("Life story").clicked()
+                    {
+                        self.open_story(Asked::Life(id));
+                    }
+                    if ui.button("Those who died").clicked() {
+                        self.open_story(Asked::Dead);
+                    }
                 });
                 ui.separator();
 
@@ -1845,6 +1928,10 @@ impl ValleyApp {
             });
             if let Some((id, _)) = person {
                 self.set_followed(Some(id));
+            } else if let Some(id) = id {
+                // They have died since, or this is the news of it.
+                self.set_followed(Some(id));
+                self.open_story(Asked::Life(id));
             }
             if let Some(at) = person.map(|(_, at)| at).or(place) {
                 self.camera.follow_lock = false;
@@ -2109,12 +2196,12 @@ fn contact_sheet(pictures: &[Arc<ColorImage>]) -> ColorImage {
     sheet
 }
 
-fn group_colour(group_id: Option<usize>) -> Color32 {
+pub fn group_colour(group_id: Option<usize>) -> Color32 {
     let [r, g, b] = group_rgb_u8(group_id);
     Color32::from_rgb(r, g, b)
 }
 
-fn season_heading(ui: &mut Ui, (year, season): (i64, u8)) {
+pub fn season_heading(ui: &mut Ui, (year, season): (i64, u8)) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
     let text = ui.painter().text(
         rect.left_center(),
@@ -2203,11 +2290,11 @@ fn feed_row(ui: &mut Ui, news: &News) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn camp_name(group_id: Option<usize>) -> String {
+pub fn camp_name(group_id: Option<usize>) -> String {
     group_id.map_or("No group".to_string(), |id| format!("Group {}", id + 1))
 }
 
-fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+pub fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     UiFrame::new()
         .fill(CARD_INNER)
         .corner_radius(CornerRadius::same(4))
