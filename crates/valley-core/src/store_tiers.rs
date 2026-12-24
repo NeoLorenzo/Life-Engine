@@ -73,7 +73,7 @@ impl StoreTier {
         })
     }
 
-    /// Food lost in it each day to damp and mice.
+    /// Food lost in it each natural day to damp and mice: see [`crate::year`].
     pub const fn loss(self, config: &ValleyConfig) -> PerMille {
         match self {
             Self::Heap => config.ground_loss_per_mille,

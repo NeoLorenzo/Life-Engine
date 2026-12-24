@@ -186,7 +186,7 @@ pub const fn last_midnight(minute: Minute) -> Minute {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::FoodKind;
+    use crate::food::{FoodKind, shelf_life_of};
     use crate::units::{Cm, Kcal};
 
     const NUT_DAY: i64 = 12;
@@ -303,7 +303,7 @@ mod tests {
         assert!(taken.lots.iter().all(|lot| lot.from_store));
         assert_eq!(store_kcal(&store), 2_500);
 
-        let spoils_at = Minute(20 + i64::from(c.nut_shelf_life_hours) * 60);
+        let spoils_at = Minute(20 + i64::from(shelf_life_of(&c, FoodKind::Nuts)) * 60);
         assert_eq!(spoil_store(&c, &mut store, spoils_at), 2_500);
         assert!(store.is_empty());
         assert_eq!(last_midnight(Minute(1_445)), Minute(1_440));

@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::calendar::{daily_share, day_of_year, window_day_index, year_of, years_to_days};
+use crate::calendar::{
+    arrival_day, daily_share, day_of_year, window_day_index, year_of, years_to_days,
+};
 use crate::config::ValleyConfig;
 use crate::gathering::Picking;
 use crate::geometry::{distance_sq, distance_sq_xy};
@@ -15,6 +17,7 @@ use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::wild_foods::{crop_rule, root_capacity, root_growth};
+use crate::year::{MILLION, REAL_DAYS, daily_loss, share_of_year};
 
 /// Year-to-year crop outcome class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -359,7 +362,7 @@ impl PlaceStocks {
         let food_places = places.kind.partition_point(|&k| k.bears_food());
         let mut stocks = Self {
             food_stock: vec![0; places.count],
-            wood_stock: per_place(PlaceKind::WoodStand, config.tree_wood_kg.0),
+            wood_stock: per_place(PlaceKind::WoodStand, fallen_wood(config).0),
             log_stock: per_place(PlaceKind::WoodStand, config.logs_per_tree),
             stone_stock: per_place(PlaceKind::StoneOutcrop, 1),
             food: vec![0; places.plant_start[food_places] as usize],
@@ -533,12 +536,20 @@ impl PlaceStocks {
     }
 }
 
+/// Fallen wood that lies under a tree nobody has used: as many years' fall as in life. Fires burn it
+/// by the day, so a short year has its share of both.
+#[inline]
+pub const fn fallen_wood(config: &ValleyConfig) -> Kg {
+    let kg = share_of_year(config.days_per_year, config.tree_wood_kg.0 as i64);
+    Kg(if kg > 1 { kg as i32 } else { 1 })
+}
+
 /// A tree nobody has used.
 #[inline]
 pub const fn whole_tree(config: &ValleyConfig) -> TreeState {
     TreeState {
         logs: config.logs_per_tree,
-        wood: config.tree_wood_kg.0,
+        wood: fallen_wood(config).0,
         felled: None,
         leaves_taken: 0,
         bark_taken: 0,
@@ -700,7 +711,7 @@ pub const fn crop_factor(config: &ValleyConfig, kind: PlaceKind, class: CropClas
     }
 }
 
-/// One bush's crop in a year of factor `factor` per mille (day-anchored to 365 days/year).
+/// One bush's crop in a year of factor `factor` per mille: as much for each day as in a real year.
 #[inline]
 pub fn crop_of(config: &ValleyConfig, kind: PlaceKind, factor: PerMille) -> Kcal {
     let Some(crop) = crop_rule(config, kind) else {
@@ -708,7 +719,7 @@ pub fn crop_of(config: &ValleyConfig, kind: PlaceKind, factor: PerMille) -> Kcal
     };
     let per_year = i128::from(crop.per_year.0);
     let num = per_year * i128::from(config.days_per_year) * i128::from(factor.0);
-    Kcal(num.div_euclid(365 * 1_000) as i32)
+    Kcal(num.div_euclid(i128::from(REAL_DAYS) * 1_000) as i32)
 }
 
 /// Maximum kcal one bush holds: its good-year crop, at least 1 kcal. For roots, a full-grown clump.
@@ -724,7 +735,7 @@ pub fn thicket_capacity(config: &ValleyConfig, kind: PlaceKind) -> Kcal {
 #[inline]
 pub fn capacity_of(config: &ValleyConfig, kind: PlaceKind) -> i32 {
     match kind {
-        PlaceKind::WoodStand => config.tree_wood_kg.0,
+        PlaceKind::WoodStand => fallen_wood(config).0,
         PlaceKind::StoneOutcrop => 1,
         _ => thicket_capacity(config, kind).0,
     }
@@ -766,11 +777,10 @@ pub fn regrow_places(
     mut on_place: Option<&mut dyn FnMut(usize, PlaceGrowth)>,
 ) -> RegrowSummary {
     let day = day_of_year(config, minute);
-    let dpy = i64::from(config.days_per_year);
     let harvest = harvest_of(config, year_of(config, minute));
 
     // What each plant of a kind that bears a crop gains today, can hold, and loses.
-    let season_info = |kind: PlaceKind| -> Option<(i32, i32, i32)> {
+    let season_info = |kind: PlaceKind| -> Option<(i32, i32, i64)> {
         let rule = crop_rule(config, kind)?;
         let factor = crop_factor(config, kind, harvest.class_of(kind));
         let w = window_day_index(config, rule.season, minute);
@@ -783,7 +793,8 @@ pub fn regrow_places(
                 ((crop * (ii + 1)).div_euclid(d) - (crop * ii).div_euclid(d)) as i32
             }
         };
-        Some((gain, thicket_capacity(config, kind).0, rule.loss_per_day.0))
+        let loss = daily_loss(config, minute, i64::from(rule.loss_per_day.0) * 1_000);
+        Some((gain, thicket_capacity(config, kind).0, loss))
     };
     let mut seasons = [None; PlaceKind::COUNT];
     for kind in KINDS {
@@ -811,7 +822,7 @@ pub fn regrow_places(
         // days for different plants.
         let phase_of = |plant: usize| (plant as i64 * 619 + minute.day() * 383).rem_euclid(1_000);
         let mut growth = PlaceGrowth::default();
-        let Some((gain, cap, loss_pm)) = seasons[idx] else {
+        let Some((gain, cap, loss)) = seasons[idx] else {
             if stocks.food_stock[id] < places.capacity(config, id) {
                 let cap = capacity_of(config, kind);
                 for plant in places.plants(id) {
@@ -836,8 +847,8 @@ pub fn regrow_places(
         }
         for plant in places.plants(id) {
             let slot = &mut stocks.food[plant];
-            let phase = phase_of(plant);
-            let lost = ((i64::from(*slot) * i64::from(loss_pm) + phase).div_euclid(1_000)) as i32;
+            let phase = phase_of(plant) * (MILLION / 1_000);
+            let lost = (i64::from(*slot) * loss + phase).div_euclid(MILLION) as i32;
             *slot -= lost;
             let grown = add_capped(slot, gain, cap);
             growth.lost += lost;
@@ -855,6 +866,7 @@ pub fn regrow_places(
     }
 
     let whole = whole_tree(config);
+    let fall_from = minute.day() + arrival_day(config);
     // Trees leaf anew each spring. A wound takes far longer to close.
     let new_year = day == 0;
     let (wood_stock, log_stock) = (&mut stocks.wood_stock, &mut stocks.log_stock);
@@ -875,9 +887,11 @@ pub fn regrow_places(
                 summary.bark += i64::from(state.shed_scar());
             }
         } else {
-            let fall_day = (day + i64::from(tree)).rem_euclid(dpy);
-            let fall =
-                daily_share(i64::from(config.tree_deadfall_kg_per_year.0), fall_day, dpy) as i32;
+            // Each day brings the fall of a real day, a kg at a time and at another time for each tree,
+            // far from the time of its neighbours.
+            let kg = i64::from(config.tree_deadfall_kg_per_year.0);
+            let fall_day = (fall_from + i64::from(tree) * 226).rem_euclid(REAL_DAYS);
+            let fall = daily_share(kg, fall_day, REAL_DAYS) as i32;
             growth.wood = add_capped(&mut state.wood, fall, whole.wood);
         }
         if growth != PlaceGrowth::default() {
@@ -1045,7 +1059,10 @@ mod tests {
 
     #[test]
     fn nuts_left_on_the_bush_halve_in_a_fortnight() {
-        let cfg = ValleyConfig::flat_land();
+        let cfg = ValleyConfig {
+            days_per_year: 365,
+            ..ValleyConfig::flat_land()
+        };
         let layout = generate_layout(&cfg).expect("flat layout");
         let mut stocks = PlaceStocks::full(&cfg, &layout.places);
         let nuts = |stocks: &PlaceStocks| -> i64 {

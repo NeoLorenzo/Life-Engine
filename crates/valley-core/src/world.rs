@@ -16,7 +16,7 @@ use crate::engine::{
     StoreSpoiledEvent, ValleyEvent, ValleyState, ValleyWorkspace,
 };
 use crate::fire::burn_fires;
-use crate::fish::fish_growth;
+use crate::fish::grow_lake;
 use crate::forager::at_hearth;
 use crate::hares::hares_at_midnight;
 use crate::hides::age_skins;
@@ -66,7 +66,7 @@ pub(crate) fn world_wake_with_workspace(
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
         for id in 0..state.foragers.len() {
-            let lost = lose_to_the_ground(state, id);
+            let lost = lose_to_the_ground(state, id, minute);
             state.totals.spoiled_kcal += lost;
             state.today.store_spoiled_kcal += lost;
             think_of_stores(state, id, lost, minute, &mut events);
@@ -149,26 +149,16 @@ pub(crate) fn world_wake_with_workspace(
         state.today.overflow_berries_kcal += grown.overflow[0];
         state.today.overflow_nuts_kcal += grown.overflow[1];
 
-        // Logistic fish growth (year-anchored at 365 periods/year matching TS world.ts).
         for fish in &mut state.fish {
-            let growth = fish_growth(
-                fish.capacity,
-                fish.stock,
-                fish.remainder,
-                i64::from(state.config.fish_growth_percent_per_year),
-                365,
-            );
-            fish.stock += growth.grown;
-            fish.grown += growth.grown;
-            fish.remainder = growth.remainder;
-            state.fish_kcal += growth.grown;
-            state.totals.fish_grown_kcal += growth.grown;
-            state.today.fish_grown_kcal += growth.grown;
+            let grown = grow_lake(&state.config, fish, minute);
+            state.fish_kcal += grown;
+            state.totals.fish_grown_kcal += grown;
+            state.today.fish_grown_kcal += grown;
             events.push(ValleyEvent::FishRegrowth(FishRegrowthEvent {
                 minute,
                 body_id: fish.body_id,
-                kcal: growth.grown,
-                remainder: growth.remainder,
+                kcal: grown,
+                remainder: fish.remainder,
             }));
         }
 

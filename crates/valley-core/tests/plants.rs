@@ -9,10 +9,13 @@ use valley_core::geometry::distance_sq_xy;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::layout::generate_layout;
 use valley_core::mesh::walkable_triangle;
-use valley_core::places::{PATCH_CM, PlaceStocks, PlaceTable, TreeKind, TreeState, regrow_places};
+use valley_core::places::{
+    PATCH_CM, PlaceStocks, PlaceTable, TreeKind, TreeState, fallen_wood, regrow_places,
+};
 use valley_core::tasks::TaskKind;
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 use valley_core::view::PlaceKind;
+use valley_core::year::share_of_year;
 
 fn plants_of(places: &PlaceTable, kind: PlaceKind) -> Vec<usize> {
     (0..places.count)
@@ -123,7 +126,7 @@ fn gathering_clears_the_ground_under_the_nearest_trees() {
     let (cfg, places, mut stocks, id) = flat(PlaceKind::WoodStand);
     let from = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
     let order = places.plants_from(id, from);
-    let per_tree = cfg.tree_wood_kg.0;
+    let per_tree = fallen_wood(&cfg).0;
     let taken = stocks.take_wood(&cfg, &places, id, per_tree + 3, from);
     assert_eq!(taken.amount, per_tree + 3);
     assert_eq!(stocks.tree(&cfg, order[0]).wood, 0);
@@ -146,7 +149,7 @@ fn a_felled_tree_leaves_its_crown_is_cut_up_and_grows_back_whole() {
         stocks.tree(&cfg, first.tree),
         TreeState {
             logs: cfg.logs_per_tree - 1,
-            wood: cfg.tree_wood_kg.0 + cfg.fell_wood.0,
+            wood: fallen_wood(&cfg).0 + cfg.fell_wood.0,
             felled: Some(Minute(600)),
             leaves_taken: 0,
             bark_taken: 0,
@@ -192,8 +195,11 @@ fn bare_ground_gains_a_years_fallen_wood_in_a_year() {
     for day in 1..=i64::from(cfg.days_per_year) {
         regrow_places(&cfg, &places, &mut stocks, Minute::from_days(day), None);
     }
-    let fall = places.plants(id).len() as i32 * cfg.tree_deadfall_kg_per_year.0;
-    assert_eq!(stocks.wood_stock[id], fall);
+    // As much as falls in 90 days of a real year, give or take a kg under some of the trees.
+    let trees = places.plants(id).len() as i64;
+    let real = trees * i64::from(cfg.tree_deadfall_kg_per_year.0);
+    let fall = share_of_year(cfg.days_per_year, real);
+    assert!((i64::from(stocks.wood_stock[id]) - fall).abs() <= trees / 4);
 }
 
 fn working(state: &ValleyState) -> Vec<usize> {

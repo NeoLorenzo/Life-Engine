@@ -81,26 +81,55 @@ fn fish_there_are(config: &ValleyConfig) -> std::ops::RangeInclusive<i32> {
 fn every_fish_landed_is_in_the_hand_at_its_own_weight() {
     let (mut trips, mut weights) = (0, BTreeSet::new());
     let mut fishing: BTreeMap<usize, Vec<Landed>> = BTreeMap::new();
+    let mut water_stock: BTreeMap<i32, i64> = BTreeMap::new();
     watch_in(skilled(), 6, |state| {
-        for end in ended(state).filter(|e| e.task.kind == TaskKind::Fish) {
-            // They may have been called away before the last ones.
-            let mut caught = fishing.remove(&end.forager_id).unwrap_or_default();
-            caught.retain(|fish| fish.minute <= end.minute);
-            let whole: i64 = caught.iter().map(|fish| i64::from(fish.kcal.0)).sum();
-            assert_eq!(end.produced.kcal, whole);
-            let carried = &state.foragers[end.forager_id].carried;
-            // What they ate at once is gone again.
-            if end.ate_kcal.is_some_and(|ate| ate > 0) {
-                continue;
+        for event in &state.last_interval {
+            match event {
+                ValleyEvent::FishRegrowth(e) => {
+                    *water_stock.entry(e.body_id).or_default() += e.kcal;
+                }
+                ValleyEvent::TaskEnd(end) if end.task.kind == TaskKind::Fish => {
+                    // They may have been called away before the last ones, or another fisher may
+                    // have emptied the water on the same minute.
+                    let mut caught = fishing.remove(&end.forager_id).unwrap_or_default();
+                    caught.retain(|fish| fish.minute <= end.minute);
+                    if let Some(pid) = end.task.place_id
+                        && let Some(bank) = state.foragers[end.forager_id]
+                            .memory
+                            .known_banks
+                            .get_in(&state.nav, pid)
+                        && let Some(left) = water_stock.get_mut(&bank.body_id)
+                    {
+                        caught.retain(|fish| {
+                            let kcal = i64::from(fish.kcal.0);
+                            let fits = kcal <= *left;
+                            if fits {
+                                *left -= kcal;
+                            }
+                            fits
+                        });
+                    }
+                    let whole: i64 = caught.iter().map(|fish| i64::from(fish.kcal.0)).sum();
+                    assert_eq!(end.produced.kcal, whole);
+                    let carried = &state.foragers[end.forager_id].carried;
+                    // What they ate at once is gone again.
+                    if end.ate_kcal.is_some_and(|ate| ate > 0) {
+                        continue;
+                    }
+                    for kcal in caught {
+                        let kcal = kcal.kcal.0;
+                        assert!(fish_there_are(&state.config).contains(&kcal), "{kcal}");
+                        let is_it = |l: &&FoodLot| l.food == FoodKind::Fish && l.kcal.0 == kcal;
+                        assert!(carried.iter().any(|l| is_it(&l)), "{kcal} in {carried:?}");
+                        weights.insert(kcal);
+                    }
+                    trips += 1;
+                }
+                _ => {}
             }
-            for kcal in caught {
-                let kcal = kcal.kcal.0;
-                assert!(fish_there_are(&state.config).contains(&kcal), "{kcal}");
-                let is_it = |l: &&FoodLot| l.food == FoodKind::Fish && l.kcal.0 == kcal;
-                assert!(carried.iter().any(|l| is_it(&l)), "{kcal} in {carried:?}");
-                weights.insert(kcal);
-            }
-            trips += 1;
+        }
+        for w in &state.fish {
+            water_stock.insert(w.body_id, w.stock);
         }
         for p in &state.foragers {
             let at_it = p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Fish);

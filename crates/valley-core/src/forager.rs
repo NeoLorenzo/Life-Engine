@@ -57,6 +57,7 @@ use crate::wading::wades;
 use crate::water::CellHeap;
 use crate::ways::{WalkFound, find_walk_scratch};
 use crate::wild_foods::{crop_rule, dig_rate, dig_rate_with};
+use crate::year::{MILLION, REAL_DAYS, loss_over, nature_days};
 
 /// Precomputes every place's terrain height once for a layout.
 pub fn build_place_heights(nav: &NavMap, places: &PlaceTable) -> Vec<i32> {
@@ -485,7 +486,8 @@ struct StockExpecter {
     grown_today: i64,
     start_minute: i64,
     today: i64,
-    loss_per_mille: i64,
+    /// Millionths lost in a day of the valley with the fewest natural days, and in one with one more.
+    losses: [i64; 2],
     /// Shares per mille of what is there, and of a full place, that grow in a year where the food
     /// is no crop but the plant itself.
     regrows: Option<(i64, i64)>,
@@ -524,7 +526,9 @@ impl StockExpecter {
             grown_today,
             start_minute,
             today: minute.day(),
-            loss_per_mille: i64::from(rule.loss_per_day.0),
+            losses: [0, 1].map(|more| {
+                loss_over(REAL_DAYS / dpy + more, i64::from(rule.loss_per_day.0) * 1_000)
+            }),
             regrows: None,
         }
     }
@@ -544,7 +548,7 @@ impl StockExpecter {
             grown_today: capacity,
             start_minute: i64::MIN,
             today: minute.day(),
-            loss_per_mille: 0,
+            losses: [0; 2],
             regrows: Some((
                 i64::from(config.wild.root_growth_per_mille.0),
                 i64::from(config.wild.root_seeding_per_mille.0),
@@ -602,11 +606,14 @@ impl StockExpecter {
         }
         if !self.in_window {
             let mut left = i64::from(seen.stock);
-            for _ in seen.minute.div_euclid(MINUTES_PER_DAY)..self.today {
+            let seen_day = seen.minute.div_euclid(MINUTES_PER_DAY);
+            for day in seen_day + 1..=self.today {
                 if left == 0 {
                     break;
                 }
-                left = (left * (1_000 - self.loss_per_mille)).div_euclid(1_000);
+                let nature = nature_days(self.dpy, day);
+                let more = nature.end - nature.start - REAL_DAYS / self.dpy;
+                left = (left * (MILLION - self.losses[more as usize])).div_euclid(MILLION);
             }
             return left as i32;
         }
@@ -1172,13 +1179,7 @@ pub fn food_sources(
                 let area = boxes
                     .binary_search_by_key(&bank.body_id, |b| b.id)
                     .map_or(0, |i| boxes[i].area_m2);
-                let full = crate::fish::fish_capacity(
-                    area,
-                    i64::from(config.fish_min_area_m2),
-                    i64::from(config.fish_kg_per_hectare),
-                    i64::from(config.fish_kcal_per_kg.0),
-                )
-                .unwrap_or(0);
+                let full = crate::fish::lake_capacity(config, area).unwrap_or(0);
                 let rate = if full > 0 {
                     i64::from(untried_fish_rate(config, person))
                 } else {

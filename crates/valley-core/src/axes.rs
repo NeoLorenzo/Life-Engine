@@ -1017,7 +1017,7 @@ mod tests {
     use super::*;
     use crate::food::{FoodKind, carried_kcal};
     use crate::nature::{BodyDraw, Personality, Sex, derive_nature};
-    use crate::places::build_places;
+    use crate::places::{build_places, fallen_wood};
     use crate::units::Cm;
 
     fn actor(id: usize, cfg: &ValleyConfig, known: u32, prof: [i32; 3]) -> AxeActor {
@@ -1201,7 +1201,10 @@ mod tests {
         // The nearer tree gives all three of its logs before the other is felled.
         assert_eq!(felled, [(1, true), (1, false), (1, false), (0, true)]);
         assert_eq!(stocks.log_stock[0], 2);
-        assert_eq!(stocks.wood_stock[0], 2 * (c.tree_wood_kg.0 + c.fell_wood.0));
+        assert_eq!(
+            stocks.wood_stock[0],
+            2 * (fallen_wood(&c).0 + c.fell_wood.0)
+        );
         assert_eq!(stocks.tree(&c, 1).logs, 0);
         assert_eq!(stocks.tree(&c, 1).felled, Some(Minute(600)));
     }

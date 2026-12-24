@@ -10,6 +10,7 @@ use crate::engine::Forager;
 use crate::food::FoodKind;
 use crate::units::{Kcal, Kg, Minute, PerMille};
 use crate::view::PlaceKind;
+use crate::year::share_of_year;
 
 /// Settings of the wild foods, each with the number of real life.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,7 +183,7 @@ pub(crate) fn root_capacity(config: &ValleyConfig, kind: PlaceKind) -> Kcal {
         PlaceKind::Reedmace => config.wild.reedmace_kcal,
         _ => return Kcal::ZERO,
     };
-    Kcal((i64::from(real.0) * i64::from(config.days_per_year) / 365).max(1) as i32)
+    Kcal(share_of_year(config.days_per_year, i64::from(real.0)).max(1) as i32)
 }
 
 /// What a clump that holds `held` of `capacity` puts on today. Roots grow while there are leaves. A

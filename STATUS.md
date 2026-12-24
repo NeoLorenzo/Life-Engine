@@ -9,7 +9,7 @@ Econ-Engine (Life) has moved off TypeScript/browser onto a native Windows Rust w
 - **`crates/valley-core`** — pure, deterministic, integer-only simulation foundation (`#![forbid(unsafe_code)]`):
   - `units.rs`: zero-cost `#[repr(transparent)]` integer newtypes (`Cm`, `Kcal`, `Ml`, `Kg`, `Minute`, `Seconds`, `PerMille`, `PointCm`).
   - `rng.rs`: exact bit-for-bit port of `archive/ts-browser-life19:src/sim/rng.ts` (`xorshift32`, `mix_seed`, `seeded_shuffle`) and all 13 named Life 19 substreams from `layout.ts`, verified against TypeScript output vectors.
-  - `config.rs`: declarative `TIMING_SPECS` schema where every timing/rate setting declares `Anchor::Day` or `Anchor::Year` plus `(min, max, default)`, verified across `days_per_year = 8, 90, 365`.
+  - `config.rs`: declarative `TIMING_SPECS` schema where every timing/rate setting declares `Anchor::Day` or `Anchor::Year` plus `(min, max, default)`, verified across `days_per_year = 8, 90, 365`. `year.rs` is the one place that turns real days, yearly rates and yearly amounts into days of the valley.
   - `view.rs`: read-only `&LocalView` boundary enforcing Principle #2 (decision functions never accept `&ValleyState`).
   - `invariants.rs`: fast O(entities) structural & conservation accounting framework (`EnergyAccount`, `WaterAccount`, `StockAccount`, bounds, monotonic clock) without a duplicate behavioural replay engine.
 - **`crates/valley-cli`** — native CLI (`run`, `bench`, `sweep` using `rayon` across CPU cores with order-independent ascending-seed output).
@@ -26,7 +26,7 @@ Econ-Engine (Life) has moved off TypeScript/browser onto a native Windows Rust w
 | No macro labels (`chief`, `leader`, `village`, `border`) in `valley-core/src` | `crates/valley-core/tests/architecture_rules.rs` Rust token & word-split audit |
 | No `std::fs`/`net`/`process`/`env` I/O in `valley-core/src` | `crates/valley-core/tests/architecture_rules.rs` |
 | Agents read `&LocalView`, never `&ValleyState` | Private fields on `LocalView` + signature check in `architecture_rules.rs` |
-| Every timing/rate declares `Anchor::Day` or `Anchor::Year` and scales `>= 1` day | `TIMING_SPECS` tests across `days_per_year = 8, 90, 365` |
+| Every timing/rate declares `Anchor::Day` or `Anchor::Year` and scales `>= 1` day | `TIMING_SPECS` tests across `days_per_year = 8, 90, 365`; `tests/timings.rs` fails when a setting or constant that looks like a time has no clock; `tests/same_time.rs` checks the ratios at 90, 180 and 365 |
 | No direct commits on `main`; no AI attribution trailers | `.githooks/pre-commit` and `.githooks/commit-msg` (`core.hooksPath = .githooks`) |
 
 ---

@@ -17,7 +17,7 @@ use valley_core::huts::{
 };
 use valley_core::kin::can_walk;
 use valley_core::lifecycle::{deliver, nature_at, set_nature};
-use valley_core::lore::{How, Skill};
+use valley_core::lore::{How, Skill, SkillSet};
 use valley_core::nature::Personality;
 use valley_core::social::{HUT_FIRE_CLEARANCE_CM, HUT_MIN_SPACING_FALLBACK_CM};
 use valley_core::ties::{NO_TIE, Tie, tie_of};
@@ -395,6 +395,7 @@ fn a_shelter_falls_down_in_the_end() {
 fn nobody_settles_on_top_of_a_shelter() {
     let mut s = create_valley(ValleyConfig {
         seed: 20_260_813,
+        founder_skills: SkillSet::of(&[Skill::Fire, Skill::Flakes, Skill::Bark, Skill::LeanTo]),
         ..ValleyConfig::default()
     })
     .expect("create valley");

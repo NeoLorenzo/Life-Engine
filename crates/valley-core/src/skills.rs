@@ -7,6 +7,7 @@ pub use crate::layout::Talents;
 use crate::nature::trait_factor;
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::units::{Minute, PerMille};
+use crate::year::REAL_DAYS;
 
 pub const SECONDS_PER_HOUR: i64 = 3_600;
 pub const FORAGE: usize = 0;
@@ -238,8 +239,9 @@ pub fn experience_day(
         let secs = i128::from(before.experience[slot]);
         let fading = secs * per_million + i128::from(before.fade_remainder[slot]);
         let faded = secs - fading.div_euclid(1_000_000);
-        let gaining = i128::from(worked[slot]) * 365 * i128::from(learn_at(learn, slot))
-            + i128::from(before.gain_remainder[slot]);
+        let gaining =
+            i128::from(worked[slot]) * i128::from(REAL_DAYS) * i128::from(learn_at(learn, slot))
+                + i128::from(before.gain_remainder[slot]);
         experience.push((faded + gaining.div_euclid(divisor)) as i64);
         fade_remainder.push(fading.rem_euclid(1_000_000) as i64);
         gain_remainder.push(gaining.rem_euclid(divisor) as i64);
@@ -354,7 +356,7 @@ pub fn thinkable(config: &ValleyConfig, ideas: u32, known: u32, technique: usize
 pub fn invent_chance(config: &ValleyConfig, openness_invent: PerMille, seconds: i64) -> i32 {
     let num = i128::from(seconds)
         * i128::from(config.invent_per_million_per_hour)
-        * 365
+        * i128::from(REAL_DAYS)
         * i128::from(openness_invent.0);
     let den = i128::from(SECONDS_PER_HOUR) * i128::from(config.days_per_year) * 1_000;
     (num.div_euclid(den) as i32).min(1_000_000)
@@ -596,7 +598,7 @@ pub fn skill_config_errors(config: &ValleyConfig) -> Vec<String> {
     let invent_safe = config.invent_per_million_per_hour >= 0
         && 86_400i64
             .checked_mul(i64::from(config.invent_per_million_per_hour))
-            .and_then(|v| v.checked_mul(365))
+            .and_then(|v| v.checked_mul(REAL_DAYS))
             .and_then(|v| v.checked_mul(3_000))
             .is_some();
     if !invent_safe {
@@ -624,7 +626,7 @@ pub fn skill_config_errors(config: &ValleyConfig) -> Vec<String> {
         errors.push("Invalid talent_rule".into());
     } else {
         let high_days = i64::from(rule.high + 999) / 1_000;
-        let lifetime = (100i64 * 365 * 86_400).checked_mul(high_days);
+        let lifetime = (100 * REAL_DAYS * 86_400).checked_mul(high_days);
         let half_denom = (i64::from(config.experience_half_years) * 8).max(1);
         let per_million = (693_147 + half_denom - 1) / half_denom;
         let span = i64::from(config.skill_ceiling_percent - config.skill_floor_percent);
@@ -633,9 +635,9 @@ pub fn skill_config_errors(config: &ValleyConfig) -> Vec<String> {
             .and_then(|v| v.checked_add(1_000_000))
             .is_some()
             && lifetime.and_then(|l| l.checked_mul(span)).is_some()
-            && (86_400i64 * 365)
+            && (86_400 * REAL_DAYS)
                 .checked_mul(i64::from(rule.high))
-                .and_then(|v| v.checked_add(365_000))
+                .and_then(|v| v.checked_add(REAL_DAYS * 1_000))
                 .is_some();
         if !fits {
             errors.push("A lifetime of experience exceeds exact integer limits".into());
