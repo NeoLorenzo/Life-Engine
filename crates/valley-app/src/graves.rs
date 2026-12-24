@@ -1,6 +1,8 @@
 //! Drawing the dead and their graves: a body lying still, the pit or the branches of those who bury
 //! it, and the mound, which sinks and grows over.
 
+use std::f32::consts::TAU;
+
 use glam::{Mat4, Quat, Vec2, Vec3};
 use valley_core::burial::{Offering, Way};
 use valley_core::engine::ValleyState;
@@ -97,7 +99,7 @@ impl GraveSnap {
 
     /// Along the grave, by whom it is for.
     pub fn along(&self) -> Vec2 {
-        Vec2::from_angle(hash(self.person, 97) * std::f32::consts::TAU)
+        Vec2::from_angle(hash(self.person, 97) * TAU)
     }
 
     /// The outline of the grave, for pointing at it.
@@ -149,7 +151,11 @@ impl GraveSnap {
         let out = if self.buried.is_none() && k < first.len() {
             first[k]
         } else {
-            let k = if self.buried.is_none() { k - first.len() } else { k };
+            let k = if self.buried.is_none() {
+                k - first.len()
+            } else {
+                k
+            };
             let turn = Vec2::from_angle([0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1, 2.8][k % 8]);
             turn.rotate(right) * (1.45 + 0.8 * (k / 8) as f32)
         };
@@ -200,7 +206,7 @@ pub fn draw_graves(
             // Not quite even: clods and tufts on it.
             for k in 0..9 {
                 let h = |i: usize| hash(g.person * 11 + k, i);
-                let at = Vec2::from_angle(h(98) * 6.28) * 0.75 * h(99).sqrt();
+                let at = Vec2::from_angle(h(98) * TAU) * 0.75 * h(99).sqrt();
                 let up = (1.0 - at.length_squared()).max(0.0).sqrt() * 0.92;
                 let clod = Vec3::new(at.x * half.x, up * half.y - 0.02, at.y * half.z);
                 let r = 0.10 + 0.08 * h(100);
@@ -247,7 +253,7 @@ pub fn draw_graves(
             let half = Vec3::new(WIDE_M * 0.95, 0.10 + 0.22 * hid, LONG_M * 0.85) * size;
             for k in 0..(26.0 * hid).ceil() as usize {
                 let h = |i: usize| hash(g.person * 13 + k, i);
-                let at = Vec2::from_angle(h(102) * 6.28) * h(103).sqrt();
+                let at = Vec2::from_angle(h(102) * TAU) * h(103).sqrt();
                 let up = (1.0 - at.length_squared()).max(0.0).sqrt() * half.y;
                 let r = 0.10 + 0.10 * h(104);
                 heap(
@@ -271,7 +277,8 @@ pub fn draw_graves(
                 let slant = (h(109) - 0.5) * 0.9;
                 let r = 0.012 + 0.012 * h(110);
                 // Two halves, over the top and down each side.
-                let top = Vec3::new((h(111) - 0.5) * 0.2, high, z * LONG_M) * Vec3::new(size, 1.0, size);
+                let top =
+                    Vec3::new((h(111) - 0.5) * 0.2, high, z * LONG_M) * Vec3::new(size, 1.0, size);
                 for side in [-1.0, 1.0] {
                     let foot = Vec3::new(side * half, 0.02, z * LONG_M + side * slant * 0.5);
                     let foot = foot * Vec3::new(size, 1.0, size);

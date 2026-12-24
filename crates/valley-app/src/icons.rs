@@ -25,6 +25,7 @@ pub enum Icon {
     Thirst,
     StarvedAndThirst,
     Ill,
+    Grave,
     // The land.
     Leaf,
     // Things made and traded.
@@ -289,6 +290,11 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
                 (7.4, 11.9),
             ]);
             pen.line(&[(4.6, 11.4), (10.4, 5.6)]);
+        }
+        Icon::Grave => {
+            pen.line(&arc(8.0, 12.6, 5.4, PI, TAU));
+            pen.line(&[(1.0, 12.6), (15.0, 12.6)]);
+            pen.line(&[(8.0, 5.0), (8.0, 2.4)]);
         }
         Icon::Leaf => {
             let mut leaf = arc(12.6, 11.4, 9.6, PI, 1.5 * PI);

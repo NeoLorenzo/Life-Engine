@@ -87,6 +87,8 @@ enum What {
     },
     /// Gave food to somebody in a time of hunger.
     Fed(usize),
+    /// Dug or heaped somebody's grave.
+    Buried(usize),
     Died(DeathCause),
 }
 
@@ -256,6 +258,13 @@ impl Stories {
                 life.died = Some((e.minute.0, e.cause));
                 life.hunger = None;
                 life.add(e.minute, What::Died(e.cause));
+            }
+            ValleyEvent::Buried(e) => {
+                for &id in &e.by {
+                    if self.lives[id].died.is_none() {
+                        self.lives[id].add(e.minute, What::Buried(e.person));
+                    }
+                }
             }
             ValleyEvent::Skill(e) => {
                 let (skill, how, from) = (e.skill, e.how, e.from);
@@ -1014,6 +1023,11 @@ impl Stories {
                 text.extend(self.name(id, other));
                 text.push(say(format!(" in {their} hunger")));
                 (Icon::Food, Tone::Glad, 54, text)
+            }
+            What::Buried(other) => {
+                let mut text = start("buried ");
+                text.extend(self.name(id, other));
+                (Icon::Grave, Tone::Grim, 60, text)
             }
             What::Died(cause) => {
                 let died = self.lives[id].died.map_or(m.minute, |d| d.0);

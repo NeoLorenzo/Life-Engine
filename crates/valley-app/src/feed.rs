@@ -340,6 +340,30 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
             forager_id: Some(e.forager_id),
             at: None,
         },
+        ValleyEvent::Buried(e) => {
+            let mut text = Vec::new();
+            for (i, &id) in e.by.iter().enumerate() {
+                match i {
+                    0 => {}
+                    _ if i + 1 == e.by.len() => text.push(say(" and ")),
+                    _ => text.push(say(", ")),
+                }
+                text.push(who(id));
+            }
+            text.extend([say(" buried "), who(e.person)]);
+            let camps = camps_of(homes, &e.by);
+            Told {
+                icon: Icon::Grave,
+                text,
+                camps,
+                forager_id: e.by.first().copied(),
+                at: state
+                    .dead
+                    .iter()
+                    .find(|d| d.person == e.person)
+                    .map(|d| d.at),
+            }
+        }
         ValleyEvent::Skill(e) if e.how == How::Invented && e.first => Told {
             icon: skill_icon(e.skill),
             text: vec![
@@ -445,6 +469,12 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::GoingHomeToImprove(_)
         | R::MendingAShelter(_)
         | R::GoingHomeToMend(_) => Icon::Hut,
+        R::GoingToBuryTheDead
+        | R::CarryingTheDead
+        | R::DiggingAGrave
+        | R::CoveringTheDead
+        | R::GoingToAGrave
+        | R::StandingAtAGrave => Icon::Grave,
         R::CuttingNettles | R::TwistingCord | R::GoingHomeToTwistCord => Icon::Leaf,
         R::EatingFromTheStore | R::GoingHomeToEatFromTheStore => Icon::Store,
         R::FetchingAChild | R::WaitingToBeCarried | R::Carried => Icon::Baby,
@@ -865,6 +895,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Skin(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,
         ValleyEvent::Mended(e) => e.minute,
+        ValleyEvent::Buried(e) => e.minute,
         ValleyEvent::Hunt(e) => e.minute,
         _ => state.minute,
     }

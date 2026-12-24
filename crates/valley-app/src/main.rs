@@ -14,6 +14,7 @@ mod find;
 mod flora;
 mod geometry;
 mod goods;
+mod graves;
 mod ground;
 mod hares;
 mod hunt;

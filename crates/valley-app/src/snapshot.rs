@@ -33,6 +33,7 @@ use valley_core::water::WaterGrid;
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
 use crate::fibre::Fibre;
+use crate::graves::{GraveSnap, graves_of};
 use crate::ground::Ground;
 use crate::hunt::HuntSnap;
 use crate::inspect::bed_name;
@@ -141,6 +142,8 @@ pub struct PersonSnap {
     pub goods: Goods,
     /// Who keeps the stock of their household.
     pub household: usize,
+    /// Whether they dig a grave or stand at one.
+    pub at_grave: bool,
     /// The shelter they have a place in, and the one they are building.
     pub roof: Option<usize>,
     pub frame: Option<usize>,
@@ -405,6 +408,8 @@ pub struct LiveSnapshot {
     pub hares: Hares,
     pub deer: Deers,
     pub traps: Vec<TrapSnap>,
+    /// Everyone who died.
+    pub graves: Vec<GraveSnap>,
     pub hunt: HuntSnap,
     pub fibre: Fibre,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
@@ -956,6 +961,10 @@ pub fn extract_live_snapshot(
             store_kcal: share_kcal(state, p.id),
             goods,
             household: p.household,
+            at_grave: p
+                .task
+                .as_ref()
+                .is_some_and(|t| t.reason.is_burial() && t.kind != TaskKind::Walk),
             roof: hut_over(state, p.id),
             frame: p
                 .task
@@ -1140,6 +1149,7 @@ pub fn extract_live_snapshot(
         hares: state.hares.clone(),
         deer: state.deer.clone(),
         traps: traps_of(state, half_cm),
+        graves: graves_of(state, half_cm),
         hunt: HuntSnap::of(state, half_cm),
         fibre: Fibre::of(state, plants_seen),
         plant_changes,
@@ -1464,6 +1474,12 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::MendingAShelter(_)) => "Mending their shelter",
         Some(ActionReason::GoingHomeToMend(_)) => "Going home to mend their shelter",
         Some(ActionReason::FetchingPolesToMend(_)) => "Fetching poles to mend their shelter",
+        Some(ActionReason::GoingToBuryTheDead) => "Going to bury someone",
+        Some(ActionReason::CarryingTheDead) => "Carrying someone to their grave",
+        Some(ActionReason::DiggingAGrave) => "Digging a grave",
+        Some(ActionReason::CoveringTheDead) => "Covering someone with branches and earth",
+        Some(ActionReason::GoingToAGrave) => "Going to a grave",
+        Some(ActionReason::StandingAtAGrave) => "Standing at a grave",
         Some(ActionReason::PeelingBark) => "Peeling bark to tie with",
         Some(ActionReason::CuttingNettles) => "Cutting nettles for cord",
         Some(ActionReason::TwistingCord) => "Twisting cord",

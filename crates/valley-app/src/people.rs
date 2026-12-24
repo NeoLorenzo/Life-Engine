@@ -371,6 +371,10 @@ pub struct Carrying {
     /// Those of them slung on the back.
     pub on_back: usize,
     pub log: bool,
+    /// Someone dead over the shoulders.
+    pub body: bool,
+    /// Digs with an antler.
+    pub antler: bool,
     /// Sheets of bark, rolled up.
     pub bark: bool,
     pub berries_kg: f32,
@@ -600,7 +604,15 @@ fn walking(m: Motion, carrying: &Carrying) -> Pose {
         elbow: [0.35 - 0.15 * s, 0.35 + 0.15 * s],
         ..STANDING
     };
-    if carrying.log || carrying.bark {
+    if carrying.body {
+        // Bent under it, holding an arm and a leg of it in front.
+        p.lean = 0.22;
+        p.head_pitch = -0.05;
+        p.twist = 0.0;
+        p.shoulder = [0.75, 0.75];
+        p.elbow = [1.75, 1.75];
+        p.arm_out = [0.25, 0.25];
+    } else if carrying.log || carrying.bark {
         p.lean = 0.12;
         p.shoulder[1] = 1.15;
         p.elbow[1] = 2.1;
@@ -1504,6 +1516,20 @@ fn carried(c: f32) -> Pose {
     }
 }
 
+/// Hanging down on either side of the shoulders that carry them.
+pub fn limp() -> Pose {
+    Pose {
+        hips: Some(THIGH + SHIN),
+        lean: 0.55,
+        head_pitch: 0.9,
+        hip: [0.75, 0.70],
+        knee: [0.45, 0.40],
+        shoulder: [1.75, 1.65],
+        elbow: [0.25, 0.30],
+        ..STANDING
+    }
+}
+
 /// How often a task's movement repeats in life, a second, and how lively it may look when sped up,
 /// where 1 is hard work and someone sitting still stays the calmest.
 fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
@@ -1671,6 +1697,10 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
             }
             _ => out.push(Held::RightHand(Part::Flake)),
         },
+        Some(TaskKind::Build) if working && with.antler => {
+            out.push(Held::RightHand(Part::Antlers));
+        }
+        Some(TaskKind::Walk) if with.body => {}
         Some(TaskKind::Walk) => {
             if with.skins && !with.armful() {
                 out.push(Held::Below(0, Part::Pelt, 1.0));

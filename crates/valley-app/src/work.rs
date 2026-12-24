@@ -177,7 +177,11 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         low: matches!(
             goods.building,
             Some((Structure::Floor | Structure::Crib, _))
-        ),
+        ) || doing(ActionReason::DiggingAGrave)
+            || doing(ActionReason::CoveringTheDead),
+        body: state.dead.iter().any(|d| d.carrier == Some(p.id)),
+        antler: doing(ActionReason::DiggingAGrave)
+            && p.hunting.bag.antlers + p.hunting.kept.antlers > 0,
         high: false,
         fallen: false,
         axe: p.axe.is_some(),
