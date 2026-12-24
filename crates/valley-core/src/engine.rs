@@ -66,6 +66,7 @@ use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm}
 use crate::view::PlaceKind;
 use crate::wake::{arrival, person_wake_with_workspace};
 use crate::ways::{WalkPlan, WayMemory};
+use crate::wear::{mend_of, old_poles};
 use crate::world::world_wake_with_workspace;
 
 /// Active pregnancy state recorded on a woman at conception.
@@ -296,6 +297,7 @@ pub enum ValleyEvent {
     HelpPaid(HelpPaidEvent),
     Abandon(AbandonEvent),
     Fall(FallEvent),
+    Mended(crate::wear::MendedEvent),
     Stored(StoredEvent),
     FromStore {
         minute: Minute,
@@ -355,6 +357,7 @@ impl ValleyEvent {
             Self::HelpPaid(e) => Some(e.helper_id),
             Self::Abandon(e) => Some(e.forager_id),
             Self::Fall(e) => Some(e.builder_id),
+            Self::Mended(e) => Some(e.forager_id),
             Self::Stored(e) => Some(e.forager_id),
             Self::FromStore { forager_id, .. } => Some(*forager_id),
             Self::StoreSpoiled(e) => Some(e.forager_id),
@@ -1478,6 +1481,7 @@ impl ValleyState {
         .with_traps(own_traps(self, id, minute))
         .with_skin_work(skin_work(self, id, firelight))
         .with_roof(roof_of(self, id, minute))
+        .with_wear(mend_of(self, id, minute), old_poles(self, id))
         .with_hunt(crate::hunting::hunt_seen(self, id, minute))
         .with_help_near(crate::asking::help_near(self, id, minute))
     }
@@ -2902,6 +2906,12 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(hut.becomes as i32);
         combined_h.write_i32(hut.bark.0);
         combined_h.write_i32(hut.logs);
+        let worn = hut.worn;
+        for part in [worn.wood.0, worn.ties.0, worn.bark.0, worn.logs] {
+            combined_h.write_i32(part);
+        }
+        combined_h.write_opt_i64(hut.mending.map(|m| m.minutes));
+        combined_h.write_opt_i64(hut.fallen.map(|f| f.minute.0));
     }
     state.hares.digest(&mut |v| combined_h.write_i64(v));
     state.deer.digest(&mut |v| combined_h.write_i64(v));

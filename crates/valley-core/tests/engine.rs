@@ -294,8 +294,12 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
             fish_kcal_per_kg: Kcal(1_000),
             // Nor is fish worth drying: how much people store depends on the length of the winter.
             dried_fish_shelf_life_per_mille: PerMille(1),
-            // A year of 8 days starts on a slightly different date, with a slightly longer day.
+            // A year of 8 days starts on a slightly different date, with a slightly longer day and
+            // trees that may be in leaf already.
             daylight_swing_per_mille: PerMille::ZERO,
+            leaf_kg_per_year: Kg::ZERO,
+            // An hour brings more ideas in a short year.
+            trap_idea_per_mille: PerMille::ZERO,
             skill_rules: SKILL_RULES.map(|rule| SkillRule {
                 idea_per_million: 0,
                 ..rule
@@ -304,7 +308,8 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
         };
         let mut start = create_valley(cfg).expect("create valley");
         for p in &mut start.foragers {
-            // Bark for a closed shelter peels only in its season.
+            // Shelters last a share of the year, and bark for a closed one peels only in its season.
+            forget(p, Skill::LeanTo);
             forget(p, Skill::BarkHut);
             forget(p, Skill::PostHouse);
         }

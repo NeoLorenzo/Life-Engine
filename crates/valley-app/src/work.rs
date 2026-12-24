@@ -12,7 +12,6 @@ use valley_core::engine::{Forager, PlantShare, ValleyState, task_takes};
 use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal, take_raw};
 use valley_core::gathering::catches;
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
-use valley_core::places::fallen_wood;
 use valley_core::shots::Missile;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
 use valley_core::units::Cm;
@@ -117,7 +116,7 @@ impl Work {
                         (TaskKind::Leaves, _) => config.leaf_kg_per_year.0,
                         (TaskKind::Strip, PlaceKind::BerryThicket) => config.nettles_per_bush,
                         (TaskKind::Strip, _) => config.bark_cm_per_tree.0,
-                        (_, PlaceKind::WoodStand) => fallen_wood(config).0,
+                        (_, PlaceKind::WoodStand) => config.tree_wood_kg.0,
                         (_, PlaceKind::StoneOutcrop) => 1,
                         _ => most_on(config, place),
                     },
@@ -1132,8 +1131,8 @@ mod tests {
         }
     }
 
-    /// Days on which people pick nuts to store, and berries and nuts to eat.
-    const RIPE: [i64; 2] = [12, 101];
+    /// Days from which on people pick berries, and nuts to store.
+    const RIPE: [i64; 2] = [9, 11];
 
     #[test]
     fn hands_fill_as_the_engine_says_minute_by_minute() {
@@ -1353,7 +1352,7 @@ mod tests {
                 for p in before
                     .persons
                     .iter()
-                    .filter(|p| p.task == Some(TaskKind::Gather))
+                    .filter(|p| p.task == Some(TaskKind::Gather) && p.work.is_some())
                 {
                     let doing = works.of(p.id).expect("shown");
                     let more = doing.with.sticks - first[&p.id];

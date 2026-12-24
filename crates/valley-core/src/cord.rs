@@ -88,6 +88,10 @@ pub enum Job {
         tier: Tier,
         sleeps: i32,
     },
+    /// The shelter they have, mended with ties of this length.
+    Mend {
+        ties: Cm,
+    },
     /// Sheets of bark for one.
     PeelSheets,
     Axe,
@@ -137,6 +141,7 @@ impl Job {
                 ties: added_ties(config, tier, sleeps),
                 ..none
             },
+            Self::Mend { ties } => Needs { ties, ..none },
             Self::Build(Structure::Tray) => Needs {
                 cord: config.tray_cord_cm,
                 sheet: config.tray_bark_cm,

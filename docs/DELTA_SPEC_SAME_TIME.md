@@ -106,7 +106,8 @@ longer year mends them:
 - **A store.** A crib holds about 112 days of nuts for one person, more than a whole 90-day year.
   What people can gather in the season is right; the room to keep it is generous.
 - **Work on shelters and tools.** Putting up a lean-to takes the hours it takes. If it lasts half a
-  year, then in a short year it takes four times the share of people's working days.
+  year, then in a short year it takes four times the share of people's working days. The same goes
+  for mending: in a 90-day year a shelter wears four times as much between two days of work on it.
 - **What one tree gives.** Logs, bark and leaves of a tree are not thinned, so for each day of work
   the woods bear four times as much of them as in life. None of them runs short.
 
@@ -188,7 +189,8 @@ their crops do, and a picked-over bush is still slow. A test checks this at 90, 
 Fish never had this mistake: lakes begin full, so their full rate is one people do meet. Nothing else is
 gathered at a rate that falls with what is left.
 
-Five years of 90 days, before and after this correction, with `examples/seasons_food.rs`:
+Five years of 90 days, before and after this correction, with `examples/seasons_food.rs`.
+Measured before shelters wore out bit by bit; not run again since:
 
 | | Seed 1 | Seed 2 | Seed 3 |
 |---|---|---|---|
@@ -251,6 +253,8 @@ A row says "kept" where nothing changes.
 | `hare_young_per_year` 5 | 1 draw in 365 each day | as many each year | Generations |
 | `hare_grown_days` 180, `hare_life_days` 1,825, `YOUNG_LOOK_ROUND_DAYS` 7 | game days | real days | The same |
 | `hut_days` 180, `bark_hut_days` 360, `post_house_days` 900, `hut_cover_days` 200 | game days | real days | Rain, frost and rot; winters a roof lasts |
+| Wear of a shelter, and of the heap it leaves (`wear.rs`) | — | real days | Counted from the lifetimes above, so an unmended shelter still falls on its last day, and its heap is gone after as long again |
+| `hut_mend_minutes` 30 | — | kept | Work goes by the day |
 | `home_outlook_days` 15 | game days, "a sixth of the 90-day year" | 61 real days, a sixth of any year | The next season; still 15 at D = 90 |
 
 ### Yearly amounts used up by the day

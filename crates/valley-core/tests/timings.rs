@@ -19,7 +19,7 @@ enum Clock {
     Amount,
     /// Learning: an hour counts for more in a short year.
     Learning,
-    /// Not a timing, whatever it is called.
+    /// Not a timing: how many there are of something, or what is in it.
     None,
 }
 use Clock::{Amount, Day, Learning, None as No, Year};
@@ -127,6 +127,7 @@ const SIZES_BY_NAME: &[&str] = &[
     "trap_wood",
     "spear_wood",
     "fell_wood",
+    "hut_fall_per_mille",
     "wood_load",
     "wood_armful",
     "logs_per_tree",
@@ -202,6 +203,8 @@ const CONSTANTS: &[(&str, &str, Clock)] = &[
     ("acorns.rs", "LEAST_MINUTES", Day),
     ("asking.rs", "SETS_OUT_FROM", Day),
     ("asking.rs", "WAITS_AFTER_DUSK", Day),
+    ("burial.rs", "SPELL_MINUTES", Day),
+    ("burial.rs", "DAY_OF_WORK", Day),
     ("comfort.rs", "NIGHTS", Day),
     ("comfort.rs", "NIGHT_MINUTES", Day),
     ("comfort.rs", "WORTH_MINUTES", Day),

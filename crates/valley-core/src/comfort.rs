@@ -206,6 +206,19 @@ pub fn of_a_better_roof(state: &ValleyState, id: usize, tier: Tier) -> i64 {
         .sum()
 }
 
+/// What it is worth in comfort to all who sleep under `hut` that it keeps out `gain` more of the
+/// wind, as [`worth`] has it.
+pub(crate) fn of_a_mended_roof(state: &ValleyState, hut: &Hut, gain: PerMille) -> i64 {
+    let config = &state.config;
+    let cover = roof_part(Some((hut.tier, gain)), Some(0));
+    sleepers_in(state, hut)
+        .map(|p| {
+            let warm = warmer(config, wind_kcal_per_hour(config, p)) * i64::from(gain.0) / 1_000;
+            worth(config, p, cover + warm)
+        })
+        .sum()
+}
+
 /// What a place under a whole lean-to for `places` is worth in comfort to someone who sleeps in the
 /// open, as [`worth`] has it.
 pub(crate) fn of_a_first_roof(config: &ValleyConfig, person: &Forager, places: i32) -> i64 {

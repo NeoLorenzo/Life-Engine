@@ -16,6 +16,7 @@ use valley_core::store_tiers::StoreTier;
 use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::units::{Cm, Kcal, Kg, Minute};
+use valley_core::wear::Stuff;
 
 const MORNING: i64 = 200 * 1_440 + 600;
 
@@ -340,6 +341,10 @@ fn a_grown_child_who_leaves_takes_their_share() {
         leaves: Kg::ZERO,
         begun_minute: Minute(0),
         abandoned_minute: None,
+        worn: Stuff::default(),
+        renewed: Stuff::default(),
+        mending: None,
+        fallen: None,
     };
     s.huts.push(hut);
     s.totals.initial_wood += 4;

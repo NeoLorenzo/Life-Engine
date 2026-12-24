@@ -15,6 +15,7 @@ use crate::hares::{RunKey, Snare, away_from_line};
 use crate::lore::{How, Skill, learn};
 use crate::rng::{RngStream, StreamKind};
 use crate::tasks::ActionReason;
+use crate::trunks::by_a_trunk;
 use crate::units::{Cm, Kcal, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::year::in_a_day;
@@ -347,6 +348,8 @@ pub fn notice_signs(
                 || trapping.signs.iter().any(|s| s.run == run)
                 || state.traps.list.iter().any(|t| t.run == run)
                 || !state.hares.use_run(run)
+                // The line goes straight past the trees that people step round.
+                || by_a_trunk(&state.config, &state.layout.places, &state.stocks, at)
             {
                 continue;
             }

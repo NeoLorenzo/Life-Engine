@@ -872,7 +872,7 @@ Measured before this step was joined with the others of the day; the chances of 
 | `post_house_logs`, `post_house_place_logs` | 7, and 1 a sleeper | Corner and ridge posts, ridge and wall beams | Derived |
 | `post_house_place_dm2` | 1.8 m² a sleeper | Near the 20 square feet a person that Cook and Heizer (1965) are cited for [145]; their own formula was not checked | Second-hand |
 | `post_house_minutes_per_m2` | 300 minutes | A reconstructed Mesolithic house at Howick went up in a fortnight [146]; one dug into the ground at Toruń took about 64 person-days with a ground stone axe [147]. Those are larger and heavier. This one is not dug in and has no turf | **Estimate, on the low side** |
-| `post_house_days` | 900 natural days | Howick stood about eight years [146]; Toruń was still sound after four with slight repair [147]. Nobody here repairs | Estimate |
+| `post_house_days` | 900 natural days | Howick stood about eight years [146]; Toruń was still sound after four with slight repair [147]. This is how long one stands that nobody mends | Estimate |
 | Lean-to: chance of the idea, per mille | 200 a night in the open | An easy idea, as the owner asked | Judgment |
 | Bark hut: the same | 50 each time they peel bark, and up to 50 a night under a lean-to, by how uncomfortable they are | Need or related work | Judgment |
 | Post house: the same | 100 each time they work with an axe or on one | Related work | Judgment |
@@ -1228,3 +1228,56 @@ Sources added for step 19.17:
 144. Lightner, Pisor and Hagen, 2023: need-based transfers among the Maasai. https://anthro.vancouver.wsu.edu/documents/769/LightnerPisorHagen2023.pdf
 145. Lewis, 2019: sharing pleasures, on the Mbendjele. https://discovery.ucl.ac.uk/10177703/1/Lewis%202019%20Sharing_Pleasures_ch7.pdf
 146. Krisciunas and Carona, 2015: at what distance can the human eye detect a candle flame? Read as a search summary. https://arxiv.org/abs/1507.06270
+
+## Wear, mending and burial, 2026-12-23
+
+What it does is in the [spec](DELTA_SPEC_WEAR_AND_BURIAL.md). The lifetimes themselves (`hut_days`, `bark_hut_days`, `post_house_days`, `hut_cover_days`) are not changed here. They are natural days: 180 of them are 44 days in a 90-day year.
+
+| Setting | Default | Basis | Quality |
+|---|---|---|---|
+| `hut_fall_per_mille` | 500 | A shelter comes down once fewer than half its poles or ties are sound. Roofs sag and fall when the posts that hold them rot ([Friesem et al. 2014](https://edisciplinas.usp.br/pluginfile.php/4936226/mod_resource/content/1/Where%20are%20the%20roofs%20%28Friesem%20et%20al%202014%29.pdf)); no source gives a share | Estimate |
+| Loss a day | So that an untouched shelter falls on the last day of its lifetime | Untreated stakes in the ground last one to four years ([Springer](https://link.springer.com/article/10.1186/s10086-021-01976-6), [US Forest Service](https://research.fs.usda.gov/treesearch/33204)), so half a year for a lean-to is short and 900 days for a house is inside the range | Derived |
+| Poles, ties, bark and logs go at one pace | | No source separates them for a hut | Judgment |
+| Loss of a ruin | The same pace | A birch log on the forest floor loses about 6.6% of what is left each year (Shorohova 2008), so thick wood lies far longer than this. Thin poles, sticks and bark go faster | Estimate, **too fast for the logs of a house** |
+| `hut_mend_minutes` | 30 minutes | To look it over and get at the bad parts, besides the work on each part | Estimate |
+| `grave_minutes` | 240 minutes | A shallow pit for a grown body of 60 kg, and filling it, with an antler. **No source found** for how deep these graves were dug or how fast people dig with antler | Estimate |
+| `grave_bare_hands_per_mille` | 2,000 | Twice as long without an antler. Red deer antler works as a mattock in replication ([study](https://www.researchgate.net/publication/367617837)) | Estimate |
+| `grave_cover_minutes`, `grave_cover_wood` | 120 minutes, 40 kg | Branches and earth over a grown body | Estimate |
+| `grave_away_cm`, `body_near_cm` | 40 m, 60 m | Early forager burials lie under or beside a camp ([review](https://pmc.ncbi.nlm.nih.gov/articles/PMC6971134)); Skateholm's 87 graves lie beside a settlement | Estimate |
+| `body_minutes_per_day` | 60 minutes | As much as a whole life of comfort is worth to someone who has none | Judgment |
+| `mourning_days` | 7 days | Grief brings tiredness and withdrawal ([study of people today](https://pmc.ncbi.nlm.nih.gov/articles/PMC3384448/table/T1)); no figure for foragers | Estimate |
+| `graveside_minutes` | 30 minutes | | Estimate |
+| A mound sinks in 2 years and is green in 1; leaves hide an unburied body in 60 days | Drawing only | | Estimate |
+
+Sources were read as search extracts or in part, not in full.
+
+Measured with wear and mending, before lifetimes went by the year: shelters stood four times as many days of a
+90-day year as they do now, so mending should be a larger share of the work today; not measured again (`cargo run --release -p valley-cli --example wear`, wall times on a busy machine, no burial yet):
+
+| Seed | Days | Alive (starved / deaths) | Build h | Mend h | Standing [L, B, H] | Empty [L, B, H] | Roofed | Wall s |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 90 | 43 (1 / 2) | 38 | 4 | [0, 5, 0] | [0, 0, 0] | 13 / 43 | 40.5 |
+| 2 | 90 | 43 (0 / 0) | 63 | 1 | [1, 9, 0] | [0, 0, 0] | 30 / 43 | 41.7 |
+| 3 | 90 | 41 (0 / 1) | 19 | 1 | [4, 1, 0] | [3, 0, 0] | 13 / 41 | 69.8 |
+| 4 | 90 | 43 (0 / 0) | 118 | 10 | [0, 10, 0] | [0, 4, 0] | 31 / 43 | 153.8 |
+| 5 | 90 | 42 (1 / 1) | 54 | 3 | [0, 8, 0] | [0, 0, 0] | 25 / 42 | 91.1 |
+| 6 | 90 | 41 (1 / 1) | 30 | 2 | [1, 4, 0] | [0, 0, 0] | 12 / 41 | 61.6 |
+| 1 | 270 | 55 (1 / 5) | 629 | 55 | [2, 8, 6] | [21, 16, 2] | 54 / 55 | 337.0 |
+| 2 | 270 | 48 (0 / 7) | 239 | 55 | [0, 13, 0] | [7, 9, 0] | 39 / 48 | 333.0 |
+
+Mending stays a small share of building hours (21 h against 322 h over 90 days across seeds 1 to 6; 55 h against 629 h and 239 h over 270 days in seeds 1 and 2). Side-by-side 10-year and speed comparisons are not run yet.
+
+Building takes off around day 80 to 90, so how many have a roof on day 90 hangs on a few days and says little. Over
+120 days in the joined valley, with wear and with next to none (`hut_fall_per_mille` at 999), the same build:
+
+| Seed | Person-days under a roof, wear | none | Roofed on day 120, wear | none |
+|---|---|---|---|---|
+| 1 | 355 ‰ | 264 ‰ | 43 / 49 | 25 / 49 |
+| 2 | 249 ‰ | 321 ‰ | 23 / 46 | 42 / 46 |
+| 3 | 194 ‰ | 594 ‰ | 41 / 44 | 41 / 44 |
+| 4 | 440 ‰ | 486 ‰ | 45 / 50 | 44 / 50 |
+| 5 | 248 ‰ | 189 ‰ | 27 / 49 | 22 / 49 |
+| 6 | 226 ‰ | 183 ‰ | 37 / 49 | 17 / 48 |
+
+More in three valleys and fewer in three: six valleys show no lasting loss of roofs to wear, only that small
+changes send a valley another way.

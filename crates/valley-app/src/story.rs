@@ -1313,7 +1313,7 @@ pub mod tests {
 
     #[test]
     fn stories_hold_what_happened_and_who_belongs_to_whom() {
-        compare_with_the_valley(2, 14, 180, 3);
+        compare_with_the_valley(2, 14, 200, 3);
     }
 
     /// `cargo test --release -p valley-app over_five_generations -- --ignored --nocapture`
@@ -1325,6 +1325,10 @@ pub mod tests {
 
     fn compare_with_the_valley(world_km: u32, founders: i32, days: i64, generations: usize) {
         let (mut state, mut stories) = valley(8, world_km, founders);
+        // Land so rich that they live to have grandchildren: this is about the books, not the food.
+        state.config.berry_kcal_per_year.0 *= 10;
+        state.config.hazel_kcal_per_year.0 *= 10;
+        state.config.fish_kg_per_hectare *= 10;
         let mut kills = BTreeMap::new();
         let mut gifts: BTreeMap<(usize, usize), [u32; 2]> = BTreeMap::new();
         let mut shelters = BTreeMap::new();

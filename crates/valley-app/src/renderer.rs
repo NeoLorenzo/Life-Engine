@@ -2246,6 +2246,7 @@ mod tests {
     use crate::goods::Flesh;
     use crate::hares::{Stance, lying_dead, place_hare};
     use crate::plants::{PlantState, PlantsSeen, plant_states};
+    use crate::ruin::{Ruin, Wear};
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
     use crate::traps::TrapSnap;
@@ -4400,6 +4401,8 @@ mod tests {
             covered: 1.0,
             cover_kg: hut_leaves(config, sleeps.max(1)).0,
             abandoned: false,
+            wear: Wear::default(),
+            ruin: None,
         }
     }
 
@@ -4502,6 +4505,109 @@ mod tests {
                 studio.frame(&mut world, &snap, &camera, 0.0);
                 let all = studio.picture();
                 let path = dir.join(format!("shelter-{name}-{side}.png"));
+                image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8)
+                    .expect("saved");
+            }
+        }
+    }
+
+    /// Pictures of a shelter of each kind as it wears, is mended, and lies there after it came down,
+    /// saved as `target/pictures/wear-*.png`. They are put there for the picture only.
+    /// `cargo test --release -p valley-app wear_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn wear_pictures() {
+        use valley_core::huts::Tier::{BarkHut, LeanTo, PostHouse};
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let config = state.config.clone();
+        let bed = take_bed(&mut state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+        snap.minute = 11 * 60;
+        let from = right_of(Vec2::Y) * 0.6 + Vec2::Y;
+        // Nothing may grow where it stands or before the camera.
+        let bare = |p: &&PersonSnap| {
+            let at = plan(Vec3::from_array(p.hearth_pos));
+            let plants = |at: Vec2, far: f32| world.plants.near(at, far).count();
+            plants(at, 2.5) + plants(at + from * 3.5, 3.0) * 3 + plants(at + from * 6.5, 2.0) * 3
+        };
+        let hearth = snap
+            .persons
+            .iter()
+            .min_by_key(bare)
+            .expect("people")
+            .hearth_pos;
+        snap.persons.clear();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        let all = |v: f32| [v; 4];
+        let bad = |v: f32| Wear {
+            bad: all(v),
+            ..Wear::default()
+        };
+        let shown = [
+            ("0-new", bad(0.0), 1.0, None),
+            ("1-worn", bad(0.2), 0.75, None),
+            ("2-old", bad(0.45), 0.35, None),
+            (
+                "3-mending",
+                Wear {
+                    gone: all(0.2),
+                    renewed: all(0.0),
+                    mending: Some(0.5),
+                    ..Wear::default()
+                },
+                0.5,
+                None,
+            ),
+            (
+                "4-mended",
+                Wear {
+                    renewed: all(0.4),
+                    ..Wear::default()
+                },
+                1.0,
+                None,
+            ),
+            ("5-fell", bad(0.5), 0.0, Some(0.0)),
+            ("6-ruin", bad(0.5), 0.0, Some(0.4)),
+            ("7-gone", bad(0.5), 0.0, Some(0.8)),
+        ];
+        for (kind, tier) in [("lean-to", LeanTo), ("bark", BarkHut), ("house", PostHouse)] {
+            for (name, wear, covered, rotted) in &shown {
+                let hut = hut_for_a_picture(&config, (tier, 2), (tier, 2));
+                let left = 1.0 - rotted.unwrap_or(0.0);
+                let mut wear = *wear;
+                if let Some(rotted) = rotted {
+                    wear.gone = all(*rotted);
+                }
+                snap.huts = vec![HutSnap {
+                    world_pos: hearth,
+                    covered: *covered,
+                    wear,
+                    ruin: rotted.map(|r| Ruin {
+                        places: 2,
+                        days: r * 100.0,
+                    }),
+                    sleeps: if rotted.is_some() { 0 } else { 2 },
+                    wood_kg: (hut.wood_kg as f32 * left) as i32,
+                    ..hut
+                }];
+                studio.scratch = FrameScratch::default();
+                studio.scratch.camps.update(&world, &snap);
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                camera.target = Vec3::from_array(hearth) + Vec3::Y * 0.5;
+                let far = if tier == LeanTo { 5.2 } else { 6.4 };
+                (camera.distance, camera.pitch) = (far, 0.32);
+                camera.yaw = from.x.atan2(from.y);
+                studio.frame(&mut world, &snap, &camera, 0.0);
+                let path = dir.join(format!("wear-{kind}-{name}.png"));
+                let all = studio.picture();
                 image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8)
                     .expect("saved");
             }

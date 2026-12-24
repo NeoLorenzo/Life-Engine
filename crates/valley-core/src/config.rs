@@ -738,6 +738,10 @@ pub struct ValleyConfig {
     pub bark_hut_days: i32,
     /// Natural days until the posts of a house rot through where they stand in the ground.
     pub post_house_days: i32,
+    /// A shelter comes down once no more than this share of its poles, ties or posts is good.
+    pub hut_fall_per_mille: PerMille,
+    /// Opening the cover of a shelter and closing it again, however little is mended.
+    pub hut_mend_minutes: i32,
     /// Natural days in which the whole cover of a shelter rots away.
     pub hut_cover_days: i32,
     /// Days in which a sleeper crushes one kg of their bed.
@@ -1297,6 +1301,8 @@ impl Default for ValleyConfig {
             hut_days: 180,
             bark_hut_days: 360,
             post_house_days: 900,
+            hut_fall_per_mille: PerMille(500),
+            hut_mend_minutes: 30,
             hut_cover_days: 200,
             bed_kg_days: 3,
             leisure_walk_days: 7,
@@ -1667,6 +1673,15 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 200_000,
         default: 300,
         get: |c| i64::from(c.craft_half_hours),
+    },
+    TimingSpec {
+        name: "hut_mend_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 240,
+        default: 30,
+        get: |c| i64::from(c.hut_mend_minutes),
     },
     TimingSpec {
         name: "hut_days",
@@ -2646,6 +2661,7 @@ impl ValleyConfig {
             ("arrow_minutes", self.arrow_minutes.0 as i32, 10, 1_440),
             ("bow_cord_cm", self.bow_cord_cm.0, 150, 3_000),
             ("bow_lasts_shots", self.bow_lasts_shots, 1, 100_000),
+            ("hut_fall_per_mille", self.hut_fall_per_mille.0, 100, 900),
             (
                 "shelter_seen_per_mille",
                 self.shelter_seen_per_mille.0,

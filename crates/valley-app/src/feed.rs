@@ -445,10 +445,15 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::FetchingAStoneToPractise
         | R::FetchingAStoneForFlakes
         | R::StrikingAFlake => Icon::Stone,
-        R::PeelingBark | R::PeelingSheets | R::TakingBarkHome | R::FetchingPolesToImprove(_) => {
-            Icon::Wood
-        }
-        R::ImprovingAShelter(_) | R::GoingHomeToImprove(_) => Icon::Hut,
+        R::PeelingBark
+        | R::PeelingSheets
+        | R::TakingBarkHome
+        | R::FetchingPolesToImprove(_)
+        | R::FetchingPolesToMend(_) => Icon::Wood,
+        R::ImprovingAShelter(_)
+        | R::GoingHomeToImprove(_)
+        | R::MendingAShelter(_)
+        | R::GoingHomeToMend(_) => Icon::Hut,
         R::CuttingNettles | R::TwistingCord | R::GoingHomeToTwistCord => Icon::Leaf,
         R::EatingFromTheStore | R::GoingHomeToEatFromTheStore => Icon::Store,
         R::FetchingAChild | R::WaitingToBeCarried | R::Carried => Icon::Baby,
@@ -687,6 +692,14 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             let line = vec![who(e.forager_id), say(text)];
             told(Icon::Hut, &[e.forager_id], line)
         }
+        ValleyEvent::Mended(e) => Told {
+            at: state.huts.get(e.hut_id).map(|h| h.position),
+            ..told(
+                Icon::Hut,
+                &[e.forager_id],
+                vec![who(e.forager_id), say(" mended their shelter")],
+            )
+        },
         ValleyEvent::Hunt(e) => {
             let (icon, text) = match e.news {
                 // Told when they find it.
@@ -867,6 +880,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::FellIll(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,
+        ValleyEvent::Mended(e) => e.minute,
         ValleyEvent::Hunt(e) => e.minute,
         _ => state.minute,
     }

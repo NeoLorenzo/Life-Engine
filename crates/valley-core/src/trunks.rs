@@ -2,6 +2,7 @@
 
 use crate::config::ValleyConfig;
 use crate::geometry::{distance_sq, isqrt_u64};
+use crate::mesh::triangle_at;
 use crate::nature::PersonNature;
 use crate::places::{PATCH_CM, PlaceStocks, PlaceTable};
 use crate::routes::{
@@ -88,21 +89,54 @@ pub(crate) fn beside_tree(
         })
 }
 
-/// The point clear of `trunk` on the side where the line from `a` to `b` passes it.
-fn side_of(trunk: &Trunk, a: PointCm, b: PointCm) -> PointCm {
+/// Whether `p` is nearer to a standing tree than people walk.
+pub(crate) fn by_a_trunk(
+    config: &ValleyConfig,
+    places: &PlaceTable,
+    stocks: &PlaceStocks,
+    p: PointCm,
+) -> bool {
+    let clear = config.trunk_clearance_cm.0;
+    let clear_sq = i64::from(clear).pow(2) as u64;
+    let mut found = false;
+    places.for_each_patch_within(p.x.0, p.y.0, clear, |patch| {
+        found = found
+            || places.trees_in(patch).any(|tree| {
+                distance_sq(places.plant_point(tree), p) < clear_sq
+                    && stocks.tree(config, tree).felled.is_none()
+            });
+    });
+    found
+}
+
+/// The point clear of `trunk` on the side where the line from `a` to `b` passes it, or with `side`
+/// at 1 or -1 to the left or right of it.
+fn side_of(trunk: &Trunk, a: PointCm, b: PointCm, side: i64) -> PointCm {
     let near = nearest_on(a, b, trunk.at);
     let (mut dx, mut dy) = (
         i64::from(near.x.0 - trunk.at.x.0),
         i64::from(near.y.0 - trunk.at.y.0),
     );
-    if (dx, dy) == (0, 0) {
-        (dx, dy) = (i64::from(a.y.0 - b.y.0), i64::from(b.x.0 - a.x.0));
+    if (dx, dy) == (0, 0) || side != 0 {
+        let side = if side == 0 { 1 } else { side };
+        (dx, dy) = (
+            i64::from(a.y.0 - b.y.0) * side,
+            i64::from(b.x.0 - a.x.0) * side,
+        );
     }
     beside(trunk.at, dx, dy, trunk.room + PAST_CM)
 }
 
-/// Adds to `out` the points of a way from `a` to `b` clear of `trunks`, `b` included.
-fn bend(a: PointCm, b: PointCm, trunks: &[Trunk], depth: u32, out: &mut Vec<PointCm>) -> bool {
+/// Adds to `out` the points of a way from `a` to `b` clear of `trunks`, `b` included, with every
+/// trunk passed on the given `side` as in [`side_of`].
+fn bend(
+    a: PointCm,
+    b: PointCm,
+    trunks: &[Trunk],
+    side: i64,
+    depth: u32,
+    out: &mut Vec<PointCm>,
+) -> bool {
     let hit = trunks
         .iter()
         .filter(|t| touches(a, b, t))
@@ -111,12 +145,12 @@ fn bend(a: PointCm, b: PointCm, trunks: &[Trunk], depth: u32, out: &mut Vec<Poin
         out.push(b);
         return true;
     };
-    let round = side_of(trunk, a, b);
+    let round = side_of(trunk, a, b, side);
     depth < DEEPEST
         && round != a
         && round != b
-        && bend(a, round, trunks, depth + 1, out)
-        && bend(round, b, trunks, depth + 1, out)
+        && bend(a, round, trunks, side, depth + 1, out)
+        && bend(round, b, trunks, side, depth + 1, out)
 }
 
 /// Adds the straight line from `a` in triangle `first` to `b`, cut where it crosses from triangle to
@@ -140,7 +174,14 @@ fn leg(
         });
         return Some(first);
     }
-    let corridor = line_triangles(mesh, first, a, b, open)?;
+    let corridor = line_triangles(mesh, first, a, b, open).or_else(|| {
+        // A turn at a corner of `first`, rounded to whole centimetres, may lie just outside it.
+        if triangle_distance_zero(mesh, first, a.x.0, a.y.0) {
+            return None;
+        }
+        let under = triangle_at(mesh, a.x.0, a.y.0).filter(|&t| open(t))?;
+        line_triangles(mesh, under, a, b, open)
+    })?;
     let portals = portals_of(mesh, &corridor);
     out.extend(cut_path(mesh, &corridor, &portals, &[a, b]));
     corridor.last().copied()
@@ -148,13 +189,15 @@ fn leg(
 
 /// The stretch of a walk in `within` made clear of `trunks`: from end to end, or with `turns` by way
 /// of each of its turns that is clear, keeping the pieces that already are. `side` is 0 to take the
-/// straight line as it comes, or 1 or -1 to go left or right of the first tree in the way.
+/// straight line as it comes, or 1 or -1 to go left or right of the first tree in the way. With `every`
+/// they keep to that side of every other tree as well.
 fn past(
     nav: &NavMap,
     within: &[CutPiece],
     trunks: &[Trunk],
     turns: bool,
     side: i64,
+    every: bool,
     open: &impl Fn(usize) -> bool,
 ) -> Option<Vec<CutPiece>> {
     let mut out = Vec::with_capacity(within.len() + 4);
@@ -183,7 +226,14 @@ fn past(
             beside(t.at, -dy, dx, t.room + PAST_CM)
         });
         for next in round.into_iter().chain([end]) {
-            if !bend(points[points.len() - 1], next, trunks, 0, &mut points) {
+            if !bend(
+                points[points.len() - 1],
+                next,
+                trunks,
+                if every { side } else { 0 },
+                0,
+                &mut points,
+            ) {
                 return None;
             }
         }
@@ -414,11 +464,19 @@ pub fn round_trunks(
         let within = pieces_of(from, to);
         let deepest = within.iter().map(|p| nav.wade[p.triangle]).max()?;
         let open = |t: usize| nav.wade[t] <= deepest && knows(knowledge, t);
-        // Straight past the turns of the old walk, or else by way of them.
+        // Straight past the turns of the old walk, or else by way of them. Trees in a row along a
+        // shore may leave room only on the land side of them all.
         let bent = [false, true]
             .into_iter()
-            .flat_map(|turns| [0, 1, -1].map(|side| (turns, side)))
-            .find_map(|(turns, side)| past(nav, &within, &trunks, turns, side, &open));
+            .flat_map(|turns| [0, 1, -1].map(|side| (turns, side, false)))
+            .chain(
+                [false, true]
+                    .into_iter()
+                    .flat_map(|turns| [1, -1].map(|side| (turns, side, true))),
+            )
+            .find_map(|(turns, side, every)| {
+                past(nav, &within, &trunks, turns, side, every, &open)
+            });
         if let Some(bent) = bent {
             keep(&mut segments, done, from);
             segments.extend(bent.into_iter().filter_map(timed));
@@ -427,4 +485,74 @@ pub fn round_trunks(
     }
     keep(&mut segments, done, stop);
     Some(Route::of(segments))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routes::build_nav;
+    use crate::terrain::generate_terrain;
+
+    fn point(x: i32, y: i32) -> PointCm {
+        PointCm::new(Cm(x), Cm(y))
+    }
+
+    #[test]
+    fn a_way_goes_on_from_a_turn_rounded_out_of_its_triangle() {
+        let config = ValleyConfig::flat_land();
+        let terrain = generate_terrain(&config).expect("terrain");
+        let nav = build_nav(&config, &terrain, &terrain.ground);
+        let mesh = &nav.mesh;
+        let mut turns = 0;
+        for first in (0..mesh.triangles).step_by(7) {
+            let corner = mesh.tv[3 * first] as usize;
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let a = point(mesh.vx[corner] + dx, mesh.vy[corner] + dy);
+                let Some(under) = triangle_at(mesh, a.x.0, a.y.0) else {
+                    continue;
+                };
+                if triangle_distance_zero(mesh, first, a.x.0, a.y.0) {
+                    continue;
+                }
+                let b = point(mesh.cx[under], mesh.cy[under]);
+                let mut out = Vec::new();
+                assert!(leg(&nav, first, a, b, &|_| true, &mut out).is_some());
+                assert_eq!((out[0].x0, out[0].y0), (a.x.0, a.y.0));
+                let last = out[out.len() - 1];
+                assert_eq!((last.x1, last.y1), (b.x.0, b.y.0));
+                turns += 1;
+            }
+        }
+        assert!(turns > 50, "{turns}");
+    }
+
+    #[test]
+    fn a_way_past_a_row_of_trees_can_keep_to_one_side_of_them_all() {
+        // Two trees at the edge of a pond that lies to the right of them.
+        let trunks = [(268, 276), (288, 621)].map(|(x, y)| Trunk {
+            at: point(x, y),
+            room: 60,
+        });
+        for (side, on) in [(1, -1), (-1, 1)] {
+            let mut points = vec![point(208, 100)];
+            assert!(bend(
+                points[0],
+                point(353, 789),
+                &trunks,
+                side,
+                0,
+                &mut points
+            ));
+            for pair in points.windows(2) {
+                assert!(trunks.iter().all(|t| !touches(pair[0], pair[1], t)));
+            }
+            for t in &trunks {
+                let beside = points[1..points.len() - 1]
+                    .iter()
+                    .min_by_key(|p| distance_sq(**p, t.at))
+                    .expect("a bend");
+                assert_eq!((beside.x.0 - t.at.x.0).signum(), on, "{points:?}");
+            }
+        }
+    }
 }

@@ -71,6 +71,7 @@ pub mod wake;
 pub mod water;
 pub mod ways;
 pub mod weapons;
+pub mod wear;
 pub mod wild_foods;
 pub mod work;
 pub mod world;

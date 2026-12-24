@@ -26,6 +26,7 @@ mod people;
 mod pick;
 mod plants;
 mod renderer;
+mod ruin;
 mod season;
 mod settings;
 mod shelter;

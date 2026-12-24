@@ -40,6 +40,7 @@ use crate::landscape::{Land, build_land};
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
 use crate::people::Carrying;
 use crate::plants::{PlantScene, PlantState, PlantsSeen, drawn_plants};
+use crate::ruin::{Ruin, Wear};
 use crate::season::SkyParams;
 use crate::shelter::Shape;
 use crate::traps::{TrapSnap, traps_of};
@@ -185,6 +186,9 @@ pub struct HutSnap {
     pub cover_kg: i32,
     /// Nobody lives there any more.
     pub abandoned: bool,
+    pub wear: Wear,
+    /// It came down.
+    pub ruin: Option<Ruin>,
 }
 
 impl HutSnap {
@@ -195,7 +199,8 @@ impl HutSnap {
 
     /// What it will be when the work on it is done.
     pub fn will(&self) -> Shape {
-        Shape::new(self.becomes, self.sleeps.max(self.planned))
+        let fell = self.ruin.map_or(0, |r| r.places);
+        Shape::new(self.becomes, self.sleeps.max(self.planned).max(fell))
     }
 }
 
@@ -1051,10 +1056,12 @@ pub fn extract_live_snapshot(
         let raw_dir = Vec3::new(way.x, 0.0, way.y);
         let proj = raw_dir - n_vec * raw_dir.dot(n_vec);
         let door_dir = proj.normalize_or(Vec3::Z).to_array();
+        let places = h.fallen.map_or(h.sleeps, |f| f.sleeps);
         let frames = [
-            parts(&state.config, h.tier, h.sleeps),
-            parts(&state.config, h.becomes, h.planned.max(h.sleeps)),
+            parts(&state.config, h.tier, places),
+            parts(&state.config, h.becomes, h.planned.max(places)),
         ];
+        let up = frame_up(state, h);
         let sheets = |bark: Cm| bark.0 as f32 * 0.01 * STRIP_WIDE_M;
         huts.push(HutSnap {
             builder_id: h.builder_id,
@@ -1071,10 +1078,12 @@ pub fn extract_live_snapshot(
             bark_m2: sheets(h.bark),
             logs: h.logs.max(0) as usize,
             whole: [sheets(frames[1].bark), frames[1].logs as f32],
-            up: frame_up(state, h),
+            up,
             covered: h.leaves.0 as f32 / h.full_cover(&state.config).0.max(1) as f32,
             cover_kg: h.full_cover(&state.config).0,
             abandoned,
+            wear: Wear::of(state, h, up),
+            ruin: Ruin::of(state, h),
         });
     }
 
@@ -1485,6 +1494,9 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingHomeToImprove(_)) => "Going to close their shelter",
         Some(ActionReason::FetchingPolesToImprove(Tier::PostHouse)) => "Fetching poles for a house",
         Some(ActionReason::FetchingPolesToImprove(_)) => "Fetching poles for a bark hut",
+        Some(ActionReason::MendingAShelter(_)) => "Mending their shelter",
+        Some(ActionReason::GoingHomeToMend(_)) => "Going home to mend their shelter",
+        Some(ActionReason::FetchingPolesToMend(_)) => "Fetching poles to mend their shelter",
         Some(ActionReason::PeelingBark) => "Peeling bark to tie with",
         Some(ActionReason::CuttingNettles) => "Cutting nettles for cord",
         Some(ActionReason::TwistingCord) => "Twisting cord",

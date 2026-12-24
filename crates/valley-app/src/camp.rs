@@ -733,6 +733,10 @@ impl Camps {
             let mid = plan(Vec3::from_array(h.world_pos));
             let way = plan(Vec3::from_array(h.door_dir)).normalize_or(Vec2::Y);
             let will = h.will();
+            if h.ruin.is_some() {
+                self.others.push(will.floor(mid, way));
+                continue;
+            }
             if let Some(&home) = index.get(&cell(mid)) {
                 self.homes[home].shelter = Some((will, h.sleeps));
             } else {
