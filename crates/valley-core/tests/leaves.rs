@@ -6,9 +6,10 @@ use valley_core::calendar::run_day_of;
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyState, step_valley};
+use valley_core::heat::Nights;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;
-use valley_core::units::{Kg, MINUTES_PER_DAY, Minute};
+use valley_core::units::{Kcal, Kg, MINUTES_PER_DAY, Minute};
 
 /// Founders with full stomachs at their hearths on `day`, with plenty of wood.
 fn camp(founders: i32, day: i64, hour: i64) -> ValleyState {
@@ -78,6 +79,23 @@ fn people_make_beds_once_the_trees_are_in_leaf() {
     assert!(beds.iter().all(|&kg| kg > 0), "{beds:?}");
     assert!(end.stocks.trees.values().any(|t| t.leaves_taken > 0));
     assert_eq!(broken(&end), Vec::<String>::new());
+}
+
+#[test]
+fn the_hungry_see_to_their_bed_first_only_when_they_would_freeze_without_one() {
+    let leaves_in_an_hour = |air| {
+        let mut s = camp(1, 30, 10);
+        s.config.weather = true;
+        s.nights = Nights { air, wind: 500 };
+        let p = &mut s.foragers[0];
+        let hungry = Kcal(p.nature.hungry_below_kcal.0 - 1);
+        s.totals.initial_kcal -= i64::from(p.energy_kcal.0 - hungry.0);
+        (p.energy_kcal, p.hungry) = (hungry, true);
+        let end = step_valley(&s, Minute(s.minute.0 + 60));
+        end.totals.gathered_leaves
+    };
+    assert!(leaves_in_an_hour(0) > 0, "frost");
+    assert_eq!(leaves_in_an_hour(2_000), 0, "mild");
 }
 
 #[test]

@@ -4057,9 +4057,17 @@ pub fn decide_task_with_workspace(
     {
         return tidy;
     }
-    // Whoever would freeze in the night sees to their bed before they eat.
+    // Whoever would freeze in the night sees to their bed before they eat, or bury anybody.
     let cold = view.feel.freezing_nights;
-    if (cold || (!person.hungry && !person.short_of_wood))
+    if cold
+        && family == 0
+        && !raw
+        && let Some(leaves) = leaf_work(view, speed, kcache, shared, &mut first_tri)
+    {
+        return leaves;
+    }
+    if !person.hungry
+        && !person.short_of_wood
         && family == 0
         && !raw
         && let Some(duty) = for_the_dead(view, speed, &mut shared.height_cache)
