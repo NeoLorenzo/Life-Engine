@@ -521,10 +521,11 @@ impl Act {
                     (_, false) => Self::HeatAnArrow,
                 }
             }
-            _ if task.kind == TaskKind::Pick => {
+            _ if matches!(task.kind, TaskKind::Pick | TaskKind::Store) => {
                 match task.place_id.map(|id| state.layout.places.kind[id]) {
                     Some(PlaceKind::Burdock) if p.digging_stick.is_some() => Self::Dig,
-                    Some(kind) if kind.is_root() => Self::Grub,
+                    Some(kind) if kind.is_root() || kind == PlaceKind::Mushrooms => Self::Grub,
+                    Some(PlaceKind::Oak) => Self::Grub,
                     _ => Self::None,
                 }
             }
@@ -1366,6 +1367,18 @@ fn drinking(c: f32) -> Pose {
     }
 }
 
+/// On the knees at the water, stirring what lies in a hollow of the wet sand with both hands.
+fn rinsing(c: f32) -> Pose {
+    let a = c * TAU;
+    let p = Pose {
+        lean: 0.78 + 0.03 * a.sin(),
+        head_pitch: 0.20,
+        ..KNEELING
+    };
+    p.reach(0, (0.10, 0.10, 0.50 + 0.07 * a.sin()))
+        .reach(1, (-0.10, 0.10, 0.50 - 0.07 * a.sin()))
+}
+
 /// Hand over hand, one going out while the other comes back.
 fn by_turns(c: f32) -> [f32; 2] {
     let s = (c * TAU).sin();
@@ -1589,6 +1602,7 @@ fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
         Some(TaskKind::Make | TaskKind::Knap) => (1.10, 1.0),
         Some(TaskKind::Strip) => (0.12, 1.0),
         Some(TaskKind::Twist) => (0.45, 1.0),
+        Some(TaskKind::Leach) => (0.40, 1.0),
         Some(TaskKind::Lay) => (0.45, 1.0),
         Some(TaskKind::Leaves) => (0.35, 1.0),
         Some(TaskKind::Hang | TaskKind::Tidy) => (0.20, 1.0),
@@ -1630,6 +1644,7 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -
         Some(TaskKind::Rest) => resting(c, id),
         Some(TaskKind::Pick) if with.act == Act::Dig => digging(c),
         Some(TaskKind::Pick) => picking(c, id, with.fruit_up),
+        Some(TaskKind::Store) if with.act == Act::Grub => picking(c, id, with.fruit_up),
         Some(TaskKind::Nuts | TaskKind::Store) => nutting(c, with.fruit_up),
         Some(TaskKind::Fish) if with.spear => spear_fishing(c, with.thrust),
         Some(TaskKind::Fish) => fishing_by_hand(c, with.thrust),
@@ -1640,6 +1655,7 @@ pub fn pose_for(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -
         Some(TaskKind::Strip) if with.peeled_m > 0.0 => peeling(c, with),
         Some(TaskKind::Strip) => cutting_nettles(c),
         Some(TaskKind::Twist) => twisting(c),
+        Some(TaskKind::Leach) => rinsing(c),
         Some(TaskKind::Cook) if with.spit => turning_a_spit(c),
         Some(TaskKind::Cook) => cooking(c),
         Some(TaskKind::Hang) if m.pause => gutting(c),
@@ -3252,7 +3268,8 @@ mod tests {
     use super::*;
     use crate::wound::{Bare, STRIP_CM, pull};
 
-    const TASKS: [Option<TaskKind>; 29] = [
+    const TASKS: [Option<TaskKind>; 30] = [
+        Some(TaskKind::Leach),
         Some(TaskKind::Shape),
         Some(TaskKind::Wait),
         Some(TaskKind::Throw),

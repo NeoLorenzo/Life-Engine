@@ -1104,6 +1104,7 @@ pub const fn death_words(cause: DeathCause) -> &'static str {
         DeathCause::Dehydration => "died of thirst",
         DeathCause::StarvationAndDehydration => "died of hunger and thirst",
         DeathCause::Illness => "died of illness",
+        DeathCause::Poisoning => "died of poisonous mushrooms",
     }
 }
 

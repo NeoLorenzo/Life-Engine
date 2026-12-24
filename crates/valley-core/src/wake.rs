@@ -62,6 +62,7 @@ use crate::kin::{
 use crate::leaves::{bedding_of, drop_leaves, lay_leaves, leaf_load, leaves_of_a_tree, night_rate};
 use crate::lifecycle::{age_of, birth_due, deliver};
 use crate::lore::{self, AXES, How, learn};
+use crate::mushrooms::{dies_of_it, eat_mushrooms};
 use crate::nursing::{feed_children, milk_only, wants_feed};
 use crate::perception::{
     GroupFlag, ObservationContext, for_each_person_in_chunk, observe_at_scratch,
@@ -572,6 +573,9 @@ fn schedule_task(
         });
         let room = match choice.kind {
             TaskKind::Pick if to_cook => room.min(carry(FoodKind::Roots)).max(1),
+            TaskKind::Pick if choice.reason == ActionReason::PickingMushrooms => {
+                room.min(eats + carry(FoodKind::Mushrooms))
+            }
             TaskKind::Pick => room.min(eats + carry(FoodKind::Berries)),
             TaskKind::Nuts => room.min(eats + carry(FoodKind::Nuts)),
             TaskKind::Fish => room.min(carry(FoodKind::Fish)).max(1),
@@ -653,6 +657,17 @@ fn schedule_task(
         end = minute.0
             + ceil_div(i128::from(choice.expected_stock) * 60, rate)
                 .min(person.gear.edge_minutes(&state.config))
+                .min(left)
+                .max(1);
+    }
+    if choice.kind == TaskKind::Leach {
+        let person = &state.foragers[id];
+        let rate = i128::from(choice.production_per_hour.max(1));
+        let speed = walk_speed(&state.config, person) * 60;
+        let home = estimate_minutes(&state.config, person.position, person.hearth, speed, 0).0;
+        let left = dusk_min - person.dusk_margin(&state.config).0 - mod_min - home;
+        end = minute.0
+            + ceil_div(i128::from(choice.expected_stock) * 60, rate)
                 .min(left)
                 .max(1);
     }
@@ -1034,7 +1049,11 @@ fn credit_task(
             worked_at = taken.last;
             produced.kcal = i64::from(taken.amount);
             let place = task.place_id.expect("picking happens at a place");
-            let food = food_of(state.layout.places.kind[place]).expect("food grows there");
+            let food = if state.layout.places.is_harmful(place) {
+                FoodKind::BadMushrooms
+            } else {
+                food_of(state.layout.places.kind[place]).expect("food grows there")
+            };
             if taken.amount > 0 {
                 got.push(FoodLot::new(food, Kcal(taken.amount), minute));
             }
@@ -1052,7 +1071,13 @@ fn credit_task(
                     crate::digging::wear(state, id, elapsed);
                 }
             }
+            TaskKind::Pick if task.reason == ActionReason::PickingMushrooms => {
+                state.today.gathered_mushrooms_kcal += produced.kcal;
+            }
             TaskKind::Pick => state.today.gathered_berries_kcal += produced.kcal,
+            TaskKind::Store if task.reason == ActionReason::GatheringAcorns => {
+                state.today.gathered_acorns_kcal += produced.kcal;
+            }
             TaskKind::Nuts | TaskKind::Store => state.today.gathered_nuts_kcal += produced.kcal,
             TaskKind::Fish => {
                 state.today.gathered_fish_kcal += produced.kcal;
@@ -1195,6 +1220,10 @@ fn credit_task(
     if task.kind == TaskKind::Twist {
         let made = (i64::from(task.production_per_hour) * elapsed).div_euclid(60) as i32;
         twist(state, id, Cm(made));
+    }
+    if task.kind == TaskKind::Leach {
+        let kcal = (i64::from(task.production_per_hour) * elapsed).div_euclid(60);
+        crate::acorns::leach(state, id, kcal, minute);
     }
     if let Some(hut) = task.hut {
         for other in work_on_frame(state, id, hut, elapsed, minute, events) {
@@ -1795,7 +1824,8 @@ fn wake_up(
     let starved = spent && !could_eat(state, id, minute);
     let parched = state.foragers[id].water_deficit_ml
         >= water_thresholds(&state.config, state.foragers[id].nature.weight_kg).fatal;
-    if starved || parched || fate.is_some() {
+    let poisoned = dies_of_it(&state.foragers[id], minute);
+    if starved || parched || poisoned || fate.is_some() {
         let illness = !starved && !parched;
         state.today.deaths += 1;
         if starved {
@@ -1815,7 +1845,9 @@ fn wake_up(
             causes.push(DeathCause::Dehydration);
         }
         let age_m = age_of(&state.config, &state.foragers[id], minute);
-        let cause = if illness {
+        let cause = if illness && poisoned {
+            DeathCause::Poisoning
+        } else if illness {
             DeathCause::Illness
         } else if starved && parched {
             DeathCause::StarvationAndDehydration
@@ -1845,7 +1877,7 @@ fn wake_up(
             forager_id: id,
             second: 0,
             cause,
-            draw: if illness { fate } else { None },
+            draw: if illness && !poisoned { fate } else { None },
             age_milli: age_m,
         }));
         let waiting_children: Vec<usize> = state
@@ -1925,6 +1957,7 @@ fn wake_up(
         eaten_kcal += gained;
     }
     lore::after_eating(state, id, &eaten_lots, rotted, minute, &mut events);
+    eat_mushrooms(state, id, &eaten_lots, minute, &mut events);
 
     if ended_task
         .as_ref()
@@ -2327,8 +2360,8 @@ fn wake_up(
         (p.hungry && needs_food(&state.config, &p.carried, p.birth_minute, minute))
             || needs_wood(&state.config, p.wood, lwp)
     };
-    let asked_ate = if seen_people.is_empty() || !asks {
-        0
+    let (asked_ate, given) = if seen_people.is_empty() || !asks {
+        (0, Vec::new())
     } else {
         let mut ids = Vec::with_capacity(1 + seen_people.len());
         ids.push(id);
@@ -2415,8 +2448,9 @@ fn wake_up(
                 }
             }
         }
-        asked.ate_kcal
+        (asked.ate_kcal, asked.ate)
     };
+    eat_mushrooms(state, id, &given, minute, &mut events);
     if let Some(idx) = ended_index
         && let ValleyEvent::TaskEnd(end_ev) = &mut events[idx]
     {

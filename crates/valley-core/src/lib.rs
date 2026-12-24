@@ -3,6 +3,7 @@
 #![deny(clippy::disallowed_types)]
 #![deny(clippy::disallowed_methods)]
 
+mod acorns;
 pub mod asking;
 pub mod axes;
 pub mod bank_search;
@@ -41,6 +42,7 @@ pub mod leaves;
 pub mod lifecycle;
 pub mod lore;
 pub mod mesh;
+pub mod mushrooms;
 pub mod nature;
 pub mod nursing;
 pub mod perception;

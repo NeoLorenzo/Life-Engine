@@ -361,6 +361,10 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
                     crop(e.harvest.hazel),
                     say(", berries: "),
                     crop(e.harvest.berries),
+                    say(", acorns: "),
+                    crop(e.harvest.acorns),
+                    say(", mushrooms: "),
+                    crop(e.harvest.mushrooms),
                 ],
                 camps: Vec::new(),
                 forager_id: None,
@@ -376,7 +380,7 @@ pub const fn death_icon(cause: DeathCause) -> Icon {
         DeathCause::Starvation => Icon::Starved,
         DeathCause::Dehydration => Icon::Thirst,
         DeathCause::StarvationAndDehydration => Icon::StarvedAndThirst,
-        DeathCause::Illness => Icon::Ill,
+        DeathCause::Illness | DeathCause::Poisoning => Icon::Ill,
     }
 }
 
@@ -410,6 +414,9 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::TakingFoodHomeToTheFamily => Icon::Berries,
         R::GatheringNuts | R::GatheringNutsForTheStore | R::TakingNutsHomeToStore => Icon::Nut,
         R::DiggingRoots => Icon::Root,
+        R::PickingMushrooms => Icon::Mushroom,
+        R::BeingIll => Icon::Ill,
+        R::GatheringAcorns | R::TakingAcornsToTheWater | R::LeachingAcorns => Icon::Acorn,
         R::Fishing | R::FishingToDry => Icon::Fish,
         R::Cooking | R::TakingFishHomeToCook | R::FetchingWoodToCook => Icon::Cook,
         R::HangingFish => Icon::Rack,
@@ -653,6 +660,11 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             text.extend(from);
             told(skill_icon(e.skill), &[e.forager_id], text)
         }
+        ValleyEvent::FellIll(e) => told(
+            Icon::Mushroom,
+            &[e.forager_id],
+            vec![who(e.forager_id), say(" fell ill from bad mushrooms")],
+        ),
         ValleyEvent::Trap(e) => {
             let (icon, text) = match e.news {
                 TrapNews::Built => (Icon::Trap, " built a trap for hares"),
@@ -852,6 +864,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Sale(e) => e.minute,
         ValleyEvent::Skill(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
+        ValleyEvent::FellIll(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,
         ValleyEvent::Hunt(e) => e.minute,

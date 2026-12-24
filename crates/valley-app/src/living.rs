@@ -175,6 +175,8 @@ impl Scene<'_> {
                     PlantKind::Stone => ("Stone", "stone"),
                     PlantKind::Burdock => ("Burdock", "roots"),
                     PlantKind::Reedmace => ("Reedmace", "roots"),
+                    PlantKind::Acorns => ("Ground under an oak", "acorns"),
+                    PlantKind::Mushrooms => ("Mushrooms", "mushrooms"),
                     PlantKind::Tree | PlantKind::WoodPile => return None,
                 };
                 let short = if left == 0 {

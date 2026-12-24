@@ -43,7 +43,7 @@ use crate::plants::{
 };
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01, year_fraction};
 use crate::shelter::draw_hut;
-use crate::snapshot::{HutSnap, LiveSnapshot, PersonSnap, StaticWorld};
+use crate::snapshot::{HutSnap, LiveSnapshot, PersonSnap, StaticWorld, by_the_water};
 use crate::traps::{self, draw_traps};
 use crate::work::{Doing, Works};
 
@@ -352,6 +352,8 @@ impl FrameScratch {
                 PlantKind::WoodPile | PlantKind::Stone => 0.6 * size,
                 PlantKind::Burdock => 1.05 * size,
                 PlantKind::Reedmace => 1.95 * size,
+                PlantKind::Acorns => 1.6 * size,
+                PlantKind::Mushrooms => 1.0 * size,
             };
             let spell = spell(person.task, cycle);
             (goal.pos, goal.facing) = work_spot(plant.pos, reach, person.id, spell);
@@ -371,7 +373,7 @@ impl FrameScratch {
         let side = (k.div_ceil(2) as f32) * if k % 2 == 1 { 1.0 } else { -1.0 };
         let across = |way: Vec3| Vec3::Y.cross(way).normalize_or(Vec3::X);
         let asleep = person.task == Some(TaskKind::Sleep);
-        let at_water = matches!(person.task, Some(TaskKind::Fish | TaskKind::Drink));
+        let at_water = by_the_water(person.task);
         let home = self.camps.home_at(plan(base)).filter(|_| !at_water);
         if let Some(home) = home {
             let flat = |p: Vec2| Vec3::new(p.x, base.y, p.y);
@@ -392,7 +394,7 @@ impl FrameScratch {
             }
             return goal;
         }
-        if matches!(person.task, Some(TaskKind::Fish | TaskKind::Drink)) {
+        if at_water {
             let fishing = person.task == Some(TaskKind::Fish);
             let key = (spot, k, fishing, spell(person.task, cycle));
             let (pos, face) = match self.waterside.get(&person.id) {
@@ -3930,129 +3932,6 @@ mod tests {
             }
         }
         println!("never seen: {wanted:?}");
-    }
-
-    /// The wild foods and the work with them as they first come about, saved as
-    /// `target/pictures/hunt-wild-*.png`. `SHOTS=dig,leach` takes only those.
-    /// `cargo test --release -p valley-app wild_pictures -- --ignored --nocapture`
-    #[test]
-    #[ignore = "pictures to look at; needs a graphics card"]
-    fn wild_pictures() {
-        use valley_core::food::{FoodKind, FoodLot};
-        use valley_core::tasks::ActionReason as R;
-        use valley_core::view::PlaceKind;
-        type Shot = (Option<usize>, Vec2, (f32, f32, f32, f32));
-        type Wish = fn(&ValleyState, &LiveSnapshot) -> Option<Shot>;
-        fn metres(s: &ValleyState, p: PointCm) -> Vec2 {
-            let half = s.config.valley_size_cm.0 as f32 * 0.5;
-            Vec2::new(p.x.0 as f32 - half, p.y.0 as f32 - half) * 0.01
-        }
-        fn growing(s: &ValleyState, kind: PlaceKind, far: f32) -> Option<Shot> {
-            let places = &s.layout.places;
-            let place = (0..places.kind.len()).find(|&i| places.kind[i] == kind)?;
-            let at = places.plants(place).start;
-            Some((
-                None,
-                metres(s, places.plant_point(at)),
-                (far * 0.12, far, 0.35, 0.8),
-            ))
-        }
-        fn busy(s: &ValleyState, n: &LiveSnapshot, is: fn(R) -> bool) -> Option<Shot> {
-            let at_it = |p: &&PersonSnap| {
-                !p.walking && s.foragers[p.id].task.as_ref().is_some_and(|t| is(t.reason))
-            };
-            let p = n.persons.iter().find(at_it)?;
-            Some((
-                Some(p.id),
-                plan(Vec3::from_array(p.world_pos)),
-                (0.6, 3.6, 0.3, 0.9),
-            ))
-        }
-        fn cooks(s: &ValleyState, n: &LiveSnapshot, is: fn(&FoodLot) -> bool) -> Option<Shot> {
-            let cooking = |p: &&PersonSnap| {
-                p.task == Some(TaskKind::Cook) && s.foragers[p.id].carried.iter().any(is)
-            };
-            let p = n.persons.iter().find(cooking)?;
-            Some((
-                Some(p.id),
-                plan(Vec3::from_array(p.world_pos)),
-                (0.5, 3.4, 0.3, 0.9),
-            ))
-        }
-        fn rack(s: &ValleyState, is: fn(FoodKind) -> bool) -> Option<Shot> {
-            let hangs = |p: &&Forager| p.larder.hanging.iter().any(|h| is(h.food));
-            let p = s.foragers.iter().find(hangs)?;
-            Some((None, metres(s, p.hearth), (0.8, 6.0, 0.4, 0.8)))
-        }
-        let wishes: Vec<(&str, i64, Wish)> = vec![
-            ("burdock", 1, |s, _| growing(s, PlaceKind::Burdock, 3.2)),
-            ("reedmace", 1, |s, _| growing(s, PlaceKind::Reedmace, 7.0)),
-            ("dig", 1, |s, n| busy(s, n, |r| r == R::DiggingRoots)),
-            ("roots-roast", 1, |s, n| {
-                cooks(s, n, |l| {
-                    l.food == FoodKind::Roots || l.food == FoodKind::CookedRoots
-                })
-            }),
-            ("roots-rack", 1, |s, _| {
-                rack(s, |f| matches!(f, FoodKind::Roots | FoodKind::DriedRoots))
-            }),
-        ];
-        let only = std::env::var("SHOTS").ok();
-        let mut wanted: Vec<_> = wishes
-            .into_iter()
-            .filter(|w| only.as_ref().is_none_or(|o| o.split(',').any(|n| n == w.0)))
-            .collect();
-        let cfg = RunSettings::default()
-            .to_valley_config()
-            .expect("valid")
-            .skilled();
-        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
-        let mut state = create_valley_with_shore(cfg, true).expect("valley");
-        let bed = take_bed(&mut state);
-        let mut workspace = ValleyWorkspace::for_valley(&state);
-        let mut world = extract_static_world(1, &state, bed);
-        let mut seen = PlantsSeen::new(&state);
-        let history = &mut HistoryCache::default();
-        let mut studio = Studio::new(&mut world);
-        for step in 1..=85 * 1440 / 7 {
-            advance_valley_with_cache(&mut state, Minute(step * 7), &mut workspace);
-            let day = day_of(state.minute);
-            let light = (9 * 60..17 * 60).contains(&(state.minute.0 % 1440));
-            if !light || !wanted.iter().any(|w| w.1 <= day) {
-                continue;
-            }
-            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
-            for &(index, state) in &snap.plant_changes {
-                world.plants.set_state(index as usize, state);
-            }
-            studio.scratch.camps.update(&world, &snap);
-            wanted.retain(|&(name, from, wish)| {
-                let Some((who, at, how)) = (from <= day).then(|| wish(&state, &snap)).flatten()
-                else {
-                    return true;
-                };
-                studio.scratch = FrameScratch {
-                    camps: std::mem::take(&mut studio.scratch.camps),
-                    ..Default::default()
-                };
-                let camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
-                studio.frame(&mut world, &snap, &camera, 0.0);
-                let stands = who.and_then(|id| studio.scratch.animator.get(id));
-                let at = stands.map_or(at, |f| plan(f.pos));
-                println!(
-                    "{name}: day {day}, minute {}, {who:?} at {at}",
-                    snap.minute % 1440
-                );
-                let name = format!("wild-{name}");
-                hunt_shot(&mut studio, &mut world, &snap, at, how, &[0.0, 0.8], &name);
-                false
-            });
-            if wanted.is_empty() {
-                break;
-            }
-        }
-        let missed: Vec<&str> = wanted.iter().map(|w| w.0).collect();
-        println!("never seen: {missed:?}");
     }
 
     /// Saves what the camera sees from `far` metres off `at`.

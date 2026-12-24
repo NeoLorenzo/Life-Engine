@@ -32,11 +32,11 @@ digging stick, which wears out.
 ### Acorns
 
 Some broad-leaved trees are oaks, in woods of their own. Each oak drops a crop in autumn, of its own
-sort of year: most years little, in one of four a great deal. Mice, jays and boar take a tenth each
+sort of year: some years next to none, some a great deal. Mice, jays and boar take a twentieth each
 day. A felled oak bears nothing. Raw acorns are bitter and nobody eats them. **Skill:** leaching.
-Someone who has it carries acorns home, where they keep until the next summer; then they pound a load
-(an hour a kilogram), leave it in a basket in running or lake water for three days, and carry the meal
-back. Whoever has not found this out walks past them.
+Someone who has it gathers a load, takes it to the water, pounds and rinses it there (an hour a
+kilogram) and carries the sweet meal home to the store, where it keeps like nuts. Whoever has not found
+this out walks past them.
 
 ### Mushrooms
 
@@ -51,7 +51,7 @@ the harmful ones standing.
 
 Pairs of ducks live along the shores: they feed at the edge, rest on open water, and fly off when
 somebody comes within about 60 m. In spring each pair makes a nest on land near its stretch of shore,
-lays about nine eggs, sits on them for four weeks, and leads the young on the water until they fly at
+lays eight to eleven eggs, sits on them for four weeks, and leads the young on the water until they fly at
 eight weeks. A pair that loses its eggs early lays once more. They leave when winter begins and come
 back in spring; about four in ten old birds and half of the young are lost over a year, and a stretch
 of shore holds only so many pairs. **From birth:** taking the eggs from a nest somebody walks past.
@@ -84,7 +84,7 @@ pays for the walk. What this does to the lakes is measured and reported.
   from other trees by anybody.
 - Whether a mushroom clump is harmful reaches the view only for someone who knows mushrooms.
 - A nest is known only to someone who has walked past it.
-- Of their own traps, nets and soaking acorns people know where they stand and since when. What is in
+- Of their own traps, nets and nooses people know where they stand and since when. What is in
   them they find out at the water. What they expect comes from their own earlier catches.
 
 ## Config & Anchoring
@@ -111,7 +111,7 @@ is a third draw of `Harvest`, mushrooms a fourth.
 ## Conservation & Invariants
 
 - Everything eaten was picked, dug or caught from a counted stock: the energy sum of the valley gains
-  roots, acorns, mushrooms, eggs, ducks, and what stands in traps, nets and leaching baskets.
+  roots, acorns, mushrooms, eggs, ducks, and what stands in traps and nets.
 - What fish a net holds has left the lake; what is lost when it rots is counted as lost.
 - Eggs are those of a nest. An egg that is taken is not hatched.
 - Ducks born less dead less caught make the living ones.

@@ -685,6 +685,10 @@ fn food_name(food: FoodKind) -> &'static str {
         FoodKind::Roots => "Fresh roots",
         FoodKind::CookedRoots => "Roasted roots",
         FoodKind::DriedRoots => "Dried roots",
+        FoodKind::Acorns => "Bitter acorns",
+        FoodKind::SweetAcorns => "Rinsed acorns",
+        FoodKind::Mushrooms => "Mushrooms",
+        FoodKind::BadMushrooms => "Mushrooms (poisonous)",
     }
 }
 

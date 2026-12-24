@@ -1159,6 +1159,29 @@ Over six valleys of 90 days (seeds 1–6), alive counts stay 41–43 and starvat
 
 Roots carry 27.0% of spring calories (taking pressure off spring fishing, down from 79.1% to 48.6%), 14.2% in summer, 0.1% in autumn when hazelnuts dominate, and 10.1% in winter.
 
+### Acorns and mushrooms, 2026-12-24
+
+What grows in a year follows the same rule as the roots.
+
+| Setting | Value | Real world | Quality |
+|---|---|---|---|
+| `oak_per_mille` | 70 of 1,000 trees | Oak was common in the mixed woods of the time [159] | Estimate |
+| `acorn_kcal_per_year` and `acorn_year_factors` | 8,000 kcal an oak in a middling year; ×0.05, 1 and 3 | Poor years 23 to 54 kg a hectare, seven in ten damaged [160]; great crops every 2 to 3 years or more over 27 years [161] | Poor years measured, good years an estimate |
+| `acorn_loss_per_mille_per_day` | 50‰ of those on the ground | Eaten by mice, jays and boar | Estimate |
+| `acorn_kcal_per_hour` | 3,300 kcal/h of gathering | Gambel oak: 0.6 to 2.4 h/kg [155]; 5,711 kcal/h [162] | Between two sources |
+| `leach_minutes_per_kg` | 60 min | Processing 1.0 to 1.1 h/kg [155] | Measured |
+| `acorn_kcal_per_kg`, `meal_kcal_per_kg` | 2,700 in the shell, 4,500 leached and dry | Kernel 3,870 kcal/kg fresh and 5,090 dried [171]; the shell is about three tenths | Tertiary; the loss in water is an estimate |
+| `mushrooms_per_hectare`, `mushroom_kcal_per_year` | 1 patch a hectare, 3,000 kcal (10 kg) | 16 to 78 and 22 to 41 kg a hectare, 6 to 36% of it good to eat [163] | Measured; the share taken is rounded |
+| `mushroom_year_factors` | ×0.3, 1 and 1.4 | 3.3 million kg picked in a poor year, 16.1 in a good one [163] | Measured |
+| `mushroom_loss_per_mille_per_day` | 150‰ | A cap stands about a week | Estimate |
+| `harmful_per_mille` | 3 patches in 10 | | Estimate |
+| Harm | A day ill, 1 in 100 dies | | Estimate |
+
+**What the rates are measured against.** Acorns fall over 44 days and mushrooms come up over 82, and
+some of what is there is lost on each of them, so a whole year's crop never lies there at once. The
+rate of gathering is the full one where the most lies that ever does: 41% of a good year's acorns and 8%
+of its mushrooms. Roots stand in the ground all year, so a full clump is one that nobody has dug.
+
 Sources added for step 19.16:
 
 155. Simms, 1985: acquisition cost and nutritional data on Great Basin resources, tables 3 and 4. https://escholarship.org/content/qt9dm4z045/qt9dm4z045.pdf
@@ -1166,6 +1189,11 @@ Sources added for step 19.16:
 157. Burdock, foragerchef.com; read as an excerpt.
 158. USDA plant guide for *Typha latifolia*, citing Harrington 1972.
 159. Bishop and others, 2022. https://doi.org/10.1007/s00334-022-00882-1 ; Kubiak-Martens, 2002. https://doi.org/10.1007/s003340200003 ; Buckley and others, 2023. https://pmc.ncbi.nlm.nih.gov/articles/PMC10582258
+160. Acorn crops in poor years. https://doi.org/10.2478/fsmu-2023-0002
+161. Oaks in Southampton over 27 years. https://pmc.ncbi.nlm.nih.gov/articles/PMC7787049
+162. Kievman and others, 2025: Gambel oak, foraging only; read as an excerpt.
+163. Mushroom yields and picking in Finland, Luke. https://jukuri.luke.fi ; Karstenia 18, 1978.
+171. Acorns, raw and dried, from the food tables of the USDA as given at https://en.wikipedia.org/wiki/Acorn and https://happyforks.com/food/acorns/4214
 
 ## Step 19.17: going to others for help, 2026-12-23
 

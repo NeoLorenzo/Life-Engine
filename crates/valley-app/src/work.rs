@@ -12,7 +12,7 @@ use valley_core::engine::{Forager, PlantShare, ValleyState, task_takes};
 use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal, take_raw};
 use valley_core::gathering::catches;
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
-use valley_core::places::{capacity_of, fallen_wood};
+use valley_core::places::fallen_wood;
 use valley_core::shots::Missile;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
 use valley_core::units::Cm;
@@ -27,7 +27,7 @@ use crate::flora;
 use crate::goods::{Flesh, hung_at, loose_at};
 use crate::ground::Ground;
 use crate::people::{Act, BERRY_M, Carrying, NUT_M, PICK_M, Peel, thrust_at};
-use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
+use crate::plants::{PlantKind, PlantState, most_on, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 use crate::wild;
 use crate::wound::{Bare, Trunk, pull};
@@ -119,7 +119,7 @@ impl Work {
                         (TaskKind::Strip, _) => config.bark_cm_per_tree.0,
                         (_, PlaceKind::WoodStand) => fallen_wood(config).0,
                         (_, PlaceKind::StoneOutcrop) => 1,
-                        _ => capacity_of(config, place),
+                        _ => most_on(config, place),
                     },
                     kcal_per_kg: kcal_per_kg_of(config, food).0.max(1) as f32,
                     takes,
@@ -140,10 +140,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
     let kg = |food: FoodKind, kcal: i64| kcal as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
     // What is still raw first: that is what they hang up.
     let pieces = |raw: bool| {
-        let lots = p
-            .carried
-            .iter()
-            .filter(move |lot| lot.food.is_ready() != raw);
+        let lots = p.carried.iter().filter(move |lot| lot.food.is_raw() == raw);
         lots.flat_map(|lot| Piece::of(config, lot.food, lot.kcal.0))
     };
     let doing = |reason| p.task.as_ref().is_some_and(|t| t.reason == reason);
@@ -158,7 +155,9 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         log: load.log > 0,
         bark: load.bark > Cm(0),
         berries_kg: kg(FoodKind::Berries, load.food.berries),
-        nuts_kg: kg(FoodKind::Nuts, load.food.nuts),
+        nuts_kg: kg(FoodKind::Nuts, load.food.nuts)
+            + kg(FoodKind::Acorns, load.food.acorns)
+            + kg(FoodKind::SweetAcorns, load.food.sweet_acorns),
         strung: (pieces(true).chain(pieces(false)))
             .filter(|piece| piece.flesh != Flesh::Venison)
             .collect(),
@@ -524,6 +523,8 @@ impl Works {
                 PlantKind::Berry => (flora::berry(next(flora::BERRIES)), BERRY_M),
                 PlantKind::Burdock => (wild::burdock(next(wild::BURDOCKS)), BERRY_M),
                 PlantKind::Reedmace => (wild::reeds(next(wild::REEDS)), BERRY_M),
+                PlantKind::Acorns => (wild::acorns(next(wild::ACORNS)), BERRY_M),
+                PlantKind::Mushrooms => (wild::cap(next(wild::CAPS)), BERRY_M),
                 _ => (flora::nut(next(flora::NUTS)), NUT_M),
             };
             *others += 1;
@@ -1261,6 +1262,10 @@ mod tests {
                         PlantKind::Reedmace => {
                             ((0..wild::REEDS).map(wild::reeds).collect(), BERRY_M)
                         }
+                        PlantKind::Acorns => {
+                            ((0..wild::ACORNS).map(wild::acorns).collect(), BERRY_M)
+                        }
+                        PlantKind::Mushrooms => ((0..wild::CAPS).map(wild::cap).collect(), BERRY_M),
                         PlantKind::Berry => {
                             ((0..flora::BERRIES).map(flora::berry).collect(), BERRY_M)
                         }

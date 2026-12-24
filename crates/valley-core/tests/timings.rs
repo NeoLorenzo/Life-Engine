@@ -93,6 +93,28 @@ const WILD_SETTINGS: &[(&str, Clock)] = &[
     ("stick_wood", No),
     ("stick_make_minutes", Day),
     ("stick_lasts_minutes", Day),
+    ("oak_per_mille", No),
+    ("acorn_season", Year),
+    ("acorn_year_factors", Amount),
+    ("acorn_kcal_per_year", Amount),
+    ("acorn_loss_per_mille_per_day", Year),
+    ("acorn_kcal_per_hour", Day),
+    ("acorn_kcal_per_kg", No),
+    ("acorn_keeps_hours", Day),
+    ("leach_minutes_per_kg", Day),
+    ("meal_kcal_per_kg", No),
+    ("mushrooms_per_hectare", No),
+    ("harmful_per_mille", No),
+    ("mushroom_season", Year),
+    ("mushroom_year_factors", Amount),
+    ("mushroom_kcal_per_year", Amount),
+    ("mushroom_loss_per_mille_per_day", Year),
+    ("mushroom_kcal_per_hour", Day),
+    ("mushroom_kcal_per_kg", No),
+    ("mushroom_keeps_hours", Day),
+    ("mushroom_ill_hours", Day),
+    ("mushroom_deaths_per_mille", No),
+    ("lost_day_kcal", Day),
 ];
 
 /// Settings that say how much, how big or how many, and that a longer year would not change. A name
@@ -177,6 +199,7 @@ const TIME_WORDS: &[&str] = &[
 
 /// Constants in the code that hold a time or a rate, by file.
 const CONSTANTS: &[(&str, &str, Clock)] = &[
+    ("acorns.rs", "LEAST_MINUTES", Day),
     ("asking.rs", "SETS_OUT_FROM", Day),
     ("asking.rs", "WAITS_AFTER_DUSK", Day),
     ("comfort.rs", "NIGHTS", Day),

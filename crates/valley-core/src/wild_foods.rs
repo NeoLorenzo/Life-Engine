@@ -37,6 +37,40 @@ pub struct WildFoods {
     pub stick_wood: Kg,
     pub stick_make_minutes: Minute,
     pub stick_lasts_minutes: Minute,
+    /// Share of the broad-leaved trees that are oaks.
+    pub oak_per_mille: PerMille,
+    /// When acorns fall, how a year compares with an ordinary one, and what falls from an oak in that.
+    pub acorn_season: SeasonWindow,
+    pub acorn_year_factors: CropFactors,
+    pub acorn_kcal_per_year: Kcal,
+    /// Share of the acorns on the ground that rot, sprout or go to mice, jays and boar in a day of
+    /// real autumn.
+    pub acorn_loss_per_mille_per_day: PerMille,
+    /// Acorns picked up in an hour where they lie thickest, and what a kilogram of them holds.
+    pub acorn_kcal_per_hour: Kcal,
+    pub acorn_kcal_per_kg: Kcal,
+    pub acorn_keeps_hours: i32,
+    /// Work of shelling, pounding and rinsing a kilogram of acorns, and what a kilogram of the meal
+    /// holds.
+    pub leach_minutes_per_kg: Minute,
+    pub meal_kcal_per_kg: Kcal,
+    /// Patches of mushrooms where the woods stand, and how many of them are of a harmful sort.
+    pub mushrooms_per_hectare: i32,
+    pub harmful_per_mille: PerMille,
+    pub mushroom_season: SeasonWindow,
+    pub mushroom_year_factors: CropFactors,
+    /// What comes up in one patch over an ordinary autumn.
+    pub mushroom_kcal_per_year: Kcal,
+    /// Share of the mushrooms standing that rot or are eaten by slugs and deer in a real day.
+    pub mushroom_loss_per_mille_per_day: PerMille,
+    pub mushroom_kcal_per_hour: Kcal,
+    pub mushroom_kcal_per_kg: Kcal,
+    pub mushroom_keeps_hours: i32,
+    /// How long the harmful sorts keep someone down, how many of those they kill, and what a day
+    /// in bed is worth to whoever weighs the risk.
+    pub mushroom_ill_hours: i32,
+    pub mushroom_deaths_per_mille: PerMille,
+    pub lost_day_kcal: Kcal,
 }
 
 impl Default for WildFoods {
@@ -56,6 +90,42 @@ impl Default for WildFoods {
             stick_wood: Kg(1),
             stick_make_minutes: Minute(30),
             stick_lasts_minutes: Minute(2_400),
+            oak_per_mille: PerMille(70),
+            acorn_season: SeasonWindow {
+                start_per_mille: PerMille(520),
+                end_per_mille: PerMille(640),
+            },
+            acorn_year_factors: CropFactors {
+                poor: PerMille(50),
+                normal: PerMille(1_000),
+                good: PerMille(3_000),
+            },
+            acorn_kcal_per_year: Kcal(8_000),
+            acorn_loss_per_mille_per_day: PerMille(50),
+            acorn_kcal_per_hour: Kcal(3_300),
+            acorn_kcal_per_kg: Kcal(2_700),
+            acorn_keeps_hours: 30 * 24,
+            leach_minutes_per_kg: Minute(60),
+            meal_kcal_per_kg: Kcal(4_500),
+            mushrooms_per_hectare: 1,
+            harmful_per_mille: PerMille(300),
+            mushroom_season: SeasonWindow {
+                start_per_mille: PerMille(390),
+                end_per_mille: PerMille(615),
+            },
+            mushroom_year_factors: CropFactors {
+                poor: PerMille(300),
+                normal: PerMille(1_000),
+                good: PerMille(1_400),
+            },
+            mushroom_kcal_per_year: Kcal(3_000),
+            mushroom_loss_per_mille_per_day: PerMille(150),
+            mushroom_kcal_per_hour: Kcal(500),
+            mushroom_kcal_per_kg: Kcal(300),
+            mushroom_keeps_hours: 48,
+            mushroom_ill_hours: 24,
+            mushroom_deaths_per_mille: PerMille(10),
+            lost_day_kcal: Kcal(2_500),
         }
     }
 }
@@ -66,6 +136,8 @@ impl WildFoods {
         Self {
             burdock_per_hectare: 0,
             reedmace_per_mille: PerMille(0),
+            oak_per_mille: PerMille(0),
+            mushrooms_per_hectare: 0,
             ..Self::default()
         }
     }
@@ -123,6 +195,124 @@ impl WildFoods {
                 60,
                 100_000,
             ),
+            ("oak_per_mille", self.oak_per_mille.0, 0, 1_000),
+            (
+                "acorn_season.start_per_mille",
+                self.acorn_season.start_per_mille.0,
+                0,
+                999,
+            ),
+            (
+                "acorn_season.end_per_mille",
+                self.acorn_season.end_per_mille.0,
+                self.acorn_season.start_per_mille.0 + 1,
+                1_000,
+            ),
+            (
+                "acorn_year_factors.poor",
+                self.acorn_year_factors.poor.0,
+                0,
+                10_000,
+            ),
+            (
+                "acorn_year_factors.normal",
+                self.acorn_year_factors.normal.0,
+                0,
+                10_000,
+            ),
+            (
+                "acorn_year_factors.good",
+                self.acorn_year_factors.good.0,
+                1,
+                10_000,
+            ),
+            (
+                "acorn_kcal_per_year",
+                self.acorn_kcal_per_year.0,
+                1,
+                1_000_000,
+            ),
+            (
+                "acorn_loss_per_mille_per_day",
+                self.acorn_loss_per_mille_per_day.0,
+                0,
+                1_000,
+            ),
+            ("acorn_kcal_per_hour", self.acorn_kcal_per_hour.0, 1, 20_000),
+            ("acorn_kcal_per_kg", self.acorn_kcal_per_kg.0, 1, 5_000),
+            ("acorn_keeps_hours", self.acorn_keeps_hours, 1, 8_760),
+            (
+                "leach_minutes_per_kg",
+                self.leach_minutes_per_kg.0 as i32,
+                1,
+                600,
+            ),
+            ("meal_kcal_per_kg", self.meal_kcal_per_kg.0, 1, 5_000),
+            ("mushrooms_per_hectare", self.mushrooms_per_hectare, 0, 20),
+            ("harmful_per_mille", self.harmful_per_mille.0, 0, 1_000),
+            (
+                "mushroom_season.start_per_mille",
+                self.mushroom_season.start_per_mille.0,
+                0,
+                999,
+            ),
+            (
+                "mushroom_season.end_per_mille",
+                self.mushroom_season.end_per_mille.0,
+                self.mushroom_season.start_per_mille.0 + 1,
+                1_000,
+            ),
+            (
+                "mushroom_year_factors.poor",
+                self.mushroom_year_factors.poor.0,
+                0,
+                10_000,
+            ),
+            (
+                "mushroom_year_factors.normal",
+                self.mushroom_year_factors.normal.0,
+                0,
+                10_000,
+            ),
+            (
+                "mushroom_year_factors.good",
+                self.mushroom_year_factors.good.0,
+                1,
+                10_000,
+            ),
+            (
+                "mushroom_kcal_per_year",
+                self.mushroom_kcal_per_year.0,
+                1,
+                1_000_000,
+            ),
+            (
+                "mushroom_loss_per_mille_per_day",
+                self.mushroom_loss_per_mille_per_day.0,
+                0,
+                1_000,
+            ),
+            (
+                "mushroom_kcal_per_hour",
+                self.mushroom_kcal_per_hour.0,
+                1,
+                20_000,
+            ),
+            (
+                "mushroom_kcal_per_kg",
+                self.mushroom_kcal_per_kg.0,
+                1,
+                5_000,
+            ),
+            ("mushroom_keeps_hours", self.mushroom_keeps_hours, 1, 8_760),
+            ("mushroom_ill_hours", self.mushroom_ill_hours, 1, 240),
+            (
+                "mushroom_deaths_per_mille",
+                self.mushroom_deaths_per_mille.0,
+                0,
+                1_000,
+            ),
+            ("lost_day_kcal", self.lost_day_kcal.0, 0, 10_000),
         ] {
             if value < least || value > most {
                 errors.push(format!(
@@ -159,6 +349,18 @@ pub(crate) const fn crop_rule(config: &ValleyConfig, kind: PlaceKind) -> Option<
             per_year: config.hazel_kcal_per_year,
             loss_per_day: config.nut_loss_per_mille_per_day,
         }),
+        PlaceKind::Oak => Some(Crop {
+            season: config.wild.acorn_season,
+            factors: config.wild.acorn_year_factors,
+            per_year: config.wild.acorn_kcal_per_year,
+            loss_per_day: config.wild.acorn_loss_per_mille_per_day,
+        }),
+        PlaceKind::Mushrooms => Some(Crop {
+            season: config.wild.mushroom_season,
+            factors: config.wild.mushroom_year_factors,
+            per_year: config.wild.mushroom_kcal_per_year,
+            loss_per_day: config.wild.mushroom_loss_per_mille_per_day,
+        }),
         PlaceKind::WoodStand
         | PlaceKind::StoneOutcrop
         | PlaceKind::Burdock
@@ -166,12 +368,15 @@ pub(crate) const fn crop_rule(config: &ValleyConfig, kind: PlaceKind) -> Option<
     }
 }
 
-/// The food people take from a plant, or `None` where there is nothing to eat.
+/// The food people take from a plant, or `None` where there is nothing to eat. Mushrooms look good
+/// to eat wherever they are; see [`crate::places::PlaceTable::is_harmful`].
 pub const fn food_of(kind: PlaceKind) -> Option<FoodKind> {
     match kind {
         PlaceKind::BerryThicket => Some(FoodKind::Berries),
         PlaceKind::HazelThicket => Some(FoodKind::Nuts),
         PlaceKind::Burdock | PlaceKind::Reedmace => Some(FoodKind::Roots),
+        PlaceKind::Oak => Some(FoodKind::Acorns),
+        PlaceKind::Mushrooms => Some(FoodKind::Mushrooms),
         PlaceKind::WoodStand | PlaceKind::StoneOutcrop => None,
     }
 }

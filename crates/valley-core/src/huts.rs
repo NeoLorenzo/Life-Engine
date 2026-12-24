@@ -990,6 +990,7 @@ const fn can_wait(kind: TaskKind, reason: ActionReason) -> bool {
             | ActionReason::FetchingAStoneToPractise
             | ActionReason::GoingToBuildATrap
             | ActionReason::GatheringNutsForTheStore
+            | ActionReason::GatheringAcorns
             | ActionReason::FishingToDry
             | ActionReason::ScrapingASkin
             | ActionReason::SofteningASkin

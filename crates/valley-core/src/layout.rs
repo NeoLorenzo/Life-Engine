@@ -496,11 +496,63 @@ fn grow_plants(
             if reeds { &mut reedmace } else { &mut burdock }.push(point);
         }
     }
+    // Drawn last, so that where things stand does not depend on what sort of tree each one is.
+    let soil = patchy_ground(draws, cells, 26);
+    let scatter: Vec<i32> = (0..cells * cells).map(|_| draws.int(1_001)).collect();
+    let tree_at = |p: PointCm| {
+        let cell = cell_at(p);
+        match (soil[cell] * 6 + scatter[cell] * 4) / 10 {
+            ..460 => TreeKind::Pine,
+            460..540 => TreeKind::Birch,
+            _ => TreeKind::Broadleaf,
+        }
+    };
+    let oaks: Vec<PointCm> = plants[2]
+        .iter()
+        .copied()
+        .filter(|&p| {
+            tree_at(p) == TreeKind::Broadleaf && wild.int(1_000) < config.wild.oak_per_mille.0
+        })
+        .collect();
+    // Mushrooms come up among the trees, clear of everything else that is picked.
+    for &p in burdock.iter().chain(&reedmace) {
+        bare[cell_at(p)] = false;
+    }
+    let wooded = |cell: usize| {
+        let at = near(cell, 0, 0);
+        let grows = bare[cell]
+            && !wet(at)
+            && !terrain.water.is_dry_pan(at)
+            && (BUSH_GROUNDS >> terrain.ground[at]) & 1 == 1;
+        if grows {
+            i64::from(woods[cell].max(0))
+        } else {
+            0
+        }
+    };
+    let all = (0..cells * cells).map(wooded).sum::<i64>();
+    let each = i64::from(config.wild.mushrooms_per_hectare) * hectares_e2 * 10_000_000 / all.max(1);
+    let mut mushrooms = Vec::new();
+    for cell in 0..cells * cells {
+        let weight = wooded(cell);
+        if weight == 0 || i64::from(wild.int(1_000_000)) >= weight * each / 1_000 {
+            continue;
+        }
+        let (x, y) = corner(cell);
+        let span = (PLANT_CELL_CM - 2 * PLANT_INSET_CM + 1) as u32;
+        let point = PointCm::new(
+            Cm(x + PLANT_INSET_CM + wild.int(span)),
+            Cm(y + PLANT_INSET_CM + wild.int(span)),
+        );
+        if on_ground(terrain, mesh, &terrain.ground, point, BUSH_GROUNDS) {
+            mushrooms.push(point);
+        }
+    }
     let (split, banks) = patch_banks(mesh, config.valley_size_cm);
     let mut places = group_places(
         config.valley_size_cm,
         [
-            &plants[0], &plants[1], &plants[2], &plants[3], &burdock, &reedmace,
+            &plants[0], &plants[1], &plants[2], &plants[3], &burdock, &reedmace, &oaks, &mushrooms,
         ],
         split,
         &|patch, p| {
@@ -511,17 +563,8 @@ fn grow_plants(
             banks.get(&t).copied().or(Some(t as i32))
         },
     );
-    // Drawn last, so that where things stand does not depend on what sort of tree each one is.
-    let soil = patchy_ground(draws, cells, 26);
-    let scatter: Vec<i32> = (0..cells * cells).map(|_| draws.int(1_001)).collect();
-    places.set_tree_kinds(|p| {
-        let cell = cell_at(p);
-        match (soil[cell] * 6 + scatter[cell] * 4) / 10 {
-            ..460 => TreeKind::Pine,
-            460..540 => TreeKind::Birch,
-            _ => TreeKind::Broadleaf,
-        }
-    });
+    places.set_tree_kinds(tree_at);
+    places.set_harmful(|| wild.int(1_000) < config.wild.harmful_per_mille.0);
     places
 }
 

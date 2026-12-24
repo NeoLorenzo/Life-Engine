@@ -1336,7 +1336,7 @@ mod tests {
         assert_eq!((found.minute, found.stock), (1, 50));
         assert!(memory.knows_place(&world.places, 1));
         assert_eq!(memory.checked_at(&world.places, 1), None);
-        assert_eq!(memory.known_places, [1, 1, 0, 0, 0, 0]);
+        assert_eq!(memory.known_places, [1, 1, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

@@ -13,12 +13,17 @@ use valley_core::engine::{
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
 const SEASONS: [&str; 4] = ["spring", "summer", "autumn", "winter"];
-const FOODS: [&str; 7] = [
-    "berries", "nuts", "store", "fish", "hare", "venison", "roots",
+const FOODS: [&str; 9] = [
+    "berries", "nuts", "store", "fish", "hare", "venison", "roots", "acorns", "mushroom",
+];
+
+const FOUND: [&str; 8] = [
+    "berries", "nuts", "fish", "hare", "venison", "roots", "acorns", "mushroom",
 ];
 
 struct Lived {
     eaten: [[i64; FOODS.len()]; 4],
+    found: [[i64; FOUND.len()]; 4],
     line: String,
 }
 
@@ -32,6 +37,23 @@ fn eaten_on(state: &ValleyState) -> [i64; FOODS.len()] {
         eaten.eaten_hare_kcal,
         eaten.eaten_venison_kcal,
         eaten.eaten_roots_kcal,
+        eaten.eaten_acorns_kcal,
+        eaten.eaten_mushrooms_kcal,
+    ]
+}
+
+/// Food got, whether it was eaten that day or put by.
+fn found_on(state: &ValleyState) -> [i64; FOUND.len()] {
+    let day = state.days.last().expect("a day has passed");
+    [
+        day.gathered_berries_kcal,
+        day.gathered_nuts_kcal,
+        day.gathered_fish_kcal,
+        day.gathered_hare_kcal,
+        day.gathered_venison_kcal,
+        day.gathered_roots_kcal,
+        day.gathered_acorns_kcal,
+        day.gathered_mushrooms_kcal,
     ]
 }
 
@@ -44,12 +66,16 @@ fn live(seed: u32, days: i64) -> Lived {
     state.record_events = false;
     let mut workspace = ValleyWorkspace::for_valley(&state);
     let mut eaten = [[0; FOODS.len()]; 4];
+    let mut found = [[0; FOUND.len()]; 4];
     let began = Instant::now();
     for _ in 0..days {
         let season = usize::from(season_of(&state.config, state.minute));
         let next = Minute(state.minute.0 + MINUTES_PER_DAY);
         advance_valley_with_cache(&mut state, next, &mut workspace);
         for (sum, kcal) in eaten[season].iter_mut().zip(eaten_on(&state)) {
+            *sum += kcal;
+        }
+        for (sum, kcal) in found[season].iter_mut().zip(found_on(&state)) {
             *sum += kcal;
         }
     }
@@ -66,7 +92,7 @@ fn live(seed: u32, days: i64) -> Lived {
         state.hares.list.len(),
         took.as_millis() / days.max(1) as u128,
     );
-    Lived { eaten, line }
+    Lived { eaten, found, line }
 }
 
 fn main() {
@@ -94,5 +120,19 @@ fn main() {
             .map(|kcal| format!("{:.1}", 100.0 * *kcal as f64 / all.max(1) as f64))
             .collect();
         println!("{name},{},{}", shares.join(","), all / 1_000);
+    }
+    println!("food found, in Mcal, all valleys together");
+    println!("season,{}", FOUND.join(","));
+    for (name, season) in SEASONS.iter().zip(0..) {
+        let of = |food: usize| {
+            lives
+                .iter()
+                .map(|life| life.found[season][food])
+                .sum::<i64>()
+        };
+        let found: Vec<String> = (0..FOUND.len())
+            .map(|food| (of(food) / 1_000).to_string())
+            .collect();
+        println!("{name},{}", found.join(","));
     }
 }

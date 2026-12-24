@@ -1484,8 +1484,9 @@ fn draw_store(
     let laid = built * FLOOR_STICKS as f32;
     let top = |from: f32| if laid > from { FLOOR_TOP } else { 0.0 };
 
-    // Only nuts and what has been dried keep, so nothing else is ever put by.
-    let nuts = goods.food_kg[FoodKind::Nuts.index()];
+    // Only nuts, sweet acorns and what has been dried keep, so nothing else is ever put by. Acorns
+    // out of their shells lie among the nuts.
+    let nuts = goods.food_kg[FoodKind::Nuts.index()] + goods.food_kg[FoodKind::SweetAcorns.index()];
     // So many that they lie from wall to wall.
     let level = crib && nuts > NUT_FILL_KG[0] * 0.8;
     if level {

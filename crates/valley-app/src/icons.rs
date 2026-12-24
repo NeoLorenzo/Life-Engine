@@ -70,6 +70,8 @@ pub enum Icon {
     Deer,
     DiggingStick,
     Root,
+    Acorn,
+    Mushroom,
 }
 
 /// Draws on a 16 by 16 grid laid over a square of the screen.
@@ -496,6 +498,36 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             pen.line(&[(8.0, 6.2), (8.0, 1.0)]);
             pen.line(&[(7.0, 6.0), (3.2, 2.6)]);
             pen.line(&[(9.0, 6.0), (12.8, 2.6)]);
+        }
+        Icon::Mushroom => {
+            pen.solid(&[
+                (1.8, 8.0),
+                (3.0, 4.6),
+                (6.0, 2.4),
+                (10.0, 2.4),
+                (13.0, 4.6),
+                (14.2, 8.0),
+            ]);
+            pen.line(&[(6.4, 8.4), (6.0, 14.4), (10.0, 14.4), (9.6, 8.4)]);
+        }
+        Icon::Acorn => {
+            // In its cup on a twig, over water.
+            pen.line(&[(8.0, 3.4), (9.6, 0.8)]);
+            pen.solid(&[(4.2, 6.2), (5.2, 3.8), (8.0, 3.0), (10.8, 3.8), (11.8, 6.2)]);
+            pen.line(&[
+                (5.0, 7.0),
+                (5.6, 9.6),
+                (8.0, 12.2),
+                (10.4, 9.6),
+                (11.0, 7.0),
+            ]);
+            pen.line(&[
+                (1.6, 14.6),
+                (4.4, 13.8),
+                (8.0, 14.8),
+                (11.6, 13.8),
+                (14.4, 14.6),
+            ]);
         }
         Icon::FishSpear => {
             // Coming down on a fish.
