@@ -1,6 +1,9 @@
 //! Individual wake-up settlement, task scheduling, exchange, carrying, and chunk arrivals
 //! ported from `archive/ts-browser-life19:src/valley/wake.ts`.
 
+use crate::asking::{
+    Host, Plea, PleaEvent, PleaNews, ask_for_a_place, turned_away_lately, waits_until, work_off,
+};
 use crate::axes::{
     AxeExchangeEvent, begin_axe, cut_at, exchange_axes, log_cut, nearest_known, work_axe,
 };
@@ -396,6 +399,22 @@ fn schedule_task(
                     until: Minute(minute.0 + w.route.minutes.0 + VISIT_MINUTES),
                 });
             }
+            if let Some((host, at)) = choice.plea {
+                state.foragers[id].plea = Some(Plea {
+                    host,
+                    at,
+                    since: minute,
+                });
+                before_events.push(ValleyEvent::Plea(PleaEvent {
+                    minute,
+                    forager_id: id,
+                    group_id: match host {
+                        Host::Camp(gid) => Some(gid),
+                        Host::Person(_) => None,
+                    },
+                    news: PleaNews::SetOut,
+                }));
+            }
             if matches!(
                 choice.reason,
                 ActionReason::StalkingAHare | ActionReason::StalkingDeer
@@ -468,6 +487,11 @@ fn schedule_task(
         } else {
             sleep.min(next_dawn(&state.config, minute).0)
         };
+        if choice.reason == ActionReason::AskingForHelp {
+            end = end
+                .min(waits_until(&state.config, minute))
+                .max(minute.0 + 1);
+        }
     }
     if choice.kind == TaskKind::Drink {
         let num = (i64::from(state.foragers[id].water_deficit_ml.0)
@@ -2038,48 +2062,54 @@ fn wake_up(
     };
 
     // Social meeting / founding / joining (only ungrouped people can found or join).
-    let meeting = if state.foragers[id].group_id.is_none() && !state.foragers[id].settled {
-        let mut members = state.social_members();
-        let lives_fn = |pid: usize| lives_with_parent(&state.foragers, &state.foragers[pid]);
-        let children_fn = |pid: usize| children_at_home(&state.foragers, &state.foragers[pid]);
-        let ws_cell = core::cell::RefCell::new(&mut *workspace);
-        let route_fn = |pid: usize, target: PointCm| {
-            let mut ws = ws_cell.borrow_mut();
-            ws.ensure_people(pid + 1);
-            let ValleyWorkspace { nav, persons, .. } = &mut **ws;
-            route_for_scratch(
+    // Someone who has come to ask waits for an answer.
+    let asks_first = {
+        let p = &state.foragers[id];
+        p.plea.is_some() || turned_away_lately(&state.config, p, minute)
+    };
+    let meeting =
+        if state.foragers[id].group_id.is_none() && !state.foragers[id].settled && !asks_first {
+            let mut members = state.social_members();
+            let lives_fn = |pid: usize| lives_with_parent(&state.foragers, &state.foragers[pid]);
+            let children_fn = |pid: usize| children_at_home(&state.foragers, &state.foragers[pid]);
+            let ws_cell = core::cell::RefCell::new(&mut *workspace);
+            let route_fn = |pid: usize, target: PointCm| {
+                let mut ws = ws_cell.borrow_mut();
+                ws.ensure_people(pid + 1);
+                let ValleyWorkspace { nav, persons, .. } = &mut **ws;
+                route_for_scratch(
+                    &state.config,
+                    &state.nav,
+                    &state.foragers[pid],
+                    minute,
+                    target,
+                    false,
+                    &mut persons[pid],
+                    nav,
+                )
+                .is_some()
+            };
+            let hooks = MeetHooks {
+                lives_with_parent: &lives_fn,
+                children_at_home: &children_fn,
+                can_route: &route_fn,
+                places: &state.layout.places,
+                huts: &state.huts,
+            };
+            let ev = meet(
                 &state.config,
                 &state.nav,
-                &state.foragers[pid],
+                &mut state.groups,
+                &mut members,
+                id,
                 minute,
-                target,
-                false,
-                &mut persons[pid],
-                nav,
-            )
-            .is_some()
+                &hooks,
+            );
+            state.apply_social_members(members);
+            ev
+        } else {
+            None
         };
-        let hooks = MeetHooks {
-            lives_with_parent: &lives_fn,
-            children_at_home: &children_fn,
-            can_route: &route_fn,
-            places: &state.layout.places,
-            huts: &state.huts,
-        };
-        let ev = meet(
-            &state.config,
-            &state.nav,
-            &mut state.groups,
-            &mut members,
-            id,
-            minute,
-            &hooks,
-        );
-        state.apply_social_members(members);
-        ev
-    } else {
-        None
-    };
     let mut rehomed = meeting.is_some();
     if let Some(ev) = meeting {
         match &ev {
@@ -2109,6 +2139,8 @@ fn wake_up(
         }
     }
 
+    let place = ask_for_a_place(state, id, minute, &seen_people, workspace, &mut events);
+    rehomed |= place.rehomed;
     rehomed |= move_in_with_partner(state, id, minute);
     if rehomed {
         settle(state, minute);
@@ -2116,7 +2148,7 @@ fn wake_up(
         leave_stores_behind(state);
     }
 
-    weigh_home(state, id, minute, workspace);
+    weigh_home(state, id, minute, workspace, &mut events);
     let went = set_off(state, id, minute, workspace, &mut events);
     if !went.is_empty() {
         settle(state, minute);
@@ -2302,7 +2334,7 @@ fn wake_up(
                     (wt, spare, feeds, first, 0, false)
                 } else {
                     let p = &state.foragers[id];
-                    let store_ask = if p.asks_for_stored_food(&state.config)
+                    let store_ask = if (place.asks || p.asks_for_stored_food(&state.config))
                         && store_kcal(&p.store) + state.shared_store_kcal(id) == 0
                     {
                         day_kcal(&state.config, p.nature.weight_kg)
@@ -2310,7 +2342,7 @@ fn wake_up(
                     } else {
                         0
                     };
-                    let strangers = p.hunger_per_mille(&state.config) >= 1_000;
+                    let strangers = place.asks || p.hunger_per_mille(&state.config) >= 1_000;
                     (wt, 0, false, false, store_ask, strangers)
                 }
             })
@@ -2396,6 +2428,7 @@ fn wake_up(
             minute,
         ) {
             state.today.fire_given_by_id[id] += i64::from(fed.wood.0);
+            work_off(state, id, fed.wood);
             if record {
                 events.push(ValleyEvent::FeedFire(fed));
             }

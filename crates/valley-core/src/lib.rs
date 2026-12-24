@@ -3,6 +3,7 @@
 #![deny(clippy::disallowed_types)]
 #![deny(clippy::disallowed_methods)]
 
+pub mod asking;
 pub mod axes;
 pub mod bank_search;
 pub mod banks;

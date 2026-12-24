@@ -95,6 +95,8 @@ pub enum ActionReason {
     OutForAWalk,
     Visiting,
     GoingHomeToRest,
+    GoingToAskForHelp,
+    AskingForHelp,
     /// Stopped halfway through a ford, and out of it before anything else.
     WadingAshore,
     TakingALoadHome,
