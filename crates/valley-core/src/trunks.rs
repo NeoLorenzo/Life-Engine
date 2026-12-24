@@ -2,6 +2,7 @@
 
 use crate::config::ValleyConfig;
 use crate::geometry::{distance_sq, isqrt_u64};
+use crate::mesh::triangle_at;
 use crate::nature::PersonNature;
 use crate::places::{PATCH_CM, PlaceStocks, PlaceTable};
 use crate::routes::{
@@ -88,6 +89,26 @@ pub(crate) fn beside_tree(
         })
 }
 
+/// Whether `p` is nearer to a standing tree than people walk.
+pub(crate) fn by_a_trunk(
+    config: &ValleyConfig,
+    places: &PlaceTable,
+    stocks: &PlaceStocks,
+    p: PointCm,
+) -> bool {
+    let clear = config.trunk_clearance_cm.0;
+    let clear_sq = i64::from(clear).pow(2) as u64;
+    let mut found = false;
+    places.for_each_patch_within(p.x.0, p.y.0, clear, |patch| {
+        found = found
+            || places.trees_in(patch).any(|tree| {
+                distance_sq(places.plant_point(tree), p) < clear_sq
+                    && stocks.tree(config, tree).felled.is_none()
+            });
+    });
+    found
+}
+
 /// The point clear of `trunk` on the side where the line from `a` to `b` passes it, or with `side`
 /// at 1 or -1 to the left or right of it.
 fn side_of(trunk: &Trunk, a: PointCm, b: PointCm, side: i64) -> PointCm {
@@ -153,7 +174,14 @@ fn leg(
         });
         return Some(first);
     }
-    let corridor = line_triangles(mesh, first, a, b, open)?;
+    let corridor = line_triangles(mesh, first, a, b, open).or_else(|| {
+        // A turn at a corner of `first`, rounded to whole centimetres, may lie just outside it.
+        if triangle_distance_zero(mesh, first, a.x.0, a.y.0) {
+            return None;
+        }
+        let under = triangle_at(mesh, a.x.0, a.y.0).filter(|&t| open(t))?;
+        line_triangles(mesh, under, a, b, open)
+    })?;
     let portals = portals_of(mesh, &corridor);
     out.extend(cut_path(mesh, &corridor, &portals, &[a, b]));
     corridor.last().copied()
@@ -462,9 +490,40 @@ pub fn round_trunks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routes::build_nav;
+    use crate::terrain::generate_terrain;
 
     fn point(x: i32, y: i32) -> PointCm {
         PointCm::new(Cm(x), Cm(y))
+    }
+
+    #[test]
+    fn a_way_goes_on_from_a_turn_rounded_out_of_its_triangle() {
+        let config = ValleyConfig::flat_land();
+        let terrain = generate_terrain(&config).expect("terrain");
+        let nav = build_nav(&config, &terrain, &terrain.ground);
+        let mesh = &nav.mesh;
+        let mut turns = 0;
+        for first in (0..mesh.triangles).step_by(7) {
+            let corner = mesh.tv[3 * first] as usize;
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let a = point(mesh.vx[corner] + dx, mesh.vy[corner] + dy);
+                let Some(under) = triangle_at(mesh, a.x.0, a.y.0) else {
+                    continue;
+                };
+                if triangle_distance_zero(mesh, first, a.x.0, a.y.0) {
+                    continue;
+                }
+                let b = point(mesh.cx[under], mesh.cy[under]);
+                let mut out = Vec::new();
+                assert!(leg(&nav, first, a, b, &|_| true, &mut out).is_some());
+                assert_eq!((out[0].x0, out[0].y0), (a.x.0, a.y.0));
+                let last = out[out.len() - 1];
+                assert_eq!((last.x1, last.y1), (b.x.0, b.y.0));
+                turns += 1;
+            }
+        }
+        assert!(turns > 50, "{turns}");
     }
 
     #[test]
