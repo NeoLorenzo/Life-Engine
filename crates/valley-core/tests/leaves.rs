@@ -2,10 +2,11 @@
 
 use crate::common::give_shelter;
 use crate::shared_land::create_valley;
-use valley_core::calendar::run_day_of;
+use valley_core::calendar::{dusk_minute, run_day_of};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyState, step_valley};
+use valley_core::fire::night_hours_left;
 use valley_core::heat::Nights;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;
@@ -128,6 +129,22 @@ fn the_hungry_fetch_a_nights_wood_first_only_when_they_would_freeze_without_a_fi
         p.energy_kcal = Kcal(p.nature.reserve_max_kcal.0 / 5);
     });
     assert_eq!(starving, 0, "nearly starved");
+}
+
+#[test]
+fn wood_that_covers_the_night_only_if_the_fire_burns_none_before_dark_is_not_enough() {
+    let gathered = |hours: fn(&ValleyConfig, Minute) -> i64| {
+        wood_in_an_hour(1, |s| {
+            s.foragers[0].nature.traits = Default::default();
+            let kg = hours(&s.config, s.minute) * i64::from(s.config.fire_wood_per_hour.0);
+            s.foragers[0].wood = Kg(kg as i32);
+        })
+    };
+    assert!(gathered(night_hours_left) > 0, "the night alone");
+    let both = |config: &ValleyConfig, now: Minute| {
+        night_hours_left(config, now) + dusk_minute(config, now) / 60 - now.0 / 60 % 24
+    };
+    assert_eq!(gathered(both), 0, "the rest of the day and the night");
 }
 
 #[test]

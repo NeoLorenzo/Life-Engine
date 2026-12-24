@@ -6,7 +6,7 @@
 use crate::config::ValleyConfig;
 use crate::cooking::home_fire;
 use crate::engine::{Forager, ValleyState};
-use crate::fire::{campfire_burn, fire_care, night_hours_left};
+use crate::fire::{campfire_burn, day_hours_left, fire_care, night_hours_left};
 use crate::forager::{TaskChoice, at_hearth};
 use crate::heat::{leaf_shelter, nights_freeze};
 use crate::household::home_wood;
@@ -44,7 +44,7 @@ pub struct Feel {
     /// The nights are colder than they can bear without a fire, and they have fat enough to see to
     /// that before they eat.
     pub freezing_nights: bool,
-    /// The wood at home would not keep the fire in until dawn.
+    /// The wood at home would not keep a fire in from now until dawn.
     pub fire_dies: bool,
     /// They have no fire at home and nothing to burn, and fat enough to go and fetch some.
     pub wood_first: bool,
@@ -115,7 +115,7 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
             && person.heat.need - person.heat.made > (person.heat.open - at_work).max(0),
         freezing_nights: strong && nights_freeze(state, id),
         fire_dies: wood
-            < burn_until_dawn(state, id, minute)
+            < (burn_until_dark(state, id, minute) + burn_until_dawn(state, id, minute))
                 * i64::from(fire_care(config, &person.nature.traits).0)
                 / 1_000,
         // Rain would put out whatever they lit.
@@ -135,6 +135,11 @@ fn fire_burn(state: &ValleyState, id: usize) -> i64 {
 /// Wood that the fire of `id` burns in the hours left of this night, or in all of the coming one.
 fn burn_until_dawn(state: &ValleyState, id: usize, minute: Minute) -> i64 {
     fire_burn(state, id) * night_hours_left(&state.config, minute)
+}
+
+/// Wood that it burns before that, if they keep it in for the rest of the day.
+fn burn_until_dark(state: &ValleyState, id: usize, minute: Minute) -> i64 {
+    fire_burn(state, id) * day_hours_left(&state.config, minute)
 }
 
 /// Wood that `id` knows of for the fire at home: what lies by it, their own, and what the others who

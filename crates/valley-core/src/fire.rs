@@ -64,6 +64,17 @@ pub const fn night_hours_left(config: &ValleyConfig, minute: Minute) -> i64 {
     }
 }
 
+/// Clock hours that strike in daylight after the one containing `minute`, before the night does.
+#[inline]
+pub const fn day_hours_left(config: &ValleyConfig, minute: Minute) -> i64 {
+    if !is_daylight(config, minute) {
+        return 0;
+    }
+    let first = (dusk_minute(config, minute) + 59).div_euclid(60);
+    let left = first - 1 - minute_of_day(minute).div_euclid(60);
+    if left > 0 { left } else { 0 }
+}
+
 /// Wood a member at their hearth puts into a fire burning `burn` per hour: spare wood above
 /// `target`, plus stock wood up to what the fire still lacks of `care` times the rest of the night.
 pub fn feed_amount(
