@@ -11,7 +11,7 @@ use glam::{Vec2, Vec3, Vec4};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::mesh::mesh_height;
-use valley_core::places::{TreeKind, TreeState, capacity_of, whole_tree};
+use valley_core::places::{KINDS, TreeKind, TreeState, laden_bush, whole_tree};
 use valley_core::view::PlaceKind;
 
 use crate::camera::Camera;
@@ -19,6 +19,7 @@ use crate::flora::{self, FELLED_LOGS};
 use crate::geometry::ModelMeshData;
 use crate::ground::Ground;
 use crate::season::visual_hash01;
+use crate::wild;
 
 /// Floats per instance: foot and yaw, then width, height, state and look plus tint, then the ground
 /// round it as in [`ground_words`].
@@ -35,6 +36,11 @@ pub enum PlantKind {
     Berry,
     WoodPile,
     Stone,
+    Burdock,
+    Reedmace,
+    /// The ground under an oak, where its acorns lie.
+    Acorns,
+    Mushrooms,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +92,10 @@ pub fn drawn_plants(state: &ValleyState, half_cm: f32) -> impl Iterator<Item = D
             PlaceKind::HazelThicket => PlantKind::Hazel,
             PlaceKind::WoodStand => PlantKind::Tree,
             PlaceKind::StoneOutcrop => PlantKind::Stone,
+            PlaceKind::Burdock => PlantKind::Burdock,
+            PlaceKind::Reedmace => PlantKind::Reedmace,
+            PlaceKind::Oak => PlantKind::Acorns,
+            PlaceKind::Mushrooms => PlantKind::Mushrooms,
         };
         places.plants(id).map(move |plant| at(plant, kind))
     });
@@ -113,6 +123,11 @@ fn tree_states(state: &ValleyState) -> impl Iterator<Item = TreeState> {
         used.next_if(|(at, _)| **at as usize == tree)
             .map_or(whole, |(_, t)| *t)
     })
+}
+
+/// The most food that is ever on one plant of `kind` at once, in kcal: what looks full.
+pub fn most_on(config: &ValleyConfig, kind: PlaceKind) -> i32 {
+    (laden_bush(config, kind) / 1_000).max(1) as i32
 }
 
 /// A plant, pile or stone with `left` of the `full` it can have.
@@ -145,8 +160,9 @@ fn pile_state(config: &ValleyConfig, tree: &TreeState) -> PlantState {
 /// The indices of all plants of one kind, which follow each other.
 fn all_of(state: &ValleyState, kind: PlaceKind) -> Range<usize> {
     let places = &state.layout.places;
-    let first = places.kind.partition_point(|&k| (k as u8) < kind as u8);
-    let end = places.kind.partition_point(|&k| k as u8 <= kind as u8);
+    let rank = |kind: PlaceKind| KINDS.iter().position(|&k| k == kind);
+    let first = places.kind.partition_point(|&k| rank(k) < rank(kind));
+    let end = places.kind.partition_point(|&k| rank(k) <= rank(kind));
     if first == end {
         return 0..0;
     }
@@ -157,7 +173,7 @@ fn all_of(state: &ValleyState, kind: PlaceKind) -> Range<usize> {
 pub fn plant_states(state: &ValleyState) -> impl Iterator<Item = PlantState> {
     let (stocks, config) = (&state.stocks, &state.config);
     let food = move |kind: PlaceKind| {
-        let full = capacity_of(config, kind);
+        let full = most_on(config, kind);
         all_of(state, kind).map(move |plant| stock(stocks.food[plant], full))
     };
     let standing = tree_states(state).map(move |tree| standing_state(config, &tree));
@@ -166,6 +182,10 @@ pub fn plant_states(state: &ValleyState) -> impl Iterator<Item = PlantState> {
     let piles = tree_states(state).map(move |tree| pile_state(config, &tree));
     food(PlaceKind::BerryThicket)
         .chain(food(PlaceKind::HazelThicket))
+        .chain(food(PlaceKind::Burdock))
+        .chain(food(PlaceKind::Reedmace))
+        .chain(food(PlaceKind::Oak))
+        .chain(food(PlaceKind::Mushrooms))
         .chain(standing)
         .chain(stones)
         .chain(piles)
@@ -221,8 +241,15 @@ impl PlantsSeen {
                 changes.push((index as u32, state));
             }
         };
-        for kind in [PlaceKind::BerryThicket, PlaceKind::HazelThicket] {
-            let full = capacity_of(config, kind);
+        for kind in [
+            PlaceKind::BerryThicket,
+            PlaceKind::HazelThicket,
+            PlaceKind::Burdock,
+            PlaceKind::Reedmace,
+            PlaceKind::Oak,
+            PlaceKind::Mushrooms,
+        ] {
+            let full = most_on(config, kind);
             let bushes = all_of(state, kind);
             // Most stretches are as they were, and comparing them whole is quick.
             for first in bushes.clone().step_by(256) {
@@ -267,12 +294,16 @@ const NEAR_M: f32 = 110.0;
 const MID_M: f32 = 900.0;
 
 /// How a plant looks. The engine has no tree species, so a tree's is only for variety.
-const LOOKS: usize = 7;
+const LOOKS: usize = 11;
 const TREE_LOOKS: usize = 3;
 const HAZEL: usize = 3;
 const BERRY: usize = 4;
 const WOOD_PILE: usize = 5;
 const STONE: usize = 6;
+const BURDOCK: usize = 7;
+const REEDMACE: usize = 8;
+const ACORNS: usize = 9;
+const MUSHROOMS: usize = 10;
 
 /// Meshes of each look from near to far, as indices into [`plant_meshes`].
 const MODELS: [[usize; 3]; LOOKS] = [
@@ -283,6 +314,10 @@ const MODELS: [[usize; 3]; LOOKS] = [
     [11, 12, 12],
     [13, 13, 13],
     [14, 14, 14],
+    [16, 17, 17],
+    [18, 19, 19],
+    [20, 20, 20],
+    [21, 21, 21],
 ];
 const FELLED_MODEL: usize = 15;
 
@@ -296,6 +331,10 @@ const REACH_M: [f32; LOOKS] = [
     1_200.0,
     250.0,
     120.0,
+    400.0,
+    1_200.0,
+    60.0,
+    90.0,
 ];
 
 /// What a camera can see and what its sun shades.
@@ -329,6 +368,12 @@ pub fn plant_meshes() -> Vec<ModelMeshData> {
         flora::wood_pile(),
         flora::loose_stone(),
         flora::felled_tree(),
+        wild::burdock_clump(),
+        wild::burdock_far(),
+        wild::reedmace(),
+        wild::reedmace_far(),
+        wild::acorns_on_the_ground(),
+        wild::mushrooms(),
     ]
 }
 
@@ -381,6 +426,10 @@ fn look_of(plant: &DrawnPlant) -> usize {
         PlantKind::Berry => BERRY,
         PlantKind::WoodPile => WOOD_PILE,
         PlantKind::Stone => STONE,
+        PlantKind::Burdock => BURDOCK,
+        PlantKind::Reedmace => REEDMACE,
+        PlantKind::Acorns => ACORNS,
+        PlantKind::Mushrooms => MUSHROOMS,
     }
 }
 
@@ -388,13 +437,19 @@ fn look_of(plant: &DrawnPlant) -> usize {
 const SIDE_M: f32 = 0.4;
 
 /// Points of each look's mesh that rest on the ground: both ends of every log and stick, and the
-/// four sides of what hugs the ground. Hazel and standing trees are upright, with their feet sunk.
+/// four sides of what hugs the ground, then every heap of acorns and every mushroom. Hazel and standing trees are upright, with their feet sunk.
 fn ground_points() -> [Vec<Vec2>; LOOKS] {
     let ends = |wood: &[flora::Lying]| wood.iter().flat_map(|w| w.ends).collect::<Vec<_>>();
     let sides = || [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].map(|d| d * SIDE_M);
+    let spread = |each: &[Vec3]| {
+        let each = each.iter().map(|p| Vec2::new(p.x, p.z));
+        sides().into_iter().chain(each).collect()
+    };
     std::array::from_fn(|look| match look {
-        HAZEL => Vec::new(),
-        BERRY | STONE => sides().to_vec(),
+        HAZEL | REEDMACE => Vec::new(),
+        BERRY | STONE | BURDOCK => sides().to_vec(),
+        ACORNS => spread(&(0..wild::ACORNS).map(wild::acorns).collect::<Vec<_>>()),
+        MUSHROOMS => spread(&(0..wild::CAPS).map(wild::cap).collect::<Vec<_>>()),
         WOOD_PILE => ends(&flora::sticks()),
         _ => ends(&flora::logs()),
     })
@@ -447,7 +502,7 @@ fn ground_words(
         let (px, pz) = spot(*p);
         *rise = ground.height(px, pz) - y;
     }
-    if look != BERRY && look != STONE {
+    if ![BERRY, STONE, BURDOCK, ACORNS, MUSHROOMS].contains(&look) {
         for (ends, p) in rises
             .as_chunks_mut::<2>()
             .0
@@ -463,6 +518,14 @@ fn ground_words(
                     ground.height(px, pz) - y
                 }));
             }
+        }
+    }
+    if look == ACORNS || look == MUSHROOMS {
+        // They lie further out than the slope is read: for each, how far off that slope it lies.
+        for i in 4..points.len() {
+            let p = points[i];
+            let side = |v: f32, k: usize| rises[k + usize::from(v <= 0.0)] * v.abs() / SIDE_M;
+            rises[i] -= side(p.x, 0) + side(p.y, 2);
         }
     }
     let most = rises.iter().fold(0.0_f32, |m, r| m.max(r.abs()));
@@ -869,6 +932,10 @@ mod tests {
                 PlaceKind::HazelThicket => PlantKind::Hazel,
                 PlaceKind::WoodStand => PlantKind::Tree,
                 PlaceKind::StoneOutcrop => PlantKind::Stone,
+                PlaceKind::Burdock => PlantKind::Burdock,
+                PlaceKind::Reedmace => PlantKind::Reedmace,
+                PlaceKind::Oak => PlantKind::Acorns,
+                PlaceKind::Mushrooms => PlantKind::Mushrooms,
             };
             for i in places.plants(id) {
                 let foot = (places.plant_x[i], places.plant_y[i]);
@@ -930,7 +997,13 @@ mod tests {
         for hazel in hazels.clone() {
             assert_eq!(changes[&(hazel as u32)], PlantState::Stock(0));
         }
-        assert_eq!(changes.len(), hazels.len() + 2, "nothing else changed");
+        // The branches of the felled tree lie on the pile under it.
+        let pile = places.plant_x.len() + tree - all_of(&state, PlaceKind::WoodStand).start;
+        let lies = state.stocks.tree(&config, tree).wood;
+        assert!(lies > whole_tree(&config).wood);
+        let shown = stock(lies, STICKS as i32);
+        assert_eq!(changes[&(pile as u32)], shown);
+        assert_eq!(changes.len(), hazels.len() + 3, "nothing else changed");
 
         // Wood gathered under another tree thins the pile under that tree.
         let first = trees(&state).next().expect("tree");
@@ -1085,9 +1158,14 @@ mod tests {
                     point(2 * piece + usize::from(kind >= 8.0))
                 }
             }
-        } else if look == BERRY || look == STONE {
+        } else if [BERRY, STONE, ACORNS, MUSHROOMS].contains(&look) {
             let side = |v: f32, i: usize| point(i + usize::from(v <= 0.0)) * v.abs() / SIDE_M;
-            side(v[0], 0) + side(v[2], 2)
+            let own = match look {
+                ACORNS => point(4 + (kind.fract() / 0.45 * wild::ACORNS as f32) as usize),
+                MUSHROOMS => point(4 + (kind.fract() / 0.45 * wild::CAPS as f32) as usize),
+                _ => 0.0,
+            };
+            side(v[0], 0) + side(v[2], 2) + own
         } else {
             0.0
         };
@@ -1113,6 +1191,8 @@ mod tests {
             ("log", flora::felled_tree()),
             ("stick", flora::wood_pile()),
             ("stone", flora::loose_stone()),
+            ("acorns", wild::acorns_on_the_ground()),
+            ("mushrooms", wild::mushrooms()),
         ];
         for floats in instances
             .as_chunks::<PLANT_FLOATS>()
@@ -1121,9 +1201,11 @@ mod tests {
             .step_by(every)
         {
             let (name, mesh) = match floats[7] as usize {
-                HAZEL | BERRY => continue,
+                HAZEL | BERRY | BURDOCK | REEDMACE => continue,
                 WOOD_PILE => &meshes[1],
                 STONE => &meshes[2],
+                ACORNS => &meshes[3],
+                MUSHROOMS => &meshes[4],
                 _ => &meshes[0],
             };
             // The lowest vertex of each end, in the order of the pieces.
@@ -1144,7 +1226,9 @@ mod tests {
                 }
             }
             let ends: Vec<Vec3> = lowest.values().map(|low| low.1).collect();
-            for piece in ends.chunks(2) {
+            // Wood lies between its two ends. Every heap of acorns and every cap lies by itself.
+            let apart = matches!(*name, "acorns" | "mushrooms");
+            for piece in ends.chunks(if apart { 1 } else { 2 }) {
                 let gap = (0..=16)
                     .map(|k| piece[0].lerp(piece[piece.len() - 1], k as f32 / 16.0))
                     .map(|p| p.y - ground.height(p.x, p.z))
@@ -1165,6 +1249,9 @@ mod tests {
             let thick = match name {
                 "log" => 0.19 * 1.4,
                 "stick" => 0.045 * 1.4,
+                // Loose acorns lie as far as a quarter of a metre from the middle of their heap, and
+                // the ground may turn as steep as 45 degrees on the way.
+                "acorns" => 0.25,
                 _ => 0.10,
             };
             let (deepest, highest) = (gaps[0], gaps[gaps.len() - 1]);
@@ -1173,6 +1260,11 @@ mod tests {
                 "a {name} hovers {highest} m above the ground"
             );
             assert!(deepest > -thick, "a {name} is {deepest} m deep");
+            let hardly_any = gaps[gaps.len() / 100];
+            assert!(
+                hardly_any > -0.10 || name == "log",
+                "{name}: {hardly_any} m"
+            );
         }
         // The same check finds what was wrong before.
         let before = gaps(&state, HALF_CM, 1, false);

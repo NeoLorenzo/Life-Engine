@@ -45,6 +45,8 @@ pub enum Structure {
     Strap,
     /// A pole charred in the fire and scraped to a point.
     Spear,
+    /// A stout stick treated the same way, to dig with.
+    DiggingStick,
 }
 
 impl Structure {
@@ -57,6 +59,7 @@ impl Structure {
             Self::Floor => config.floor_wood,
             Self::Crib => config.crib_wood,
             Self::Spear => config.spear_wood,
+            Self::DiggingStick => config.wild.stick_wood,
             Self::Hut | Self::Tray | Self::Strap => Kg::ZERO,
         }
     }
@@ -73,7 +76,14 @@ impl Structure {
             Self::Tray => config.tray_build_minutes.0,
             Self::Strap => config.strap_build_minutes.0,
             Self::Spear => config.spear_make_minutes.0,
+            Self::DiggingStick => config.wild.stick_make_minutes.0,
         }
+    }
+
+    /// Whether its end is charred, so that it takes a fire of one's own.
+    #[inline]
+    pub const fn is_charred(self) -> bool {
+        matches!(self, Self::Spear | Self::DiggingStick)
     }
 }
 
@@ -563,6 +573,7 @@ pub(crate) fn work_on_building(
             }
         }
         (Structure::Spear, _) => crate::spear::finish(state, id, minute),
+        (Structure::DiggingStick, _) => crate::digging::finish(state, id, minute),
     }
     Some(BuiltEvent {
         minute,
@@ -589,7 +600,8 @@ pub fn built_wood(state: &ValleyState) -> i64 {
     let traps = state.traps.list.len() as i64 * i64::from(state.config.trap_wood.0);
     let spears = crate::spear::spear_wood(&state.config, &state.foragers);
     let huts: i64 = state.huts.iter().map(|h| i64::from(h.wood.0)).sum();
-    camps + people + traps + spears + huts
+    let sticks = crate::digging::stick_wood(&state.config, &state.foragers);
+    camps + people + traps + spears + sticks + huts
 }
 
 #[cfg(test)]

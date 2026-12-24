@@ -11,12 +11,13 @@ use crate::cord::wear_gear;
 use crate::deer::deer_look_about;
 use crate::deer_year::deer_at_midnight;
 use crate::drying::{dry_racks, lose_to_the_ground};
+use crate::ducks::ducks_at_midnight;
 use crate::engine::{
     FireTendEvent, FishRegrowthEvent, HarvestEvent, RateChangeEvent, RegrowthEvent,
     StoreSpoiledEvent, ValleyEvent, ValleyState, ValleyWorkspace,
 };
 use crate::fire::burn_fires;
-use crate::fish::fish_growth;
+use crate::fish::grow_lake;
 use crate::forager::at_hearth;
 use crate::hares::hares_at_midnight;
 use crate::hides::age_skins;
@@ -26,6 +27,7 @@ use crate::huts::weather_huts;
 use crate::kin::fire_warms;
 use crate::leaves::{crush_beds_and_covers, night_rate};
 use crate::lifecycle::lifecycle;
+use crate::nets::age_sets;
 use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
 use crate::store_tiers::think_of_stores;
@@ -59,13 +61,14 @@ pub(crate) fn world_wake_with_workspace(
 
     deer_look_about(state, minute);
     age_traps(state, minute);
+    age_sets(state, minute);
     age_arms(state, minute);
     age_carcasses(state, minute);
     age_skins(state, minute);
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
         for id in 0..state.foragers.len() {
-            let lost = lose_to_the_ground(state, id);
+            let lost = lose_to_the_ground(state, id, minute);
             state.totals.spoiled_kcal += lost;
             state.today.store_spoiled_kcal += lost;
             think_of_stores(state, id, lost, minute, &mut events);
@@ -136,7 +139,7 @@ pub(crate) fn world_wake_with_workspace(
         events.extend(regrowth_events);
 
         state.totals.regrown_kcal += grown.kcal;
-        state.totals.lost_kcal += grown.lost[0] + grown.lost[1];
+        state.totals.lost_kcal += grown.lost.iter().sum::<i64>();
         state.totals.regrown_wood += grown.wood;
         state.totals.regrown_logs += grown.logs;
         state.totals.regrown_leaves += grown.leaves;
@@ -148,31 +151,22 @@ pub(crate) fn world_wake_with_workspace(
         state.today.overflow_berries_kcal += grown.overflow[0];
         state.today.overflow_nuts_kcal += grown.overflow[1];
 
-        // Logistic fish growth (year-anchored at 365 periods/year matching TS world.ts).
         for fish in &mut state.fish {
-            let growth = fish_growth(
-                fish.capacity,
-                fish.stock,
-                fish.remainder,
-                i64::from(state.config.fish_growth_percent_per_year),
-                365,
-            );
-            fish.stock += growth.grown;
-            fish.grown += growth.grown;
-            fish.remainder = growth.remainder;
-            state.fish_kcal += growth.grown;
-            state.totals.fish_grown_kcal += growth.grown;
-            state.today.fish_grown_kcal += growth.grown;
+            let grown = grow_lake(&state.config, fish, minute);
+            state.fish_kcal += grown;
+            state.totals.fish_grown_kcal += grown;
+            state.today.fish_grown_kcal += grown;
             events.push(ValleyEvent::FishRegrowth(FishRegrowthEvent {
                 minute,
                 body_id: fish.body_id,
-                kcal: growth.grown,
-                remainder: growth.remainder,
+                kcal: grown,
+                remainder: fish.remainder,
             }));
         }
 
         hares_at_midnight(state, minute);
         deer_at_midnight(state, minute);
+        ducks_at_midnight(state, minute);
         hunters_at_midnight(state, minute);
 
         // Midnight lifecycle: growth, illness deaths, births due, conceptions.

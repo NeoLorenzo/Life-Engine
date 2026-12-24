@@ -4,8 +4,10 @@
 use crate::body::TIME_UNITS_PER_MINUTE;
 use crate::config::ValleyConfig;
 use crate::cooking::Structure;
+use crate::food::FoodByKind;
 use crate::huts::Tier;
 use crate::nature::{EnergyRates, PersonNature};
+use crate::nets::SetKind;
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 
 /// Task kinds corresponding 1:1 to TypeScript `TaskKind`.
@@ -35,6 +37,8 @@ pub enum TaskKind {
     Build,
     /// Building a trap, setting it again, or skinning what is in it.
     Trap,
+    /// Taking the eggs out of a nest.
+    Tend,
     /// Scraping or softening the skin of a hare.
     Skins,
     /// Striking a flake off a stone.
@@ -43,6 +47,8 @@ pub enum TaskKind {
     Strip,
     /// Rolling strips or nettle fibre into cord.
     Twist,
+    /// Pounding acorns by the water and rinsing the bitterness out of them.
+    Leach,
     /// Cutting a pole for a spear, or working one into a spear.
     Shape,
     /// Keeping still and hidden for animals, or bending over the ground for a lost trail.
@@ -86,6 +92,19 @@ pub enum ActionReason {
     WaitingForRegrowth,
     Foraging,
     GatheringNuts,
+    /// Digging up burdock, or pulling reedmace out of the mud, for the roots.
+    DiggingRoots,
+    PickingMushrooms,
+    TakingEggs,
+    /// Weaving a basket trap, or knotting a net or nooses.
+    Making(SetKind),
+    GoingToSet(SetKind),
+    Setting(SetKind),
+    /// Going to see what is in what they have standing in the water.
+    CheckingSets,
+    Emptying(SetKind),
+    /// Down with something they ate, and fit for nothing but to lie by the fire.
+    BeingIll,
     Fishing,
     Gathering,
     SeekingFood,
@@ -118,6 +137,10 @@ pub enum ActionReason {
     GoingHomeToPractise,
     FetchingAStoneToPractise,
     GatheringNutsForTheStore,
+    /// Picking up acorns to make them sweet and put them by.
+    GatheringAcorns,
+    TakingAcornsToTheWater,
+    LeachingAcorns,
     TakingNutsHomeToStore,
     EatingFromTheStore,
     GoingHomeToEatFromTheStore,
@@ -247,14 +270,7 @@ pub struct RateChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Load {
     pub wood: Kg,
-    pub berries_kcal: Kcal,
-    pub nuts_kcal: Kcal,
-    pub fish_kcal: Kcal,
-    pub dried_fish_kcal: Kcal,
-    pub hare_kcal: Kcal,
-    pub venison_kcal: Kcal,
-    pub dried_hare_kcal: Kcal,
-    pub dried_venison_kcal: Kcal,
+    pub food: FoodByKind,
     pub log: i32,
     /// Sheets of bark, as the length of strip they would have made.
     pub bark: Cm,
@@ -336,14 +352,7 @@ pub struct TaskActor<'a> {
     pub water_time_remainder: i64,
     pub carried_wood: Kg,
     pub trip_wood: Kg,
-    pub berries_kcal: Kcal,
-    pub nuts_kcal: Kcal,
-    pub fish_kcal: Kcal,
-    pub dried_fish_kcal: Kcal,
-    pub hare_kcal: Kcal,
-    pub venison_kcal: Kcal,
-    pub dried_hare_kcal: Kcal,
-    pub dried_venison_kcal: Kcal,
+    pub food: FoodByKind,
     pub log: i32,
     pub bark: Cm,
     pub leaves: Kg,
@@ -405,14 +414,7 @@ pub fn food_kg(config: &ValleyConfig, berries_kcal: Kcal, nuts_kcal: Kcal, fish_
 pub fn load_of(actor: &TaskActor<'_>) -> Load {
     Load {
         wood: actor.trip_wood.min(actor.carried_wood),
-        berries_kcal: actor.berries_kcal,
-        nuts_kcal: actor.nuts_kcal,
-        fish_kcal: actor.fish_kcal,
-        dried_fish_kcal: actor.dried_fish_kcal,
-        hare_kcal: actor.hare_kcal,
-        venison_kcal: actor.venison_kcal,
-        dried_hare_kcal: actor.dried_hare_kcal,
-        dried_venison_kcal: actor.dried_venison_kcal,
+        food: actor.food,
         log: actor.log,
         bark: actor.bark,
         leaves: actor.leaves,
@@ -423,17 +425,29 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
 /// Total carried load in whole kilograms (`forager.ts:loadKg`).
 #[inline]
 pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
-    // Dried food and meat as the fresh fish that weighs the same.
-    let dried = |kcal: Kcal| i64::from(kcal.0) * i64::from(config.dried_weight_per_mille.0) / 1_000;
-    let hare = i64::from(load.hare_kcal.0) + dried(load.dried_hare_kcal);
-    let venison = i64::from(load.venison_kcal.0) + dried(load.dried_venison_kcal);
-    let fish = i64::from(load.fish_kcal.0)
-        + dried(load.dried_fish_kcal)
-        + hare * i64::from(config.fish_kcal_per_kg.0) / i64::from(config.hare_kcal_per_kg.0)
-        + venison * i64::from(config.fish_kcal_per_kg.0) / i64::from(config.venison_kcal_per_kg.0);
-    let fish = Kcal(fish as i32);
+    // Everything but berries and nuts as the fresh fish that weighs the same.
+    let food = &load.food;
+    let dried = |kcal: i64| kcal * i64::from(config.dried_weight_per_mille.0) / 1_000;
+    let as_fish =
+        |kcal: i64, per_kg: Kcal| kcal * i64::from(config.fish_kcal_per_kg.0) / i64::from(per_kg.0);
+    let hare = food.hare + food.cooked_hare + dried(food.dried_hare);
+    let venison = food.venison + food.cooked_venison + dried(food.dried_venison);
+    let roots = food.roots + food.cooked_roots + dried(food.dried_roots);
+    let duck = food.duck + food.cooked_duck + dried(food.dried_duck);
+    let fish = food.fish
+        + food.cooked_fish
+        + dried(food.dried_fish)
+        + as_fish(hare, config.hare_kcal_per_kg)
+        + as_fish(venison, config.venison_kcal_per_kg)
+        + as_fish(roots, config.wild.root_kcal_per_kg)
+        + as_fish(food.acorns, config.wild.acorn_kcal_per_kg)
+        + as_fish(food.sweet_acorns, config.wild.meal_kcal_per_kg)
+        + as_fish(food.mushrooms, config.wild.mushroom_kcal_per_kg)
+        + as_fish(duck, config.ducks.kcal_per_kg())
+        + as_fish(food.eggs, config.ducks.egg_kcal_per_kg());
+    let (berries, nuts) = (Kcal(food.berries as i32), Kcal(food.nuts as i32));
     Kg(load.wood.0
-        + food_kg(config, load.berries_kcal, load.nuts_kcal, fish).0
+        + food_kg(config, berries, nuts, Kcal(fish as i32)).0
         + load.log * config.log_kg.0
         + (load.bark.0 + config.bark_cm_per_kg.0 - 1) / config.bark_cm_per_kg.0
         + load.leaves.0
@@ -518,9 +532,11 @@ pub fn task_rates(
         | TaskKind::Lay
         | TaskKind::Tidy
         | TaskKind::Trap
+        | TaskKind::Tend
         | TaskKind::Skins
         | TaskKind::Knap
         | TaskKind::Twist
+        | TaskKind::Leach
         | TaskKind::Shape
         | TaskKind::Throw
         | TaskKind::Butcher => rates.make_kcal_per_hour,
@@ -694,14 +710,7 @@ mod tests {
             water_time_remainder: 0,
             carried_wood: Kg(0),
             trip_wood: Kg(0),
-            berries_kcal: Kcal(0),
-            nuts_kcal: Kcal(0),
-            fish_kcal: Kcal(0),
-            dried_fish_kcal: Kcal(0),
-            hare_kcal: Kcal(0),
-            venison_kcal: Kcal(0),
-            dried_hare_kcal: Kcal(0),
-            dried_venison_kcal: Kcal(0),
+            food: FoodByKind::default(),
             log: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,
@@ -756,9 +765,9 @@ mod tests {
         actor.carried_wood = Kg(4);
         actor.trip_wood = Kg(9);
         actor.log = 1;
-        actor.berries_kcal = Kcal(1_200);
-        actor.nuts_kcal = Kcal(2_500);
-        actor.fish_kcal = Kcal(600);
+        actor.food.berries = 1_200;
+        actor.food.nuts = 2_500;
+        actor.food.fish = 600;
 
         let load = load_of(&actor);
         assert_eq!(load.wood, Kg(4));

@@ -211,10 +211,12 @@ fn old_grievances_hold_someone_back_until_they_starve() {
 #[test]
 fn nobody_goes_to_a_camp_they_do_not_know_of() {
     let mut s = camp_and_loner(4, 60_000);
-    s.config.sight_radius_cm = Cm(50_000);
+    s.config.sight_radius_cm = Cm(20_000);
     s.foragers[0].memory.known_flags.clear();
     reserves(&mut s, 0, STARVING);
     assert_eq!(run(&mut s, 0, 5), []);
+    // Nor have they come within sight of it while looking for food.
+    assert!(s.foragers[0].memory.known_flags.is_empty());
 }
 
 /// `id` makes up a second camp at `flag`, which person 0 knows of as well.

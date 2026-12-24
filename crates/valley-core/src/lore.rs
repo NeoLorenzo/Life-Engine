@@ -7,7 +7,7 @@
 //! call to [`wonder`] where someone's situation could give them the idea, and what watching a task
 //! shows in [`shown_by`]. Whatever does the thing asks `person.knows(skill)` first.
 
-use crate::calendar::is_daylight;
+use crate::calendar::{day_of_year, is_daylight, window_days};
 use crate::config::ValleyConfig;
 use crate::cooking::{Structure, by_hand_per_hour};
 use crate::cord::{hands_full, stick_load};
@@ -27,6 +27,7 @@ use crate::tasks::{ActionReason, TaskKind, TaskRecord};
 use crate::units::{Cm, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::weapons::Craft;
+use crate::year::in_a_day;
 
 /// Something people can know how to do. Each comes after what it needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -64,13 +65,25 @@ pub enum Skill {
     Bow,
     Arrows,
     Shooting,
+    /// A stick with a hardened point, to dig with.
+    DiggingStick,
+    /// Pounding acorns and rinsing them until they are no longer bitter.
+    Leaching,
+    /// Telling the mushrooms that make people ill from the rest.
+    Mushrooms,
+    /// Weaving a trap for fish of hazel rods.
+    Baskets,
+    /// Knotting cord into a net.
+    Nets,
+    /// Tying nooses along the shore for ducks.
+    Nooses,
 }
 
 /// The skill of making an axe by each technique, in the order of `config.axe_techniques`.
 pub const AXES: [Skill; 3] = [Skill::FlakedAxe, Skill::TranchetAxe, Skill::GroundAxe];
 
 impl Skill {
-    pub const COUNT: usize = 24;
+    pub const COUNT: usize = 30;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Fire,
         Self::FishSpear,
@@ -96,18 +109,26 @@ impl Skill {
         Self::Bow,
         Self::Arrows,
         Self::Shooting,
+        Self::DiggingStick,
+        Self::Leaching,
+        Self::Mushrooms,
+        Self::Baskets,
+        Self::Nets,
+        Self::Nooses,
     ];
 
     /// What someone has to know before this can occur to them, or be shown to them.
     pub const fn needs(self) -> &'static [Self] {
         match self {
-            Self::Fire | Self::Flakes => &[],
+            Self::Fire | Self::Flakes | Self::Leaching | Self::Mushrooms => &[],
             // The point is hardened in the fire.
-            Self::FishSpear | Self::Spit => &[Self::Fire],
-            Self::Bark | Self::Traps | Self::SoftSkins => &[Self::Flakes],
+            Self::FishSpear | Self::Spit | Self::DiggingStick => &[Self::Fire],
+            Self::Bark | Self::Traps | Self::SoftSkins | Self::Baskets => &[Self::Flakes],
             Self::Cord | Self::Rack | Self::Floor => &[Self::Flakes, Self::Bark],
             Self::Crib => &[Self::Flakes, Self::Bark, Self::Floor],
-            Self::Tray | Self::Strap => &[Self::Flakes, Self::Bark, Self::Cord],
+            Self::Tray | Self::Strap | Self::Nets | Self::Nooses => {
+                &[Self::Flakes, Self::Bark, Self::Cord]
+            }
             Self::FlakedAxe | Self::TranchetAxe | Self::GroundAxe => {
                 &[Self::Flakes, Self::Bark, Self::Cord]
             }
@@ -176,6 +197,12 @@ impl Skill {
             Self::Bow => "making a bow",
             Self::Arrows => "making arrows",
             Self::Shooting => "shooting with a bow",
+            Self::DiggingStick => "digging with a stick",
+            Self::Leaching => "making acorns sweet",
+            Self::Mushrooms => "telling mushrooms apart",
+            Self::Baskets => "weaving fish traps",
+            Self::Nets => "knotting nets",
+            Self::Nooses => "snaring ducks",
         }
     }
 
@@ -190,6 +217,7 @@ impl Skill {
             Structure::Tray => Self::Tray,
             Structure::Strap => Self::Strap,
             Structure::Spear => Self::FishSpear,
+            Structure::DiggingStick => Self::DiggingStick,
         }
     }
 
@@ -237,7 +265,8 @@ impl SkillSet {
     }
 }
 
-/// How readily a skill is found out and passed on, for someone of average openness.
+/// How readily a skill is found out and passed on, for someone of average openness in a year of 365
+/// days. An hour counts for more in a shorter one: see [`crate::year`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SkillRule {
     /// Chance of the idea in one hour, one night or one occasion of what suggests it.
@@ -282,6 +311,12 @@ pub const SKILL_RULES: [SkillRule; Skill::COUNT] = [
     rule(10_000, 100, 50),  // Bow: for each hour of work on wood or cord
     rule(100_000, 200, 100), // Arrows: the same, once they know of the bow
     rule(0, 300, 0),        // Shooting: comes from trying a bow, and nobody learns it from talk
+    rule(20_000, 300, 200), // DiggingStick: for each hour of digging with the hands
+    rule(1_000, 300, 200),  // Leaching: for each time they come past acorns on the ground
+    rule(50_000, 300, 200), // Mushrooms: for each meal of them, and five times that if it made them ill
+    rule(3_000, 200, 100),  // Baskets: for each hour of fishing
+    rule(3_000, 100, 50),   // Nets: for each hour of twisting cord, by those who fish
+    rule(1_000, 300, 200),  // Nooses: for each time they come past ducks
 ];
 
 /// How someone came by a skill.
@@ -533,6 +568,7 @@ pub(crate) fn occurs_to(
         return false;
     }
     let chance = i64::from(ease) * i64::from(person.nature.openness_invent.0.max(0)) * amount;
+    let chance = in_a_day(&state.config, chance);
     let mut rng = RngStream::for_substream(
         state.config.seed,
         StreamKind::Idea {
@@ -594,6 +630,14 @@ pub(crate) fn on_the_way(
     if !state.foragers[id].knows(Skill::Flakes) && passes(state, way, PlaceKind::StoneOutcrop) {
         wonder(state, id, Skill::Flakes, ONE, minute, events);
     }
+    // Those that lay in a puddle are not as bitter as the rest.
+    let season = window_days(state.config.days_per_year, state.config.wild.acorn_season);
+    if day_of_year(&state.config, minute) >= season.0
+        && !state.foragers[id].knows(Skill::Leaching)
+        && passes(state, way, PlaceKind::Oak)
+    {
+        wonder(state, id, Skill::Leaching, ONE, minute, events);
+    }
 }
 
 /// Work that somebody does with wood and that may bring them to a pointed pole.
@@ -602,6 +646,12 @@ const fn is_woodwork(kind: TaskKind) -> bool {
         kind,
         TaskKind::Trap | TaskKind::Build | TaskKind::Cut | TaskKind::Make | TaskKind::Strip
     )
+}
+
+/// Whether `task` is digging in the ground, where a stick is of use.
+fn digs(state: &ValleyState, task: &TaskRecord) -> bool {
+    let kind = task.place_id.and_then(|p| state.layout.places.kind.get(p));
+    task.kind == TaskKind::Pick && kind == Some(&PlaceKind::Burdock)
 }
 
 /// What the task `id` has just done, and how it went, may suggest to them.
@@ -626,10 +676,20 @@ pub(crate) fn after_task(
     if on_wood {
         wonder(state, id, Skill::Spear, hours, minute, events);
     }
+    if task.kind == TaskKind::Fish {
+        wonder(state, id, Skill::Baskets, hours, minute, events);
+    }
+    // Whoever knows how fish push through reeds may see what cord crossed over cord would do.
+    if task.kind == TaskKind::Twist && !state.foragers[id].fish_memory.is_empty() {
+        wonder(state, id, Skill::Nets, hours, minute, events);
+    }
     let person = &state.foragers[id];
     match task.kind {
         TaskKind::Fish if !person.spears_fish() => {
             wonder(state, id, Skill::FishSpear, hours, minute, events);
+        }
+        TaskKind::Pick if digs(state, task) && person.digging_stick.is_none() => {
+            wonder(state, id, Skill::DiggingStick, hours, minute, events);
         }
         TaskKind::Cook if task.production_per_hour <= by_hand_per_hour(&state.config) => {
             wonder(state, id, Skill::Spit, hours, minute, events);
@@ -699,12 +759,23 @@ fn shown_by(state: &ValleyState, person: &Forager, task: &TaskRecord) -> Option<
     let skill = match task.kind {
         TaskKind::Fish if person.spears_fish() => Skill::FishSpear,
         TaskKind::Cook if task.production_per_hour > by_hand_per_hour(&state.config) => Skill::Spit,
+        TaskKind::Pick if digs(state, task) && person.digging_stick.is_some() => {
+            Skill::DiggingStick
+        }
+        TaskKind::Pick if task.reason == ActionReason::PickingMushrooms => Skill::Mushrooms,
         TaskKind::Knap => Skill::Flakes,
         TaskKind::Strip => Skill::Bark,
         TaskKind::Twist => Skill::Cord,
+        TaskKind::Leach => Skill::Leaching,
         TaskKind::Hang => Skill::Rack,
         TaskKind::Make => AXES[task.technique?],
         TaskKind::Trap => Skill::Traps,
+        TaskKind::Tend => match task.reason {
+            ActionReason::Making(what)
+            | ActionReason::Setting(what)
+            | ActionReason::Emptying(what) => what.skill(),
+            _ => return None,
+        },
         TaskKind::Skins => skin_work_of(task.reason).map(|_| Skill::SoftSkins)?,
         TaskKind::Shape => match Craft::of(task.reason)? {
             Craft::Pole | Craft::Spear => Skill::Spear,
@@ -825,7 +896,8 @@ fn lesson(
         }
         None => return,
     };
-    if !rng.chance_in((i64::from(per_mille.0) * minutes) as u64, 60_000) {
+    let chance = in_a_day(config, i64::from(per_mille.0) * minutes);
+    if !rng.chance_in(chance as u64, 60_000) {
         return;
     }
     let child = to.nature.work_per_mille.0 < 1_000;
@@ -940,6 +1012,39 @@ mod tests {
             e,
             ValleyEvent::Skill(s) if s.first && s.how == How::Invented && s.from.is_none()
         )));
+    }
+
+    #[test]
+    fn as_much_is_thought_of_and_learned_by_the_same_age_in_a_year_of_any_length() {
+        let mut state = quick();
+        state.config.skill_rules[Skill::Flakes as usize].idea_per_million = 100_000;
+        state.config.skill_rules[Skill::Flakes as usize].seen_per_mille = PerMille(100);
+        learn(
+            &mut state,
+            0,
+            Skill::Flakes,
+            How::Invented,
+            None,
+            Minute(0),
+            &mut Vec::new(),
+        );
+        let knapping = at(&state, TaskKind::Knap, ActionReason::Satiated);
+        // One occasion and one hour beside someone a day, for 40 years.
+        for days_per_year in [90, 180, 365] {
+            state.config.days_per_year = days_per_year;
+            let (mut ideas, mut lessons) = (0, 0);
+            for day in 1..=40 * i64::from(days_per_year) {
+                let now = Minute::from_days(day);
+                ideas += i32::from(occurs_to(&state, 1, Skill::Flakes, ONE, now));
+                state.foragers[2].birth_minute = Minute(now.0 - (1 << 24));
+                lesson(&mut state, 0, &knapping, 2, 60, now, &mut Vec::new());
+                lessons += i32::from(state.foragers[2].knows(Skill::Flakes));
+                state.foragers[2].lore = state.foragers[1].lore.clone();
+            }
+            for found in [ideas, lessons] {
+                assert!((found - 1_460).abs() < 150, "{days_per_year}: {found}");
+            }
+        }
     }
 
     #[test]

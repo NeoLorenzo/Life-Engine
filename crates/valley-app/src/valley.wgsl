@@ -609,6 +609,11 @@ const FIRST_BUSH: f32 = 3.0;
 const BERRY: f32 = 4.0;
 const WOOD_PILE: f32 = 5.0;
 const STONE: f32 = 6.0;
+const BURDOCK: f32 = 7.0; // and reedmace, 8
+const ACORNS: f32 = 9.0;
+const MUSHROOMS: f32 = 10.0;
+const HEAPS: f32 = 24.0; // of acorns under one oak
+const CAPS: f32 = 18.0; // mushrooms of a patch
 const SIDE_M: f32 = 0.4;
 const LOGS: f32 = 3.0;
 const STICKS: f32 = 16.0;
@@ -632,6 +637,9 @@ fn part_shown(mat_kind: f32, plant: PlantIn) -> bool {
     if (mat_kind > 3.5 && mat_kind < 4.5) {
         let ripe = u.bush_leaf[u32(look - FIRST_BUSH) & 1u].w > 0.5;
         return ripe && left >= (mat_kind - 4.0) * 2.0;
+    }
+    if (look >= BURDOCK) {
+        return left >= fract(mat_kind) * 2.0;
     }
     return true;
 }
@@ -671,7 +679,7 @@ fn ground_point(plant: PlantIn, i: u32) -> f32 {
 /// Rise of the ground per metre of the mesh at a vertex, for things that hug it.
 fn ground_slope(in: ModelIn, plant: PlantIn) -> vec2<f32> {
     let look = floor(plant.shape.w);
-    if (look != BERRY && look != STONE) {
+    if (look != BERRY && look != STONE && look != BURDOCK && look < ACORNS) {
         return vec2<f32>(0.0);
     }
     let x = select(-ground_point(plant, 1u), ground_point(plant, 0u), in.pos.x > 0.0);
@@ -691,7 +699,12 @@ fn ground_rise(in: ModelIn, plant: PlantIn) -> f32 {
         let pieces = select(LOGS, STICKS, look == WOOD_PILE);
         return ground_point(plant, 2u * u32(nth * pieces) + u32(in.mat_kind >= 8.0));
     }
-    return dot(ground_slope(in, plant), in.pos.xz);
+    let rise = dot(ground_slope(in, plant), in.pos.xz);
+    if (look >= ACORNS) {
+        let each = select(HEAPS, CAPS, look == MUSHROOMS);
+        return rise + ground_point(plant, 4u + u32(nth / 0.45 * each));
+    }
+    return rise;
 }
 
 fn plant_world(in: ModelIn, plant: PlantIn) -> vec3<f32> {
@@ -719,13 +732,16 @@ fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
     out.world_pos = plant_world(in, plant);
     out.clip_pos = u.view_proj * vec4<f32>(out.world_pos, 1.0);
     out.normal = normalize(vec3<f32>(c * n.x + s * n.z, n.y, c * n.z - s * n.x));
+    let look = floor(plant.shape.w);
     out.mat_kind = select(in.mat_kind, 0.0, in.mat_kind > 6.5);
+    if (look >= BURDOCK) {
+        out.mat_kind = floor(in.mat_kind);
+    }
     out.foliage = 0.0;
     var color = in.color;
-    let look = floor(plant.shape.w);
     let tint = (plant.shape.w - look) / 0.9;
     if (in.mat_kind > 2.5 && in.mat_kind < 3.5 && look >= FIRST_BUSH) {
-        color = color * u.bush_leaf[u32(look - FIRST_BUSH) & 1u].xyz * (0.92 + 0.16 * tint);
+        color = color * u.bush_leaf[select(0u, 1u, look == BERRY)].xyz * (0.92 + 0.16 * tint);
         out.foliage = 1.0;
     } else if (in.mat_kind > 2.5 && in.mat_kind < 3.5) {
         // No two trees turn at quite the same time.

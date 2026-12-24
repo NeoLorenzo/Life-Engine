@@ -9,6 +9,7 @@ use valley_core::deer::{Antlers, Deer, Doing, GROUND_RADIUS_CM, Herd, Species, w
 use valley_core::engine::{ValleyState, ValleyWorkspace, advance_valley_with_cache, valley_digest};
 use valley_core::geometry::distance;
 use valley_core::invariants::check_valley_invariants;
+use valley_core::lore::{Skill, SkillSet};
 use valley_core::mesh::{mesh_height, plane_height, triangle_at, walkable_at};
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 
@@ -281,14 +282,11 @@ fn deer_drink_with_the_water_before_them() {
 
 #[test]
 fn no_deer_stands_in_deep_water_in_a_plant_or_in_a_hut() {
-    // People who can build from the start, so that there are huts whoever has which idea.
-    let mut s = create_valley(
-        ValleyConfig {
-            seed: 3,
-            ..ValleyConfig::default()
-        }
-        .skilled(),
-    )
+    let mut s = create_valley(ValleyConfig {
+        seed: 3,
+        founder_skills: SkillSet::of(&[Skill::Fire, Skill::Flakes, Skill::Bark, Skill::LeanTo]),
+        ..ValleyConfig::default()
+    })
     .expect("create valley");
     let mut workspace = ValleyWorkspace::new();
     let mut huts = 0;
@@ -542,6 +540,8 @@ fn deer_change_nothing_for_people_yet() {
             ..ValleyConfig::default()
         })
         .expect("create valley");
+        // Nobody thinks of hunting in those days.
+        s.config.skill_rules[Skill::Hunting as usize].idea_per_million = 0;
         go_on(&mut s, &mut ValleyWorkspace::new(), 6);
         assert_eq!(s.deer.list.is_empty(), per_km2 == 0);
         let digest = valley_digest(&s);

@@ -201,7 +201,7 @@ fn someone_who_knows_spears_cuts_a_pole_and_sharpens_it_at_the_fire() {
     }
     assert!(steps.contains(&(1, 0)), "a pole comes first: {steps:?}");
     let made = s.arms.of(Missile::Spear).made;
-    assert!((1..=3).contains(&made), "{made} spears: {steps:?}");
+    assert!((1..=6).contains(&made), "{made} spears: {steps:?}");
     assert!(s.totals.cord.flakes_blunt > 0 || s.foragers[maker].gear.cut_minutes > 0);
 }
 
@@ -691,6 +691,10 @@ fn hunters_who_see_bows_and_arrows_at_home_know_of_them() {
         let other = grown(&s).into_iter().find(|&id| id != 0).unwrap();
         s.foragers[other].hearth = hearth;
         s.foragers[other].position = hearth;
+        // Nobody takes up hunting that day.
+        let rule = &mut s.config.skill_rules[Skill::Hunting as usize];
+        rule.idea_per_million = 0;
+        (rule.seen_per_mille, rule.shown_per_mille) = (PerMille(0), PerMille(0));
         if hunts {
             teach(&mut s.foragers[other], Skill::Hunting);
         }

@@ -47,6 +47,14 @@ pub fn store_kcal(store: &[FoodLot]) -> i64 {
     carried_kcal(store)
 }
 
+/// Nuts in their shells, in kcal, that someone who gathers and cracks `nut_rate` in an hour gathers
+/// for the store. Those are cracked when they are eaten.
+pub(crate) fn unshelled_per_hour(config: &ValleyConfig, nut_rate: i32) -> i32 {
+    let whole = i64::from(config.nut_kcal_per_hour.0);
+    let cracks = i64::from(config.store_kcal_per_hour.0);
+    (i64::from(nut_rate) * cracks / (cracks - whole).max(1)) as i32
+}
+
 /// Food a person plans to store from `minute` until the next berry season, plus a share of a year
 /// kept against a bad harvest that grows with neuroticism (`reserve_days`), scaled by body weight,
 /// conscientiousness, and optional family daily kcal need (`family_kcal`):
@@ -186,7 +194,7 @@ pub const fn last_midnight(minute: Minute) -> Minute {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::FoodKind;
+    use crate::food::{FoodKind, shelf_life_of};
     use crate::units::{Cm, Kcal};
 
     const NUT_DAY: i64 = 12;
@@ -303,7 +311,7 @@ mod tests {
         assert!(taken.lots.iter().all(|lot| lot.from_store));
         assert_eq!(store_kcal(&store), 2_500);
 
-        let spoils_at = Minute(20 + i64::from(c.nut_shelf_life_hours) * 60);
+        let spoils_at = Minute(20 + i64::from(shelf_life_of(&c, FoodKind::Nuts)) * 60);
         assert_eq!(spoil_store(&c, &mut store, spoils_at), 2_500);
         assert!(store.is_empty());
         assert_eq!(last_midnight(Minute(1_445)), Minute(1_440));

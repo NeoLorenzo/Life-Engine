@@ -24,6 +24,7 @@ const HARES_STREAM_SALT: u32 = 0x4841_5245;
 const DEER_LAND_STREAM_SALT: u32 = 0x4445_4c41;
 const DEER_STREAM_SALT: u32 = 0x4445_4552;
 const TRAPS_STREAM_SALT: u32 = 0x5452_4150;
+const SETS_STREAM_SALT: u32 = 0x5345_5453;
 const TRAP_IDEA_STREAM_SALT: u32 = 0x5452_4944;
 const FISH_STREAM_SALT: u32 = 0x4649_5348;
 const FISH_SIZE_STREAM_SALT: u32 = 0x4653_495a;
@@ -37,6 +38,9 @@ const WOUND_STREAM_SALT: u32 = 0x574f_554e;
 const STALK_STREAM_SALT: u32 = 0x5354_414c;
 const TRAIL_STREAM_SALT: u32 = 0x5452_4c53;
 const BREAKS_STREAM_SALT: u32 = 0x4252_4b53;
+const WILD_PLANTS_STREAM_SALT: u32 = 0x5749_4c44;
+const POISON_STREAM_SALT: u32 = 0x504f_4953;
+const DUCKS_STREAM_SALT: u32 = 0x4455_434b;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
 #[inline]
@@ -167,6 +171,10 @@ pub enum StreamKind {
     Traps {
         minute: Minute,
     },
+    /// What gets into the baskets, nets and nooses in the water.
+    Sets {
+        minute: Minute,
+    },
     TrapIdea {
         minute: Minute,
         forager_id: u32,
@@ -231,6 +239,17 @@ pub enum StreamKind {
         minute: Minute,
         forager_id: u32,
     },
+    /// What happens among the ducks in a night. Day 0 is also for those there at the start.
+    Ducks {
+        day: u32,
+    },
+    /// Whether the mushrooms somebody ate will kill them.
+    Poison {
+        minute: Minute,
+        forager_id: u32,
+    },
+    /// Where the plants of `wild_foods.rs` stand.
+    WildPlants,
 }
 
 #[inline]
@@ -285,6 +304,9 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         StreamKind::Traps { minute } => {
             mix_seed(root ^ TRAPS_STREAM_SALT ^ mix_seed(minute_person_tag(minute, 0)))
         }
+        StreamKind::Sets { minute } => {
+            mix_seed(root ^ SETS_STREAM_SALT ^ mix_seed(minute_person_tag(minute, 0)))
+        }
         StreamKind::TrapIdea { minute, forager_id } => {
             mix_seed(root ^ TRAP_IDEA_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
         }
@@ -336,6 +358,13 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         StreamKind::Trail { minute, forager_id } => {
             mix_seed(root ^ TRAIL_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
         }
+        StreamKind::Ducks { day } => {
+            mix_seed(root ^ DUCKS_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
+        }
+        StreamKind::Poison { minute, forager_id } => {
+            mix_seed(root ^ POISON_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::WildPlants => mix_seed(root ^ WILD_PLANTS_STREAM_SALT),
     };
     normalize_seed(mixed)
 }

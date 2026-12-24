@@ -34,7 +34,8 @@ second approval. Choices made on the way are marked **Choice**.
 - **Agent Boundary (`LocalView`):** what is missing in the roof they live under, and the unused
   shelters within sight of where they stand. Nobody knows of a shelter they cannot see.
 - **Config & Anchoring:** `hut_fall_per_mille` (100, 900, 500): share of poles or ties below which it
-  falls. `hut_mend_minutes` (30): work besides the parts themselves, `Anchor::Day`. Lifetimes: `hut_days`, `bark_hut_days`, `post_house_days`, all `Anchor::Day`.
+  falls. `hut_mend_minutes` (30): work besides the parts themselves, `Anchor::Day`. Lifetimes: `hut_days`,
+  `bark_hut_days`, `post_house_days`, in natural days, `Anchor::Year` ([Same time](DELTA_SPEC_SAME_TIME.md)).
 - **Clock & Streams:** the midnight pass. No chance, so no new stream.
 - **Conservation & Invariants:** every kilo of wood that rots or is cleared goes to `left_wood`, ties
   to `ties_gone`, bark to `strips_lost`, logs to `rotted_logs`. Nothing is put in that nobody brought.

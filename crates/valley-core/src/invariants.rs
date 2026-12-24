@@ -27,7 +27,6 @@ use crate::tales::tale_violations;
 use crate::tasks::TaskKind;
 use crate::ties::tie_violations;
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
-use crate::view::PlaceKind;
 use crate::wading::{in_water, wades};
 use crate::ways::way_violations;
 
@@ -43,6 +42,9 @@ pub enum InvariantKind {
     StoneStockConservation,
     HareConservation,
     DeerConservation,
+    DuckConservation,
+    /// Baskets, nets and nooses, and what they caught.
+    SetConservation,
     HuntingConservation,
     CordConservation,
     StructuralBounds,
@@ -330,12 +332,14 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         + body_kcal
         + carried_total_kcal
         + stored_total_kcal
-        + hanging_kcal;
+        + hanging_kcal
+        + state.sets.held_kcal();
     let energy_diff = (state.totals.initial_kcal
         + state.totals.regrown_kcal
         + state.totals.fish_grown_kcal
         + state.totals.hare_kcal
-        + state.totals.venison_kcal)
+        + state.totals.venison_kcal
+        + state.totals.duck_kcal)
         - (end_energy_total
             + state.totals.metabolized_kcal
             + state.totals.lost_kcal
@@ -389,6 +393,13 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         violations.push(InvariantViolation::new(
             InvariantKind::StructuralBounds,
             format!("valley spears do not add up: {spears:?}"),
+        ));
+    }
+    let sticks = state.totals.digging_sticks;
+    if sticks.made != crate::digging::held(&state.foragers) + sticks.gone {
+        violations.push(InvariantViolation::new(
+            InvariantKind::StructuralBounds,
+            format!("valley digging sticks do not add up: {sticks:?}"),
         ));
     }
     let told = tale_violations(state)
@@ -469,6 +480,18 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     for fault in state.deer.faults(config, state.minute) {
         violations.push(InvariantViolation::new(
             InvariantKind::DeerConservation,
+            fault,
+        ));
+    }
+    for fault in state.ducks.faults() {
+        violations.push(InvariantViolation::new(
+            InvariantKind::DuckConservation,
+            fault,
+        ));
+    }
+    for fault in crate::nets::set_faults(state) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::SetConservation,
             fault,
         ));
     }
@@ -637,7 +660,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             ));
         }
         let kind = state.layout.places.kind[id];
-        if matches!(kind, PlaceKind::BerryThicket | PlaceKind::HazelThicket) {
+        if kind.bears_food() {
             let cap = state.layout.places.capacity(config, id);
             if state.stocks.food_stock[id] < 0 || state.stocks.food_stock[id] > cap {
                 violations.push(InvariantViolation::new(

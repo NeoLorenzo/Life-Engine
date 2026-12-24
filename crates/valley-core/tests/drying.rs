@@ -168,7 +168,8 @@ fn a_store_loses_less_on_a_floor() {
         end.totals.spoiled_kcal
     };
     let (ground, floor) = (lost(false), lost(true));
-    assert_eq!((ground, floor), (40, 8));
+    // About four days of a real year go by in one of the valley.
+    assert_eq!((ground, floor), (158, 31));
 }
 
 #[test]

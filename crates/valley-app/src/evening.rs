@@ -8,6 +8,7 @@ use valley_core::evenings::{sits_at, sitting_at};
 use valley_core::tales::{Happening, Tale};
 use valley_core::tasks::TaskKind;
 use valley_core::units::Minute;
+use valley_core::view::PlaceKind;
 
 use crate::feed::{Part, say, who};
 use crate::people::{Pose, pulse, resting};
@@ -228,26 +229,39 @@ pub fn on_lap(at: Vec3, facing: Vec3) -> (Vec3, Vec3) {
     (at + facing * 0.24, Vec3::Y.cross(facing))
 }
 
-/// "3 days ago".
-fn ago(minute: Minute, now: Minute) -> String {
+/// "3 days ago", in a valley with years of `year` days.
+fn ago(minute: Minute, now: Minute, year: i32) -> String {
+    let year = i64::from(year.max(1));
     match now.day() - minute.day() {
         ..=0 => "today".to_string(),
         1 => "yesterday".to_string(),
-        n if n < 730 => format!("{n} days ago"),
-        n => format!("{} years ago", n / 365),
+        n if n < 2 * year => format!("{n} days ago"),
+        n => format!("{} years ago", n / year),
+    }
+}
+
+/// What people call the food that they pick at a place.
+fn crop_name(kind: PlaceKind) -> &'static str {
+    match kind {
+        PlaceKind::HazelThicket => "nuts",
+        PlaceKind::Burdock | PlaceKind::Reedmace => "roots",
+        PlaceKind::Oak => "acorns",
+        PlaceKind::Mushrooms => "mushrooms",
+        _ => "berries",
     }
 }
 
 /// What `tale` is about, as something one can tell of.
 pub fn told_of(state: &ValleyState, tale: &Tale, now: Minute) -> Vec<Part> {
-    let when = say(format!(" {}", ago(tale.minute, now)));
+    let when = say(format!(
+        " {}",
+        ago(tale.minute, now, state.config.days_per_year)
+    ));
     let who_did = who(tale.who);
     let mut words = match tale.what {
         Happening::Picked { place, .. } => {
-            let hazel =
-                state.layout.places.kind[place] == valley_core::view::PlaceKind::HazelThicket;
-            let food = if hazel { "nuts " } else { "berries " };
-            vec![say(food), who_did, say(" picked")]
+            let food = crop_name(state.layout.places.kind[place]);
+            vec![say(format!("{food} ")), who_did, say(" picked")]
         }
         Happening::Fished { .. } => vec![say("fish "), who_did, say(" caught")],
         Happening::CutMeat { .. } => vec![say("a deer "), who_did, say(" cut up")],
@@ -307,7 +321,10 @@ impl EveningDetail {
             words.extend([
                 say(", from "),
                 from,
-                say(format!(", {}", ago(h.minute, now))),
+                say(format!(
+                    ", {}",
+                    ago(h.minute, now, state.config.days_per_year)
+                )),
             ]);
             words
         });
@@ -332,6 +349,17 @@ impl EveningDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tale_names_the_food_and_counts_the_years_of_the_valley() {
+        let day = |n: i64| Minute::from_days(n);
+        assert_eq!(ago(day(5), day(100), 90), "95 days ago");
+        assert_eq!(ago(day(5), day(275), 90), "3 years ago");
+        assert_eq!(crop_name(PlaceKind::HazelThicket), "nuts");
+        assert_eq!(crop_name(PlaceKind::Reedmace), "roots");
+        assert_eq!(crop_name(PlaceKind::Oak), "acorns");
+        assert_eq!(crop_name(PlaceKind::Mushrooms), "mushrooms");
+    }
 
     #[test]
     fn people_sit_round_the_fire_facing_it_with_room_between_them() {

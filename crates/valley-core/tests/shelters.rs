@@ -12,12 +12,12 @@ use valley_core::engine::{
 };
 use valley_core::geometry::distance;
 use valley_core::huts::{
-    HelpEvent, Hut, hut_floor_dm2, hut_leaves, hut_minutes, hut_over, hut_ties, hut_wood,
-    settle_places,
+    HelpEvent, Hut, Tier, hut_floor_dm2, hut_leaves, hut_minutes, hut_over, hut_ties, hut_wood,
+    settle_places, stand_days,
 };
 use valley_core::kin::can_walk;
 use valley_core::lifecycle::{deliver, nature_at, set_nature};
-use valley_core::lore::{How, Skill};
+use valley_core::lore::{How, Skill, SkillSet};
 use valley_core::nature::Personality;
 use valley_core::social::{HUT_FIRE_CLEARANCE_CM, HUT_MIN_SPACING_FALLBACK_CM};
 use valley_core::ties::{NO_TIE, Tie, tie_of};
@@ -383,7 +383,7 @@ fn someone_who_is_owed_already_helps_for_food() {
 fn a_shelter_falls_down_in_the_end() {
     let mut s = people(1, spring(), false);
     let hut = give_shelter(&mut s, 0, 1);
-    let last = i64::from(s.config.hut_days) - 1;
+    let last = i64::from(stand_days(&s.config, Tier::LeanTo)) - 1;
     grow_old(&mut s, hut, last);
     // Nobody mends it.
     s.foragers[0].nature.work_per_mille = PerMille(0);
@@ -397,6 +397,7 @@ fn a_shelter_falls_down_in_the_end() {
 fn nobody_settles_on_top_of_a_shelter() {
     let mut s = create_valley(ValleyConfig {
         seed: 20_260_813,
+        founder_skills: SkillSet::of(&[Skill::Fire, Skill::Flakes, Skill::Bark, Skill::LeanTo]),
         ..ValleyConfig::default()
     })
     .expect("create valley");

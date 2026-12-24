@@ -197,7 +197,9 @@ fn young_hares_grow() {
     let s = meadow();
     let mut hare = s.hares.list[0].clone();
     hare.birth = Minute(0);
-    let grams = |day: i64| hare.grams(&s.config, Minute(day * MINUTES_PER_DAY));
+    let year = i64::from(s.config.days_per_year);
+    // By days of a real year.
+    let grams = |day: i64| hare.grams(&s.config, Minute(day * year * MINUTES_PER_DAY / 365));
     assert!(grams(0) >= 80 && grams(0) <= 200);
     assert!(grams(90) > 1_000 && grams(90) < 2_500);
     assert_eq!(grams(400), s.config.hare_grams);

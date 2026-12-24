@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::calendar::day_of;
+use crate::calendar::{day_of, year_start_minute};
 use crate::config::ValleyConfig;
 use crate::cord::cut;
 use crate::engine::{Produced, ValleyEvent, ValleyState};
@@ -15,8 +15,10 @@ use crate::hares::{RunKey, Snare, away_from_line};
 use crate::lore::{How, Skill, learn};
 use crate::rng::{RngStream, StreamKind};
 use crate::tasks::ActionReason;
+use crate::trunks::by_a_trunk;
 use crate::units::{Cm, Kcal, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
+use crate::year::in_a_day;
 
 /// Runs someone keeps in mind to set a trap on.
 const MAX_SIGNS: usize = 8;
@@ -107,15 +109,41 @@ pub struct Trapping {
     /// Nights their traps stood and hares they found in them, in hundredths. Old nights fade.
     pub nights: i64,
     pub caught: i64,
+    /// How often what they knew has faded to half, their first guess with it.
+    pub faded: u32,
+    /// The start of the year in which they learned this.
+    pub year: Minute,
     /// Minutes of work done at a trap that is not finished yet.
     pub work: Option<(PointCm, i64)>,
 }
 
 impl Trapping {
     /// How many hares they expect in 1,000 nights of one trap. Before they have tried it is a
-    /// guess of one in ten nights, more for the open.
-    pub fn expected_per_mille(&self, expected_stock: PerMille) -> i64 {
-        (100 * i64::from(expected_stock.0) + 1_000 * self.caught) / (1_000 + self.nights)
+    /// guess of one in ten nights, more for the open, which counts as ten nights of trapping.
+    /// Hares come and go, so in a new `year` they guess again.
+    pub fn expected_per_mille(&self, expected_stock: PerMille, year: Minute) -> i64 {
+        let (nights, caught, faded) = if self.year == year {
+            (self.nights, self.caught, self.faded)
+        } else {
+            (0, 0, 0)
+        };
+        let guessed = 1_000 >> faded.min(10);
+        (guessed * i64::from(expected_stock.0) / 10 + 1_000 * caught) / (guessed + nights)
+    }
+
+    /// They look at a trap that stood for `nights` since they last did.
+    fn learn(&mut self, nights: i64, caught: bool, year: Minute) {
+        if self.year != year {
+            (self.nights, self.caught, self.faded) = (0, 0, 0);
+            self.year = year;
+        }
+        self.nights += 100 * nights;
+        self.caught += if caught { 100 } else { 0 };
+        while self.nights > 100 * NIGHTS_REMEMBERED {
+            self.nights /= 2;
+            self.caught /= 2;
+            self.faded += 1;
+        }
     }
 }
 
@@ -346,6 +374,8 @@ pub fn notice_signs(
                 || trapping.signs.iter().any(|s| s.run == run)
                 || state.traps.list.iter().any(|t| t.run == run)
                 || !state.hares.use_run(run)
+                // The line goes straight past the trees that people step round.
+                || by_a_trunk(&state.config, &state.layout.places, &state.stocks, at)
             {
                 continue;
             }
@@ -362,6 +392,7 @@ pub fn notice_signs(
                 let nature = &state.foragers[id].nature;
                 let chance = i64::from(state.config.trap_idea_per_mille.0)
                     * i64::from(nature.openness_invent.0);
+                let chance = in_a_day(&state.config, chance);
                 let mut rng = RngStream::for_substream(
                     state.config.seed,
                     StreamKind::TrapIdea {
@@ -429,12 +460,8 @@ pub(crate) fn look_at_traps(state: &mut ValleyState, id: usize, minute: Minute) 
         trap.checked = minute;
         if nights > 0 {
             let trapping = &mut state.foragers[id].trapping;
-            trapping.nights += 100 * nights;
-            trapping.caught += if trap.set { 0 } else { 100 };
-            while trapping.nights > 100 * NIGHTS_REMEMBERED {
-                trapping.nights /= 2;
-                trapping.caught /= 2;
-            }
+            let year = year_start_minute(&state.config, minute);
+            trapping.learn(nights, !trap.set, year);
         }
         return;
     }
@@ -621,4 +648,38 @@ fn build_trap(state: &mut ValleyState, id: usize, minute: Minute) -> bool {
     });
     traps.next_id += 1;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn after(nights: i64, one_in: i64) -> i64 {
+        let mut trapping = Trapping::default();
+        for night in 1..=nights {
+            trapping.learn(1, night % one_in == 0, Minute(0));
+        }
+        trapping.expected_per_mille(PerMille(1_000), Minute(0))
+    }
+
+    #[test]
+    fn people_learn_what_their_traps_really_catch() {
+        assert_eq!(after(0, 1), 100, "a guess before they have tried");
+        assert!((60..=150).contains(&after(400, 10)), "{}", after(400, 10));
+        // Traps that never catch bring nothing, whatever they first hoped for.
+        assert!(after(400, 1_000) < 5, "{}", after(400, 1_000));
+    }
+
+    #[test]
+    fn people_try_traps_again_the_year_after_they_caught_nothing() {
+        let (mut trapping, last, this) = (Trapping::default(), Minute(0), Minute(90));
+        for _ in 0..400 {
+            trapping.learn(1, false, last);
+        }
+        let expected = |t: &Trapping| t.expected_per_mille(PerMille(1_000), this);
+        assert_eq!(expected(&trapping), 100);
+        // And learn from this year alone.
+        trapping.learn(10, false, this);
+        assert_eq!(expected(&trapping), 50);
+    }
 }

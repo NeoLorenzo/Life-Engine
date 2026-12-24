@@ -229,6 +229,8 @@ fn nobody_shows_skills_at_another_fire_after_dark() {
     s.foragers[1].hearth.x.0 = s.foragers[0].hearth.x.0 + 1_000;
     s.foragers[1].hearth.y = s.foragers[0].hearth.y;
     until_dusk(&mut s);
+    // By day neighbours at home do show each other things.
+    run(&mut s, 20);
     for p in &mut s.foragers {
         p.ties.clear();
     }

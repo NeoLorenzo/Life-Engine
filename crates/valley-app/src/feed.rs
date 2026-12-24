@@ -13,6 +13,7 @@ use valley_core::huts::Tier;
 use valley_core::lore::{How, Skill};
 use valley_core::mesh::mesh_height;
 use valley_core::nature::Sex;
+use valley_core::nets::{SetKind, SetNews};
 use valley_core::tasks::ActionReason;
 use valley_core::ties::GiftGood;
 use valley_core::traps::TrapNews;
@@ -386,6 +387,10 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
                     crop(e.harvest.hazel),
                     say(", berries: "),
                     crop(e.harvest.berries),
+                    say(", acorns: "),
+                    crop(e.harvest.acorns),
+                    say(", mushrooms: "),
+                    crop(e.harvest.mushrooms),
                 ],
                 camps: Vec::new(),
                 forager_id: None,
@@ -401,7 +406,7 @@ pub const fn death_icon(cause: DeathCause) -> Icon {
         DeathCause::Starvation => Icon::Starved,
         DeathCause::Dehydration => Icon::Thirst,
         DeathCause::StarvationAndDehydration => Icon::StarvedAndThirst,
-        DeathCause::Illness => Icon::Ill,
+        DeathCause::Illness | DeathCause::Poisoning => Icon::Ill,
     }
 }
 
@@ -414,6 +419,15 @@ const fn structure_icon(what: Structure) -> Icon {
         Structure::Tray => Icon::Tray,
         Structure::Strap => Icon::Strap,
         Structure::Spear => Icon::FishSpear,
+        Structure::DiggingStick => Icon::DiggingStick,
+    }
+}
+
+const fn set_icon(kind: SetKind) -> Icon {
+    match kind {
+        SetKind::Basket => Icon::Basket,
+        SetKind::Net => Icon::Net,
+        SetKind::Nooses => Icon::Duck,
     }
 }
 
@@ -433,6 +447,15 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::GatheringFoodForTheFamily
         | R::TakingFoodHomeToTheFamily => Icon::Berries,
         R::GatheringNuts | R::GatheringNutsForTheStore | R::TakingNutsHomeToStore => Icon::Nut,
+        R::DiggingRoots => Icon::Root,
+        R::PickingMushrooms => Icon::Mushroom,
+        R::BeingIll => Icon::Ill,
+        R::TakingEggs => Icon::Egg,
+        R::Making(kind) | R::GoingToSet(kind) | R::Setting(kind) | R::Emptying(kind) => {
+            set_icon(kind)
+        }
+        R::CheckingSets => Icon::Basket,
+        R::GatheringAcorns | R::TakingAcornsToTheWater | R::LeachingAcorns => Icon::Acorn,
         R::Fishing | R::FishingToDry => Icon::Fish,
         R::Cooking | R::TakingFishHomeToCook | R::FetchingWoodToCook => Icon::Cook,
         R::HangingFish => Icon::Rack,
@@ -619,6 +642,7 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
                     Structure::Tray => " folded a bark tray to carry food in",
                     Structure::Strap => " knotted a strap to carry sticks with",
                     Structure::Spear => " made a fishing spear",
+                    Structure::DiggingStick => " made a digging stick",
                 }),
             ],
         ),
@@ -700,6 +724,11 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             }
             told(Icon::People, &[e.forager_id], text)
         }
+        ValleyEvent::FellIll(e) => told(
+            Icon::Mushroom,
+            &[e.forager_id],
+            vec![who(e.forager_id), say(" fell ill from bad mushrooms")],
+        ),
         ValleyEvent::Trap(e) => {
             let (icon, text) = match e.news {
                 TrapNews::Built => (Icon::Trap, " built a trap for hares"),
@@ -712,6 +741,59 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
                 }
             };
             told(icon, &[e.forager_id], vec![who(e.forager_id), say(text)])
+        }
+        ValleyEvent::Eggs(e) => told(
+            Icon::Egg,
+            &[e.forager_id],
+            vec![
+                who(e.forager_id),
+                say(&match e.eggs {
+                    1 => " took the egg of a duck's nest".to_string(),
+                    n => format!(" took {n} eggs from a duck's nest"),
+                }),
+            ],
+        ),
+        ValleyEvent::Set(e) => {
+            let (kind, text) = match e.news {
+                SetNews::Made(kind) => {
+                    let made = match kind {
+                        SetKind::Basket => " wove a basket trap for fish",
+                        SetKind::Net => " knotted a square metre of net",
+                        SetKind::Nooses => " tied a row of nooses for ducks",
+                    };
+                    (kind, made.to_string())
+                }
+                SetNews::Set(kind) => {
+                    let set = match kind {
+                        SetKind::Basket => " sank a basket trap in the water",
+                        SetKind::Net => " hung a net in the water",
+                        SetKind::Nooses => " set nooses for ducks at the shore",
+                    };
+                    (kind, set.to_string())
+                }
+                SetNews::Emptied { kind, ducks, .. } if kind == SetKind::Nooses => {
+                    let caught = match ducks {
+                        0 => " found nothing in their nooses".to_string(),
+                        1 => " took a duck out of their nooses".to_string(),
+                        n => format!(" took {n} ducks out of their nooses"),
+                    };
+                    (kind, caught)
+                }
+                SetNews::Emptied { kind, kcal, .. } => {
+                    let what = if kind == SetKind::Net {
+                        "net"
+                    } else {
+                        "basket trap"
+                    };
+                    let caught = match kcal {
+                        0 => format!(" found their {what} empty"),
+                        _ => format!(" took {kcal} kcal of fish out of their {what}"),
+                    };
+                    (kind, caught)
+                }
+            };
+            let line = vec![who(e.forager_id), say(&text)];
+            told(set_icon(kind), &[e.forager_id], line)
         }
         ValleyEvent::Better(e) => {
             let text = match e.tier {
@@ -908,11 +990,14 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Skill(e) => e.minute,
         ValleyEvent::Told(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
+        ValleyEvent::FellIll(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,
         ValleyEvent::Mended(e) => e.minute,
         ValleyEvent::Buried(e) => e.minute,
         ValleyEvent::Hunt(e) => e.minute,
+        ValleyEvent::Eggs(e) => e.minute,
+        ValleyEvent::Set(e) => e.minute,
         _ => state.minute,
     }
     .0

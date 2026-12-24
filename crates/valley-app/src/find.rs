@@ -349,7 +349,11 @@ fn in_the_way(
         PlantKind::Tree => (13.0, 0.35, 3.6, 3.6),
         PlantKind::Hazel => (3.0, 1.3, 0.0, 1.5),
         PlantKind::Berry => (0.5, 0.7, 0.0, 0.7),
-        PlantKind::WoodPile | PlantKind::Stone => return 0.0,
+        PlantKind::Burdock => (0.8, 0.5, 0.0, 0.5),
+        PlantKind::Reedmace => (2.0, 0.7, 0.0, 0.7),
+        PlantKind::WoodPile | PlantKind::Stone | PlantKind::Acorns | PlantKind::Mushrooms => {
+            return 0.0;
+        }
     };
     let line = at - eye;
     let steps = 24;

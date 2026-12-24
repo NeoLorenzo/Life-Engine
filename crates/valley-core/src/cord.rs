@@ -103,6 +103,12 @@ pub enum Job {
     Bow,
     /// Cutting up a deer.
     Butcher,
+    /// Cutting rods for a basket trap.
+    Basket,
+    /// Knotting a square metre of net.
+    NetPiece,
+    /// Tying a row of nooses for ducks.
+    Nooses,
 }
 
 impl Job {
@@ -115,7 +121,9 @@ impl Job {
         };
         match self {
             // Charred wood scrapes to a point on any rough stone.
-            Self::Build(Structure::Spit | Structure::Spear | Structure::Hut) => Needs {
+            Self::Build(
+                Structure::Spit | Structure::Spear | Structure::DiggingStick | Structure::Hut,
+            ) => Needs {
                 edge: false,
                 ..none
             },
@@ -157,9 +165,22 @@ impl Job {
                 cord: config.bow_cord_cm,
                 ..none
             },
-            Self::PeelSheets | Self::SplitFish | Self::SkinHares | Self::Spear | Self::Butcher => {
-                none
-            }
+            Self::NetPiece => Needs {
+                edge: false,
+                cord: config.nets.net_cord,
+                ..none
+            },
+            Self::Nooses => Needs {
+                edge: false,
+                cord: config.nets.noose_cord,
+                ..none
+            },
+            Self::PeelSheets
+            | Self::SplitFish
+            | Self::SkinHares
+            | Self::Spear
+            | Self::Butcher
+            | Self::Basket => none,
         }
     }
 }
@@ -351,7 +372,7 @@ pub fn fibre_of(config: &ValleyConfig, places: &PlaceTable, id: usize) -> i32 {
     match places.kind[id] {
         PlaceKind::WoodStand => places.broadleaves(id) * config.bark_cm_per_tree.0,
         PlaceKind::BerryThicket => places.plant_count(id) * config.nettles_per_bush,
-        PlaceKind::HazelThicket | PlaceKind::StoneOutcrop => 0,
+        _ => 0,
     }
 }
 
@@ -371,7 +392,7 @@ impl PlaceStocks {
             PlaceKind::BerryThicket => {
                 config.nettles_per_bush - self.nettles_cut.get(&(plant as u32)).unwrap_or(&0)
             }
-            PlaceKind::HazelThicket | PlaceKind::StoneOutcrop => 0,
+            _ => 0,
         }
     }
 
@@ -434,7 +455,7 @@ impl PlaceStocks {
                 }
                 self.nettles_cut.range(range).map(|(_, &n)| n).sum()
             }
-            PlaceKind::HazelThicket | PlaceKind::StoneOutcrop => 0,
+            _ => 0,
         }
     }
 
@@ -915,7 +936,7 @@ pub fn tied_cm(state: &ValleyState) -> i64 {
         })
         .sum();
     let huts: i64 = state.huts.iter().map(|h| i64::from(h.ties.0)).sum();
-    people + huts
+    people + huts + crate::nets::tied_in_sets(state)
 }
 
 /// What does not add up in all that was ever cut, twisted and tied, as text for the invariants.

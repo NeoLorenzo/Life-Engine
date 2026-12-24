@@ -73,7 +73,7 @@ impl StoreTier {
         })
     }
 
-    /// Food lost in it each day to damp and mice.
+    /// Food lost in it each natural day to damp and mice: see [`crate::year`].
     pub const fn loss(self, config: &ValleyConfig) -> PerMille {
         match self {
             Self::Heap => config.ground_loss_per_mille,
@@ -93,14 +93,6 @@ pub(crate) fn next_known(person: &Forager) -> Option<StoreTier> {
     next.filter(|&tier| knows(person, tier))
 }
 
-/// Foods that are kept in a store.
-const KEPT: [FoodKind; 4] = [
-    FoodKind::Nuts,
-    FoodKind::DriedFish,
-    FoodKind::DriedHare,
-    FoodKind::DriedVenison,
-];
-
 /// Kcal in a cubic metre of `food`, loosely heaped.
 fn kcal_per_m3(config: &ValleyConfig, food: FoodKind) -> i64 {
     let heaped = if food.is_dried() {
@@ -114,8 +106,10 @@ fn kcal_per_m3(config: &ValleyConfig, food: FoodKind) -> i64 {
 const MM3_PER_M3: i64 = 1_000_000_000;
 
 fn store_mm3(config: &ValleyConfig, lots: &[FoodLot]) -> i64 {
-    KEPT.iter()
-        .map(|&food| {
+    FoodKind::ALL
+        .into_iter()
+        .filter(|food| food.keeps())
+        .map(|food| {
             let of = lots.iter().filter(|lot| lot.food == food);
             let kcal: i64 = of.map(|lot| i64::from(lot.kcal.0)).sum();
             kcal * MM3_PER_M3 / kcal_per_m3(config, food)

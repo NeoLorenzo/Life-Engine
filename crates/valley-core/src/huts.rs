@@ -25,6 +25,7 @@ use crate::wear::{
     Fallen, MendedEvent, Mending, Stuff, begin_mending, clear_site, days_left, days_with, mend_of,
     poles_at, weather,
 };
+use crate::year::days_by_year;
 
 /// Sleepers the largest starter shelter covers.
 pub const MOST_SLEEPERS: i32 = 4;
@@ -305,13 +306,14 @@ pub(crate) const fn added_ties(config: &ValleyConfig, tier: Tier, sleepers: i32)
     }
 }
 
-/// Days a shelter of this kind stands.
+/// Days a shelter of this kind stands: as many winters in a year of any length.
 pub const fn stand_days(config: &ValleyConfig, tier: Tier) -> i32 {
-    match tier {
+    let real = match tier {
         Tier::LeanTo => config.hut_days,
         Tier::BarkHut => config.bark_hut_days,
         Tier::PostHouse => config.post_house_days,
-    }
+    };
+    days_by_year(config.days_per_year, real as i64) as i32
 }
 
 impl Hut {
@@ -645,7 +647,7 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
     if !knows {
         return roof;
     }
-    let days = i64::from(config.hut_days);
+    let days = i64::from(stand_days(config, Tier::LeanTo));
     let widened = || {
         state
             .huts
@@ -1033,7 +1035,10 @@ const fn can_wait(kind: TaskKind, reason: ActionReason) -> bool {
             | ActionReason::GoingHomeToPractise
             | ActionReason::FetchingAStoneToPractise
             | ActionReason::GoingToBuildATrap
+            | ActionReason::GoingToSet(_)
+            | ActionReason::Making(_)
             | ActionReason::GatheringNutsForTheStore
+            | ActionReason::GatheringAcorns
             | ActionReason::FishingToDry
             | ActionReason::ScrapingASkin
             | ActionReason::SofteningASkin

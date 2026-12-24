@@ -4,9 +4,13 @@
 //! alongside `(min, max, default)` bounds so generic tests verify ranges and scaling
 //! across `days_per_year = 8, 90, 365`.
 
+use crate::ducks::DuckRules;
 use crate::geometry::{isqrt_u64, ring_of};
 use crate::lore::{ASSUMED, SKILL_RULES, Skill, SkillRule, SkillSet};
+use crate::nets::NetRules;
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PerMille};
+use crate::wild_foods::WildFoods;
+use crate::year::{days_by_year, share_of_year};
 
 /// Exact !Kung Siler mean yearly mortality hazards per million for ages `0..=110`
 /// (Gurven & Kaplan 2007, Table 2; `b1 = 0.913`), sourced in `docs/CALIBRATION.md`.
@@ -52,8 +56,18 @@ pub enum TimingScale {
     MilliYearsToDays,
     /// Season window length in per-mille of a year: at least 1 day.
     SeasonSpanPerMille,
-    /// Annual yield defined at 365 days/year: `(value * days_per_year) / 365`.
+    /// Duration in real days of nature's clock, the same share of a year of any length: see
+    /// [`crate::year`].
+    NaturalDays,
+    /// The same in hours.
+    NaturalHours,
+    /// Rate for each natural day, of which [`crate::year::REAL_DAYS`] go by in a year of any length.
+    NaturalRate,
+    /// Amount of a real year, that people use up by the day: a year of the valley has its share.
     AnnualYield365,
+    /// The same where it is too little to be counted by the year: each day of the valley brings the
+    /// 365th part.
+    DailyPart365,
     /// Annual rate per mille/percent spread over `days_per_year`.
     AnnualRate,
 }
@@ -81,10 +95,14 @@ impl TimingSpec {
             TimingScale::MilliYearsToDays | TimingScale::SeasonSpanPerMille => {
                 Some(((value * dpy) / 1_000).max(1))
             }
+            TimingScale::NaturalDays => Some(days_by_year(days_per_year, value)),
+            TimingScale::NaturalHours => Some(days_by_year(days_per_year, value / 24)),
             TimingScale::FixedMinutes
             | TimingScale::FixedHours
             | TimingScale::FixedRate
+            | TimingScale::NaturalRate
             | TimingScale::AnnualYield365
+            | TimingScale::DailyPart365
             | TimingScale::AnnualRate => None,
         }
     }
@@ -92,7 +110,7 @@ impl TimingSpec {
     /// Scales an annual yield from its 365-day baseline to the configured `days_per_year`.
     pub fn scaled_annual_365(self, value: i64, days_per_year: i32) -> Option<i64> {
         match self.scale {
-            TimingScale::AnnualYield365 => Some((value * i64::from(days_per_year)) / 365),
+            TimingScale::AnnualYield365 => Some(share_of_year(days_per_year, value)),
             _ => None,
         }
     }
@@ -372,6 +390,7 @@ pub struct ValleyConfig {
     /// Lakes smaller than this that no river meets have dried up: their hollows are bare clearings.
     pub pool_min_area_m2: i32,
     pub fish_min_area_m2: i32,
+    /// Fish that a hectare of lake holds in life. A year of the valley has its share: see `crate::year`.
     pub fish_kg_per_hectare: i32,
     pub initial_water_deficit_ml: Ml,
 
@@ -382,11 +401,11 @@ pub struct ValleyConfig {
     pub hare_range_hectares: i32,
     /// Weight of a grown hare.
     pub hare_grams: i32,
-    /// Young that live past weaning, for each female in 365 days.
+    /// Young that live past weaning, for each female in a year of any length.
     pub hare_young_per_year: i32,
-    /// Days until a young hare has its full weight and breeds.
+    /// Natural days until a young hare has its full weight and breeds.
     pub hare_grown_days: i32,
-    /// The longest a hare can live. Any age up to it is as likely.
+    /// The most natural days a hare can live. Any age up to it is as likely.
     pub hare_life_days: i32,
 
     // Deer
@@ -414,9 +433,10 @@ pub struct ValleyConfig {
     pub trap_reset_minutes: Minute,
     /// Days a trap stands that its owner does not come to.
     pub trap_stands_days: i32,
-    /// How often somebody who finds the run of a hare hits on the idea of a trap.
+    /// How often somebody who finds the run of a hare hits on the idea of a trap, in a year of 365 days.
+    /// Ideas come more readily in a short year, as skill does: see `crate::year`.
     pub trap_idea_per_mille: PerMille,
-    /// How often someone who walks past a closed shelter sees how it is made.
+    /// How often someone who walks past a closed shelter sees how it is made, by the same rule.
     pub shelter_seen_per_mille: PerMille,
     // Spears & hunting
     /// Work to cut and peel a pole, and to point it and harden the point over the fire.
@@ -474,7 +494,7 @@ pub struct ValleyConfig {
     pub stones_per_hectare: i32,
     pub camp_clearing_cm: Cm,
     pub hut_ring_cm: Cm,
-    /// Fallen wood lying under each tree of untouched woodland.
+    /// Fallen wood lying under each tree of untouched woodland in life. See `places::fallen_wood`.
     pub tree_wood_kg: Kg,
     pub fell_wood: Kg,
     /// All that someone of average strength can carry far, however it is held.
@@ -658,6 +678,7 @@ pub struct ValleyConfig {
     pub practice_minutes_per_day: Minute,
     pub climb_minutes_per_metre: Minute,
     pub berry_shelf_life_hours: i32,
+    /// Real hours, a year of them. See `food::shelf_life_of` for the days of the valley.
     pub nut_shelf_life_hours: i32,
     pub fish_shelf_life_hours: i32,
     pub cooked_fish_shelf_life_hours: i32,
@@ -718,17 +739,17 @@ pub struct ValleyConfig {
     pub dry_days_cold: i32,
     pub dry_days_fire: i32,
     pub dried_fish_shelf_life_per_mille: PerMille,
-    /// Stored food lost each day to damp and mice, on the bare ground and on a floor of sticks.
+    /// Stored food lost each natural day to damp and mice, on the bare ground and on a floor of sticks.
     pub ground_loss_per_mille: PerMille,
     /// Loose firewood that rots each day.
     pub damp_loss_per_mille: PerMille,
     pub floor_loss_per_mille: PerMille,
     pub terms_memory_hours: i32,
-    /// Days until the frame of a shelter falls in.
+    /// Natural days until the frame of a shelter falls in.
     pub hut_days: i32,
-    /// Days until the same poles rot through under a whole skin of bark.
+    /// Natural days until the same poles rot through under a whole skin of bark.
     pub bark_hut_days: i32,
-    /// Days until the posts of a house rot through where they stand in the ground.
+    /// Natural days until the posts of a house rot through where they stand in the ground.
     pub post_house_days: i32,
     /// A shelter comes down once no more than this share of its poles, ties or posts is good.
     pub hut_fall_per_mille: PerMille,
@@ -749,14 +770,14 @@ pub struct ValleyConfig {
     pub graveside_minutes: i32,
     /// Opening the cover of a shelter and closing it again, however little is mended.
     pub hut_mend_minutes: i32,
-    /// Days in which the whole cover of a shelter rots away.
+    /// Natural days in which the whole cover of a shelter rots away.
     pub hut_cover_days: i32,
     /// Days in which a sleeper crushes one kg of their bed.
     pub bed_kg_days: i32,
     pub leisure_walk_days: i32,
     /// Days between visits to another camp, for a person of average extraversion.
     pub visit_days: i32,
-    /// Days ahead people look when they weigh where to live.
+    /// Natural days ahead people look when they weigh where to live.
     pub home_outlook_days: i32,
     /// Days of food one gift from a store holds at most.
     pub store_gift_days: i32,
@@ -820,6 +841,7 @@ pub struct ValleyConfig {
     pub thirst_body_per_mille: PerMille,
     pub urgent_thirst_body_per_mille: PerMille,
     pub fatal_water_loss_body_per_mille: PerMille,
+    /// Fruit on the ground that is eaten or rots each natural day.
     pub berry_loss_per_mille_per_day: PerMille,
     pub nut_loss_per_mille_per_day: PerMille,
     pub tie_fade_per_million_per_day: i32,
@@ -831,6 +853,7 @@ pub struct ValleyConfig {
     pub tree_deadfall_kg_per_year: Kg,
     /// Leaves one tree grows each year within reach of the ground.
     pub leaf_kg_per_year: Kg,
+    /// By how much a small stock of fish grows in a year of any length.
     pub fish_growth_percent_per_year: i32,
     pub berry_year_factors: CropFactors,
     pub hazel_year_factors: CropFactors,
@@ -845,6 +868,12 @@ pub struct ValleyConfig {
     pub weak_per_mille: PerMille,
     /// Share of a full reserve at which hunger overrides every other caution.
     pub starving_per_mille: PerMille,
+
+    /// Roots and whatever else grows or lives wild besides berries, hazels, fish, hares and deer.
+    pub wild: WildFoods,
+    pub ducks: DuckRules,
+    /// See [`crate::nets`].
+    pub nets: NetRules,
 }
 
 impl Default for ValleyConfig {
@@ -1323,7 +1352,7 @@ impl Default for ValleyConfig {
             bed_kg_days: 3,
             leisure_walk_days: 7,
             visit_days: 10,
-            home_outlook_days: 15,
+            home_outlook_days: 61,
             store_gift_days: 3,
             store_keep_days: 10,
             wood_stock_nights: 2,
@@ -1403,6 +1432,10 @@ impl Default for ValleyConfig {
             fecund_reserve_kcal: Kcal(56_000),
             weak_per_mille: PerMille(600),
             starving_per_mille: PerMille(300),
+
+            wild: WildFoods::default(),
+            ducks: DuckRules::default(),
+            nets: NetRules::default(),
         }
     }
 }
@@ -1519,8 +1552,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "nut_shelf_life_hours",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedHours,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalHours,
         min: 1,
         max: 87_600,
         default: 8_760,
@@ -1654,8 +1687,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "ground_loss_per_mille",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedRate,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
         min: 0,
         max: 1_000,
         default: 5,
@@ -1663,8 +1696,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "floor_loss_per_mille",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedRate,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
         min: 0,
         max: 1_000,
         default: 1,
@@ -1762,8 +1795,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "hut_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 1,
         max: 3_650,
         default: 180,
@@ -1771,8 +1804,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "bark_hut_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 1,
         max: 3650,
         default: 360,
@@ -1780,8 +1813,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "post_house_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 1,
         max: 3650,
         default: 900,
@@ -1834,11 +1867,11 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "home_outlook_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 1,
         max: 365,
-        default: 15,
+        default: 61,
         get: |c| i64::from(c.home_outlook_days),
     },
     TimingSpec {
@@ -2149,8 +2182,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "berry_loss_per_mille_per_day",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedRate,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
         min: 0,
         max: 1_000,
         default: 48,
@@ -2158,8 +2191,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "nut_loss_per_mille_per_day",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedRate,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
         min: 0,
         max: 1_000,
         default: 48,
@@ -2356,8 +2389,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "hut_cover_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 1,
         max: 1000,
         default: 200,
@@ -2384,7 +2417,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     TimingSpec {
         name: "tree_deadfall_kg_per_year",
         anchor: Anchor::Year,
-        scale: TimingScale::AnnualRate,
+        scale: TimingScale::DailyPart365,
         min: 0,
         max: 50_000,
         default: 2,
@@ -2410,8 +2443,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "hare_grown_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 30,
         max: 365,
         default: 180,
@@ -2419,8 +2452,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "hare_life_days",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedDays,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
         min: 365,
         max: 5_000,
         default: 1_825,
@@ -2565,6 +2598,9 @@ impl ValleyConfig {
             Skill::Bow,
             Skill::Arrows,
             Skill::Shooting,
+            Skill::Baskets,
+            Skill::Nets,
+            Skill::Nooses,
         ];
         self.founder_skills = Skill::ALL
             .into_iter()
@@ -2648,6 +2684,8 @@ impl ValleyConfig {
         self.validate_hares(&mut errors);
         self.validate_stores(&mut errors);
         self.validate_lore(&mut errors);
+        self.wild.validate(&mut errors);
+        self.ducks.validate(&mut errors);
 
         if errors.is_empty() {
             Ok(())
@@ -3199,6 +3237,12 @@ impl ValleyConfig {
                 "positive physical sizes, stocks, speeds, and counts must be > 0".to_string(),
             );
         }
+        if self.store_kcal_per_hour <= self.nut_kcal_per_hour {
+            errors.push(
+                "store_kcal_per_hour must be above nut_kcal_per_hour, which counts the cracking too"
+                    .to_string(),
+            );
+        }
 
         if self.trees_per_hectare < 0
             || self.hazels_per_hectare < 0
@@ -3504,7 +3548,11 @@ mod tests {
                 | TimingScale::YearsToDays
                 | TimingScale::MilliYearsToDays
                 | TimingScale::SeasonSpanPerMille
+                | TimingScale::NaturalDays
+                | TimingScale::NaturalHours
+                | TimingScale::NaturalRate
                 | TimingScale::AnnualYield365
+                | TimingScale::DailyPart365
                 | TimingScale::AnnualRate => {
                     assert_eq!(
                         spec.anchor,

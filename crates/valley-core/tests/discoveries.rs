@@ -94,9 +94,16 @@ fn nobody_needs_a_whole_nights_firewood_before_they_make_a_spear() {
     });
 }
 
+/// Leaves fish as the only fresh food of the spring.
+fn without_roots(config: &mut ValleyConfig) {
+    config.wild.burdock_per_hectare = 0;
+    config.wild.reedmace_per_mille = PerMille(0);
+}
+
 fn new_spear(config: ValleyConfig) {
     let mut config = config.sized(Cm(300_000));
     config.founders = 1;
+    without_roots(&mut config);
     let mut s = settle(config);
     let life = s.state.config.spear_lasts_minutes.0;
     let p = &mut s.state.foragers[0];
@@ -144,7 +151,11 @@ fn the_hungry_fish_by_hand_even_when_it_is_slow() {
     let mut config = ValleyConfig::default().sized(Cm(300_000));
     config.founders = 1;
     config.trap_idea_per_mille = PerMille(0);
+    // Fish is all there is to eat.
+    config.berry_kcal_per_year = Kcal::ZERO;
+    config.hazel_kcal_per_year = Kcal::ZERO;
     config.hand_fish_kcal_per_hour = Kcal(170);
+    without_roots(&mut config);
     for rule in &mut config.skill_rules {
         rule.idea_per_million = 0;
     }

@@ -14,6 +14,7 @@ use crate::camp::{
     Camps, Fire, Goods, Hung, Item, Piece, Plot, SkinPiles, household_goods, right_of, spit_line,
 };
 use crate::deer::{DEER_PARTS, DeerPart, deer_meshes};
+use crate::ducks::{DUCK_PARTS, DuckPart, duck_body, duck_meshes};
 use crate::fibre::{BUNCHES, nettles_mesh};
 use crate::geometry::ModelMeshData;
 use crate::ground::Ground;
@@ -21,7 +22,9 @@ use crate::hares::hare_meshes;
 use crate::hunt::{HUNT_PARTS, HuntPart, draw_kept, hunt_meshes, strip_mesh};
 use crate::people::{Part, part_mesh};
 use crate::season::{ROCK_GREY, visual_hash01};
+use crate::sets::{NET_BUNCH_M2, SET_PARTS, SetPart, set_meshes};
 use crate::snapshot::LiveSnapshot;
+use crate::wild::{digging_stick, root_bunch};
 
 /// So many dried fish of a kilogram lie on the front half of a crib before the back is used as well.
 const HALF_A_CRIB: f32 = 100.0;
@@ -48,13 +51,15 @@ const NUT_FILL_KG: [f32; 7] = [14.0, 20.0, 28.0, 40.0, 57.0, 80.0, 110.0];
 /// As `nut_kg_per_m3` in the engine.
 const NUTS_KG_M3: f32 = 450.0;
 
-/// What a piece of food that was an animal is of.
+/// What a piece of food that is hung up, roasted or carried on a string is of.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Flesh {
     #[default]
     Fish,
     Hare,
     Venison,
+    Root,
+    Duck,
 }
 
 impl Flesh {
@@ -62,6 +67,8 @@ impl Flesh {
         match food {
             FoodKind::Hare | FoodKind::CookedHare | FoodKind::DriedHare => Self::Hare,
             FoodKind::Venison | FoodKind::CookedVenison | FoodKind::DriedVenison => Self::Venison,
+            FoodKind::Roots | FoodKind::CookedRoots | FoodKind::DriedRoots => Self::Root,
+            FoodKind::Duck | FoodKind::CookedDuck | FoodKind::DriedDuck => Self::Duck,
             _ => Self::Fish,
         }
     }
@@ -71,6 +78,8 @@ impl Flesh {
             Self::Fish => Thing::Fish,
             Self::Hare => Thing::Meat,
             Self::Venison => Thing::Hunt(HuntPart::Strip),
+            Self::Root => Thing::Roots,
+            Self::Duck => Thing::Duck(DuckPart::Killed),
         }
     }
 
@@ -80,6 +89,8 @@ impl Flesh {
             Self::Fish => fish_mesh(),
             Self::Hare => meat_mesh(),
             Self::Venison => strip_mesh(),
+            Self::Root => root_bunch(TINTED),
+            Self::Duck => duck_body(),
         }
     }
 
@@ -104,6 +115,9 @@ pub enum Thing {
     Tuft,
     /// A sheet of bark a metre each way, standing on its foot with its outside to +z.
     Sheet,
+    /// A kilogram of roots tied by their tops.
+    Roots,
+    DiggingStick,
     Axe,
     Stone,
     /// A heap of nuts from afar, or of earth.
@@ -134,12 +148,16 @@ pub enum Thing {
     NutFill(usize),
     Deer(DeerPart),
     Hunt(HuntPart),
+    Duck(DuckPart),
+    Set(SetPart),
 }
 
-pub const THINGS: usize = HUNT + HUNT_PARTS;
+pub const THINGS: usize = SET + SET_PARTS;
+const SET: usize = DUCK + DUCK_PARTS;
+const DUCK: usize = HUNT + HUNT_PARTS;
 const HUNT: usize = DEER + DEER_PARTS;
 const DEER: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + NUT_FILL_KG.len();
-const NETTLES: usize = 22;
+const NETTLES: usize = 24;
 
 impl Thing {
     pub fn slot(self) -> usize {
@@ -166,11 +184,15 @@ impl Thing {
             Self::Skin => 19,
             Self::Pelt => 20,
             Self::Sheet => 21,
+            Self::Roots => 22,
+            Self::DiggingStick => 23,
             Self::Nettles(more, dry) => NETTLES + more + if dry { BUNCHES } else { 0 },
             Self::Nuts(size) => NETTLES + 2 * BUNCHES + size,
             Self::NutFill(size) => NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + size,
             Self::Deer(part) => DEER + part as usize,
             Self::Hunt(part) => HUNT + part as usize,
+            Self::Duck(part) => DUCK + part as usize,
+            Self::Set(part) => SET + part as usize,
         }
     }
 }
@@ -193,6 +215,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
     ];
     out.extend(hare_meshes());
     out.extend([meat_mesh(), skin_mesh(false), skin_mesh(true), sheet_mesh()]);
+    out.extend([root_bunch(TINTED), digging_stick()]);
     for dry in [false, true] {
         out.extend((0..BUNCHES).map(|more| nettles_mesh(more, dry)));
     }
@@ -200,6 +223,8 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
     out.extend(NUT_FILL_KG.map(nut_fill_mesh));
     out.extend(deer_meshes());
     out.extend(hunt_meshes());
+    out.extend(duck_meshes());
+    out.extend(set_meshes());
     out
 }
 
@@ -222,9 +247,27 @@ const FRESH_FISH: [f32; 3] = [0.62, 0.68, 0.68];
 const DRY_FISH: [f32; 3] = [0.70, 0.46, 0.22];
 const ROAST_FISH: [f32; 3] = [0.66, 0.44, 0.24];
 /// The colours of each [`Flesh`].
-const FRESH: [[f32; 3]; 3] = [FRESH_FISH, [0.60, 0.25, 0.20], [0.50, 0.13, 0.11]];
-const DRY: [[f32; 3]; 3] = [DRY_FISH, [0.36, 0.15, 0.09], [0.25, 0.09, 0.07]];
-const ROAST: [[f32; 3]; 3] = [ROAST_FISH, [0.48, 0.25, 0.13], [0.40, 0.20, 0.11]];
+const FRESH: [[f32; 3]; 5] = [
+    FRESH_FISH,
+    [0.60, 0.25, 0.20],
+    [0.50, 0.13, 0.11],
+    [0.56, 0.44, 0.30],
+    [0.42, 0.34, 0.25],
+];
+const DRY: [[f32; 3]; 5] = [
+    DRY_FISH,
+    [0.36, 0.15, 0.09],
+    [0.25, 0.09, 0.07],
+    [0.44, 0.33, 0.21],
+    [0.36, 0.22, 0.12],
+];
+const ROAST: [[f32; 3]; 5] = [
+    ROAST_FISH,
+    [0.48, 0.25, 0.13],
+    [0.40, 0.20, 0.11],
+    [0.34, 0.23, 0.14],
+    [0.52, 0.30, 0.13],
+];
 /// The inside of a skin, raw and dry, and its fur once it has been smoked.
 const RAW_SKIN: [f32; 3] = [0.76, 0.52, 0.46];
 const DRY_SKIN: [f32; 3] = [0.78, 0.69, 0.54];
@@ -1458,8 +1501,9 @@ fn draw_store(
     let laid = built * FLOOR_STICKS as f32;
     let top = |from: f32| if laid > from { FLOOR_TOP } else { 0.0 };
 
-    // Only nuts and what has been dried keep, so nothing else is ever put by.
-    let nuts = goods.food_kg[FoodKind::Nuts.index()];
+    // Only nuts, sweet acorns and what has been dried keep, so nothing else is ever put by. Acorns
+    // out of their shells lie among the nuts.
+    let nuts = goods.food_kg[FoodKind::Nuts.index()] + goods.food_kg[FoodKind::SweetAcorns.index()];
     // So many that they lie from wall to wall.
     let level = crib && nuts > NUT_FILL_KG[0] * 0.8;
     if level {
@@ -1534,6 +1578,12 @@ fn draw_store(
         let tip = neck + Vec3::Z * 0.23;
         put(Thing::Pole, wood * pole(neck, tip, 0.008), CHAR);
     }
+    // Digging sticks lean on its other end.
+    for i in 0..goods.digging_sticks.max(0) {
+        let foot = Vec3::new(0.18 + 0.07 * i as f32, 0.46, 1.02);
+        let m = wood * Mat4::from_translation(foot) * Mat4::from_rotation_x(-0.32);
+        put(Thing::DiggingStick, m, WHITE);
+    }
     // Bark and cord wound up, a tray, and flakes, on the far side of the floor.
     if goods.tied_m > 0.0 {
         let at = floor * Mat4::from_translation(Vec3::new(-0.62 - out, 0.0, 0.10));
@@ -1566,6 +1616,35 @@ fn draw_store(
             floor * Mat4::from_translation(at) * turn,
             WHITE,
         );
+    }
+    // What they will set in the water next: baskets, nets gathered up, and nooses in a coil.
+    let [baskets, net, nooses] = goods.sets;
+    for i in 0..baskets.max(0) {
+        let at = Vec3::new(-0.95 - out - 0.5 * i as f32, 0.0, 0.05);
+        put(
+            Thing::Set(SetPart::Basket),
+            floor * Mat4::from_translation(at),
+            WHITE,
+        );
+    }
+    if net > 0 {
+        let size = Mat4::from_scale(Vec3::splat((net as f32 / NET_BUNCH_M2).cbrt()));
+        let at = Mat4::from_translation(Vec3::new(-0.98 - out, 0.08, 0.80));
+        put(
+            Thing::Set(SetPart::Bunch),
+            floor * at * Mat4::from_rotation_x(PI * 0.5) * size,
+            WHITE,
+        );
+    }
+    for i in 0..nooses.max(0) {
+        let at = Mat4::from_translation(Vec3::new(-0.62 - out, 0.0, 0.42));
+        for turn in 0..3 {
+            put(
+                Thing::Coil,
+                floor * at * coil_turn(3 * i as usize + turn),
+                TIE,
+            );
+        }
     }
     draw_kept(floor, goods, id, put);
     for i in 0..goods.stones.max(0) {

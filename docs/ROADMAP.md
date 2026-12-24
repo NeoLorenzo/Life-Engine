@@ -22,7 +22,7 @@ The previous roadmap's goal was a realistic life, built world first, with civili
 - **One clock.** Time is counted in minutes from the start of the run. Every event, record and position has a minute. There is no second time system and no second rule set: slow playback and fast runs are the same simulation, differing only in how many minutes advance per rendered video frame.
 - **Nothing runs every minute.** The engine keeps a queue of wake-ups ordered by minute, then phase, then person id. A person is woken only when their task ends, a body threshold arrives (computed once when the task starts, since needs fall at a known rate during a known task), something enters their perception (a mover entering a chunk wakes the people watching it), or someone addresses them. Between wake-ups a person has a task, a route and a start minute, from which their position and body at any minute follow. Nobody is stepped.
 - **Each system declares its cadence.** Plant and fish stocks and relationship decay update daily; weather, when it exists, hourly or daily; bodies lazily. Conservation is checked at every event that moves a quantity; the full structural and conservation invariant set runs on schedule.
-- **Days per year is a run setting**, from 8 to 365. Every duration is classified once as **day-anchored**, fixed in hours and minutes (sleep, meals, thirst, walking, a day's work, firewood for a night, meat spoiling), or **year-anchored**, a fraction of the year (seasons, pregnancy, childhood, ageing, plant and tree growth, herd breeding, skill mastery), never below one day. Anything measured per year is divided by the setting. Each specification lists what turns strange at short years so that it is a known choice.
+- **Days per year is a run setting**, from 8 to 365. Settings hold real-life numbers, and `year.rs` alone fits them to the year. Every duration is classified once as **day-anchored**, fixed in hours and minutes (sleep, meals, thirst, walking, a day's work, firewood for a night, meat spoiling), or **year-anchored**, a fraction of the year (seasons, pregnancy, childhood, ageing, plant and tree growth, herds, hares and fish breeding, rot and other losses over a season, how long shelters and nuts last, skill mastery), never below one day. What people use up by the day (crops, fish, fallen wood) comes in the share of a real year that the year has, both what grows and what stands there. The reasons are in [One clock for everything](DELTA_SPEC_SAME_TIME.md), and a test fails when a new timing does not say which it is. Each specification lists what turns strange at short years so that it is a known choice.
 - **Native Rust & headless video.** `crates/valley-core` is the pure, deterministic, integer-only simulation engine (`#![forbid(unsafe_code)]`); `crates/valley-cli` drives native multi-core runs and `rayon` parameter sweeps; `crates/valley-video` renders headless RGBA frames directly into `ffmpeg` to produce `.mp4` videos. There is no browser or TypeScript runtime.
 - **The observer only interpolates between real states.** For any rendered video frame or CLI telemetry slice, `valley-video` reads positions at the displayed minute and interpolates walks along recorded routes; at fast video compression it switches cleanly to map-level stock, group and hut summaries. The states are task records, not per-minute snapshots.
 
@@ -93,7 +93,7 @@ Life 9's questions for later, on whether axe making concentrates with practice o
 A small set of values configured at the start of a run (via `valley-cli` flags or `ValleyConfig`). The rest of the configuration stays in `crates/valley-core/src/config.rs` with explicit `Anchor::Day` / `Anchor::Year` declarations and validated bounds.
 
 - Seed.
-- Days per year, 8 to 365.
+- Days per year, 8 to 365. Every ratio of time holds at any length, except what depends on the size of a body, a store or a tree ([why](DELTA_SPEC_SAME_TIME.md#what-no-choice-keeps)).
 - World size, in kilometres across.
 - Founders: how many strangers are dropped, and whether they land scattered or together.
 
@@ -103,7 +103,7 @@ The observer (`valley-video` and `valley-cli` reporters) owns the macro labels. 
 
 ## Open decisions
 
-- **The default year.** Step 12 sets 90 days. The trade is between history that runs quickly and seasons long enough to feel like seasons; 60 to 120 is the range to choose within.
+- **The default year.** Step 12 sets 90 days. The trade is between history that runs quickly and seasons long enough to feel like seasons; 60 to 120 is the range to choose within. Lakes, hares, losses and shelters keep pace with the generations at any choice; the longer the year, the harder the winter, because a body's fat and a full store last for a smaller part of it.
 - **How plants are represented at scale.** Step 12 replaces individual plants with one stock per thicket or stand. When woodland matters, the recommendation stands: keep stands individual where people use them and count them per cell elsewhere.
 - **Generations and run length.** Runs now span generations by design. Whether the engine ever aggregates households for populations in the tens of thousands is left until a run reaches them.
 - **Video presentation.** How terrain contours, trails, stores, huts, and emergent social labels are styled in `valley-video`'s `ffmpeg` `.mp4` pipeline.

@@ -12,13 +12,13 @@ use valley_core::engine::{Forager, PlantShare, ValleyState, task_takes};
 use valley_core::food::{FoodKind, kcal_per_kg_of, raw_kcal, take_raw};
 use valley_core::gathering::catches;
 use valley_core::leaves::{LeafPlace, leaves_of_a_tree, task_lays};
-use valley_core::places::capacity_of;
 use valley_core::shots::Missile;
 use valley_core::tasks::{ActionReason, TaskKind, load_of};
 use valley_core::units::Cm;
 use valley_core::units::Kcal;
 use valley_core::units::PointCm;
 use valley_core::view::PlaceKind;
+use valley_core::wild_foods::food_of;
 
 use crate::camp::{Camps, Goods, Hung, Item, Piece, plan, right_of, skins_carried, tied_m};
 use crate::evening::Sitting;
@@ -27,8 +27,9 @@ use crate::flora;
 use crate::goods::{Flesh, hung_at, loose_at};
 use crate::ground::Ground;
 use crate::people::{Act, BERRY_M, Carrying, NUT_M, PICK_M, Peel, thrust_at};
-use crate::plants::{PlantKind, PlantState, on_plan, picked, stock};
+use crate::plants::{PlantKind, PlantState, most_on, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
+use crate::wild;
 use crate::wound::{Bare, Trunk, pull};
 
 /// The task someone is at, and all of what it does by its end.
@@ -110,10 +111,7 @@ impl Work {
                 let picking = state.stocks.pickers.get(&p.id);
                 let place =
                     state.layout.places.kind[task.place_id.filter(|_| !takes.is_empty())?];
-                let food = match place {
-                    PlaceKind::BerryThicket => FoodKind::Berries,
-                    _ => FoodKind::Nuts,
-                };
+                let food = food_of(place).unwrap_or(FoodKind::Nuts);
                 Self {
                     full: match (kind, place) {
                         (TaskKind::Leaves, _) => config.leaf_kg_per_year.0,
@@ -121,7 +119,7 @@ impl Work {
                         (TaskKind::Strip, _) => config.bark_cm_per_tree.0,
                         (_, PlaceKind::WoodStand) => config.tree_wood_kg.0,
                         (_, PlaceKind::StoneOutcrop) => 1,
-                        _ => capacity_of(config, place),
+                        _ => most_on(config, place),
                     },
                     kcal_per_kg: kcal_per_kg_of(config, food).0.max(1) as f32,
                     takes,
@@ -139,13 +137,10 @@ impl Work {
 pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying {
     let load = load_of(&p.task_actor());
     let config = &state.config;
-    let kg = |food: FoodKind, kcal: i32| kcal as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
+    let kg = |food: FoodKind, kcal: i64| kcal as f32 / kcal_per_kg_of(config, food).0.max(1) as f32;
     // What is still raw first: that is what they hang up.
     let pieces = |raw: bool| {
-        let lots = p
-            .carried
-            .iter()
-            .filter(move |lot| lot.food.is_ready() != raw);
+        let lots = p.carried.iter().filter(move |lot| lot.food.is_raw() == raw);
         lots.flat_map(|lot| Piece::of(config, lot.food, lot.kcal.0))
     };
     let doing = |reason| p.task.as_ref().is_some_and(|t| t.reason == reason);
@@ -159,13 +154,18 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         },
         log: load.log > 0,
         bark: load.bark > Cm(0),
-        berries_kg: kg(FoodKind::Berries, load.berries_kcal.0),
-        nuts_kg: kg(FoodKind::Nuts, load.nuts_kcal.0),
+        berries_kg: kg(FoodKind::Berries, load.food.berries),
+        nuts_kg: kg(FoodKind::Nuts, load.food.nuts)
+            + kg(FoodKind::Acorns, load.food.acorns)
+            + kg(FoodKind::SweetAcorns, load.food.sweet_acorns),
+        eggs_kg: kg(FoodKind::Eggs, load.food.eggs),
         strung: (pieces(true).chain(pieces(false)))
             .filter(|piece| piece.flesh != Flesh::Venison)
             .collect(),
-        venison_kg: kg(FoodKind::Venison, load.venison_kcal.0)
-            + kg(FoodKind::DriedVenison, load.dried_venison_kcal.0),
+        venison_kg: kg(
+            FoodKind::Venison,
+            load.food.venison + load.food.cooked_venison,
+        ) + kg(FoodKind::DriedVenison, load.food.dried_venison),
         hangs: None,
         over_fire: (goods.cooking.as_ref().filter(|c| !c.on_spit))
             .map_or_else(Vec::new, |c| c.food.clone()),
@@ -190,6 +190,19 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         strap: p.gear.strap.is_some(),
         // At home these lie by the store.
         tray: p.gear.tray.is_some() && goods.trays == 0,
+        sets: if goods.sets == [0; 3] {
+            p.setting.ready
+        } else {
+            [0; 3]
+        },
+        woven: match p.task.as_ref().map(|t| (t.reason, t.start_minute)) {
+            Some((ActionReason::Making(kind), since)) => {
+                let done = p.setting.work[kind as usize] + state.minute.0 - since.0;
+                let all = config.nets.make_minutes(kind).max(1);
+                (done as f32 / all as f32).clamp(0.05, 1.0)
+            }
+            _ => 0.0,
+        },
         tied_m: if goods.tied_m > 0.0 { 0.0 } else { tied_m(p) },
         peeled_m: 0.0,
         peel: None,
@@ -230,6 +243,8 @@ const STICK_S: f64 = 2.4;
 const HEAP_S: f64 = 1.7;
 const STONE_S: f64 = 3.0;
 const DOWN_S: f64 = 2.6;
+/// A root of burdock, or a length of the rootstock of reedmace.
+const ROOT_KG: f32 = 0.23;
 /// Three hazelnuts, which mostly grow two to four together.
 const CLUSTER_KG: f32 = 0.0072;
 /// Loose sticks carried to the stack at once.
@@ -468,21 +483,27 @@ impl Works {
         let hours = (minute - work.start as f64) / 60.0;
         let got = f64::from(work.ahead) + f64::from(work.per_hour) * hours.max(0.0);
         let kind = |t: &PlantShare| world.plants.get(t.plant).map(|p| p.kind);
-        let berries = work.takes.first().and_then(kind) == Some(PlantKind::Berry);
-        // A kcal of berries is what a hand closes round once.
-        let (hands, at_once) = match berries {
-            true => (2.0, 1.0),
-            false => (1.0, f64::from((CLUSTER_KG * work.kcal_per_kg).round())),
+        let of = work.takes.first().and_then(kind);
+        let heavy = |kg: f32| f64::from((kg * work.kcal_per_kg).round());
+        // A kcal of berries is what a hand closes round once. A root takes many a push of the stick.
+        let (hands, at_once) = match of {
+            Some(PlantKind::Berry) => (Some(2.0), 1.0),
+            Some(PlantKind::Burdock | PlantKind::Reedmace) => (None, heavy(ROOT_KG)),
+            _ => (Some(1.0), heavy(CLUSTER_KG)),
         };
-        doing.beat = Some(((got / at_once / hands) as f32, false));
+        doing.beat = hands.map(|hands| ((got / at_once / hands) as f32, false));
         let mut left = match got >= f64::from(all) {
             true => all,
             false => ((got / at_once).floor() * at_once) as i32,
         };
         let kg = left as f32 / work.kcal_per_kg.max(1.0);
-        match berries {
-            true => doing.with.berries_kg += kg,
-            false => doing.with.nuts_kg += kg,
+        match of {
+            Some(PlantKind::Berry) => doing.with.berries_kg += kg,
+            Some(PlantKind::Burdock | PlantKind::Reedmace) if left == 0 => {}
+            Some(PlantKind::Burdock | PlantKind::Reedmace) => {
+                doing.with.strung.extend(Piece::cut(Flesh::Root, kg));
+            }
+            _ => doing.with.nuts_kg += kg,
         }
         for take in &work.takes {
             let done = left.min(take.takes);
@@ -519,6 +540,10 @@ impl Works {
             let next = |of| flora::fruit_left(percent, of).saturating_sub(1 + *others * 3);
             let (fruit, reach) = match plant.kind {
                 PlantKind::Berry => (flora::berry(next(flora::BERRIES)), BERRY_M),
+                PlantKind::Burdock => (wild::burdock(next(wild::BURDOCKS)), BERRY_M),
+                PlantKind::Reedmace => (wild::reeds(next(wild::REEDS)), BERRY_M),
+                PlantKind::Acorns => (wild::acorns(next(wild::ACORNS)), BERRY_M),
+                PlantKind::Mushrooms => (wild::cap(next(wild::CAPS)), BERRY_M),
                 _ => (flora::nut(next(flora::NUTS)), NUT_M),
             };
             *others += 1;
@@ -1059,9 +1084,11 @@ mod tests {
                         assert_eq!(now.unwrap_or(of(before)), of(after), "{what}");
                     }
                     TaskKind::Pick | TaskKind::Nuts => {
-                        let kg = |c: &Carrying| c.berries_kg + c.nuts_kg;
+                        let kg = |c: &Carrying| c.food_kg() + roots_kg(c);
                         let off = kg(shown) - kg(&settled.carrying);
-                        assert!(off.abs() < 0.3, "{what}: {off} kg");
+                        // The hungry eat all of it as they stop.
+                        let ate = off > 0.0 && settled.carrying.food_kg() == 0.0;
+                        assert!(ate || off.abs() < 0.3, "{what}: {off} kg");
                     }
                     _ => continue,
                 }
@@ -1102,8 +1129,15 @@ mod tests {
                         Some(PlantState::Stock(n) | PlantState::Picked(n)) => n,
                         _ => continue,
                     };
+                    // A root comes out whole or not at all.
+                    let root = 100.0 * ROOT_KG * p.work.as_ref().map_or(0.0, |w| w.kcal_per_kg);
+                    let full = p.work.as_ref().map_or(1, |w| w.full).max(1) as f32;
+                    let least = match world.plants.get(*i).map(|p| p.kind) {
+                        Some(PlantKind::Burdock | PlantKind::Reedmace) => (root / full) as u8 + 2,
+                        _ => 2,
+                    };
                     assert!(
-                        shown.abs_diff(settled) <= 2,
+                        shown.abs_diff(settled) <= least,
                         "plant {i}: {shown} for {settled}"
                     );
                     *checked.entry("plants".to_string()).or_default() += 1;
@@ -1119,8 +1153,8 @@ mod tests {
         }
     }
 
-    /// Days on which people pick nuts to store, and berries and nuts to eat.
-    const RIPE: [i64; 2] = [12, 101];
+    /// Days from which on people pick berries, eat nuts and store them, and dig reedmace.
+    const RIPE: [i64; 10] = [9, 18, 20, 22, 60, 104, 106, 108, 110, 112];
 
     #[test]
     fn hands_fill_as_the_engine_says_minute_by_minute() {
@@ -1131,12 +1165,19 @@ mod tests {
                 works.update(world, before, camps, end as f64, 1.0);
                 let early = before.persons.iter().filter_map(|p| {
                     let work = p.work.as_ref()?;
-                    Some((p.id, (p.task?, work.start, works.of(p.id)?.with.clone())))
+                    let doing = works.of(p.id)?;
+                    let of = doing
+                        .plant
+                        .and_then(|i| world.plants.get(i))
+                        .map(|p| p.kind);
+                    let digs = matches!(of, Some(PlantKind::Burdock | PlantKind::Reedmace));
+                    let least = if digs { ROOT_KG + 0.001 } else { 0.0076 };
+                    Some((p.id, (p.task?, work.start, doing.with.clone(), least)))
                 });
                 let early: BTreeMap<usize, _> = early.collect();
                 works.update(world, after, camps, end as f64, 1.0);
                 for p in &after.persons {
-                    let Some((task, start, shown)) = early.get(&p.id) else {
+                    let Some((task, start, shown, least)) = early.get(&p.id) else {
                         continue;
                     };
                     // Those still at it have in hand what this minute's state says, those who
@@ -1149,12 +1190,13 @@ mod tests {
                     let what = format!("{task:?} of {} at {end}", p.id);
                     match task {
                         TaskKind::Pick | TaskKind::Nuts | TaskKind::Store => {
-                            // A cluster of nuts may be only half off.
-                            let off = shown.food_kg() - now.food_kg();
+                            // A cluster of nuts may be only half off, and a root half dug.
+                            let kg = |c: &Carrying| c.food_kg() + roots_kg(c);
+                            let off = kg(shown) - kg(now);
                             // The hungry eat from their hands as they stop.
                             let ate = stopped && off > 0.0;
-                            assert!(ate || off.abs() < 0.0076, "{what}: {off} kg");
-                            if off.abs() >= 0.0076 {
+                            assert!(ate || off.abs() < *least, "{what}: {off} kg");
+                            if off.abs() >= *least {
                                 continue;
                             }
                         }
@@ -1198,7 +1240,8 @@ mod tests {
                     };
                     at_it += 1;
                     let with = &works.of(p.id).expect("shown").with;
-                    held += (with.food_kg() - p.carrying.food_kg()) * work.kcal_per_kg;
+                    let kg = |c: &Carrying| c.food_kg() + roots_kg(c);
+                    held += (kg(with) - kg(&p.carrying)) * work.kcal_per_kg;
                     for take in &work.takes {
                         holds.insert(take.plant, (take.holds, work.full));
                     }
@@ -1234,6 +1277,16 @@ mod tests {
                         panic!("a bush has a stock");
                     };
                     let (all, reach): (Vec<Vec3>, f32) = match plant.kind {
+                        PlantKind::Burdock => {
+                            ((0..wild::BURDOCKS).map(wild::burdock).collect(), BERRY_M)
+                        }
+                        PlantKind::Reedmace => {
+                            ((0..wild::REEDS).map(wild::reeds).collect(), BERRY_M)
+                        }
+                        PlantKind::Acorns => {
+                            ((0..wild::ACORNS).map(wild::acorns).collect(), BERRY_M)
+                        }
+                        PlantKind::Mushrooms => ((0..wild::CAPS).map(wild::cap).collect(), BERRY_M),
                         PlantKind::Berry => {
                             ((0..flora::BERRIES).map(flora::berry).collect(), BERRY_M)
                         }
@@ -1254,10 +1307,9 @@ mod tests {
                 }
             });
         }
-        assert!(
-            checked.len() == 2 && checked.values().all(|&n| n > 50),
-            "{checked:?}"
-        );
+        for what in ["Berry", "Hazel", "Reedmace"] {
+            assert!(checked.get(what).is_some_and(|&n| n > 50), "{checked:?}");
+        }
     }
 
     #[test]
@@ -1291,6 +1343,11 @@ mod tests {
             }
         });
         assert!(landed > 5, "{landed} fish");
+    }
+
+    fn roots_kg(with: &Carrying) -> f32 {
+        let roots = with.strung.iter().filter(|p| p.flesh == Flesh::Root);
+        roots.map(|p| p.kg).sum()
     }
 
     fn picks(task: Option<TaskKind>) -> bool {

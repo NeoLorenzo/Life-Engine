@@ -505,6 +505,8 @@ impl ValleyRenderer {
         let hazel_base = solid_paint(134, 122, 82, 82);
         let hazel_full = solid_paint(184, 124, 48, 175);
         let stone_paint = solid_paint(116, 114, 110, 175);
+        let root_paint = solid_paint(112, 132, 74, 150);
+        let acorn_paint = solid_paint(150, 104, 44, 150);
 
         for id in 0..places.count {
             let (px, py) = layout.to_px(places.x[id], places.y[id]);
@@ -551,6 +553,17 @@ impl ValleyRenderer {
                     {
                         let paint = solid_paint(58, 92, 54, alpha);
                         fill_box(pixmap, rect, &paint);
+                    }
+                }
+                PlaceKind::Burdock | PlaceKind::Reedmace => {
+                    let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
+                    let r = (0.8 * scale).max(0.6) * (0.45 + 0.70 * frac.sqrt());
+                    fill_circle(pixmap, px, py, r, &root_paint);
+                }
+                PlaceKind::Oak | PlaceKind::Mushrooms => {
+                    let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
+                    if frac > 0.02 {
+                        fill_circle(pixmap, px, py, (0.5 * scale).max(0.4), &acorn_paint);
                     }
                 }
                 PlaceKind::StoneOutcrop => {

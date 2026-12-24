@@ -14,6 +14,7 @@ use crate::layout::ValleyLayout;
 use crate::rng::{RngStream, StreamKind};
 use crate::routes::NavMap;
 use crate::units::{MINUTES_PER_DAY, Minute};
+use crate::year::in_a_day;
 
 const DAY_SECONDS: i64 = MINUTES_PER_DAY * 60;
 
@@ -101,11 +102,6 @@ const FEWEST_GROUNDS: usize = 12;
 
 /// The growing season.
 const GREEN: (i32, i32) = (40, 600);
-
-/// What `amount` in a natural day comes to in a day of this calendar.
-const fn daily(config: &ValleyConfig, amount: i64) -> i64 {
-    amount * 365 / config.days_per_year as i64
-}
 
 /// A chance of `per_mille` over a whole year, for one day.
 fn strikes(config: &ValleyConfig, rng: &mut RngStream, per_mille: u64) -> bool {
@@ -348,7 +344,7 @@ impl Deers {
                         .eats(config, minute)
                 })
                 .sum();
-            let needs = daily(config, a_day).max(1);
+            let needs = in_a_day(config, a_day).max(1);
             let fed = herd.fed(&self.land, to - DAY_SECONDS, to);
             let seconds: i64 = fed.iter().map(|f| f.1).sum();
             let seen = needs.min(a_day);
@@ -390,7 +386,7 @@ impl Deers {
         if !within(year_part(config, minute), GREEN) {
             return;
         }
-        let rate = daily(config, 25).min(1_000);
+        let rate = in_a_day(config, 25).min(1_000);
         for (food, room) in self.food.iter_mut().zip(self.land.room) {
             for f in food {
                 *f += (i64::from(room - *f) * rate / 1_000) as i32;
@@ -445,7 +441,7 @@ impl Deers {
                 change -= 500;
             }
             let full = d.full(config, minute);
-            let reserves = (i64::from(d.reserves) + daily(config, change) / 100).min(full);
+            let reserves = (i64::from(d.reserves) + in_a_day(config, change) / 100).min(full);
             let lost = if age < 80 {
                 strikes(config, rng, kind.lost * 1_000 / 80)
             } else {
@@ -518,7 +514,7 @@ impl Deers {
                     continue;
                 }
                 if !d.is_receptive(config, minute)
-                    || !rng.chance_in(daily(config, kind.heat).min(1_000) as u64, 1_000)
+                    || !rng.chance_in(in_a_day(config, kind.heat).min(1_000) as u64, 1_000)
                 {
                     continue;
                 }

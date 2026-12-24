@@ -110,6 +110,8 @@ pub struct PairedEvent {
 pub struct AskResult {
     pub events: Vec<TieEvent>,
     pub ate_kcal: i64,
+    /// What they ate of it there and then.
+    pub ate: Vec<FoodLot>,
 }
 
 /// Per-day gift and refusal counters mutated by [`give`].
@@ -673,6 +675,7 @@ pub fn ask(
         return AskResult {
             events,
             ate_kcal: 0,
+            ate: Vec::new(),
         };
     }
     let room = i64::from(people[asker_idx].reserve_max_kcal.0)
@@ -684,6 +687,7 @@ pub fn ask(
     AskResult {
         events,
         ate_kcal: eaten.taken_kcal,
+        ate: eaten.taken,
     }
 }
 
@@ -858,7 +862,7 @@ pub fn tie_violations(config: &ValleyConfig, people: &[TiePerson], minute: Minut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::FoodKind;
+    use crate::food::{FoodByKind, FoodKind};
     use crate::nature::{BodyDraw, Personality, derive_nature};
     use crate::tasks::{ActionReason, StartTaskParams, TaskActor, Warmth, start_task};
     use crate::units::{Cm, Ml};
@@ -889,14 +893,7 @@ mod tests {
             water_time_remainder: 0,
             carried_wood: Kg::ZERO,
             trip_wood: Kg::ZERO,
-            berries_kcal: Kcal::ZERO,
-            nuts_kcal: Kcal::ZERO,
-            fish_kcal: Kcal::ZERO,
-            dried_fish_kcal: Kcal::ZERO,
-            hare_kcal: Kcal::ZERO,
-            venison_kcal: Kcal::ZERO,
-            dried_hare_kcal: Kcal::ZERO,
-            dried_venison_kcal: Kcal::ZERO,
+            food: FoodByKind::default(),
             log: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,

@@ -39,9 +39,9 @@ fn each_tier_takes_more_and_stands_longer() {
     assert_eq!(
         table,
         [
-            ((360, 21, 720, 0, 0), (72, 180)),
-            ((360, 36, 1_440, 37_200, 0), (288, 360)),
-            ((480, 120, 2_880, 37_200, 9), (1_440, 900)),
+            ((360, 21, 720, 0, 0), (72, 44)),
+            ((360, 36, 1_440, 37_200, 0), (288, 89)),
+            ((480, 120, 2_880, 37_200, 9), (1_440, 222)),
         ]
     );
     for tier in [Tier::LeanTo, Tier::BarkHut, Tier::PostHouse] {
@@ -150,8 +150,8 @@ fn a_closed_shelter_is_warmer_and_a_post_house_no_warmer_than_that() {
 #[test]
 fn leaves_under_bark_do_not_rot() {
     let c = ValleyConfig::flat_land();
-    // No tree has leaves yet, so nobody lays more on.
-    let early = run_day_of(&c, 1, i64::from(c.days_per_year) / 30);
+    // Before leaf season begins (days 0..9), so no tree has leaves and nobody lays more on.
+    let early = run_day_of(&c, 1, 0);
     let mut s = people(2, early, false);
     give_shelter(&mut s, 0, 1);
     give_shelter(&mut s, 1, 1);
@@ -159,11 +159,12 @@ fn leaves_under_bark_do_not_rot() {
     s.huts[1].leaves.0 -= 10;
     s.totals.rotted_leaves += 10;
     let before = [s.huts[0].leaves.0, s.huts[1].leaves.0];
-    days(&mut s, 12);
+    days(&mut s, 8);
     assert!(s.huts[0].leaves.0 < before[0]);
     assert_eq!(s.huts[1].leaves.0, before[1]);
-    // Its bark and poles wear a little in twelve days.
-    assert!(cover_of(&s.config, &s.huts[1]).0 > 980);
+    // Its bark and poles wear a little in those days.
+    let worn = 500 * 8 / stand_days(&s.config, Tier::BarkHut);
+    assert!(cover_of(&s.config, &s.huts[1]).0 >= 980 - worn);
 }
 
 #[test]
@@ -233,7 +234,7 @@ fn a_better_shelter_is_learned_by_seeing_it_more_than_once() {
 fn ready_for_a_house(axe: bool) -> ValleyState {
     let mut s = people(1, spring(), false);
     // As long as this, it is worth the work for that alone.
-    s.config.post_house_days = 3_650;
+    s.config.post_house_days = 14_800;
     let hut = give_shelter(&mut s, 0, 1);
     let (old, new) = (
         parts(&s.config, Tier::LeanTo, 1),

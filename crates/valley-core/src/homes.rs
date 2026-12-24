@@ -13,6 +13,7 @@ use crate::asking::{Guest, Host, PleaEvent, PleaNews, hunger_of, tried};
 use crate::burial::bodies_near;
 use crate::calendar::{dawn_minute, day_of, dusk_minute, is_daylight, minute_of_day};
 use crate::comfort::of_leaving;
+use crate::config::ValleyConfig;
 use crate::cooking::{abandon_building, inherit_spits};
 use crate::cord::{Gear, Job, bark_peels, food_load, gear_minutes};
 use crate::engine::{Forager, ValleyEvent, ValleyState, ValleyWorkspace};
@@ -29,11 +30,12 @@ use crate::routes::{self, chunk_of, learn_triangle};
 use crate::shelter_ideas::knows;
 use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
 use crate::store_tiers::spill;
-use crate::stores::{day_kcal, store_kcal};
+use crate::stores::{day_kcal, store_kcal, unshelled_per_hour};
 use crate::tasks::TaskKind;
 use crate::trade::NIGHT_HOURS;
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
 use crate::ways::find_walk_scratch;
+use crate::year::days_by_year;
 
 /// Minutes a day people have for one another: what good company can be worth at most.
 const LEISURE_MINUTES: i64 = 240;
@@ -191,6 +193,11 @@ fn could_pair(state: &ValleyState, a: usize, b: usize) -> bool {
     free(p) && free(o) && p.nature.sex != o.nature.sex && !are_kin_foragers(&state.foragers, p, o)
 }
 
+/// Days of the valley that people look ahead when they choose a home.
+fn outlook_days(config: &ValleyConfig) -> i64 {
+    days_by_year(config.days_per_year, i64::from(config.home_outlook_days))
+}
+
 /// What the people of a camp are worth to `id` as neighbours, in minutes a day. Company fills a
 /// limited leisure: each friend or relative takes a share of what is left, by how much of their
 /// days they spend together or how closely they are related. Help received is remembered as
@@ -199,7 +206,7 @@ fn could_pair(state: &ValleyState, a: usize, b: usize) -> bool {
 fn company(state: &ValleyState, id: usize, neighbours: &[usize]) -> i64 {
     let me = &state.foragers[id];
     let config = &state.config;
-    let outlook = i64::from(config.home_outlook_days);
+    let outlook = outlook_days(config);
     let mut lonely = 1_000i64;
     let (mut owed, mut hope) = (0, 0);
     for &oid in neighbours {
@@ -245,8 +252,7 @@ fn toil(
 ) -> i64 {
     let config = &state.config;
     let speed = i64::from(who.nature.walk_cm_per_second.0.max(1)) * 60;
-    let eaten =
-        mouths * i64::from(config.store_kcal_per_day.0) * i64::from(config.home_outlook_days);
+    let eaten = mouths * i64::from(config.store_kcal_per_day.0) * outlook_days(config);
     let mut best = MINUTES_PER_DAY;
     let mut farthest_sq = {
         let f = best * speed / 2;
@@ -417,7 +423,7 @@ impl Evening<'_> {
             * home.people().count() as i64
             * i64::from(cover)
             / 1_000;
-        let days = i64::from(config.home_outlook_days);
+        let days = outlook_days(config);
         let bare = chill * 60 / i64::from(head.skills.fish_rate.max(1)) + missed(None);
         let places = people().filter(|p| can_walk(config, p)).count() as i32;
         let can_build = |tier: &Tier| {
@@ -432,7 +438,7 @@ impl Evening<'_> {
             .fold(bare, i64::min);
         let speed = i64::from(head.nature.walk_cm_per_second.0.max(1)) * 60;
         let walk = i64::from(distance(head.hearth, place).0) / speed;
-        let refill = left * 60 / i64::from(head.skills.nut_rate.max(1));
+        let refill = left * 60 / i64::from(unshelled_per_hour(config, head.skills.nut_rate).max(1));
         // The walk, and the morning spent packing and waiting for the others.
         let lost = (walk + PACKING_MINUTES) * home.heads.len() as i64;
         // Racks and what the store lies in stay behind, so whoever has them has them to build again.

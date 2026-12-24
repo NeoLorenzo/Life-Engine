@@ -2,6 +2,8 @@
 
 This document records measurements, derivations, estimates and proposals for the Life core. The current specification gives implemented defaults; earlier tables retain the context in which their evidence was gathered. It follows [design rule 15](../SIMULATION_DESIGN_RULES.md#15-do-not-calibrate-by-aesthetics): parameters come from documented measurements, not from how the run looks.
 
+**Days and years.** Every number of days, and every rate, here and in the settings, is a real-life one. A year in the valley may have 8 to 365 days. `crates/valley-core/src/year.rs` fits the real numbers to it, and [One clock for everything](DELTA_SPEC_SAME_TIME.md) says which go by the day and which by the year. "Natural days" are days of a real year, of which 365 go by in a year of any length, so about four in each day of a 90-day year. Runs recorded before 2026-12-23 were made before this: in them lakes and hares grew at a quarter of the speed, stores lost a quarter as much, and shelters stood for four times as many winters.
+
 Each real-world figure is marked by how far it can be trusted:
 
 - **Measured:** the source reports the number.
@@ -117,7 +119,7 @@ Added in Life 9.7, after every forager starved in Life 9.6's valley of berries a
 | `nutKcalPerKg` | 2,500 kcal a kg of nuts in their shells | Hazelnut kernels 628 kcal per 100 g [27]; about 250 per 100 g weighed with shells [28], the kernel being 35 to 45% of the weight | Measured |
 | `hazelRegrowthKcalPerYear` | 3,750, 1.5 kg of nuts in their shells | Wild woodland hazel about 400 kg a hectare [30]; varieties in trials 126 to 448 kg a hectare [30]; garden bushes 2 to 5 kg, alternating heavy and light years [31] | Measured, then derived: 40 bushes on a thicket 20 m in radius are 318 a hectare, giving 477 kg a hectare, at the top of the wild range |
 | `hazelCapacityKcal` | 1,875, half a year's nuts | Fallen nuts lie for months, but rodents take many | Estimate |
-| `nutKcalPerHour` | 3,500 at a full bush | Hand collection from the ground 4.5 to 8 kg an hour in orchards [33]; wild bushes are sparser, and the nuts must be cracked. About 1.4 kg in their shells an hour, gathered and cracked | Derived from orchard rates, then estimate |
+| `nutKcalPerHour` | 3,500 at a full bush | Hand collection from the ground 4.5 to 8 kg an hour in orchards [33]; wild bushes are sparser, and the nuts must be cracked. About 1.4 kg in their shells an hour, gathered and cracked. Nuts for the store are gathered only, and cracked when they are eaten: 1 / (1/3,500 − 1/6,000) = 8,400 kcal, 3.4 kg in their shells, an hour, still below the orchards | Derived from orchard rates, then estimate. A full bush is one as laden as it ever is, at the peak of a good year, not one with a whole year's crop on it ([why](DELTA_SPEC_SAME_TIME.md#picking-measured-against-a-laden-bush)); berries likewise |
 | `nutShelfLifeHours` | 4,380, half a year | Dry hazelnuts in their shells keep for months | Estimate |
 | `fishKgPerHectare` | 100 kg a hectare, 1,800,000 kcal for the lake | Perch alone 16 to 44 kg a hectare in a Finnish lake [34]; a whole fish community up to about 540 kg a hectare in a rich reservoir [34] | Measured, then estimate |
 | Fish yield | `fishGrowthPercentPerYear` 40: at most 10 kg a hectare a year, at half the stock | 166 northern Finnish lakes yielded 0.2 to 43 kg a hectare a year [29] | Measured, then derived |
@@ -297,10 +299,10 @@ The rules approved in Life 18, kept in the [current specification](LIFE19_SPEC.m
 | `berryThicketKcalPerYear` | 5,400 kcal (9 kg) a normal year | 200 kg a hectare over a thicket's 452 m²; wild bilberry gives 4 to 65 kg a hectare on forest average and up to 630 in an exceptional field [4] | Measured range, judged |
 | `hazelThicketKcalPerYear` | 150,000 kcal (60 kg in shells) | Kept from Life 9.7: wild woodland hazel about 400 kg a hectare [30] | Measured |
 | Year classes | Poor, normal or good with chances 250‰, 500‰, 250‰; berries 500‰, 1,000‰, 1,400‰ of normal; hazel 300‰, 1,000‰, 1,600‰ | Nut crops swing widely and in step over regions; hazel bears heavy and light years [31] | Estimate |
-| `berryLossPerMille`, `nutLossPerMille` | 48 a day, half gone in 14 days | Fallen hazelnuts removed by rodents with a median of about two weeks [49] | Estimate from a related species |
-| `nutShelfLifeHours` | 8,760, a year | Dry hazelnuts in their shells keep about a year; Mesolithic people roasted them | Estimate |
+| `berryLossPerMille`, `nutLossPerMille` | 48 each natural day, half gone in 14 of them | Fallen hazelnuts removed by rodents with a median of about two weeks [49] | Estimate from a related species |
+| `nutShelfLifeHours` | 8,760 real hours, one year of any length | Dry hazelnuts in their shells keep about a year; Mesolithic people roasted them | Estimate |
 | `storeKcalPerDay` | 2,500 for the 60 kg reference body, scaled by weight | A day's food for the reference body, as in the eating rules above | Derived |
-| `storeKcalPerHour` | 6,000 | Cracking and eating stored nuts at home; faster than picking because the walking and searching are done | Estimate |
+| `storeKcalPerHour` | 6,000 | Cracking and eating stored nuts at home; faster than picking because the walking and searching are done. Until 2026-12-24 whoever picked for the store paid for the cracking twice, at the bush and here | Estimate |
 
 Sources added for Life 18:
 
@@ -421,7 +423,7 @@ Sources added for Step 19.2. All were opened and read, in full or in the part ci
 | Build-up in the young | 4 hours at birth, 11.5 at ten | Faster before puberty [2]; set so that babies sleep 13 to 16 hours and ten-year-olds about 10 | Fitted |
 | Middle of the biological night | 02:00, moved by age from an hour early to 45 minutes late | Set so that grown-ups sleep within hunter-gatherers' hours [3] | Fitted |
 | Biological night in winter | grows by half of what the real night does | Melatonin lasts longer in winter under natural light [4] | Direction sourced, size judged |
-| Days ahead people look when choosing a home | 15 | A sixth of the 90-day year | Judged |
+| Days ahead people look when choosing a home | 61 natural days | A sixth of any year; 15 days in a 90-day one | Judged |
 | Leisure that company can fill | 4 hours a day | | Judged |
 | Living with one's partner | worth 8 hours a day; half that for the hope of finding one | Couples should hardly ever live apart | Judged |
 | Packing and waiting for the others | 3 hours | | Judged |
@@ -448,7 +450,7 @@ Approved in [the specification](DELTA_SPEC_COOKING_DRYING_BEDS_AND_ORDER.md). Fe
 | `dried_fish_shelf_life_per_mille` | Half a year | Nearly six months [68] | Measured |
 | `cooked_fish_shelf_life_hours` | 48 | Between fresh and dried | Estimate |
 | `floor_wood`, `floor_build_minutes` | 15 kg, 20 minutes (was 1 hour) | A platform of sticks about a metre across | Estimate |
-| `ground_loss_per_mille`, `floor_loss_per_mille` | 5‰ and 1‰ a day | Damp and mice | Estimate |
+| `ground_loss_per_mille`, `floor_loss_per_mille` | 5‰ and 1‰ each natural day | Damp and mice | Estimate |
 | `leaf_kg_per_year`, `leaf_season` | 5 kg within reach of the ground on one tree; on the tree or freshly fallen from 100‰ to 720‰ of the year, about 25 April to 8 December, then rotting away until spring | Only low branches can be reached. The dates are those the viewer draws | Estimate |
 | `leaf_load`, `leaf_kg_per_hour`, `leaf_lay_kg_per_hour` | 5 kg in the arms; gathers 120 and lays 300 kg an hour (were 10, 20 and 60) | See the audit of task times | Estimate |
 | `bed_leaves`, `bed_kg_days` | 10 kg, crushed in 30 days | About 5 cm of pressed leaves under a sleeper | Estimate |
@@ -470,7 +472,7 @@ Sources added for step 19.4:
 | `hares_per_km2` | 25 | Chosen by the owner for a valley without foxes. The pages with sourced densities could not be opened to check their numbers, so none is quoted here | Owner's choice |
 | `hare_grams` | 3.3 kg | Mountain hares weigh 2 to 5.3 kg [70] | Tertiary source |
 | `hare_kcal`, `hare_kcal_per_kg` | 2,000 kcal a hare, 1,300 a kg | 129 kcal in 100 g of raw hare [71]; about half the animal is meat | Measured, then estimate |
-| `hare_young_per_year`, `hare_grown_days`, `hare_life_days` | 5 for each female in 365 days, grown in 180 days, at most 5 years | They live by the day, so a 90-day game year brings a quarter of a real year's young | Estimate |
+| `hare_young_per_year`, `hare_grown_days`, `hare_life_days` | 5 for each female in 365 days, grown in 180 days, at most 5 years | Real days. They live by the year, so a year of any length brings a real year's young | Estimate |
 | `hare_range_hectares` | 20 ha | Good land without foxes | Estimate |
 | Young hares moving on | They look one run further on about once a week and move where there is more room | Without it, land emptied by traps never filled again | Estimate |
 | `trap_wood`, `trap_build_minutes`, `trap_reset_minutes`, `trap_stands_days` | 15 kg, 30 minutes, 5 minutes, 30 days | A bundle that kills a hare, on three sticks | Estimate |
@@ -668,7 +670,7 @@ The difference is nearly all in seed 1. One run a valley is too few to tell chan
 | `crib_wood`, `crib_build_minutes`, `crib_ties_cm` | 25 kg, 40 minutes and 8 m of strip on top of the floor | Sticks laid on each other round the edge between stakes, as log pens and corn cribs are [92] | Estimate |
 | `SKILL_RULES`, floor and crib | An idea 20 in a thousand nights of need, times openness | Nobody can measure it | Estimate |
 
-A heap loses 5‰ a day. A floor and a crib lose 1‰, as the floor did; a crib is open and mice climb it, so it is not better. No source was found for an open stick-walled store of nuts as such.
+A heap loses 5‰ each natural day. A floor and a crib lose 1‰, as the floor did; a crib is open and mice climb it, so it is not better. No source was found for an open stick-walled store of nuts as such.
 
 Measured with `cargo run --release -p valley-cli --example households -- <seed> 90`, before → after, on day 90:
 
@@ -820,8 +822,8 @@ A lean-to of fallen poles, ties and leaves for one to four sleepers takes the pl
 | `hut_ties_per_m2` | 2 m | A strip of half a metre for each joint | Estimate |
 | `hut_minutes_per_m2` | 20 minutes | With poles and leaves to fetch, a one-person shelter comes to between one and two hours. A lean-to takes under an hour [104], a one-person leaf hut a couple of hours [105], and Mbuti huts a matter of hours [106] | Derived |
 | `hut_leaves_per_m2` | 10 kg | 8 to 10 cm of loose leaves over roof and ends, enough to stop the wind. Survival schools pile up 60 to 90 cm against real frost [105, 107], which this shelter does not claim to do | Estimate |
-| `hut_cover_days` | 200 days | The rate the leaves on the log hut rotted at | Estimate |
-| `hut_days` | 180 days | **No source gives the life of a tied frame.** Debris shelters are said to last days to several weeks and camps of Mbuti move about every three weeks [106], so nobody waits to see one fall. Half a year is a guess for thin poles on damp ground | Estimate |
+| `hut_cover_days` | 200 natural days | The rate the leaves on the log hut rotted at | Estimate |
+| `hut_days` | 180 natural days | **No source gives the life of a tied frame.** Debris shelters are said to last days to several weeks and camps of Mbuti move about every three weeks [106], so nobody waits to see one fall. Half a year is a guess for thin poles on damp ground | Estimate |
 
 What the wind takes from a sleeper is as before: see `cold_sleep_kcal_per_hour` and the settings beside it.
 
@@ -865,12 +867,12 @@ Measured before this step was joined with the others of the day; the chances of 
 | `bark_hut_wood_per_10_m2`, `bark_hut_ties_per_m2` | 100 kg, 4 m | Laths over the bark, as on wigwams, which hold it down with a second frame [142, 143] | Estimate |
 | `bark_hut_bark_cm_per_m2`, `bark_hut_ends_cm` | 70 m and 120 m of strip | Worked out from the slope, the front and both ends, with a third lost to overlap. The drawing uses the same area within 12% | Derived |
 | `bark_hut_minutes_per_m2` | 80 minutes | A wickiup takes about three days, fetching included [143]. For two sleepers this comes to one to two days with the bark to peel and carry | Derived |
-| `bark_hut_days` | 360 days | Bark itself lasts 10 to 20 years [144], but the poles are those of the lean-to and stand on damp ground | Estimate |
+| `bark_hut_days` | 360 natural days | Bark itself lasts 10 to 20 years [144], but the poles are those of the lean-to and stand on damp ground | Estimate |
 | `closed_sleep_kcal_per_hour` | 65 | Between a hut open on one side (75) and no loss at all (60) | Estimate |
 | `post_house_logs`, `post_house_place_logs` | 7, and 1 a sleeper | Corner and ridge posts, ridge and wall beams | Derived |
 | `post_house_place_dm2` | 1.8 m² a sleeper | Near the 20 square feet a person that Cook and Heizer (1965) are cited for [145]; their own formula was not checked | Second-hand |
 | `post_house_minutes_per_m2` | 300 minutes | A reconstructed Mesolithic house at Howick went up in a fortnight [146]; one dug into the ground at Toruń took about 64 person-days with a ground stone axe [147]. Those are larger and heavier. This one is not dug in and has no turf | **Estimate, on the low side** |
-| `post_house_days` | 900 days | Howick stood about eight years [146]; Toruń was still sound after four with slight repair [147]. This is how long one stands that nobody mends | Estimate |
+| `post_house_days` | 900 natural days | Howick stood about eight years [146]; Toruń was still sound after four with slight repair [147]. This is how long one stands that nobody mends | Estimate |
 | Lean-to: chance of the idea, per mille | 200 a night in the open | An easy idea, as the owner asked | Judgment |
 | Bark hut: the same | 50 each time they peel bark, and up to 50 a night under a lean-to, by how uncomfortable they are | Need or related work | Judgment |
 | Post house: the same | 100 each time they work with an axe or on one | Related work | Judgment |
@@ -1124,6 +1126,132 @@ Sources added for step 19.15:
 140. Making a point: wood- versus stone-tipped projectiles, Antiquity.
 141. Hawkes, O'Connell and Blurton Jones, 2014: more lessons from the Hadza about men's work.
 
+## Step 19.16: roots, 2026-12-23
+
+Settings hold the real number. What roots stand in the ground and grow in a year is multiplied by the days of the valley's year over 365, since people eat them by the day.
+
+| Setting | Value | Real world | Quality |
+|---|---|---|---|
+| `stick_kcal_per_hour` | 1,200 kcal/h with a digging stick | Bitterroot dug with a stick 1,237 kcal/h [155] | Measured on another root |
+| `hand_dig_kcal_per_hour` | 300 kcal/h by hand | A quarter of that with the stick | Estimate |
+| `reedmace_kcal_per_hour` | 250 kcal/h | Cattail roots 128 to 267 kcal/h [155] | Measured, high end |
+| `root_kcal_per_kg` | 720 | Raw burdock root about 72 kcal in 100 g [156] | Tertiary |
+| Burdock | 3 clumps a hectare, 720 kcal each | Roots of 230 g and more [157]; a clump is a few plants | Number is an estimate |
+| Reedmace | A quarter of the shore, 5,000 kcal a clump | Starch 30 to 46% of the rhizome, about 7 t of flour a hectare [158]; a clump here is about 2 m² | Worked out |
+| `root_growth_per_mille`, `root_seeding_per_mille` | 400‰ of what is left and 50‰ of a full clump, a year | | Estimate |
+| Fresh roots keep | 14 days | | Estimate |
+| Digging stick | 1 kg of wood, 30 min, lasts 40 h of digging | | Estimate |
+
+Burdock stands for the roots of dry land and reedmace for those of the water's edge. That people of the time ate roots is known from their hearths and teeth [159].
+
+Over six valleys of 90 days (seeds 1–6), alive counts stay 41–43 and starvations 0–1 (3 across the six valleys, unchanged from before). Fish stocks left rise from 93–96% to 94–98%, and hares end at 447–588 (429–567 before). Share of all calories eaten across the six valleys:
+
+| Season | Berries | Nuts | Store | Fish | Hare | Venison | Roots | Total (Mcal) |
+|---|---|---|---|---|---|---|---|---|
+| Spring (before) | 0.0% | 10.4% | 5.2% | 79.1% | 3.0% | 2.2% | — | 16,497 |
+| Spring (roots) | 0.0% | 14.9% | 3.8% | 48.6% | 4.8% | 0.8% | 27.0% | 16,964 |
+| Summer (before) | 9.4% | 21.0% | 1.2% | 66.7% | 1.3% | 0.3% | — | 17,110 |
+| Summer (roots) | 8.8% | 22.2% | 1.1% | 50.0% | 2.7% | 1.0% | 14.2% | 17,230 |
+| Autumn (before) | 0.0% | 58.9% | 29.4% | 0.5% | 11.0% | 0.1% | — | 12,628 |
+| Autumn (roots) | 0.0% | 62.1% | 29.6% | 0.6% | 7.6% | 0.0% | 0.1% | 12,794 |
+| Winter (before) | 0.0% | 46.2% | 20.3% | 26.8% | 6.6% | 0.1% | — | 14,313 |
+| Winter (roots) | 0.0% | 41.0% | 21.2% | 21.0% | 6.2% | 0.6% | 10.1% | 14,402 |
+
+Roots carry 27.0% of spring calories (taking pressure off spring fishing, down from 79.1% to 48.6%), 14.2% in summer, 0.1% in autumn when hazelnuts dominate, and 10.1% in winter.
+
+### Acorns and mushrooms, 2026-12-24
+
+What grows in a year follows the same rule as the roots.
+
+| Setting | Value | Real world | Quality |
+|---|---|---|---|
+| `oak_per_mille` | 70 of 1,000 trees | Oak was common in the mixed woods of the time [159] | Estimate |
+| `acorn_kcal_per_year` and `acorn_year_factors` | 8,000 kcal an oak in a middling year; ×0.05, 1 and 3 | Poor years 23 to 54 kg a hectare, seven in ten damaged [160]; great crops every 2 to 3 years or more over 27 years [161] | Poor years measured, good years an estimate |
+| `acorn_loss_per_mille_per_day` | 50‰ of those on the ground | Eaten by mice, jays and boar | Estimate |
+| `acorn_kcal_per_hour` | 3,300 kcal/h of gathering | Gambel oak: 0.6 to 2.4 h/kg [155]; 5,711 kcal/h [162] | Between two sources |
+| `leach_minutes_per_kg` | 60 min | Processing 1.0 to 1.1 h/kg [155] | Measured |
+| `acorn_kcal_per_kg`, `meal_kcal_per_kg` | 2,700 in the shell, 4,500 leached and dry | Kernel 3,870 kcal/kg fresh and 5,090 dried [171]; the shell is about three tenths | Tertiary; the loss in water is an estimate |
+| `mushrooms_per_hectare`, `mushroom_kcal_per_year` | 1 patch a hectare, 3,000 kcal (10 kg) | 16 to 78 and 22 to 41 kg a hectare, 6 to 36% of it good to eat [163] | Measured; the share taken is rounded |
+| `mushroom_year_factors` | ×0.3, 1 and 1.4 | 3.3 million kg picked in a poor year, 16.1 in a good one [163] | Measured |
+| `mushroom_loss_per_mille_per_day` | 150‰ | A cap stands about a week | Estimate |
+| `harmful_per_mille` | 3 patches in 10 | | Estimate |
+| Harm | A day ill, 1 in 100 dies | | Estimate |
+
+**What the rates are measured against.** Acorns fall over 44 days and mushrooms come up over 82, and
+some of what is there is lost on each of them, so a whole year's crop never lies there at once. The
+rate of gathering is the full one where the most lies that ever does: 41% of a good year's acorns and 8%
+of its mushrooms. Roots stand in the ground all year, so a full clump is one that nobody has dug.
+
+### Ducks, basket traps and nets, 2026-12-24
+
+Ducks are met one by one, so there are as many as in life, and they live by the year. What people make
+and set in the water, and what it catches, goes by the day.
+
+| Setting | Value | Real world | Quality |
+|---|---|---|---|
+| `pair_apart` | Pairs of ducks 500 m apart along the shore | 0.53 to 0.66 mallard pairs per km of shore [164] | Measured; a little denser here |
+| Clutch, brooding, fledging | 8 to 11 eggs, 28 days, 55 days | 8 to 13, 27 to 28 and 50 to 60 [165] | Measured |
+| `nest_loss_per_day` | 32‰ | Half as many broods as pairs, 2.9 fledged for each pair [166] | Worked out from it |
+| Deaths a year | 467‰ grown, 658‰ in the first year (as rates) | Survival 0.627 and 0.518 [165] | Measured |
+| Duck | 1,210 g, 630 kcal of food | 1,210 g [165]; 630 kcal a bird [155] | Measured |
+| Egg | 50 g, 85 kcal | 54 g, 8% of it shell [165] | Measured |
+| Eggs keep, taking a nest | 3 weeks, 5 min | | Estimate |
+| Ducks fly off | At about 60 m | 92 ± 60 m [167] | Measured, for hunted birds |
+| Basket trap | 8 h, lasts 60 days, 500 g of fish a day in a full lake | Finds at Bergschenhoek of 170 by 70 cm [168] | Size known, work and catch estimated |
+| `net_cord`, `net_knot_minutes` | 48 m of cord and 150 min for each m² | Counted from a mesh of 6 cm, as in the Antrea net [169] | Worked out |
+| `net_most_m2` | 12 m² | Antrea about 27 to 30 by 1.3 to 1.5 m [169] | A net one person can make |
+| `net_grams_per_m2_day` | 92 g for each m² in a full lake | Gillnets took 123 to 681 g of perch a night, about twice that of roach [170] | Measured on modern nets, scaled |
+| Net lasts | 120 days in the water for each m² | | Estimate |
+| Nooses | 9.6 m of cord, 45 min, 30 days, 1 duck in 10 days | | Estimate |
+
+Left out: two people hauling a net, driving moulting ducks, shooting ducks with a bow, ice.
+
+### What people eat with all the new foods, 2026-12-24
+
+Measured with `cargo run --release -p valley-cli --example diet -- 90 1 2 3 4 5 6` and `-- 900 1 2 3`,
+40 founders on 7 km. Percent of the calories eaten in each season, all valleys together:
+
+| First year, seeds 1–6 | Berries | Nuts | Store | Fish | Hare | Venison | Roots | Acorns | Mushrooms | Duck | Eggs |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Spring | 0.0 | 0.0 | 8.6 | 70.2 | 2.8 | 0.6 | 16.4 | 0.3 | 0.0 | 0.2 | 0.8 |
+| Summer | 13.5 | 22.2 | 1.9 | 42.7 | 5.4 | 0.4 | 12.8 | 0.0 | 0.2 | 0.1 | 1.0 |
+| Autumn | 0.0 | 36.7 | 20.6 | 6.9 | 16.1 | 0.2 | 0.7 | 18.7 | 0.0 | 0.1 | 0.0 |
+| Winter | 0.0 | 0.2 | 40.0 | 31.0 | 6.9 | 0.4 | 18.4 | 3.1 | 0.0 | 0.0 | 0.0 |
+
+| Ten years, seeds 1–3 | Berries | Nuts | Store | Fish | Hare | Venison | Roots | Acorns | Mushrooms | Duck | Eggs |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Spring | 0.0 | 0.2 | 16.0 | 62.9 | 1.0 | 0.4 | 17.8 | 0.1 | 0.0 | 0.0 | 1.5 |
+| Summer | 15.3 | 25.4 | 7.0 | 32.0 | 1.1 | 0.6 | 17.1 | 0.0 | 0.9 | 0.0 | 0.7 |
+| Autumn | 0.0 | 47.0 | 17.9 | 12.5 | 3.8 | 0.2 | 1.1 | 17.4 | 0.1 | 0.0 | 0.0 |
+| Winter | 0.0 | 0.4 | 41.2 | 45.6 | 2.1 | 0.4 | 8.6 | 1.7 | 0.0 | 0.0 | 0.0 |
+
+- **Rarely used.** Mushrooms hold little energy and three patches in ten are harmful. Ducks and eggs
+  are few for each kilometre of shore. Nooses caught next to nothing.
+- **Basket traps** caught 19% of the fish of ten years, **nets** 0.2%: a net costs far more hours of
+  cord and knotting for each fish than a basket does.
+- **The lakes** as a whole hold 77 to 86% of their fish after one year and 51 to 70% after ten. The
+  poorest are fished out in every valley.
+
+Sources added for step 19.16:
+
+155. Simms, 1985: acquisition cost and nutritional data on Great Basin resources, tables 3 and 4. https://escholarship.org/content/qt9dm4z045/qt9dm4z045.pdf
+156. Burdock root, food table at yazio.com.
+157. Burdock, foragerchef.com; read as an excerpt.
+158. USDA plant guide for *Typha latifolia*, citing Harrington 1972.
+159. Bishop and others, 2022. https://doi.org/10.1007/s00334-022-00882-1 ; Kubiak-Martens, 2002. https://doi.org/10.1007/s003340200003 ; Buckley and others, 2023. https://pmc.ncbi.nlm.nih.gov/articles/PMC10582258
+160. Acorn crops in poor years. https://doi.org/10.2478/fsmu-2023-0002
+161. Oaks in Southampton over 27 years. https://pmc.ncbi.nlm.nih.gov/articles/PMC7787049
+162. Kievman and others, 2025: Gambel oak, foraging only; read as an excerpt.
+163. Mushroom yields and picking in Finland, Luke. https://jukuri.luke.fi ; Karstenia 18, 1978.
+164. Nummi and Pöysä, 1995. https://ornisfennica.journal.fi/article/download/133889
+165. BTO BirdFacts, mallard. https://www.bto.org/understanding-birds/birdfacts/mallard
+166. Broods for each pair of mallards. https://doi.org/10.2981/wlb.2003.001
+167. Distance at which water birds fly. https://pmc.ncbi.nlm.nih.gov/articles/PMC6634859
+168. Basket traps of the Mesolithic, EXARC Journal. https://exarc.net/ark:/88735/10150
+169. The Antrea net. https://en.wikipedia.org/wiki/Antrea_Net
+170. Gillnet catches in Finnish lakes, University of Jyväskylä (JYU 200807035580); perch by the hectare after Vainikka and others, 2024, Fisheries Research 271, 106922.
+171. Acorns, raw and dried, from the food tables of the USDA as given at https://en.wikipedia.org/wiki/Acorn and https://happyforks.com/food/acorns/4214
+
 ## Step 19.17: going to others for help, 2026-12-23
 
 People driven by hunger go to a camp they know of, ask, and may come to live there ([spec](DELTA_SPEC_ASKING_FOR_HELP.md)).
@@ -1160,7 +1288,7 @@ Sources added for step 19.17:
 
 ## Wear, mending and burial, 2026-12-23
 
-What it does is in the [spec](DELTA_SPEC_WEAR_AND_BURIAL.md). The lifetimes themselves (`hut_days`, `bark_hut_days`, `post_house_days`, `hut_cover_days`) are not changed here.
+What it does is in the [spec](DELTA_SPEC_WEAR_AND_BURIAL.md). The lifetimes themselves (`hut_days`, `bark_hut_days`, `post_house_days`, `hut_cover_days`) are not changed here. They are natural days: 180 of them are 44 days in a 90-day year.
 
 | Setting | Default | Basis | Quality |
 |---|---|---|---|
@@ -1180,7 +1308,8 @@ What it does is in the [spec](DELTA_SPEC_WEAR_AND_BURIAL.md). The lifetimes them
 
 Sources were read as search extracts or in part, not in full.
 
-Measured with wear and mending (`cargo run --release -p valley-cli --example wear`, wall times on a busy machine, no burial yet):
+Measured with wear and mending, before lifetimes went by the year: shelters stood four times as many days of a
+90-day year as they do now, so mending should be a larger share of the work today; not measured again (`cargo run --release -p valley-cli --example wear`, wall times on a busy machine, no burial yet):
 
 | Seed | Days | Alive (starved / deaths) | Build h | Mend h | Standing [L, B, H] | Empty [L, B, H] | Roofed | Wall s |
 |---|---|---|---|---|---|---|---|---|

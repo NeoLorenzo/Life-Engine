@@ -2,7 +2,7 @@
 //! whoever built it skins it, or it rots.
 
 use crate::shared_land::create_valley;
-use valley_core::calendar::dusk_minute;
+use valley_core::calendar::{dusk_minute, year_start_minute};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::cord::food_room_kcal;
@@ -209,6 +209,48 @@ fn a_catch_left_too_long_rots_and_an_untended_trap_falls_apart() {
 }
 
 #[test]
+fn nobody_sees_tracks_inside_a_tree() {
+    let mut s = camp(2, 0, 8);
+    s.config.trap_idea_per_mille = PerMille(0);
+    let clear = f64::from(s.config.trunk_clearance_cm.0);
+    let places = &s.layout.places;
+    let trees: Vec<PointCm> = (0..places.count)
+        .filter(|&id| places.kind[id] == PlaceKind::WoodStand)
+        .flat_map(|id| places.plants(id).map(|tree| places.plant_point(tree)))
+        .collect();
+    let runs: Vec<_> = s.hares.list.iter().flat_map(|h| h.runs()).collect();
+    let mut crossed = 0;
+    for run in runs {
+        let spot = |i: u16| s.hares.land.spots[usize::from(i)];
+        let (a, b) = (spot(run.0), spot(run.1));
+        let (dx, dy) = (f64::from(b.x.0 - a.x.0), f64::from(b.y.0 - a.y.0));
+        let long = dx.hypot(dy).max(1.0);
+        let on_the_run = |t: &&PointCm| {
+            let (x, y) = (f64::from(t.x.0 - a.x.0), f64::from(t.y.0 - a.y.0));
+            let along = (x * dx + y * dy) / long;
+            along > 200.0 && along < long - 200.0 && ((x * dy - y * dx) / long).abs() < 20.0
+        };
+        let Some(&tree) = trees.iter().find(on_the_run) else {
+            continue;
+        };
+        // A walk straight across the run where that tree stands.
+        let by = |far: f64| {
+            let (x, y) = ((-dy * far / long) as i32, (dx * far / long) as i32);
+            PointCm::new(Cm(tree.x.0 + x), Cm(tree.y.0 + y))
+        };
+        let way = [(by(200.0), 0), (by(-200.0), 5_000)];
+        s.foragers[0].hearth = way[0].0;
+        s.foragers[0].trapping.signs.clear();
+        notice_signs(&mut s, 0, Minute(600), &way, &mut Vec::new());
+        for sign in &s.foragers[0].trapping.signs {
+            assert!(f64::from(distance(sign.at, tree).0) >= clear - 1.0);
+        }
+        crossed += 1;
+    }
+    assert!(crossed > 0, "no tree stands on a run");
+}
+
+#[test]
 fn walkers_notice_the_runs_they_cross() {
     let mut s = meadow(2);
     let runs = s.hares.list[0].runs();
@@ -367,6 +409,7 @@ fn with_a_hare_to_fetch(set_up: impl Fn(&mut ValleyState, Sign), hours: i64) -> 
     // A trap that has worked is worth going to.
     s.foragers[0].trapping.nights = 200;
     s.foragers[0].trapping.caught = 200;
+    s.foragers[0].trapping.year = year_start_minute(&s.config, s.minute);
     s.record_events = true;
     set_up(&mut s, sign);
     let mut done = Vec::new();

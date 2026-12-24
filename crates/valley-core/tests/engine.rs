@@ -277,16 +277,29 @@ fn two_pickers_cannot_overdraw_a_thicket_and_full_wood_load_heads_home() {
 
 #[test]
 fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
+    // Nor are there roots: how many there are depends on the length of the year.
+    let mut wild = ValleyConfig::default().wild;
+    wild.burdock_per_hectare = 0;
+    wild.reedmace_per_mille = PerMille::ZERO;
     let run = |dpy: i32| {
         let cfg = ValleyConfig {
             founders: 8,
             days_per_year: dpy,
+            wild: wild.clone(),
             berry_kcal_per_year: Kcal::ZERO,
             hazel_kcal_per_year: Kcal::ZERO,
+            // Fallen wood and lake fish hold a year's share too; hold them equal across year lengths.
+            tree_wood_kg: Kg(16 * 365 / dpy),
+            fish_kg_per_hectare: 80 * 365 / dpy,
+            fish_kcal_per_kg: Kcal(1_000),
             // Nor is fish worth drying: how much people store depends on the length of the winter.
             dried_fish_shelf_life_per_mille: PerMille(1),
-            // A year of 8 days starts on a slightly different date, with a slightly longer day.
+            // A year of 8 days starts on a slightly different date, with a slightly longer day and
+            // trees that may be in leaf already.
             daylight_swing_per_mille: PerMille::ZERO,
+            leaf_kg_per_year: Kg::ZERO,
+            // An hour brings more ideas in a short year.
+            trap_idea_per_mille: PerMille::ZERO,
             skill_rules: SKILL_RULES.map(|rule| SkillRule {
                 idea_per_million: 0,
                 ..rule
@@ -295,7 +308,8 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
         };
         let mut start = create_valley(cfg).expect("create valley");
         for p in &mut start.foragers {
-            // Bark for a closed shelter peels only in its season.
+            // Shelters last a share of the year, and bark for a closed one peels only in its season.
+            forget(p, Skill::LeanTo);
             forget(p, Skill::BarkHut);
             forget(p, Skill::PostHouse);
         }
@@ -388,6 +402,24 @@ fn stores_gather_eat_and_spoil_in_full_engine_loop() {
         gathered.foragers[0].task.as_ref().map(|t| t.kind),
         Some(TaskKind::Store)
     );
+    // Nuts for the store are cracked when they are eaten, so picking them is quicker than picking
+    // and cracking, by just the time that the cracking takes at home.
+    let person = &gathered.foragers[0];
+    let picks = i64::from(person.task.as_ref().unwrap().production_per_hour);
+    let whole = i64::from(s.config.nut_kcal_per_hour.0);
+    let cracks = i64::from(s.config.store_kcal_per_hour.0);
+    let shelled = i64::from(person.skills.nut_rate);
+    assert!(
+        (picks * (cracks - whole) - shelled * cracks).abs() < cracks,
+        "{picks} kcal an hour for the store, {shelled} to eat"
+    );
+    // Whoever eats them there cracks them there.
+    s.foragers[0].energy_kcal = Kcal(s.foragers[0].nature.hungry_below_kcal.0 - 500);
+    s.foragers[0].hungry = true;
+    let hungry = step_valley(&s, Minute(s.minute.0 + 1));
+    let task = hungry.foragers[0].task.as_ref().unwrap();
+    assert_eq!(task.kind, TaskKind::Nuts);
+    assert_eq!(i64::from(task.production_per_hour), shelled);
     // Eat from store when hungry with no fresh food worth working.
     let mut e = flat_at(600, 1, true);
     strip_food(&mut e);

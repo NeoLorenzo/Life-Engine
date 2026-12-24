@@ -1,6 +1,7 @@
 //! Every integration test of valley-core in one program, so that they all run at the same time and
 //! share the lands they start on. Run one file with `cargo test --release --test all hares::`.
 
+mod acorns;
 mod architecture_rules;
 mod asking;
 mod better_shelters;
@@ -13,6 +14,7 @@ mod cord;
 mod deer;
 mod discoveries;
 mod drying;
+mod ducks;
 mod engine;
 mod evenings;
 mod fingerprints;
@@ -24,15 +26,20 @@ mod homes;
 mod household;
 mod hunting;
 mod leaves;
+mod mushrooms;
 mod nearest_water;
+mod nets;
 mod plants;
 mod pools;
+mod roots;
+mod same_time;
 mod shared_land;
 mod shelters;
 mod shots;
 mod store_tiers;
 mod task_takes;
 mod tidy;
+mod timings;
 mod traps;
 mod trunks;
 mod wading;
