@@ -55,6 +55,13 @@ pub(crate) fn unshelled_per_hour(config: &ValleyConfig, nut_rate: i32) -> i32 {
     (i64::from(nut_rate) * cracks / (cracks - whole).max(1)) as i32
 }
 
+/// Nuts, in kcal, that the same person cracks in an hour beside a bush. That takes as long at a thin
+/// bush as at a full one.
+pub(crate) fn cracked_per_hour(config: &ValleyConfig, nut_rate: i32) -> i32 {
+    let whole = i64::from(config.nut_kcal_per_hour.0).max(1);
+    (i64::from(nut_rate) * i64::from(config.store_kcal_per_hour.0) / whole) as i32
+}
+
 /// Food a person plans to store from `minute` until the next berry season, plus a share of a year
 /// kept against a bad harvest that grows with neuroticism (`reserve_days`), scaled by body weight,
 /// conscientiousness, and optional family daily kcal need (`family_kcal`):

@@ -53,7 +53,7 @@ use crate::shots::Mark;
 use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
 use crate::store_tiers::{StoreTier, is_full, next_known, room_kcal};
-use crate::stores::{day_kcal, store_kcal, unshelled_per_hour};
+use crate::stores::{cracked_per_hour, day_kcal, store_kcal, unshelled_per_hour};
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, loaded_speed};
 use crate::tidy::{Mess, mess_bearable};
 use crate::trade::{buying_pays, known_terms, selling_pays, spare_wood, wanted_wood};
@@ -1303,7 +1303,10 @@ pub fn food_sources(
 
     let dug = |kind| with_cooking(dig_rate(config, person, kind), cook_rate);
     for (kind, full) in [
-        (PlaceKind::HazelThicket, person.skills.nut_rate),
+        (
+            PlaceKind::HazelThicket,
+            unshelled_per_hour(config, person.skills.nut_rate),
+        ),
         (PlaceKind::BerryThicket, person.skills.forage_rate),
         (PlaceKind::Burdock, dug(PlaceKind::Burdock)),
         (PlaceKind::Reedmace, dug(PlaceKind::Reedmace)),
@@ -1359,9 +1362,14 @@ pub fn food_sources(
             if let Some(id) = place
                 && stock > 0
             {
+                let picks = pick_rate(full, stock, plants, laden);
                 out.push(FoodSource {
                     at: PointCm::new(Cm(places.x[id]), Cm(places.y[id])),
-                    rate: i64::from(pick_rate(full, stock, plants, laden)),
+                    rate: i64::from(if kind == PlaceKind::HazelThicket {
+                        with_cooking(picks, cracked_per_hour(config, person.skills.nut_rate))
+                    } else {
+                        picks
+                    }),
                     stock_kcal: stock,
                     body_id: None,
                 });
@@ -1509,7 +1517,8 @@ struct BushSearch<'v, 'a> {
     daylight: i64,
     pick_cost: i32,
     floor: Score,
-    for_store: bool,
+    /// Nuts they crack in an hour, in kcal: here, or at home if these are for the store.
+    cracks: i32,
 }
 
 impl BushSearch<'_, '_> {
@@ -1518,10 +1527,7 @@ impl BushSearch<'_, '_> {
     fn worth(&self, kind: PlaceKind, rate: i32) -> i32 {
         match kind {
             PlaceKind::Oak => once_sweet(self.view.config, rate),
-            // They still have to be cracked.
-            PlaceKind::HazelThicket if self.for_store => {
-                with_cooking(rate, self.view.config.store_kcal_per_hour.0)
-            }
+            PlaceKind::HazelThicket => with_cooking(rate, self.cracks),
             PlaceKind::Mushrooms => rate - risk_per_hour(self.view.config, self.view.person),
             _ => rate,
         }
@@ -2557,11 +2563,7 @@ fn food_goal_body(
     }
 
     let full_berries = person.skills.forage_rate;
-    let full_nuts = if for_store {
-        unshelled_per_hour(view.config, person.skills.nut_rate)
-    } else {
-        person.skills.nut_rate
-    };
+    let full_nuts = unshelled_per_hour(view.config, person.skills.nut_rate);
     // Acorns are work for the winter.
     let full_acorns = if for_store {
         acorn_rate(view.config, person)
@@ -2586,7 +2588,11 @@ fn food_goal_body(
         daylight,
         pick_cost,
         floor: bush_floor,
-        for_store,
+        cracks: if for_store {
+            view.config.store_kcal_per_hour.0
+        } else {
+            cracked_per_hour(view.config, person.skills.nut_rate)
+        },
     };
     let mut found = BestBushes {
         score: Score::NEG_ONE,
@@ -2693,7 +2699,10 @@ fn food_goal_body(
             (PlaceKind::Oak, _) => (TaskKind::Store, ActionReason::GatheringAcorns),
             (PlaceKind::Mushrooms, _) => (TaskKind::Pick, ActionReason::PickingMushrooms),
             (_, true) => (TaskKind::Store, ActionReason::GatheringNutsForTheStore),
-            (_, false) => (TaskKind::Nuts, ActionReason::GatheringNuts),
+            (_, false) => {
+                found.rate = search.worth(found.kind, found.rate);
+                (TaskKind::Nuts, ActionReason::GatheringNuts)
+            }
         };
         best_score = found.score;
         best_id = found.id;

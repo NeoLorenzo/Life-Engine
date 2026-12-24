@@ -349,8 +349,8 @@ fn eight_canonical_founders_survive_thirty_days_with_conservation_invariants() {
     assert_eq!(check_valley_invariants(&state), Ok(()));
 }
 
-#[test]
-fn stores_gather_eat_and_spoil_in_full_engine_loop() {
+/// Someone who is not hungry, by a full hazel in the nut season, with a roof and enough wood.
+fn beside_a_hazel() -> ValleyState {
     let mut s = flat_at(600, 1, true);
     let hazel_id = (0..s.layout.places.count)
         .find(|&id| s.layout.places.kind[id] == PlaceKind::HazelThicket)
@@ -359,7 +359,6 @@ fn stores_gather_eat_and_spoil_in_full_engine_loop() {
         Cm(s.layout.places.x[hazel_id]),
         Cm(s.layout.places.y[hazel_id]),
     );
-    let home = s.foragers[0].hearth;
     let year_min = i64::from(s.config.days_per_year) * MINUTES_PER_DAY;
     let mut nut_start = last_window_start_minute(&s.config, s.config.nut_season, s.minute);
     while nut_start.0 < 0 {
@@ -396,6 +395,54 @@ fn stores_gather_eat_and_spoil_in_full_engine_loop() {
         .learn_patch(&places, places.patch[hazel_id] as usize);
     // So would a roof.
     give_shelter(&mut s, 0, 1);
+    s
+}
+
+/// Kcal an hour that they pick for the store, and that they pick to eat when hungry.
+fn picks_for_store_and_to_eat(s: &ValleyState) -> (i64, i64) {
+    let rate = |s: &ValleyState, kind| {
+        let s = step_valley(s, Minute(s.minute.0 + 1));
+        let task = s.foragers[0].task.as_ref().unwrap();
+        assert_eq!(task.kind, kind);
+        i64::from(task.production_per_hour)
+    };
+    let mut hungry = s.clone();
+    let p = &mut hungry.foragers[0];
+    p.energy_kcal = Kcal(p.nature.hungry_below_kcal.0 - 500);
+    p.hungry = true;
+    (rate(s, TaskKind::Store), rate(&hungry, TaskKind::Nuts))
+}
+
+#[test]
+fn a_thin_bush_slows_the_picking_of_nuts_and_not_the_cracking() {
+    let full = beside_a_hazel();
+    let mut thin = full.clone();
+    let places = thin.layout.places.clone();
+    for id in (0..places.count).filter(|&id| places.kind[id] == PlaceKind::HazelThicket) {
+        thin.stocks.food_stock[id] = 0;
+        for plant in places.plants(id) {
+            thin.stocks.food[plant] /= 5;
+            thin.stocks.food_stock[id] += thin.stocks.food[plant];
+        }
+    }
+    // Seconds that cracking adds to each Mcal.
+    let cracking = |(store, eat): (i64, i64)| 3_600_000 / eat - 3_600_000 / store;
+    let (full, thin) = (
+        picks_for_store_and_to_eat(&full),
+        picks_for_store_and_to_eat(&thin),
+    );
+    assert!(thin.0 < full.0 / 2, "{thin:?} against {full:?}");
+    let (many, few) = (cracking(full), cracking(thin));
+    assert!(
+        (many - few).abs() <= 5,
+        "{few} s against {many} s: {thin:?}, {full:?}"
+    );
+}
+
+#[test]
+fn stores_gather_eat_and_spoil_in_full_engine_loop() {
+    let mut s = beside_a_hazel();
+    let home = s.foragers[0].hearth;
 
     let gathered = step_valley(&s, Minute(s.minute.0 + 1));
     assert_eq!(
