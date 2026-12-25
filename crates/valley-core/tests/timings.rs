@@ -62,6 +62,7 @@ const SETTINGS: &[(&str, Clock)] = &[
     ("wild", No),
     ("ducks", No),
     ("nets", No),
+    ("outside", No),
     // A switch.
     ("weather", No),
     ("pole_minutes", Day),
@@ -102,6 +103,25 @@ const DUCK_SETTINGS: &[(&str, Clock)] = &[
     ("egg_grams", No),
     ("egg_keeps_hours", Day),
     ("take_eggs_minutes", Day),
+];
+
+/// The settings of the land outside. Animals there are met one by one, so there are as many as in
+/// life, and a year of any length has one year's young and one spring.
+const OUTSIDE_SETTINGS: &[(&str, Clock)] = &[
+    ("red_deer_per_10_km2", No),
+    ("roe_deer_per_10_km2", No),
+    ("hares_per_km2", No),
+    ("far_stags", No),
+    ("far_hinds", No),
+    ("far_roe", No),
+    ("stags_go_cm", No),
+    ("hinds_go_cm", No),
+    ("roe_go_cm", No),
+    ("young_stags", Year),
+    ("young_hinds", Year),
+    ("young_bucks", Year),
+    ("young_does", Year),
+    ("ducks", Year),
 ];
 
 /// The settings of what people set at the water's edge. All of it is work and wear.
@@ -441,6 +461,7 @@ fn every_setting_of_the_wild_foods_says_which_clock_it_goes_by() {
     says_its_clocks("wild_foods.rs", "WildFoods", WILD_SETTINGS);
     says_its_clocks("ducks.rs", "DuckRules", DUCK_SETTINGS);
     says_its_clocks("nets.rs", "NetRules", NET_SETTINGS);
+    says_its_clocks("outside.rs", "OutsideRules", OUTSIDE_SETTINGS);
 }
 
 /// Every field of the settings `rules` in `file` is in `list`, and nothing else.

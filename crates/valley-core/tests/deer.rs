@@ -11,7 +11,8 @@ use valley_core::geometry::distance;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::lore::{Skill, SkillSet};
 use valley_core::mesh::{mesh_height, plane_height, triangle_at, walkable_at};
-use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
+use valley_core::outside::OutsideRules;
+use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use valley_core::view::PlaceKind;
 
 /// Dry flat land 3 km across, with one couple of founders.
@@ -556,6 +557,11 @@ fn deer_change_nothing_for_people_yet() {
         let mut s = create_valley(ValleyConfig {
             red_deer_per_km2: per_km2,
             roe_deer_per_km2: per_km2,
+            outside: OutsideRules {
+                red_deer_per_10_km2: 10 * per_km2,
+                roe_deer_per_10_km2: 10 * per_km2,
+                ..OutsideRules::default()
+            },
             ..ValleyConfig::default()
         })
         .expect("create valley");
@@ -579,9 +585,13 @@ fn a_lost_deer_is_noticed() {
     assert!(!broken(&s).is_empty());
 }
 
-/// Ten years of an empty valley: numbers, groups, births and ages at death.
+/// Ten years of an empty valley: numbers, groups, births and ages at death. No deer cross its edges,
+/// so whoever is gone has died.
 fn ten_years(seed: u32) {
     let mut s = emptied(valley(seed));
+    let outside = &mut s.config.outside;
+    (outside.far_stags, outside.far_hinds, outside.far_roe) =
+        (PerMille(0), PerMille(0), PerMille(0));
     let mut workspace = ValleyWorkspace::new();
     let km2 = land_km2(&s);
     let mut born: BTreeMap<u32, (Species, bool, Minute)> = BTreeMap::new();

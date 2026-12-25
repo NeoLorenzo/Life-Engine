@@ -86,6 +86,7 @@ pub(crate) fn world_wake_with_workspace(
     }
     deer_look_about(state, minute);
     age_traps(state, minute);
+    state.hares.go_out(minute);
     age_sets(state, minute);
     age_arms(state, minute);
     age_carcasses(state, minute);

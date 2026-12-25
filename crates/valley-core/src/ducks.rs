@@ -7,7 +7,9 @@
 
 use std::sync::Arc;
 
-use crate::calendar::{day_of, day_of_year, days_to_window, in_window, window_days, year_of};
+use crate::calendar::{
+    day_of, day_of_year, days_to_window, in_window, run_day_of, window_days, year_of,
+};
 use crate::config::{SeasonWindow, ValleyConfig};
 use crate::cord::food_room_kcal;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
@@ -16,6 +18,7 @@ use crate::forager::{ForagerView, TaskChoice};
 use crate::geometry::{distance, distance_sq};
 use crate::hares::{away_from_line, between, hash, seconds_for};
 use crate::mesh::{GROUND_AREA, GroundMesh, circle_walkable, triangle_at};
+use crate::outside::{self, Crossing};
 use crate::rng::{RngStream, StreamKind};
 use crate::routes::{BankMemory, NavMap};
 use crate::tasks::{ActionReason, TaskKind};
@@ -240,9 +243,12 @@ pub struct Ducks {
     pub next_id: u32,
     pub next_nest: u32,
     pub born: i64,
-    /// Dead of anything but people, or gone for good because no stretch was free.
+    /// Dead of anything but people.
     pub died: i64,
     pub caught: i64,
+    /// Those that came from other valleys, and those that went there because no stretch was free.
+    pub came: i64,
+    pub left: i64,
     /// Eggs laid, and what became of them.
     pub laid: i64,
     pub hatched: i64,
@@ -449,6 +455,8 @@ impl Ducks {
             born: 0,
             died: 0,
             caught: 0,
+            came: 0,
+            left: 0,
             laid: 0,
             hatched: 0,
             eggs_lost: 0,
@@ -609,6 +617,8 @@ impl Ducks {
             self.born,
             self.died,
             self.caught,
+            self.came,
+            self.left,
             self.laid,
             self.eggs_taken,
         ] {
@@ -628,7 +638,8 @@ impl Ducks {
     /// What does not add up among the ducks.
     pub fn faults(&self) -> Vec<String> {
         let mut faults = Vec::new();
-        let missing = self.born - self.died - self.caught - self.list.len() as i64;
+        let gone = self.died + self.caught + self.left;
+        let missing = self.born + self.came - gone - self.list.len() as i64;
         if missing != 0 {
             faults.push(format!("{missing} ducks went missing"));
         }
@@ -915,9 +926,6 @@ pub(crate) fn ducks_at_midnight(state: &mut ValleyState, minute: Minute) {
             day: day_of(minute).max(0) as u32,
         },
     );
-    if ducks.list.is_empty() {
-        return;
-    }
 
     let fledged = grown_in(config, rules.fledge_days);
     let year = dpy * MINUTES_PER_DAY;
@@ -976,6 +984,7 @@ pub(crate) fn ducks_at_midnight(state: &mut ValleyState, minute: Minute) {
     if day == back.rem_euclid(dpy) {
         take_stretches(ducks, &mut rng);
         let ahead = year_of(config, minute) + i64::from(back < dpy);
+        come_in(ducks, config, minute, ahead - 1);
         for duck in &mut ducks.list {
             duck.nests = 0;
             duck.nest_from = first_nest_day(config, duck.id, ahead);
@@ -1080,7 +1089,72 @@ fn take_stretches(ducks: &mut Ducks, rng: &mut RngStream) {
     let before = ducks.list.len();
     let mut stays = stays.into_iter();
     ducks.list.retain(|_| stays.next().unwrap_or(false));
-    ducks.died += (before - ducks.list.len()) as i64;
+    ducks.left += (before - ducks.list.len()) as i64;
+}
+
+/// Ducks that found no stretch in the valleys round about come and look here, as many as a full
+/// valley sends away. They were hatched in the calendar year `hatched`. Whoever finds none here
+/// either goes on.
+fn come_in(ducks: &mut Ducks, config: &ValleyConfig, minute: Minute, hatched: i64) {
+    let land = Arc::clone(&ducks.land);
+    let mut rng = outside::draws(config, minute, Crossing::Ducks);
+    let mut taken = vec![[false; 2]; land.stretches.len()];
+    for duck in &ducks.list {
+        taken[usize::from(duck.stretch)][usize::from(duck.female)] = true;
+    }
+    let thousandths = land.stretches.len() as u64 * config.outside.ducks.max(0) as u64;
+    let coming = thousandths / 1_000 + u64::from(rng.chance_in(thousandths % 1_000, 1_000));
+    let rules = &config.ducks;
+    let size = config.valley_size_cm;
+    let second = minute.0 * 60;
+    for _ in 0..coming {
+        let mut rng = outside::one(&mut rng);
+        let female = rng.int(2) == 0;
+        let along = Cm(rng.int(size.0 as u32) as i32);
+        let edge = match rng.int(4) {
+            0 => PointCm::new(Cm(0), along),
+            1 => PointCm::new(size, along),
+            2 => PointCm::new(along, Cm(0)),
+            _ => PointCm::new(along, size),
+        };
+        let sex = usize::from(female);
+        let free = (0..land.stretches.len()).filter(|&s| !taken[s][sex]);
+        // Beside a mate rather than alone.
+        let to = free.min_by_key(|&s| {
+            (
+                !taken[s][1 - sex],
+                distance_sq(land.stretches[s].bank, edge),
+                s,
+            )
+        });
+        let Some(stretch) = to else { continue };
+        taken[stretch][sex] = true;
+        let id = ducks.next_id;
+        ducks.next_id += 1;
+        ducks.came += 1;
+        let laid = run_day_of(config, hatched, first_nest_day(config, id, hatched));
+        let broods = grown_in(config, rules.most_clutch + rules.brood_days);
+        let mut duck = Duck {
+            id,
+            female,
+            birth: Minute(laid * MINUTES_PER_DAY + broods),
+            stretch: stretch as u16,
+            away: None,
+            nests: 0,
+            nest_from: 0,
+        };
+        // It flies in from the edge to where it will be on its water when it gets there.
+        let flies = |to: PointCm| seconds_for(edge, to, FLY_CM_PER_SECOND);
+        let about = flies(duck.swims(&land, second).point);
+        let to = duck.swims(&land, second + about).point;
+        duck.away = Some(Away {
+            second,
+            from: edge,
+            to,
+            until: second + flies(to),
+        });
+        ducks.list.push(duck);
+    }
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ use crate::ducks::DuckRules;
 use crate::geometry::{isqrt_u64, ring_of};
 use crate::lore::{ASSUMED, BROUGHT, SKILL_RULES, Skill, SkillRule, SkillSet};
 use crate::nets::NetRules;
+use crate::outside::OutsideRules;
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PerMille};
 use crate::wild_foods::WildFoods;
 use crate::year::{days_by_year, share_of_year};
@@ -874,6 +875,8 @@ pub struct ValleyConfig {
     /// Roots and whatever else grows or lives wild besides berries, hazels, fish, hares and deer.
     pub wild: WildFoods,
     pub ducks: DuckRules,
+    /// The land outside the valley, and the animals that come from it and go to it.
+    pub outside: OutsideRules,
     /// See [`crate::nets`].
     pub nets: NetRules,
 }
@@ -1438,6 +1441,7 @@ impl Default for ValleyConfig {
 
             wild: WildFoods::default(),
             ducks: DuckRules::default(),
+            outside: OutsideRules::default(),
             nets: NetRules::default(),
         }
     }
@@ -2690,6 +2694,7 @@ impl ValleyConfig {
         self.validate_lore(&mut errors);
         self.wild.validate(&mut errors);
         self.ducks.validate(&mut errors);
+        self.outside.validate(&mut errors);
 
         if errors.is_empty() {
             Ok(())

@@ -1026,6 +1026,21 @@ Sources added for step 19.14:
 118. Red deer, a tertiary source. https://en.wikipedia.org/wiki/Red_deer
 119. Isle of Rum red deer project: population ecology. https://biology.ed.ac.uk/rumdeer/current-research/population-ecology
 
+## Animals from outside, 2026-12-25
+
+[Specification](DELTA_SPEC_ANIMALS_FROM_OUTSIDE.md), with the sources of every setting that comes from life. **The counts below have not been made yet, and nothing here has been run.** Until they are filled in, no deer and no ducks come in.
+
+Two things are counted once in valleys without people and then fixed in `OutsideRules`:
+
+| Setting | Value | How it is counted |
+|---|---|---|
+| `young_stags`, `young_hinds`, `young_bucks`, `young_does` | Not counted | Deer that reach the age of leaving (red 2 years, roe 0.9 years) in a year, for every 1,000 deer of their kind, both sexes and all ages together |
+| `ducks` | Not counted | Ducks that find no stretch of shore in spring, for every 1,000 stretches |
+
+- **Method:** `cargo run --release -p valley-cli --example crossings -- count <seed> 14`, for seeds 20260813, 3 and 1. No deer cross the edges and no ducks come in. The first four years are left out, because the animals a valley starts with are of ages drawn up for them. The value is the mean of the three valleys.
+- **Pattern check:** the same example with `empty` and with `people`, for ten years. It gives density, arrivals and departures by kind and sex, kills by kind, and the days on which each animal was missing.
+- **Taken from our own rules, not from a source:** young hinds draw at the age at which stags leave, since hinds had no such age. The share of young among the hares outside follows from how long hares live and when they are born.
+
 ## Step 19.15: hunting with spears and bows, 2026-12-23
 
 [Specification](DELTA_SPEC_HUNTING.md). Nothing was tuned towards a number of deer killed. "Estimate" means that no figure was found; several figures come from people of our time with modern arrowheads or dogs, which is said where it matters.

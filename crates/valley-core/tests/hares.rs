@@ -19,14 +19,23 @@ fn meadow() -> ValleyState {
     create_valley(cfg).expect("create valley")
 }
 
-/// The same land with nobody in it, so that nights and years go by quickly.
-fn empty_meadow() -> ValleyState {
-    let mut s = meadow();
+/// The same land with nobody in it, so that nights and years go by quickly, and `outside` hares per
+/// km² on the land outside.
+fn empty_meadow_beside(outside: i32) -> ValleyState {
+    let mut cfg = ValleyConfig::flat_land().skilled().sized(Cm(200_000));
+    cfg.founders = 2;
+    cfg.outside.hares_per_km2 = outside;
+    let mut s = create_valley(cfg).expect("create valley");
     for p in &mut s.foragers {
         p.alive = false;
     }
     s.record_events = false; // nobody reads what happens in years
     s
+}
+
+/// With as many hares outside as inside.
+fn empty_meadow() -> ValleyState {
+    empty_meadow_beside(ValleyConfig::default().hares_per_km2)
 }
 
 fn broken(s: &ValleyState) -> Vec<String> {
@@ -166,7 +175,8 @@ fn hares_hold_their_number_without_people_and_grow_back_after_a_loss() {
         "{n} hares two years after 25 were left"
     );
 
-    let mut none = s;
+    // None come from an empty land.
+    let mut none = empty_meadow_beside(0);
     none.hares.died += none.hares.list.len() as i64;
     none.hares.list.clear();
     assert_eq!(years(&none, 1).hares.list.len(), 0);

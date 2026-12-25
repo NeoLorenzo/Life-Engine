@@ -11,6 +11,7 @@ use crate::engine::ValleyState;
 use crate::geometry::{distance, distance_sq};
 use crate::layout::on_main_land;
 use crate::mesh::{GROUND_AREA, GroundMesh, circle_walkable, walkable_triangle};
+use crate::outside::{self, Crossing};
 use crate::places::{PATCH_CM, PlaceTable};
 use crate::rng::{RngStream, StreamKind, mix_seed};
 use crate::routes::line_corridor;
@@ -66,6 +67,10 @@ pub struct HareLand {
     pub spots: Vec<PointCm>,
     /// Spots a run leads to from each spot.
     pub runs: Vec<Vec<u16>>,
+    /// Runs over the edge of the valley. The land outside is like the land inside, seen in a mirror
+    /// at the edge. So a run from a spot leads to the image of another, or of its own, and with it
+    /// goes the point where it crosses.
+    over: Vec<Vec<(u16, PointCm)>>,
     /// Places to lie under cover, [`HOLLOWS`] for each spot.
     hollows: Vec<PointCm>,
     /// The spot in each square of the land, `side_cm` across.
@@ -78,6 +83,8 @@ pub struct HareLand {
     cells_across: i32,
     /// Hares the land can feed.
     pub room: usize,
+    /// Hares on as much land outside.
+    outside: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -122,6 +129,8 @@ struct Flight {
     by: PointCm,
     to: PointCm,
     old_phase: u8,
+    /// It leaves the valley, and `to` is where it crosses the edge.
+    out: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +160,11 @@ pub struct Hares {
     pub next_id: u32,
     pub born: i64,
     pub died: i64,
+    /// Those that came into the valley from outside, and those that left it.
+    pub came: i64,
+    pub left: i64,
+    /// Those that live outside. They are always as many, whatever happens in here.
+    outside: Arc<Vec<Hare>>,
     spot_hares: Vec<Vec<u16>>,
     grid_cells: Vec<Vec<u16>>,
     grid_across: i32,
@@ -279,6 +293,7 @@ impl HareLand {
         }
         let mut land = Self {
             runs: vec![Vec::new(); spots.len()],
+            over: vec![Vec::new(); spots.len()],
             hollows: Vec::with_capacity(spots.len() * HOLLOWS),
             spots,
             squares,
@@ -287,6 +302,7 @@ impl HareLand {
             cells: Vec::new(),
             cells_across: config.valley_size_cm.0.div_euclid(CELL_CM) + 1,
             room: 0,
+            outside: 0,
         };
         let longest = land.longest_run();
         for a in 0..land.spots.len() {
@@ -299,6 +315,7 @@ impl HareLand {
                 }
             }
         }
+        land.find_runs_over(config.valley_size_cm.0, mesh);
         for spot in 0..land.spots.len() {
             let found = hollows_of(places, land.spots[spot], spot as u32);
             land.hollows.extend(found);
@@ -309,9 +326,45 @@ impl HareLand {
             .get(&mesh.main_region)
             .map_or(0, |a| a / 2);
         if land.runs.iter().any(|r| !r.is_empty()) {
-            land.room = (land_cm2 * i128::from(config.hares_per_km2) / 10_000_000_000) as usize;
+            let hares = |per_km2: i32| (land_cm2 * i128::from(per_km2) / 10_000_000_000) as usize;
+            land.room = hares(config.hares_per_km2);
+            land.outside = hares(config.outside.hares_per_km2);
         }
         land
+    }
+
+    /// Joins spots near an edge of the valley, `size` cm across, to those as near to it outside.
+    fn find_runs_over(&mut self, size: i32, mesh: &GroundMesh) {
+        let longest = self.longest_run();
+        for s in 0..self.spots.len() {
+            let a = self.spots[s];
+            let edges = [a.x.0, size - a.x.0, a.y.0, size - a.y.0];
+            for (edge, own) in edges.into_iter().enumerate() {
+                if own >= longest {
+                    continue;
+                }
+                // The image of a spot is further off than the spot itself.
+                for t in self.spots_near(a, longest) {
+                    let b = self.spot(t);
+                    let (image, theirs) = match edge {
+                        0 => (PointCm::new(Cm(-b.x.0), b.y), b.x.0),
+                        1 => (PointCm::new(Cm(2 * size - b.x.0), b.y), size - b.x.0),
+                        2 => (PointCm::new(b.x, Cm(-b.y.0)), b.y.0),
+                        _ => (PointCm::new(b.x, Cm(2 * size - b.y.0)), size - b.y.0),
+                    };
+                    if distance(a, image).0 > longest {
+                        continue;
+                    }
+                    let p = between(a, image, i64::from(own), i64::from(own + theirs));
+                    // The land ends at the edge, so they are seen up to a metre from it.
+                    let inside = |v: Cm| Cm(v.0.clamp(100, size - 100));
+                    let p = PointCm::new(inside(p.x), inside(p.y));
+                    if line_is_walkable(mesh, a, p) && line_is_walkable(mesh, b, p) {
+                        self.over[s].push((t, p));
+                    }
+                }
+            }
+        }
     }
 
     /// Spots within `radius_cm` of a point.
@@ -491,6 +544,42 @@ impl HareLand {
         (0..CHOICES)
             .filter_map(|_| self.draw_round(rng, start, open))
             .min_by_key(|r| crowd(users, r))
+    }
+
+    /// `n` hares of every age, spread over the land.
+    fn fill(&self, config: &ValleyConfig, rng: &mut RngStream, n: usize) -> Vec<Hare> {
+        let mut list = Vec::with_capacity(n);
+        let starts: Vec<u16> = (0..self.spots.len() as u16)
+            .filter(|&s| !self.runs[usize::from(s)].is_empty())
+            .collect();
+        let mut users = vec![0; self.spots.len()];
+        let lifespan = hare_life_minutes(config);
+        for _ in 0..n {
+            let round = (0..CHOICES)
+                .filter_map(|_| {
+                    let start = starts[rng.int(starts.len() as u32) as usize];
+                    self.draw_round(rng, start, &|_| true)
+                })
+                .min_by_key(|r| crowd(&users, r));
+            let Some(round) = round else { continue };
+            for s in round {
+                users[usize::from(s)] += 1;
+            }
+            // More of those alive on any day are long-lived ones.
+            let life = rng.int(lifespan).max(rng.int(lifespan)) + 1;
+            let birth = -i64::from(rng.int(life));
+            list.push(Hare {
+                id: list.len() as u32,
+                female: rng.int(2) == 0,
+                birth: Minute(birth),
+                death: Minute(birth + i64::from(life)),
+                round,
+                phase: rng.int(ROUND as u32) as u8,
+                flight: None,
+                snare: None,
+            });
+        }
+        list
     }
 }
 
@@ -730,6 +819,16 @@ impl Hare {
             between(flight.from, flight.by, gone, out)
         } else if gone < out + along {
             between(flight.by, flight.to, gone - out, along)
+        } else if flight.out {
+            // The next look at who has gone takes it out of the valley.
+            let doing = Doing::Feeding;
+            return (
+                Pose {
+                    point: flight.to,
+                    doing,
+                },
+                None,
+            );
         } else {
             let there = (gone - out - along) * 100 / FLIGHT_CM_PER_SECOND;
             if there >= STOP_SECONDS * 100 {
@@ -774,6 +873,7 @@ impl Hare {
             by: land.spot(self.spot(self.phase, step)),
             to: land.spot(self.spot(self.phase, step + 1)),
             old_phase: self.phase,
+            out: false,
         });
         self.phase = (self.phase + 1) % ROUND as u8;
     }
@@ -795,6 +895,25 @@ impl Hare {
             by: land.spot(here),
             to: land.spot(round[0]),
             old_phase: self.phase,
+            out: false,
+        });
+    }
+
+    /// Leaves the spot it is at to go out of the valley at `edge`.
+    fn leave(
+        &mut self,
+        land: &HareLand,
+        minute: Minute,
+        (pose, step): (Pose, i64),
+        edge: PointCm,
+    ) {
+        self.flight = Some(Flight {
+            cs: minute.0 * 6_000,
+            from: pose.point,
+            by: land.spot(self.spot(self.phase, step)),
+            to: edge,
+            old_phase: self.phase,
+            out: true,
         });
     }
 
@@ -817,52 +936,25 @@ impl Hares {
     pub fn new(config: &ValleyConfig, land: HareLand) -> Self {
         let max_cm = (land.cells_across * CELL_CM).max(HARE_GRID_CM);
         let grid_across = (max_cm / HARE_GRID_CM + 2).max(1);
+        let mut rng = RngStream::for_substream(config.seed, StreamKind::Hares { day: 0 });
+        let list = land.fill(config, &mut rng, land.room);
+        let mut rng = outside::draws(config, Minute::ZERO, Crossing::Hares);
+        let outside = land.fill(config, &mut rng, land.outside);
         let mut hares = Self {
             land: Arc::new(land),
-            list: Vec::new(),
-            next_id: 0,
-            born: 0,
+            next_id: list.len() as u32,
+            born: list.len() as i64,
+            list,
             died: 0,
+            came: 0,
+            left: 0,
+            outside: Arc::new(outside),
             spot_hares: Vec::new(),
             grid_cells: Vec::new(),
             grid_across,
             indexed_len: usize::MAX,
             indexed_last_id: None,
         };
-        let mut rng = RngStream::for_substream(config.seed, StreamKind::Hares { day: 0 });
-        let starts: Vec<u16> = (0..hares.land.spots.len() as u16)
-            .filter(|&s| !hares.land.runs[usize::from(s)].is_empty())
-            .collect();
-        let mut users = vec![0; hares.land.spots.len()];
-        let lifespan = hare_life_minutes(config);
-        for _ in 0..hares.land.room {
-            let round = (0..CHOICES)
-                .filter_map(|_| {
-                    let start = starts[rng.int(starts.len() as u32) as usize];
-                    hares.land.draw_round(&mut rng, start, &|_| true)
-                })
-                .min_by_key(|r| crowd(&users, r));
-            let Some(round) = round else { continue };
-            for s in round {
-                users[usize::from(s)] += 1;
-            }
-            // More of those alive on any day are long-lived ones.
-            let life = rng.int(lifespan).max(rng.int(lifespan)) + 1;
-            let birth = -i64::from(rng.int(life));
-            let hare = Hare {
-                id: hares.next_id,
-                female: rng.int(2) == 0,
-                birth: Minute(birth),
-                death: Minute(birth + i64::from(life)),
-                round,
-                phase: rng.int(ROUND as u32) as u8,
-                flight: None,
-                snare: None,
-            };
-            hares.next_id += 1;
-            hares.list.push(hare);
-        }
-        hares.born = hares.list.len() as i64;
         hares.reindex();
         hares
     }
@@ -875,6 +967,9 @@ impl Hares {
             next_id: 0,
             born: 0,
             died: 0,
+            came: 0,
+            left: 0,
+            outside: Arc::default(),
             spot_hares: Vec::new(),
             grid_cells: Vec::new(),
             grid_across: self.grid_across,
@@ -1148,8 +1243,9 @@ impl Hares {
 
     /// Feeds everything that can differ between two runs to a digest.
     pub fn digest(&self, write: &mut impl FnMut(i64)) {
-        write(self.born);
-        write(self.died);
+        for v in [self.born, self.died, self.came, self.left] {
+            write(v);
+        }
         for h in &self.list {
             write(i64::from(h.id));
             write(h.death.0);
@@ -1159,12 +1255,113 @@ impl Hares {
         }
     }
 
-    fn users(&self) -> Vec<i32> {
+    /// How many of `list` come to each spot.
+    fn users(&self, list: &[Hare]) -> Vec<i32> {
         let mut users = vec![0; self.land.spots.len()];
-        for s in self.list.iter().flat_map(|h| h.round) {
+        for s in list.iter().flat_map(|h| h.round) {
             users[usize::from(s)] += 1;
         }
         users
+    }
+
+    /// Hares that set out over the edge before `minute` are gone.
+    pub(crate) fn go_out(&mut self, minute: Minute) {
+        let gone = |h: &Hare| {
+            h.snare.is_none()
+                && h.flight
+                    .as_ref()
+                    .is_some_and(|f| f.out && f.cs < minute.0 * 6_000)
+        };
+        let before = self.list.len();
+        self.list.retain(|h| !gone(h));
+        if self.list.len() < before {
+            self.left += (before - self.list.len()) as i64;
+            self.reindex();
+        }
+    }
+
+    /// Young hares from outside that have found emptier land in the valley come in over the edge.
+    /// They look as those here do, and `users` are the hares here at each spot.
+    fn come_in(
+        &mut self,
+        config: &ValleyConfig,
+        minute: Minute,
+        rng: &mut RngStream,
+        open: &dyn Fn(u16) -> bool,
+        users: &mut [i32],
+    ) {
+        let land = Arc::clone(&self.land);
+        let outside = Arc::clone(&self.outside);
+        let theirs = self.users(&outside);
+        let time = time_at(config, minute.0 * 60);
+        // Out of so many hares of every age, how many are of each day of the age at which they look
+        // for room: the longer ago, the fewer are left, and none were born in the cold half.
+        let life = i64::from(config.hare_life_days);
+        let ages: Vec<(i64, u64)> = (0..i64::from(config.hare_grown_days).min(life))
+            .filter(|&age| is_warm_half(config, Minute(minute.0 - minutes_by_year(config, age))))
+            .map(|age| (age, 4 * (life - age) as u64))
+            .collect();
+        let young: u64 = ages.iter().map(|a| a.1).sum();
+        for hare in outside.iter() {
+            let mut rng = outside::one(rng);
+            if !rng.chance_in(young, (life * life) as u64)
+                || !natural_days(config, minute).any(|_| rng.int(YOUNG_LOOK_ROUND_DAYS) == 0)
+            {
+                continue;
+            }
+            let (_, Some(step)) = hare.pose_at(&land, time, minute.0 * 6_000) else {
+                continue;
+            };
+            let here = usize::from(hare.spot(hare.phase, step));
+            let (runs, over) = (&land.runs[here], &land.over[here]);
+            let over: Vec<(u16, PointCm)> = over.iter().copied().filter(|o| open(o.0)).collect();
+            let way = rng.int((runs.len() + over.len()).max(1) as u32) as usize;
+            let Some(&(to, edge)) = way.checked_sub(runs.len()).and_then(|i| over.get(i)) else {
+                continue;
+            };
+            let Some(round) = land.emptiest_round(&mut rng, to, open, users) else {
+                continue;
+            };
+            let itself: usize = hare
+                .round
+                .iter()
+                .map(|s| hare.round.iter().filter(|o| *o == s).count())
+                .sum();
+            if crowd(users, &round) + ROUND as i32 > crowd(&theirs, &hare.round) - itself as i32 {
+                continue;
+            }
+            let mut draw = u64::from(rng.int(young as u32));
+            let age = ages.iter().find(|a| {
+                let found = draw < a.1;
+                draw = draw.saturating_sub(a.1);
+                found
+            });
+            let age = minutes_by_year(config, age.map_or(0, |a| a.0)) + 1;
+            let rest = (i64::from(hare_life_minutes(config)) - age).max(1);
+            for s in round {
+                users[usize::from(s)] += 1;
+            }
+            let phase = (-time.step()).rem_euclid(ROUND as i64) as u8;
+            self.list.push(Hare {
+                id: self.next_id,
+                female: rng.int(2) == 0,
+                birth: Minute(minute.0 - age),
+                death: Minute(minute.0 + 1 + i64::from(rng.int(rest as u32))),
+                round,
+                phase,
+                flight: Some(Flight {
+                    cs: minute.0 * 6_000,
+                    from: edge,
+                    by: edge,
+                    to: land.spot(round[0]),
+                    old_phase: phase,
+                    out: false,
+                }),
+                snare: None,
+            });
+            self.next_id += 1;
+            self.came += 1;
+        }
     }
 }
 
@@ -1312,6 +1509,7 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
             day: day.max(0) as u32,
         },
     );
+    state.hares.go_out(minute);
     let before = state.hares.list.len();
     state.hares.list.retain(|h| h.death > minute);
     state.hares.died += (before - state.hares.list.len()) as i64;
@@ -1354,7 +1552,10 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
 
     let config = &state.config;
     let nature = natural_days(config, minute);
-    let mut users = state.hares.users();
+    let mut users = state.hares.users(&state.hares.list);
+    let outside_users = state.hares.users(&state.hares.outside);
+    let mut crossings = outside::draws(config, minute, Crossing::Hares);
+    let (mut going, mut coming) = (outside::one(&mut crossings), outside::one(&mut crossings));
     for hare in &mut state.hares.list {
         if hare.is_grown(config, minute)
             || !nature.clone().any(|_| rng.int(YOUNG_LOOK_ROUND_DAYS) == 0)
@@ -1364,14 +1565,28 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
         let (pose, Some(step)) = hare.pose_at(&land, time, second * 100) else {
             continue;
         };
-        let runs = &land.runs[usize::from(hare.spot(hare.phase, step))];
-        let ways: Vec<u16> = runs.iter().copied().filter(|&s| open(s)).collect();
+        let here = usize::from(hare.spot(hare.phase, step));
+        let runs = land.runs[here].iter().filter(|&&s| open(s));
+        let over = land.over[here].iter().map(|&(s, edge)| (s, Some(edge)));
+        let ways: Vec<(u16, Option<PointCm>)> = runs.map(|&s| (s, None)).chain(over).collect();
         if ways.is_empty() {
             continue;
         }
-        let to = ways[rng.int(ways.len() as u32) as usize];
+        let (to, edge) = ways[rng.int(ways.len() as u32) as usize];
         for s in hare.round {
             users[usize::from(s)] -= 1;
+        }
+        if let Some(edge) = edge {
+            let round = land.emptiest_round(&mut going, to, &|_| true, &outside_users);
+            let crowded = crowd(&users, &hare.round);
+            if round.is_some_and(|r| crowd(&outside_users, &r) + ROUND as i32 <= crowded) {
+                hare.leave(&land, minute, (pose, step), edge);
+            } else {
+                for s in hare.round {
+                    users[usize::from(s)] += 1;
+                }
+            }
+            continue;
         }
         let round = land.emptiest_round(&mut rng, to, &open, &users);
         let round = round.unwrap_or(hare.round);
@@ -1383,6 +1598,10 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
             users[usize::from(s)] += 1;
         }
     }
+
+    state
+        .hares
+        .come_in(config, minute, &mut coming, &open, &mut users);
 
     if !is_warm_half(config, minute) {
         state.hares.reindex();

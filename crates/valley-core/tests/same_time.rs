@@ -8,6 +8,7 @@ use valley_core::engine::ValleyState;
 use valley_core::fish::{FishStock, grow_lake, lake_capacity};
 use valley_core::food::{FoodKind, shelf_life_of};
 use valley_core::huts::{Tier, stand_days};
+use valley_core::outside::OutsideRules;
 use valley_core::places::{PlaceStocks, harvest_of, regrow_places};
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 use valley_core::view::PlaceKind;
@@ -162,6 +163,10 @@ fn hares(days_per_year: i32) -> (i64, i64) {
         days_per_year,
         founders: 1,
         hares_per_km2: 200,
+        outside: OutsideRules {
+            hares_per_km2: 50, // the most there may be
+            ..OutsideRules::default()
+        },
         ..ValleyConfig::flat_land()
     })
     .expect("flat valley");

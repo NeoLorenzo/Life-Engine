@@ -184,6 +184,8 @@ pub struct Deer {
     pub wound: Option<Wound>,
     /// Where it was when its group last changed its plan, and the second of that.
     pub(crate) moved: Option<(i64, PointCm)>,
+    /// Whether it is settled how far from its mother it goes to live.
+    pub(crate) chose: bool,
 }
 
 impl Deer {
@@ -350,6 +352,8 @@ pub struct Herd {
     pub(crate) going: VecDeque<u16>,
     /// It stays where `going` ends, to meet another group.
     pub(crate) waits: bool,
+    /// Where it means to leave the valley.
+    pub leaves: Option<u16>,
     /// The ground where young of the group lie hidden.
     pub(crate) nursery: Option<u16>,
     pub(crate) wary: Vec<(u16, i64)>,
@@ -375,6 +379,9 @@ pub struct Deers {
     /// Those that died by themselves, and those that people killed.
     pub died: [i64; 2],
     pub killed: [i64; 2],
+    /// Those that came into the valley from outside, and those that left it.
+    pub came: [i64; 2],
+    pub left: [i64; 2],
 }
 
 /// The way of one deer to a stay: a line with up to three corners.
@@ -625,6 +632,14 @@ impl Herd {
         let stay = &self.plan[i];
         let path = self.path(land, i, deer, false);
         let there = path.as_ref().map_or(stay.from, |p| p.arrives);
+        if land.is_way_out(stay.node) {
+            return Pose {
+                point: self.place(land, stay, deer, 0),
+                doing: Doing::Standing,
+                facing: path.map_or((1, 0), |p| p.last_way()),
+                look: None,
+            };
+        }
         if !land.is_ground(stay.node) {
             return self.at_the_water(land, i, deer, second);
         }
@@ -705,7 +720,8 @@ impl Herd {
     ) -> (i32, i32) {
         let i = self.stay(second);
         let stay = &self.plan[i];
-        if land.is_ground(stay.node) || second < self.gathered(land, i) {
+        let dry = land.is_ground(stay.node) || land.is_way_out(stay.node);
+        if dry || second < self.gathered(land, i) {
             return beside;
         }
         let banks = land.banks(stay.node);
@@ -730,12 +746,16 @@ impl Herd {
             return stay.from + slack + seconds_for(stay.start, goal, WALK);
         };
         let whole = i64::from(distance(land.node(from), land.node(stay.node)).0);
-        let last = self.members.len() as i64 * FILE_SECONDS;
         stay.from
             + match gait {
-                Gait::Walk => GATHER_SECONDS + last + whole / WALK + 15,
+                Gait::Walk => self.walks_for(whole),
                 Gait::Flee => 11 + time_to_flee(whole + i64::from(GROUND_RADIUS_CM)) / 100,
             }
+    }
+
+    /// Seconds from when the group sets off until all have walked `whole` cm to another place.
+    fn walks_for(&self, whole: i64) -> i64 {
+        GATHER_SECONDS + self.members.len() as i64 * FILE_SECONDS + whole / WALK + 15
     }
 
     fn deer_pose(&self, land: &DeerLand, deer: &Deer, cs: i64) -> Pose {
@@ -904,6 +924,8 @@ impl Deers {
             born: [0; 2],
             died: [0; 2],
             killed: [0; 2],
+            came: [0; 2],
+            left: [0; 2],
         }
     }
 
@@ -1314,10 +1336,32 @@ impl Deers {
 
         if !land.is_ground(here) {
             let ground = land.ways(herd.species, here).next().unwrap_or(here);
+            if herd.going.front() == Some(&ground) {
+                herd.going.pop_front();
+            }
             return (ground, What::Feed, feeds);
         }
         if hurt {
             return (here, What::Lie, 3_600);
+        }
+        if let Some(out) = herd.leaves {
+            let last = land.ways(herd.species, out).next().unwrap_or(here);
+            if here == last && !self.shut.way(here, out) {
+                // It gets there on the hour, when the valley looks who has gone.
+                let whole = i64::from(distance(land.node(here), land.node(out)).0);
+                let wait = (-(now + herd.walks_for(whole))).rem_euclid(3_600);
+                return if wait == 0 {
+                    (out, What::Stand, 3_600)
+                } else {
+                    (here, What::Feed, wait)
+                };
+            }
+            let way = land.way_to(herd.species, here, last, &self.shut);
+            if let Some(&to) = way.as_ref().and_then(|w| w.front()) {
+                return (to, What::Feed, 300 + draw(3) % 600);
+            }
+            // People have shut the way. It stays.
+            herd.leaves = None;
         }
         if let Some(to) = herd.going.pop_front() {
             if land.ways(herd.species, here).any(|w| w == to) && !self.shut.way(here, to) {
@@ -1404,8 +1448,8 @@ impl Deers {
 
     /// Feeds everything that can differ between two runs to a digest.
     pub fn digest(&self, write: &mut impl FnMut(i64)) {
-        for v in self.born.iter().chain(&self.died).chain(&self.killed) {
-            write(*v);
+        for counts in [self.born, self.died, self.killed, self.came, self.left] {
+            counts.into_iter().for_each(&mut *write);
         }
         for d in &self.list {
             write(d.wound.map_or(-1, |w| w.cs + w.dies.unwrap_or(0)));
@@ -1418,6 +1462,7 @@ impl Deers {
             write(i64::from(h.id));
             write(i64::from(h.home));
             write(h.planned_to);
+            write(h.leaves.map_or(-1, i64::from));
             for s in &h.plan {
                 write(s.from);
                 write(i64::from(s.node));
@@ -1432,10 +1477,12 @@ impl Deers {
         for species in Species::ALL {
             let s = species as usize;
             let alive = self.list.iter().filter(|d| d.species == species).count() as i64;
-            if self.born[s] != alive + self.died[s] + self.killed[s] {
+            let gone = self.died[s] + self.killed[s] + self.left[s];
+            if self.born[s] + self.came[s] != alive + gone {
                 faults.push(format!(
-                    "{species:?} deer: {} born, {alive} alive, {} died, {} killed",
-                    self.born[s], self.died[s], self.killed[s]
+                    "{species:?} deer: {} born, {} came in, {alive} alive, {} died, {} killed, \
+                     {} left",
+                    self.born[s], self.came[s], self.died[s], self.killed[s], self.left[s]
                 ));
             }
             let room = 0..=self.land.room[s];
@@ -1590,11 +1637,10 @@ pub(crate) fn walk_past_quietly(
     met
 }
 
-/// Every hour: groups that find people or a new camp close by leave.
+/// Every hour: deer at the edge of the valley go out of it, and groups that find people or a new camp
+/// close by leave.
 pub(crate) fn deer_look_about(state: &mut ValleyState, minute: Minute) {
-    if state.deer.herds.is_empty() {
-        return;
-    }
+    state.deer.go_out(&state.config, minute);
     let mut hearths: Vec<PointCm> = Vec::new();
     let mut sitting: Vec<PointCm> = Vec::new();
     for p in state.foragers.iter().filter(|p| p.alive) {

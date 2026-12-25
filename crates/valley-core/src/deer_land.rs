@@ -94,7 +94,8 @@ struct Way {
 #[derive(Debug, Clone)]
 pub struct DeerLand {
     places: Arc<PlaceTable>,
-    /// The middles of the feeding grounds, and after them those of the drinking places.
+    /// The middles of the feeding grounds, after them those of the drinking places, and last the
+    /// places at the edge of the valley where deer come in and go out.
     pub nodes: Vec<PointCm>,
     /// How many of the nodes are feeding grounds.
     pub grounds: usize,
@@ -205,6 +206,42 @@ impl DeerLand {
                 banks.push(stands);
             }
         }
+        // Where the valley can be left: straight out from a ground, or a little to one side.
+        let size = config.valley_size_cm.0;
+        let rim = SHORE_RADIUS_CM + 10;
+        for ground in 0..grounds {
+            let at = nodes[ground];
+            for out in 0..4 {
+                let spot = [0, -1, 1, -2, 2]
+                    .into_iter()
+                    .map(|aside| {
+                        let (x, y) = (
+                            at.x.0 + aside * SIDE_CM / 8,
+                            at.y.0 + aside * SIDE_CM / 8,
+                        );
+                        let (x, y) = match out {
+                            0 => (rim, y),
+                            1 => (size - rim, y),
+                            2 => (x, rim),
+                            _ => (x, size - rim),
+                        };
+                        PointCm::new(Cm(x), Cm(y))
+                    })
+                    .find(|&p| {
+                        distance_sq(at, p) <= longest
+                            && circle_walkable(mesh, p, Cm(SHORE_RADIUS_CM))
+                            && dry(at, p)
+                    });
+                let Some(spot) = spot else { continue };
+                let way = |to: usize| Way {
+                    to: to as u16,
+                    deep: 0,
+                };
+                ways[ground].push(way(nodes.len()));
+                ways.push(vec![way(ground)]);
+                nodes.push(spot);
+            }
+        }
         let cover: Vec<i32> = nodes[..grounds]
             .iter()
             .map(|p| {
@@ -251,6 +288,15 @@ impl DeerLand {
         usize::from(node) < self.grounds
     }
 
+    /// Whether a node is where deer come into the valley and go out of it.
+    pub(crate) fn is_way_out(&self, node: u16) -> bool {
+        usize::from(node) >= self.grounds + self.banks.len()
+    }
+
+    pub(crate) fn ways_out(&self) -> impl Iterator<Item = u16> + use<> {
+        (self.grounds + self.banks.len()) as u16..self.nodes.len() as u16
+    }
+
     pub fn nearest_ground(&self, at: PointCm) -> Option<u16> {
         (0..self.grounds)
             .min_by_key(|&i| distance_sq(self.nodes[i], at))
@@ -268,7 +314,9 @@ impl DeerLand {
     /// The drinking place of a ground.
     pub(crate) fn shore(&self, ground: u16) -> Option<u16> {
         let ways = &self.ways[usize::from(ground)];
-        ways.iter().map(|w| w.to).find(|&n| !self.is_ground(n))
+        ways.iter()
+            .map(|w| w.to)
+            .find(|&n| !self.is_ground(n) && !self.is_way_out(n))
     }
 
     pub(crate) fn banks(&self, node: u16) -> &[Bank] {

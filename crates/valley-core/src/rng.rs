@@ -42,6 +42,7 @@ const WILD_PLANTS_STREAM_SALT: u32 = 0x5749_4c44;
 const POISON_STREAM_SALT: u32 = 0x504f_4953;
 const DUCKS_STREAM_SALT: u32 = 0x4455_434b;
 const WEATHER_STREAM_SALT: u32 = 0x5754_4852;
+const OUTSIDE_STREAM_SALT: u32 = 0x4f55_5453;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
 #[inline]
@@ -244,6 +245,10 @@ pub enum StreamKind {
     Ducks {
         day: u32,
     },
+    /// Which animals cross the edges of the valley. Day 0 is also for those outside at the start.
+    Outside {
+        day: u32,
+    },
     /// Whether the mushrooms somebody ate will kill them.
     Poison {
         minute: Minute,
@@ -366,6 +371,9 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         }
         StreamKind::Ducks { day } => {
             mix_seed(root ^ DUCKS_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
+        }
+        StreamKind::Outside { day } => {
+            mix_seed(root ^ OUTSIDE_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
         }
         StreamKind::Poison { minute, forager_id } => {
             mix_seed(root ^ POISON_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))

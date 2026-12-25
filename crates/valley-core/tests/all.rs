@@ -30,6 +30,7 @@ mod leaves;
 mod mushrooms;
 mod nearest_water;
 mod nets;
+mod outside;
 mod plants;
 mod pools;
 mod roots;

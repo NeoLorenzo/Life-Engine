@@ -140,7 +140,11 @@ fn hares_that_go_under_a_set_trap_are_caught() {
     assert_eq!(s.traps.trapped, held + s.traps.rotted);
     assert_eq!(
         s.hares.list.len() as i64,
-        before + s.hares.born - before - s.hares.died - s.traps.trapped
+        before + s.hares.born + s.hares.came
+            - before
+            - s.hares.left
+            - s.hares.died
+            - s.traps.trapped
     );
     // A trap that has fallen catches nothing more until somebody sets it.
     assert!(s.traps.list.iter().all(|t| !t.set || t.holds.is_none()));

@@ -4,16 +4,17 @@
 
 use std::sync::Arc;
 
-use crate::calendar::day_of;
+use crate::calendar::{day_of, day_of_year};
 use crate::config::ValleyConfig;
 use crate::deer::{BESIDE_MOTHER, Deer, Deers, Herd, Species, Stay, What, year_part};
 use crate::engine::ValleyState;
-use crate::geometry::{distance, is_far};
+use crate::geometry::{distance, distance_sq, is_far};
 use crate::hares::hash;
 use crate::layout::ValleyLayout;
+use crate::outside::{self, Crossing};
 use crate::rng::{RngStream, StreamKind};
 use crate::routes::NavMap;
-use crate::units::{MINUTES_PER_DAY, Minute};
+use crate::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 use crate::year::in_a_day;
 
 const DAY_SECONDS: i64 = MINUTES_PER_DAY * 60;
@@ -39,6 +40,8 @@ struct Kind {
     courts: i32,
     /// When a young male, and a young female, leaves its mother.
     leaves: [i32; 2],
+    /// When it is settled whether a young one goes far, over the edge of the valley perhaps.
+    chooses: i32,
     /// When groups join for the winter, and how large they get.
     company: (i32, i32),
     largest: usize,
@@ -60,6 +63,7 @@ const RED: Kind = Kind {
     breeds: 2_200,
     courts: 4_000,
     leaves: [2_000, i32::MAX],
+    chooses: 2_000,
     company: (520, 1_140),
     largest: 12,
     largest_of_males: 5,
@@ -78,6 +82,7 @@ const ROE: Kind = Kind {
     breeds: 1_100,
     courts: 2_000,
     leaves: [900, 900],
+    chooses: 900,
     company: (600, 1_050),
     largest: 6,
     largest_of_males: 6,
@@ -89,6 +94,13 @@ const fn kind_of(species: Species) -> &'static Kind {
     match species {
         Species::Red => &RED,
         Species::Roe => &ROE,
+    }
+}
+
+impl Species {
+    /// The age, in thousandths of a year, at which young deer go to live elsewhere.
+    pub const fn leaving_age(self) -> i32 {
+        kind_of(self).chooses
     }
 }
 
@@ -161,18 +173,7 @@ impl Deers {
         wanted: usize,
     ) {
         let kind = kind_of(species);
-        // They live where the grounds within reach of each other are many.
-        let parts = self.land.parts(species, &self.shut);
-        let reach = |g: u16| {
-            let own = parts[usize::from(g)];
-            parts[..self.land.grounds]
-                .iter()
-                .filter(|&&p| p == own)
-                .count()
-        };
-        let used: Vec<u16> = (0..self.land.grounds as u16)
-            .filter(|&g| reach(g) >= FEWEST_GROUNDS)
-            .collect();
+        let used = self.fit_to_live(species);
         if used.is_empty() {
             return;
         }
@@ -236,10 +237,204 @@ impl Deers {
                     slot: 0,
                     wound: None,
                     moved: None,
+                    chose: age + spread >= i64::from(kind.chooses),
                 });
             }
             self.start_herd(config, species, home, home, members, Minute::ZERO);
         }
+    }
+
+    /// Grounds that are free of people and have many others within reach.
+    fn fit_to_live(&self, species: Species) -> Vec<u16> {
+        let parts = self.land.parts(species, &self.shut);
+        let reach = |g: u16| {
+            let own = parts[usize::from(g)];
+            parts[..self.land.grounds]
+                .iter()
+                .filter(|&&p| p == own)
+                .count()
+        };
+        (0..self.land.grounds as u16)
+            .filter(|&g| !self.shut.nodes.contains(&g) && reach(g) >= FEWEST_GROUNDS)
+            .collect()
+    }
+
+    /// The nearest way out of the valley to `at` that deer can get to from `ground`, and that they
+    /// can get to it from.
+    fn way_out(&self, species: Species, ground: u16, at: PointCm) -> Option<u16> {
+        let parts = self.land.parts(species, &self.shut);
+        let own = parts[usize::from(ground)];
+        let open = |last: u16, out: u16| {
+            parts[usize::from(last)] == own
+                && !self.shut.nodes.contains(&last)
+                && !self.shut.way(last, out)
+        };
+        self.land
+            .ways_out()
+            .filter(|&out| self.land.ways(species, out).any(|last| open(last, out)))
+            .min_by_key(|&out| (distance_sq(self.land.node(out), at), out))
+    }
+
+    /// Each young deer once settles how far it goes, and in what direction. One that this takes out
+    /// of the valley sets off, and the others find a place here as [`Self::part_ways`] says.
+    fn wander(&mut self, config: &ValleyConfig, minute: Minute) {
+        let mut all = outside::draws(config, minute, Crossing::DeerOut);
+        let second = minute.0 * 60;
+        let part = year_part(config, minute);
+        let young = self.list.iter().filter(|d| {
+            !d.chose && d.age_per_mille(config, minute) >= kind_of(d.species).chooses
+        });
+        let young: Vec<u32> = young.map(|d| d.id).collect();
+        for id in young {
+            let mut rng = outside::one(&mut all);
+            let i = self.index(id);
+            let (species, female) = (self.list[i].species, self.list[i].female);
+            let h = self
+                .herds
+                .binary_search_by_key(&self.list[i].herd, |h| h.id)
+                .expect("its group");
+            let herd = &self.herds[h];
+            let (home, node) = (herd.home, herd.node_at(second));
+            if within(part, kind_of(species).company)
+                || self.is_hurt(h, second)
+                || !herd.is_settled(&self.land, second)
+                || !self.land.is_ground(node)
+            {
+                continue;
+            }
+            let at = self.pose(&self.list[i], second).point;
+            self.list[i].chose = true;
+            let (far, goes) = config.outside.far(species, female);
+            if !rng.chance_per_mille(far) {
+                continue;
+            }
+            let to = outside::shifted(at, outside::journey(&mut rng, goes));
+            if outside::is_inside(config, to) {
+                continue;
+            }
+            let crosses = outside::edge_crossing(config, at, to);
+            let Some(out) = self.way_out(species, node, crosses) else {
+                continue;
+            };
+            let mut stay = self.herds[h].members.clone();
+            stay.retain(|&m| m != id);
+            let own = if stay.is_empty() {
+                h
+            } else {
+                self.note(&[id], second);
+                let own = self.start_herd(config, species, home, node, vec![id], minute);
+                self.set_members(config, h, stay, minute);
+                own
+            };
+            self.herds[own].going.clear();
+            self.herds[own].leaves = Some(out);
+        }
+    }
+
+    /// Deer that have got to where they leave the valley are gone.
+    pub(crate) fn go_out(&mut self, config: &ValleyConfig, minute: Minute) {
+        let second = minute.0 * 60;
+        let mut gone: Vec<u32> = Vec::new();
+        for (h, herd) in self.herds.iter().enumerate() {
+            if herd.leaves == Some(herd.node_at(second))
+                && herd.is_settled(&self.land, second)
+                && !self.is_hurt(h, second)
+            {
+                self.left[herd.species as usize] += herd.members.len() as i64;
+                gone.extend(&herd.members);
+            }
+        }
+        if !gone.is_empty() {
+            self.remove(config, minute, &gone);
+        }
+    }
+
+    /// Young deer born outside come to live here. The land outside is always as full, and goes on
+    /// for ever: so from each place here, as many come as would go if it were outside. How many deer
+    /// live here changes nothing.
+    fn arrive(&mut self, config: &ValleyConfig, minute: Minute) {
+        let mut all = outside::draws(config, minute, Crossing::DeerIn);
+        let year = i64::from(config.days_per_year);
+        for species in Species::ALL {
+            let kind = kind_of(species);
+            // They leave their mothers at one age, so on the days of the year on which it is reached.
+            let day = |births: i32| i64::from(births + kind.chooses) * year / 1_000;
+            let days = (day(kind.births.1) - day(kind.births.0)).max(1);
+            let since = (day_of_year(config, minute) - day(kind.births.0)).rem_euclid(year);
+            for female in [false, true] {
+                let mut rng = outside::one(&mut all);
+                if since >= days {
+                    continue;
+                }
+                let (far, goes) = config.outside.far(species, female);
+                let young = config.outside.young(species, female);
+                // Each of these stands for a tenth of a deer outside, on as much land as the valley's.
+                let tenths = self.land.land_cm2
+                    * i128::from(config.outside.deer_per_10_km2(species))
+                    / 10_000_000_000;
+                let goes_far = young.max(0) as u64 * far.0.max(0) as u64;
+                for _ in 0..tenths {
+                    if rng.chance_in(goes_far, 10 * 1_000 * 1_000 * days as u64) {
+                        let mut rng = outside::one(&mut rng);
+                        self.come_in(config, minute, (species, female), goes, &mut rng);
+                    }
+                }
+            }
+        }
+    }
+
+    /// One that goes far ends somewhere here. If it began outside, it comes in where its way crosses
+    /// the edge.
+    fn come_in(
+        &mut self,
+        config: &ValleyConfig,
+        minute: Minute,
+        (species, female): (Species, bool),
+        goes: Cm,
+        rng: &mut RngStream,
+    ) {
+        let used = self.fit_to_live(species);
+        if used.is_empty() {
+            return;
+        }
+        let end = used[rng.int(used.len() as u32) as usize];
+        let at = self.land.node(end);
+        let (x, y) = outside::journey(rng, goes);
+        let from = outside::shifted(at, (-x, -y));
+        if outside::is_inside(config, from) {
+            return;
+        }
+        let crosses = outside::edge_crossing(config, at, from);
+        let Some(way_in) = self.way_out(species, end, crosses) else {
+            return;
+        };
+        let home = self.new_home(species, end, false, rng);
+        let year = i64::from(config.days_per_year) * MINUTES_PER_DAY;
+        let age = i64::from(kind_of(species).chooses) * year / 1_000;
+        let id = self.next_id;
+        self.next_id += 1;
+        self.came[species as usize] += 1;
+        self.list.push(Deer {
+            id,
+            species,
+            female,
+            birth: Minute(minute.0 - age),
+            mother: None,
+            herd: 0,
+            reserves: 550 + rng.int(250) as i32,
+            due: None,
+            hides: None,
+            rutting: false,
+            slot: 0,
+            wound: None,
+            moved: None,
+            chose: true,
+        });
+        let h = self.start_herd(config, species, home, way_in, vec![id], minute);
+        let way = self.land.way_to(species, way_in, home, &self.shut);
+        let herd = &mut self.herds[h];
+        herd.planned_to = minute.0 * 60 + 60;
+        herd.going = way.unwrap_or_default();
     }
 
     /// Makes a group of deer that stand at `node`.
@@ -285,6 +480,7 @@ impl Deers {
             planned_to: second + 1_800 + i64::from(hash(id, second, 1) % 5_400),
             going: Default::default(),
             waits: false,
+            leaves: None,
             nursery: None,
             wary: Vec::new(),
             alarms: Vec::new(),
@@ -576,6 +772,7 @@ impl Deers {
                     slot: BESIDE_MOTHER,
                     wound: None,
                     moved: None,
+                    chose: false,
                 });
                 self.herds[h].members.push(id);
             }
@@ -793,7 +990,7 @@ impl Deers {
         let mut awaited = vec![false; self.herds.len()];
         for (i, herd) in self.herds.iter().enumerate() {
             let kind = kind_of(herd.species);
-            let busy = herd.nursery.is_some() || !herd.going.is_empty();
+            let busy = herd.nursery.is_some() || !herd.going.is_empty() || herd.leaves.is_some();
             if busy || awaited[i] || hurt[i] {
                 continue;
             }
@@ -815,7 +1012,7 @@ impl Deers {
                 let other = &self.herds[j];
                 let (their_mother, their_suitor, their_male) = traits[j];
                 let near = part_of(other) == part_of(herd);
-                let taken = wants[j].is_some() || hurt[j];
+                let taken = wants[j].is_some() || hurt[j] || other.leaves.is_some();
                 if j == i || other.species != herd.species || !near || taken {
                     return false;
                 }
@@ -954,9 +1151,6 @@ impl Deers {
 /// Midnight in the life of the deer.
 pub(crate) fn deer_at_midnight(state: &mut ValleyState, minute: Minute) {
     let ValleyState { deer, config, .. } = state;
-    if deer.list.is_empty() {
-        return;
-    }
     let day = day_of(minute).max(0) as u32;
     let mut rng = RngStream::for_substream(config.seed, StreamKind::Deer { day });
     let found = deer.meals(config, minute);
@@ -967,6 +1161,8 @@ pub(crate) fn deer_at_midnight(state: &mut ValleyState, minute: Minute) {
     deer.follow_mother(config, minute);
     deer.give_birth(config, minute, &mut rng);
     deer.conceive(config, minute, &mut rng);
+    deer.wander(config, minute);
     deer.part_ways(config, minute, &mut rng);
+    deer.arrive(config, minute);
     deer.join(config, minute);
 }

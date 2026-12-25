@@ -1974,6 +1974,7 @@ impl Land {
             invent_per_million_per_hour: usual.invent_per_million_per_hour,
             founder_skills: usual.founder_skills,
             skill_rules: usual.skill_rules,
+            outside: usual.outside,
             ..config.clone()
         }
     }

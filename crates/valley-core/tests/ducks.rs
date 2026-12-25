@@ -168,7 +168,9 @@ fn no_nest_is_inside_a_tree() {
 
 #[test]
 fn ducks_hold_their_number_without_people_and_grow_back_after_a_loss() {
-    let s = empty_valley();
+    let mut s = empty_valley();
+    // By their own young: `outside.rs` has the tests of those that come from other valleys.
+    s.config.outside.ducks = 0;
     let year = i64::from(s.config.days_per_year) * MINUTES_PER_DAY;
     let spring = |s: &ValleyState, years: i64| {
         let day = noon_of(s, Minute(s.minute.0 + (years - 1) * year), 3);
