@@ -1314,13 +1314,13 @@ People driven by hunger go to a camp they know of, ask, and may come to live the
 
 | Quantity | Value | Source and range | Basis |
 | --- | --- | --- | --- |
-| Taking in people from elsewhere in hard times | The usual answer of someone of average kindness who is not hungry | Ju/'hoansi in hard times "would disperse and live with hxaro kin, contributing their hunting abilities and gaining the resources of their hosts" [142]; visits spread people over the food there was, and most visitors were brothers, sisters, parents or children of the hosts [143] | From sources that were read; the scale is a judgment |
-| How seldom a plea is refused | One yes is enough; each person answers for themselves | 1 of 218 Maasai asked in an experiment refused to help [144] | Read; cattle herders, not foragers |
-| Food for whoever asks | By the rules of step 19.1 | Mbendjele expect whoever has food to share it on demand [145] | Read |
-| Work in return | Firewood a guest gives pays off what they owe, at the time it takes to gather | Guests hunted for their hosts [142] | Judgment |
-| Sending guests away | Never | Only 14% of punishments among the Ju/'hoansi were aimed at able people who did not pull their weight, and one group of families was made to leave after months of tension [143] | Simplified: left out |
-| `guest_days` | 5 | Partners were lived with "for months at a time" [142] | Judgment: the least time; a guest stays as long as anybody in the household is hungry |
-| `fire_sight_cm` | 2.5 km | A candle at 2.6 km is as bright as the faintest star seen with the naked eye [146] | Calculated, not tested, and read as a search summary. A camp fire is far brighter, so this is cautious |
+| Taking in people from elsewhere in hard times | The usual answer of someone of average kindness who is not hungry | Ju/'hoansi in hard times "would disperse and live with hxaro kin, contributing their hunting abilities and gaining the resources of their hosts" [172]; visits spread people over the food there was, and most visitors were brothers, sisters, parents or children of the hosts [173] | From sources that were read; the scale is a judgment |
+| How seldom a plea is refused | One yes is enough; each person answers for themselves | 1 of 218 Maasai asked in an experiment refused to help [174] | Read; cattle herders, not foragers |
+| Food for whoever asks | By the rules of step 19.1 | Mbendjele expect whoever has food to share it on demand [175] | Read |
+| Work in return | Firewood a guest gives pays off what they owe, at the time it takes to gather | Guests hunted for their hosts [172] | Judgment |
+| Sending guests away | Never | Only 14% of punishments among the Ju/'hoansi were aimed at able people who did not pull their weight, and one group of families was made to leave after months of tension [173] | Simplified: left out |
+| `guest_days` | 5 | Partners were lived with "for months at a time" [172] | Judgment: the least time; a guest stays as long as anybody in the household is hungry |
+| `fire_sight_cm` | 2.5 km | A candle at 2.6 km is as bright as the faintest star seen with the naked eye [176] | Calculated, not tested, and read as a search summary. A camp fire is far brighter, so this is cautious |
 | `help_watch_days`, `help_again_days`, `welcome_minutes`, `endure_rule` | 3; 5; 120; 500 ± 250 per unit | None found | Judgment |
 
 How far the smoke of a camp is seen by day was not found, so smoke is left out.
@@ -1336,11 +1336,11 @@ Two valleys over two years (730 days, 40 founders, measured on `95dc155` before 
 
 Sources added for step 19.17:
 
-142. University of Utah on Wiessner and Huang: money and hunter-gatherers. https://attheu.utah.edu/facultystaff/money-hunter-gatherers/
-143. Wiessner, 2005: norm enforcement among the Ju/'hoansi Bushmen. https://doi.org/10.1007/s12110-005-1000-9
-144. Lightner, Pisor and Hagen, 2023: need-based transfers among the Maasai. https://anthro.vancouver.wsu.edu/documents/769/LightnerPisorHagen2023.pdf
-145. Lewis, 2019: sharing pleasures, on the Mbendjele. https://discovery.ucl.ac.uk/10177703/1/Lewis%202019%20Sharing_Pleasures_ch7.pdf
-146. Krisciunas and Carona, 2015: at what distance can the human eye detect a candle flame? Read as a search summary. https://arxiv.org/abs/1507.06270
+172. University of Utah on Wiessner and Huang: money and hunter-gatherers. https://attheu.utah.edu/facultystaff/money-hunter-gatherers/
+173. Wiessner, 2005: norm enforcement among the Ju/'hoansi Bushmen. https://doi.org/10.1007/s12110-005-1000-9
+174. Lightner, Pisor and Hagen, 2023: need-based transfers among the Maasai. https://anthro.vancouver.wsu.edu/documents/769/LightnerPisorHagen2023.pdf
+175. Lewis, 2019: sharing pleasures, on the Mbendjele. https://discovery.ucl.ac.uk/10177703/1/Lewis%202019%20Sharing_Pleasures_ch7.pdf
+176. Krisciunas and Carona, 2015: at what distance can the human eye detect a candle flame? Read as a search summary. https://arxiv.org/abs/1507.06270
 
 ## Wear, mending and burial, 2026-12-23
 
@@ -1429,20 +1429,20 @@ compared.
 
 ## Evenings by the fire, 2026-12-24
 
-After dark people go and sit at one fire, their own camp's or another's, and tell each other what happened ([spec](DELTA_SPEC_EVENINGS.md)). Wiessner's paper itself was not read (it is behind a check for robots): her figures come from the press release and a review [147, 148].
+After dark people go and sit at one fire, their own camp's or another's, and tell each other what happened ([spec](DELTA_SPEC_EVENINGS.md)). Wiessner's paper itself was not read (it is behind a check for robots): her figures come from the press release and a review [177, 178].
 
 | Quantity | Value | Source and range | Basis |
 | --- | --- | --- | --- |
-| Who sits together | Families keep their hearth; whoever likes the company at another fire better goes there | Ju/'hoansi hearths are one for each family, and people often gathered at one of them at night, up to 15 on most nights [147] | Read; how strongly company draws is a judgment |
-| What is told at night | See below | Stories 81%, complaints and gossip 7%, economic matters 4%; by day 6%, 34% and 31% [147] | Read |
-| Whom stories are about | People they know, living and dead | Mostly known people: hunts, marriages, births, getting lost, disputes, travels; told by men and women [147, 148] | Read |
+| Who sits together | Families keep their hearth; whoever likes the company at another fire better goes there | Ju/'hoansi hearths are one for each family, and people often gathered at one of them at night, up to 15 on most nights [177] | Read; how strongly company draws is a judgment |
+| What is told at night | See below | Stories 81%, complaints and gossip 7%, economic matters 4%; by day 6%, 34% and 31% [177] | Read |
+| Whom stories are about | People they know, living and dead | Mostly known people: hunts, marriages, births, getting lost, disputes, travels; told by men and women [177, 178] | Read |
 | When people go to sleep | As before this step: 459 minutes asleep | 5.7 to 7.1 hours asleep, from about 3.3 hours after sunset (sources of step 17.3) | Read |
 | How much there is to tell, and for how many days it is news | Death 100, 360 days; birth 100, 120; hunt 100, 30; journey 60, 20; gave or refused 40, 20; new skill 20, 10; catch 10, 3; picking 8, 2 | Set until people outweigh food, as above | Judgment |
 | `tale_minutes` | 12, half to one and a half times | None found; Wiessner counted only talks of more than 20 to 30 minutes, which may hold several tales | Judgment |
 | `hearsay_trust_per_mille` | 700, again for each further mouth | None found | Judgment |
 | `tales_remembered`; what a good or bad word is worth | 60; 120 minutes of acquaintance | None found | Judgment |
 
-Agta camps with more good storytellers cooperate more, and good storytellers are named nearly twice as often as people to live with [149]. Nothing in the simulation says so: it is something to look for.
+Agta camps with more good storytellers cooperate more, and good storytellers are named nearly twice as often as people to live with [179]. Nothing in the simulation says so: it is something to look for.
 
 **Six valleys (seeds 1 to 6), without evenings (`4694c8b`) and with them:**
 
@@ -1466,6 +1466,6 @@ Agta camps with more good storytellers cooperate more, and good storytellers are
 
 Sources added for this step:
 
-147. University of Utah on Wiessner, 2014, Embers of society: firelight talk among the Ju/'hoansi Bushmen. https://www.eurekalert.org/news-releases/518005 ; the paper, not read: https://doi.org/10.1073/pnas.1404212111
-148. Peaceful Societies, review of the same paper. https://peacefulsocieties.uncg.edu/?p=1001
-149. Smith et al., 2017: cooperation and the evolution of hunter-gatherer storytelling. https://pmc.ncbi.nlm.nih.gov/articles/PMC5717173
+177. University of Utah on Wiessner, 2014, Embers of society: firelight talk among the Ju/'hoansi Bushmen. https://www.eurekalert.org/news-releases/518005 ; the paper, not read: https://doi.org/10.1073/pnas.1404212111
+178. Peaceful Societies, review of the same paper. https://peacefulsocieties.uncg.edu/?p=1001
+179. Smith et al., 2017: cooperation and the evolution of hunter-gatherer storytelling. https://pmc.ncbi.nlm.nih.gov/articles/PMC5717173
