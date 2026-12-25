@@ -606,7 +606,7 @@ pub(crate) fn throw(
     }
     let person = &mut state.foragers[id];
     let here = person.position;
-    let [near, far] = practice_range(&state.nav, person)?;
+    let [near, far] = practice_range(&state.config, &state.nav, &state.layout.places, person)?;
     let mark = if distance(here, near).0 > distance(here, far).0 {
         near
     } else {

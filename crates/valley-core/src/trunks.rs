@@ -96,15 +96,30 @@ pub(crate) fn by_a_trunk(
     stocks: &PlaceStocks,
     p: PointCm,
 ) -> bool {
+    tree_within_clearance(config, places, p, |tree| {
+        stocks.tree(config, tree).felled.is_none()
+    })
+}
+
+/// Whether `p` is nearer to a tree than people walk, or to the stump of one.
+pub(crate) fn by_a_tree(config: &ValleyConfig, places: &PlaceTable, p: PointCm) -> bool {
+    tree_within_clearance(config, places, p, |_| true)
+}
+
+fn tree_within_clearance(
+    config: &ValleyConfig,
+    places: &PlaceTable,
+    p: PointCm,
+    counts: impl Fn(usize) -> bool,
+) -> bool {
     let clear = config.trunk_clearance_cm.0;
     let clear_sq = i64::from(clear).pow(2) as u64;
     let mut found = false;
     places.for_each_patch_within(p.x.0, p.y.0, clear, |patch| {
         found = found
-            || places.trees_in(patch).any(|tree| {
-                distance_sq(places.plant_point(tree), p) < clear_sq
-                    && stocks.tree(config, tree).felled.is_none()
-            });
+            || places
+                .trees_in(patch)
+                .any(|tree| distance_sq(places.plant_point(tree), p) < clear_sq && counts(tree));
     });
     found
 }
