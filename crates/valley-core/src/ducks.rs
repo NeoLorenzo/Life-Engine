@@ -683,15 +683,12 @@ pub fn pass_by(
     let low = (xs().min().unwrap_or(0), ys().min().unwrap_or(0));
     let high = (xs().max().unwrap_or(0), ys().max().unwrap_or(0));
     let land = Arc::clone(&state.ducks.land);
-    let nearest = |p: PointCm| {
-        way.windows(2)
-            .map(|w| {
-                let (off, along, whole) = away_from_line(p, w[0].0, w[1].0);
-                let when = w[0].1 + (w[1].1 - w[0].1) * along / whole.max(1);
-                (off, minute.0 * 60 + when / 1_000)
-            })
-            .min()
+    let met = |p: PointCm, w: &[(PointCm, i64)]| {
+        let (off, along, whole) = away_from_line(p, w[0].0, w[1].0);
+        let when = w[0].1 + (w[1].1 - w[0].1) * along / whole.max(1);
+        (off, minute.0 * 60 + when / 1_000)
     };
+    let nearest = |p: PointCm| way.windows(2).map(|w| met(p, w)).min();
     // Whatever lies outside this is further than `reach` from every part of the way.
     let near = |p: PointCm, reach: i64| {
         let (x, y, reach) = (i64::from(p.x.0), i64::from(p.y.0), reach + 2);
@@ -718,7 +715,21 @@ pub fn pass_by(
             };
             let at = |second| state.ducks.pose(&state.config, duck, second);
             let there = at(about).filter(|p| near(p.point, SEEN_CM));
-            let Some((off, second)) = there.and_then(|p| nearest(p.point)) else {
+            // Whoever stays further off than that neither sees it nor scares it.
+            let passes = |p: PointCm| {
+                way.windows(2)
+                    .filter(|w| {
+                        let apart = |a: i32, b: i32, at: i32| {
+                            i64::from(a.min(b)) - i64::from(at) <= SEEN_CM + 2
+                                && i64::from(at) - i64::from(a.max(b)) <= SEEN_CM + 2
+                        };
+                        let (a, b) = (w[0].0, w[1].0);
+                        apart(a.x.0, b.x.0, p.x.0) && apart(a.y.0, b.y.0, p.y.0)
+                    })
+                    .map(|w| met(p, w))
+                    .min()
+            };
+            let Some((off, second)) = there.and_then(|p| passes(p.point)) else {
                 continue;
             };
             let Some(pose) = at(second) else { continue };
