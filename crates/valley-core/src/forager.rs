@@ -2763,6 +2763,8 @@ fn food_goal_body(
         }
         let cap = i64::from(thicket_capacity(view.config, kind).0);
         let most_there = (cap * i64::from(places.most_plants[kind as usize])) as i32;
+        // Past the last one they know of there is nothing more to weigh.
+        let mut unseen = memory.known_places[kind as usize];
         places.patches_outwards(
             person.position.x.0,
             person.position.y.0,
@@ -2776,6 +2778,7 @@ fn food_goal_body(
                 }
                 if memory.known_patches[patch] {
                     for id in places.places_of(patch, kind) {
+                        unseen -= 1;
                         let seen = checked.get(&(id as u32));
                         if all_year || seen.is_none_or(|c| c.minute < expect.start_minute) {
                             let plants = places.plant_count(id);
@@ -2787,7 +2790,7 @@ fn food_goal_body(
                         }
                     }
                 }
-                true
+                unseen > 0
             },
         );
     }
