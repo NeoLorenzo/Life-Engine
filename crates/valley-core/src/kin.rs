@@ -5,6 +5,7 @@ use crate::config::ValleyConfig;
 use crate::engine::Forager;
 use crate::social::Group;
 use crate::units::PointCm;
+use crate::wading::{LAND, wades};
 
 /// Minimal parentage record needed to compute relatedness between any two individuals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +160,12 @@ pub fn closeness(people: &[Forager], a: &Forager, b: &Forager) -> i32 {
 #[inline]
 pub const fn can_walk(config: &ValleyConfig, person: &Forager) -> bool {
     person.nature.walk_per_mille.0 >= config.carry_below_per_mille.0
+}
+
+/// Whether others carry `child`: one who cannot walk, or, while their home moves, one too small to
+/// wade, who would have to go round every river alone.
+pub const fn is_carried(config: &ValleyConfig, child: &Forager) -> bool {
+    !can_walk(config, child) || (child.on_the_move && wades(&child.nature) == LAND)
 }
 
 #[inline]

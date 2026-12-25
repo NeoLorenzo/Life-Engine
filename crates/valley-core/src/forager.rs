@@ -2591,7 +2591,8 @@ fn food_goal_body(
         }
     };
 
-    let stored = if for_store || to_pay || view.children_first {
+    // The fed who gather for their family bring in more; what is at home is there already.
+    let stored = if for_store || to_pay || view.children_first || !person.hungry {
         0
     } else {
         view.home_store_kcal()

@@ -34,7 +34,7 @@ use crate::huts::{
     AbandonEvent, BetterEvent, FallEvent, Help, HelpEvent, HelpPaidEvent, Hut, Tier, hut_over,
     roof_of,
 };
-use crate::kin::{Family, can_walk, carrier_of, relatedness_of};
+use crate::kin::{Family, can_walk, carrier_of, is_carried, relatedness_of};
 use crate::layout::{
     LayoutError, Talents, ValleyLayout, draw_birth_minutes, draw_natures, draw_talents,
     generate_land, settle_land,
@@ -1268,6 +1268,20 @@ impl ValleyState {
         (food, first)
     }
 
+    /// Whether `child`, able to walk, stays beside whoever carries them while their home moves. Great
+    /// thirst sends them to look for water themselves.
+    fn waits_for_carrier(&self, child: &Forager) -> bool {
+        let talk = i64::from(self.config.talk_radius_cm.0);
+        child.on_the_move
+            && is_carried(&self.config, child)
+            && child.water_deficit_ml < child.nature.thirst_thresholds.urgent
+            && carrier_of(&self.config, &self.foragers, child).is_some_and(|o| {
+                let carrier = &self.foragers[o];
+                carrier.on_the_move
+                    && distance_sq(carrier.position, child.position) <= (talk * talk) as u64
+            })
+    }
+
     /// A motherless child past milk whom `id` carries and must see to: one left somewhere out of
     /// reach to fetch (`false`), or one within reach who needs water (`true`). A living mother
     /// keeps her children by her and gives them milk.
@@ -1524,7 +1538,7 @@ impl ValleyState {
             &self.place_heights,
             household.winter_target,
             family_kcal,
-            can_walk(&self.config, person),
+            can_walk(&self.config, person) && !self.waits_for_carrier(person),
             milk_only(&self.config, person, minute),
             seen_company,
             known_flags,

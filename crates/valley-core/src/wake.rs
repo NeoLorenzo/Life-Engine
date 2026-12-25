@@ -35,7 +35,7 @@ use crate::evenings::{finish_tale, fire_away_burns, leave_talks, settle_evening,
 use crate::fire::{campfire_burn, feed_fire, fire_care};
 use crate::food::{
     FoodKind, FoodLot, add_lots, carried_kcal, count_eaten, eat_carried, raw_kcal, ready_kcal,
-    spoil, take_raw,
+    spoil, take_oldest, take_raw,
 };
 use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, forager_load_kg, next_hungry,
@@ -48,7 +48,8 @@ use crate::heat::{feel_the_air, look_ahead};
 use crate::hides::{SkinEvent, skin_work_left, skin_work_of, work_on_skin};
 use crate::homes::{set_off, weigh_home};
 use crate::household::{
-    children_day_kcal, drop_second_store, settle, speakers, take_up, winter_target, wood_target,
+    children_day_kcal, drop_second_store, need_kcal, settle, speakers, take_up, winter_target,
+    wood_target,
 };
 use crate::hunting::{
     HuntEvent, HuntNews, count_hunting, creep, looks_for_hares, notice_carcasses, read_trail,
@@ -59,7 +60,7 @@ use crate::huts::{
     looks_for_an_axe, settle_places, share_a_roof, work_on_frame,
 };
 use crate::kin::{
-    are_kin_foragers, can_walk, carrier_of, children_at_home, closeness, fire_warms,
+    are_kin_foragers, can_walk, carrier_of, children_at_home, closeness, fire_warms, is_carried,
     lives_with_parent,
 };
 use crate::leaves::{bedding_of, drop_leaves, lay_leaves, leaf_load, leaves_of_a_tree, night_rate};
@@ -86,10 +87,13 @@ use crate::spear::{pass_on_spear, wear};
 use crate::store_tiers::look_at_stores;
 use crate::stores::{day_kcal, store_kcal, take_from_store};
 use crate::tales::{Happening, after_asking, live_through, regard_for, seen_by_all_near};
-use crate::tasks::{ActionReason, StartTaskParams, TaskKind, position_at_map, start_task};
+use crate::tasks::{
+    ActionReason, StartTaskParams, TaskKind, TaskRecord, position_at_map, start_task,
+};
 use crate::tidy::{settle_stack, stack_wood};
 use crate::ties::{
-    TieContext, TieEvent, ask, count_together, needs_food, needs_wood, offer, pair_at,
+    GiftEvent, GiftGood, TieContext, TieEvent, ask, count_together, give, lack_of, needs_food,
+    needs_wood, offer, pair_at,
 };
 use crate::trade::{known_terms, next_short_of_wood, swap};
 use crate::traps::{look_at_traps, notice_signs, show_catch, work_left, work_on_trap};
@@ -232,6 +236,67 @@ fn offer_food(
     }
 }
 
+/// Someone about to eat gives the hungry children they feed, awake beside them, their part of the
+/// meal, by what each of them eats in a day. Food enough at home is there for the children to eat.
+fn share_meal(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec<ValleyEvent>) {
+    let person = &state.foragers[id];
+    let meal = ready_kcal(&person.carried);
+    if meal == 0 {
+        return;
+    }
+    let reach = i64::from(state.config.perception_radius_cm.0);
+    let mut children = state.provided_children(id, minute);
+    children.retain(|&c| {
+        let child = &state.foragers[c];
+        let still = |t: &TaskRecord| !matches!(t.kind, TaskKind::Sleep | TaskKind::Walk);
+        child.hungry
+            && ready_kcal(&child.carried) == 0
+            && child.task.as_ref().is_none_or(still)
+            && distance_sq(child.position, person.position) <= (reach * reach) as u64
+    });
+    let at_home = store_kcal(&person.store) + state.shared_store_kcal(id);
+    if children.is_empty() || at_home >= state.family_need(id, minute).0 {
+        return;
+    }
+    let eaters = children.iter().chain([&id]);
+    let day: i64 = eaters.map(|&o| need_kcal(state, o)).sum();
+    for child in children {
+        let part = meal * need_kcal(state, child) / day.max(1);
+        let mut pair = vec![
+            state.foragers[id].tie_person(),
+            state.foragers[child].tie_person(),
+        ];
+        if part.min(lack_of(&pair[1], GiftGood::Food)) < 1 {
+            continue;
+        }
+        let held = take_oldest(&pair[0].carried, part);
+        pair[0].carried = held.taken;
+        (pair[0].feeds_asker, pair[0].asker_first) = (true, true);
+        let kin = closeness(&state.foragers, &state.foragers[id], &state.foragers[child]);
+        let mut tie_day = state.tie_day_totals();
+        let mut ctx = TieContext {
+            config: &state.config,
+            day_totals: &mut tie_day,
+            routes: None,
+            routes_map: Some(&state.body_routes),
+        };
+        let event = give(&mut ctx, &mut pair, 0, 1, GiftGood::Food, minute, kin);
+        pair[0].carried = add_lots(&held.rest, &pair[0].carried);
+        state.apply_tie_day_totals(tie_day);
+        for person in pair {
+            let pid = person.id;
+            state.foragers[pid].apply_tie_person(person);
+        }
+        if let TieEvent::Gift(gift) = event {
+            events.push(ValleyEvent::Gift(GiftEvent {
+                offered: true,
+                ..gift
+            }));
+        }
+        address(state, child, minute);
+    }
+}
+
 /// Minutes someone at home can work on for: until dusk, or by firelight until they are sleepy or
 /// the day begins.
 fn light_left(config: &ValleyConfig, person: &Forager, minute: Minute) -> i64 {
@@ -319,6 +384,7 @@ fn schedule_task(
                     | ActionReason::SeekingFood
                     | ActionReason::SeekingWood
                     | ActionReason::OutForAWalk
+                    | ActionReason::LookingForDeer
             );
         let habitual = habitual_target(state, &state.foragers[id], &choice);
         let mut walk = choice.walk.take().or_else(|| {
@@ -2068,6 +2134,9 @@ fn wake_up(
 
     let keeps_food = milk_only(&state.config, &state.foragers[id], minute)
         || (!spent && !state.foragers[id].carried.is_empty() && state.family_need(id, minute).1);
+    if !keeps_food && !spent {
+        share_meal(state, id, minute, &mut events);
+    }
     let (eaten_kcal, eaten_lots) = if keeps_food {
         (0, Vec::new())
     } else {
@@ -2768,7 +2837,7 @@ pub fn arrival(state: &mut ValleyState, entry: WakeEntry) -> bool {
 }
 
 fn carrying(state: &ValleyState, id: usize, minute: Minute) -> Option<usize> {
-    if can_walk(&state.config, &state.foragers[id]) {
+    if !is_carried(&state.config, &state.foragers[id]) {
         return None;
     }
     let carrier_id = carrier_of(&state.config, &state.foragers, &state.foragers[id])?;
@@ -2893,8 +2962,13 @@ fn carried_by(state: &ValleyState, id: usize, minute: Minute) -> Vec<usize> {
         * i64::from(state.config.talk_radius_cm.0)) as u64;
     let mut children = Vec::new();
     let mut kg = 0i32;
-    for child in &state.foragers {
-        if !child.alive || child.id == id || can_walk(&state.config, child) {
+    // Those who cannot walk at all come before those who could go round by themselves.
+    let small = |walks: bool| {
+        let of = move |c: &&Forager| can_walk(&state.config, c) == walks;
+        state.foragers.iter().filter(of)
+    };
+    for child in small(false).chain(small(true).filter(|_| person.on_the_move)) {
+        if !child.alive || child.id == id || !is_carried(&state.config, child) {
             continue;
         }
         let at = position_at_map(
