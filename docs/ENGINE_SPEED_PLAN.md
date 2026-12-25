@@ -22,8 +22,8 @@ What slows the valley down is work done again and again. It grows with the numbe
 
 | Step | What | Expected gain | Rests on |
 |---|---|---|---|
-| 1 | Three small savings in the new foods (appendix 3) | At most 12% in the first winter and 8% in the first 25 days. More in later winters is likely, but not measured | Profile. Written, but **not yet built or tested** |
-| 2 | Go through fewer remembered places at each decision: keep them by neighbourhood and skip those that cannot win | Up to half of a late winter (estimate) | Decisions took 36.5 of 71 s there. Which part of them was not measured |
+| 1 | Three small savings in the new foods (appendix 3) | At most 12% in the first winter and 8% in the first 25 days. More in later winters is likely, but not measured | Profile. Built: seed 1 has the same fingerprint at 25 and 55 days and at each half-year of four years. The gain is **not reliably measured** yet |
+| 2 | Go through fewer remembered places at each decision: keep them by neighbourhood and skip those that cannot win | Up to half of a late winter (estimate) | Decisions took 36.5 of 71 s there. A first part is written, but **not fully tested** |
 | 3 | Keep the ways people worked out when they learn of new ground elsewhere | At most 16 to 17% | Share of that search in the profile |
 | 4 | Work out what a person sees only when a decision asks for it, and copy fewer lists of people | About 5% with 40 people, more with 200 (estimate) | That part is 11 to 13% of the time |
 | 5 | Let several processor cores plan for people who wake in the same minute | At most 1.35 times as fast | Timing of every wake-up |
@@ -153,7 +153,6 @@ Exact whole-number results are possible, with limits. The card's language has wh
 
 ## 6. What was not measured
 
-- The gain of any step, step 1 included: no before and after exists yet.
-- What exactly makes decisions slow in the fourth winter.
+- The gain of steps 1 and 2: the computer was too busy for a fair before and after.
 - More than one seed, more than 200 people, and more than 45 days with other numbers of people.
 - Three long runs at once.
