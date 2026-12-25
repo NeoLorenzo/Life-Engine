@@ -67,7 +67,7 @@ use crate::wading::wades;
 use crate::water::CellHeap;
 use crate::ways::{WalkFound, find_walk_scratch};
 use crate::wild_foods::{crop_rule, dig_rate, dig_rate_with};
-use crate::year::{MILLION, REAL_DAYS, loss_over, nature_days};
+use crate::year::{MILLION, REAL_DAYS, loss_over};
 
 /// Precomputes every place's terrain height once for a layout.
 pub fn build_place_heights(nav: &NavMap, places: &PlaceTable) -> Vec<i32> {
@@ -566,13 +566,20 @@ struct StockExpecter {
 /// What is left on `today` of what hung there on `day`, where `losses` are as in `StockExpecter`.
 fn dwindled(stock: i64, day: i64, today: i64, dpy: i64, losses: [i64; 2]) -> i64 {
     let mut left = stock;
-    for day in day + 1..=today {
+    // How far each day of the valley begins into a natural day, in parts of `dpy`: a day in which
+    // that comes to a whole one has one natural day more.
+    let mut part = ((day + 1) * REAL_DAYS).rem_euclid(dpy);
+    let step = REAL_DAYS % dpy;
+    for _ in day + 1..=today {
         if left == 0 {
             break;
         }
-        let nature = nature_days(dpy, day);
-        let more = nature.end - nature.start - REAL_DAYS / dpy;
-        left = left * (MILLION - losses[more as usize]) / MILLION;
+        part += step;
+        let more = part >= dpy;
+        if more {
+            part -= dpy;
+        }
+        left = left * (MILLION - losses[usize::from(more)]) / MILLION;
     }
     left
 }
@@ -5029,6 +5036,24 @@ mod tests {
     use crate::perception::CropSeen;
 
     const FULL: PerMille = PerMille(1_000);
+
+    #[test]
+    fn a_stock_dwindles_by_each_day_of_natures_clock() {
+        for dpy in [7, 90, 365, 366] {
+            let losses = [20_000, 35_000];
+            for day in [-40, 0, 13, 200] {
+                let mut left = 900_000;
+                for today in day..day + 100 {
+                    if today > day {
+                        let nature = crate::year::nature_days(dpy, today);
+                        let more = nature.end - nature.start - REAL_DAYS / dpy;
+                        left = left * (MILLION - losses[more as usize]) / MILLION;
+                    }
+                    assert_eq!(dwindled(900_000, day, today, dpy, losses), left);
+                }
+            }
+        }
+    }
 
     #[test]
     fn nobody_sets_out_for_food_they_were_told_of_and_cannot_use() {
