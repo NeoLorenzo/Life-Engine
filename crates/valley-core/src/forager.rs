@@ -584,6 +584,42 @@ fn dwindled(stock: i64, day: i64, today: i64, dpy: i64, losses: [i64; 2]) -> i64
     left
 }
 
+/// The most that can be left today of what hung there on an earlier day: a share for each day from
+/// the season's first, rounded up. It rules out most of what somebody remembers at a glance.
+struct Fading {
+    first_day: i64,
+    shares: Vec<i64>,
+}
+
+impl Fading {
+    const WHOLE: i64 = 1 << 30;
+
+    fn of(expect: &StockExpecter) -> Self {
+        let first_day = expect.start_minute.div_euclid(MINUTES_PER_DAY);
+        let mut shares = Vec::new();
+        if !expect.in_window {
+            // The fewest natural days that any day of the valley has take the least.
+            let keeps = MILLION - expect.losses[0].min(expect.losses[1]);
+            shares = vec![Self::WHOLE; (expect.today - first_day + 1).max(0) as usize];
+            for i in (1..shares.len()).rev() {
+                shares[i - 1] = (shares[i] * keeps + MILLION - 1) / MILLION;
+            }
+        }
+        Self { first_day, shares }
+    }
+
+    /// No less than [`StockExpecter::expected_checked`] gives for the same `seen` out of season.
+    #[inline]
+    fn at_most(&self, seen: &Checked) -> i64 {
+        let day = seen.minute.div_euclid(MINUTES_PER_DAY) - self.first_day;
+        let stock = i64::from(seen.stock);
+        match self.shares.get(day as usize) {
+            Some(share) if stock > 0 => (stock * share + Self::WHOLE - 1) / Self::WHOLE,
+            _ => stock,
+        }
+    }
+}
+
 impl StockExpecter {
     fn new(config: &ValleyConfig, kind: PlaceKind, minute: Minute) -> Self {
         let Some(rule) = crop_rule(config, kind) else {
@@ -781,8 +817,13 @@ fn expects_at(view: &ForagerView<'_>, kind: PlaceKind, least: i32) -> bool {
     let this_season = memory.checked[kind as usize]
         .iter()
         .filter(|(_, c)| c.minute >= expect.start_minute);
+    let fading = Fading::of(&expect);
     let mut checked = 0;
     for (&id, seen) in this_season {
+        if !expect.in_window && fading.at_most(seen) < i64::from(least) {
+            checked += 1;
+            continue;
+        }
         let plants = view.places.plant_count(id as usize);
         if expect.expected(plants, Some(seen), share) >= least {
             return true;
@@ -2718,6 +2759,7 @@ fn food_goal_body(
         let all_year = kind.is_root();
         let in_window = expect.in_window;
         let seen_here = if all_year { &[] } else { checked.as_slice() };
+        let fading = Fading::of(&expect);
         for &(id_u32, ref seen) in seen_here {
             if seen.minute >= expect.start_minute {
                 if !in_window {
@@ -2728,7 +2770,7 @@ fn food_goal_body(
                         continue;
                     }
                     let plants = places.plant_count(id);
-                    let max_rate = pick_rate(full, i64::from(seen.stock), i64::from(plants), laden);
+                    let max_rate = pick_rate(full, fading.at_most(seen), i64::from(plants), laden);
                     if !told
                         && (max_rate <= pick_cost
                             || Score::whole(i64::from(max_rate)).lt(bush_floor.max(found.score)))
@@ -2765,16 +2807,21 @@ fn food_goal_body(
         let most_there = (cap * i64::from(places.most_plants[kind as usize])) as i32;
         // Past the last one they know of there is nothing more to weigh.
         let mut unseen = memory.known_places[kind as usize];
+        // The ring and the best so far that were last found worth going on for.
+        let mut worth_it = None;
         places.patches_outwards(
             person.position.x.0,
             person.position.y.0,
             |least_cm, patch| {
-                let travel = ceil_div(i128::from(least_cm), speed_i128);
-                if least_cm > farthest
-                    || travel + 1 > daylight
-                    || Score::of_work(most, most_there, travel).lt(floor.max(found.score))
-                {
-                    return false;
+                if worth_it != Some((least_cm, found.id)) {
+                    let travel = ceil_div(i128::from(least_cm), speed_i128);
+                    if least_cm > farthest
+                        || travel + 1 > daylight
+                        || Score::of_work(most, most_there, travel).lt(floor.max(found.score))
+                    {
+                        return false;
+                    }
+                    worth_it = Some((least_cm, found.id));
                 }
                 if memory.known_patches[patch] {
                     for id in places.places_of(patch, kind) {
@@ -5039,6 +5086,39 @@ mod tests {
     use crate::perception::CropSeen;
 
     const FULL: PerMille = PerMille(1_000);
+
+    #[test]
+    fn nothing_is_ruled_out_that_may_still_be_there() {
+        let config = ValleyConfig::flat_land();
+        for day in 0..200 {
+            let now = Minute(day * MINUTES_PER_DAY + 600);
+            for kind in [
+                PlaceKind::HazelThicket,
+                PlaceKind::BerryThicket,
+                PlaceKind::Oak,
+            ] {
+                let expect = StockExpecter::new(&config, kind, now);
+                if expect.in_window {
+                    continue;
+                }
+                let fading = Fading::of(&expect);
+                for minute in (expect.start_minute..=now.0).step_by(700) {
+                    for stock in [-1, 0, 1, 57, 900, 48_000, 2_000_000] {
+                        let seen = Checked {
+                            minute,
+                            stock,
+                            logs: 0,
+                            leaves_gone: 0,
+                            fibre_gone: 0,
+                        };
+                        let left = i64::from(expect.expected_checked(1, &seen));
+                        let most = fading.at_most(&seen);
+                        assert!(left <= most, "{kind:?} {day} {minute} {stock}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_stock_dwindles_by_each_day_of_natures_clock() {
