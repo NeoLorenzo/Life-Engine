@@ -74,6 +74,20 @@ Conflict was step 18: disputes over a thicket, a bank, a hut or an axe; fights d
 
 It returns as a step when scarcity appears in the valley, most likely once seasons bring lean months and stores give people something to dispute (step 18), or once pairing gives rivals (step 19). When it does, dominance from fights seen won joins prestige in influence, a dominance route to leadership exists and is resisted, and agreeableness's yielding and neuroticism's flight get their dispute jobs.
 
+## Later: beliefs about animals
+
+**A sketch: not planned in detail, not approved, and without a step number.** On 2026-12-25 the owner decided that people may hunt anything, even until none are left, and asked for a culture system later. People can come to believe that harming certain animals is wrong: a whole species, or a kind such as females, males or the young. It must emerge. The code never says which animal is spared, or that any is.
+
+What the code already has that beliefs could grow from:
+
+- **Tales** (`tales.rs`) are things that really happened, held by each person, with who told them and how far they are trusted. A tale of meat cut from a deer does not yet say which species, sex or age it was.
+- **Evenings** (`evenings.rs`) bring people to a fire, where one tells and the others listen. A belief could travel the same way.
+- **Lore** (`lore.rs`) lets a skill occur to someone in a fitting situation and pass to those nearby. A belief could begin and spread like that, but could also be doubted and dropped.
+- **Ties** (`ties.rs`) hold familiarity, credit and grievance. They could decide whose belief is taken up, and what it costs to break one that others hold.
+- **Deer** (`deer.rs`) already have a species, a sex, an age and a mother, so "no hinds" or "no young" can mean something real.
+
+Still open: what first gives someone such a belief, whether a hungry person breaks it, and what others do then. It would be checked against recorded hunting taboos, which have not been looked up yet.
+
 ## What we watch for
 
 Economic and political behaviour is recorded when it appears, not built towards:
