@@ -375,7 +375,9 @@ pub(crate) fn feel_the_air(state: &mut ValleyState, id: usize, minute: Minute) {
         ..Place::default()
     }) * size
         / 1_000;
+    let ground_frozen = state.sky.ground_frozen();
     let person = &mut state.foragers[id];
+    person.ground_frozen = ground_frozen;
     person.snow_mm = place.snow_mm;
     person.nature.pace = pace_in_snow(place.snow_mm);
     person.heat = Heat {
@@ -522,8 +524,8 @@ impl Nights {
     }
 }
 
-/// Whether nights like the last ones are colder than `id` can shiver against where they sleep, once the
-/// fire is out.
+/// Whether nights like the last ones are colder than `id`, as wet as they are now, can shiver against
+/// where they sleep, once the fire is out.
 pub(crate) fn nights_freeze(state: &ValleyState, id: usize) -> bool {
     let (config, person) = (&state.config, &state.foragers[id]);
     let roof = hut_over(state, id).is_some();
@@ -532,6 +534,7 @@ pub(crate) fn nights_freeze(state: &ValleyState, id: usize) -> bool {
         wind: i64::from(state.nights.wind) * if roof { 120 } else { 300 } / 1_000,
         cover: i64::from(person.worn_clo()) + (BED_CLO + BARE_CLO) * bed_share(state, id) / 1_000
             - BARE_CLO,
+        wet: person.heat.wet > 0,
         ..Place::default()
     };
     heat_need(&place) * skin(config, &person.nature) / 1_000

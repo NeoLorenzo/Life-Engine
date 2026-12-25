@@ -17,12 +17,9 @@ use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
 
 /// Founders with full stomachs and food for weeks, who know the land, from a morning in summer.
 fn camp(founders: i32) -> ValleyState {
-    let start = Minute(30 * MINUTES_PER_DAY + 8 * 60);
+    let start = Minute(5 * MINUTES_PER_DAY + 8 * 60);
     let mut cfg = ValleyConfig::default().skilled().sized(Cm(300_000));
     cfg.founders = founders;
-    // What people do about the cold has tests of its own, and in the depth of winter it leaves the bare no
-    // time for the water.
-    cfg.weather = false;
     // Whatever they have fits.
     (cfg.heap_litres, cfg.floor_litres, cfg.crib_litres) = (1_000, 1_000, 1_000);
     let mut s = create_valley(cfg).expect("create valley");

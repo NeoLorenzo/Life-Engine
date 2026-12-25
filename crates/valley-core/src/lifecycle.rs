@@ -165,6 +165,7 @@ pub fn new_person(
         ways: WayMemory::default(),
         fish_memory: BTreeMap::new(),
         snow_mm: 0,
+        ground_frozen: false,
         frozen_lakes: BTreeMap::new(),
         arrival_from: vec![-1; p.count],
         leisure_minute: -1,

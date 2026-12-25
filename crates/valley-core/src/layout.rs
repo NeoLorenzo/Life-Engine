@@ -565,6 +565,13 @@ fn grow_plants(
     );
     places.set_tree_kinds(tree_at);
     places.set_harmful(|| wild.int(1_000) < config.wild.harmful_per_mille.0);
+    places.set_reed_waters(|p| {
+        let water = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .map(|(dx, dy)| near(cell_at(p), dx, dy))
+            .find(|&at| wet(at))?;
+        Some(terrain.water.bodies[terrain.water.body[water] as usize].id)
+    });
     places
 }
 

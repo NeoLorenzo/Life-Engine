@@ -1647,6 +1647,11 @@ impl BushSearch<'_, '_> {
         if rate <= self.pick_cost || !picks_here(self.view.places, self.view.person, id) {
             return;
         }
+        if let Some(water) = self.view.places.reed_water(id)
+            && self.view.person.thinks_frozen(water, self.view.minute)
+        {
+            return;
+        }
         let bar = self.floor.max(best.score);
         if Score::whole(i64::from(rate)).lt(bar) {
             return;
@@ -2270,6 +2275,7 @@ fn wants_stick(view: &ForagerView<'_>) -> bool {
     let (config, person) = (view.config, view.person);
     person.knows(Skill::DiggingStick)
         && person.digging_stick.is_none()
+        && !person.ground_frozen
         && person.memory.known_places[PlaceKind::Burdock as usize] > 0
         && dig_rate_with(config, person, PlaceKind::Burdock, true)
             > food_per_hour(config, &person.skills, view.minute)
@@ -2557,7 +2563,8 @@ fn food_goal_body(
         0
     };
     let dug = |kind: PlaceKind| {
-        if can_carry && !for_store && !to_pay {
+        let shut = kind == PlaceKind::Burdock && person.ground_frozen;
+        if can_carry && !for_store && !to_pay && !shut {
             dig_rate(view.config, person, kind)
         } else {
             0
@@ -3874,6 +3881,12 @@ fn wood_goal(
     })
 }
 
+/// Whether they would drop off now. Nobody who is chilled through does, however tired: they sit up and
+/// see to getting warm.
+fn drops_off(view: &ForagerView<'_>) -> bool {
+    !view.feel.chilled && sleepy(view.config, view.person, view.minute)
+}
+
 fn non_walker_task(view: &ForagerView<'_>, severe: bool) -> TaskChoice {
     let reach_sq = (i64::from(view.config.reach_cm.0) * i64::from(view.config.reach_cm.0)) as u64;
     if (severe || view.person.thirsty) && !view.milk_only {
@@ -3932,7 +3945,7 @@ fn ill_task(
     if light && person.thirsty {
         return water_goal(view, false, speed, kcache, shared);
     }
-    if sleepy(view.config, person, view.minute) {
+    if drops_off(view) {
         return TaskChoice::sleep();
     }
     let warm_up = || back_to_bed(&view.feel).or_else(|| away_from_the_weather(person, &view.feel));
@@ -3945,7 +3958,7 @@ fn ill_task(
 /// or twist cord where a fire gives light, or sit up.
 fn night_task(view: &ForagerView<'_>) -> TaskChoice {
     let person = view.person;
-    if sleepy(view.config, person, view.minute) {
+    if drops_off(view) {
         return TaskChoice::sleep();
     }
     if let Some(meal) = meal_at_home(view) {
@@ -4173,7 +4186,7 @@ pub fn decide_task_with_workspace(
     // Hunger with food at home, sleep, and a bed to shiver in take people from the fire before they tire of the company.
     if view.evening.stay
         && back_to_bed(&view.feel).is_none()
-        && !sleepy(view.config, person, view.minute)
+        && !drops_off(view)
         && !(person.hungry && view.home_store_kcal() > 0)
     {
         return TaskChoice::rest(ActionReason::ByTheFire);
@@ -4209,7 +4222,7 @@ pub fn decide_task_with_workspace(
         return night_task(view);
     }
     // Hunger and thirst keep a tired person going by day; nothing else does.
-    if !person.hungry && !person.thirsty && sleepy(view.config, person, view.minute) {
+    if !person.hungry && !person.thirsty && drops_off(view) {
         return if at_hearth(person) {
             TaskChoice::sleep()
         } else {

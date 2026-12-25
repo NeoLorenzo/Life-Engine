@@ -10,7 +10,7 @@ use valley_core::heat::{Place, heat_need};
 use valley_core::invariants::check_valley_invariants;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::underfoot::pace_in_snow;
-use valley_core::units::{Minute, PerMille};
+use valley_core::units::{Cm, Minute, PerMille};
 use valley_core::warming::{Feel, away_from_the_weather};
 use valley_core::weather::Snow;
 
@@ -218,6 +218,32 @@ fn nobody_lies_cooling_at_home_when_work_would_warm_them() {
         ..feel
     };
     assert!(away_from_the_weather(&someone(true), &cooling).is_none());
+}
+
+/// Asleep on wet ground people lose more than they would sitting up, and three of them slept until their
+/// hearts stopped on mild nights of rain.
+#[test]
+fn the_cold_wakes_people_long_before_it_kills_them() {
+    // There is water on this land, so that nobody walks the night in search of some.
+    let land = ValleyConfig::default().sized(Cm(300_000));
+    let mut state = after(land, 1);
+    advance_valley(&mut state, Minute(DAY + 90));
+    let asleep = |state: &ValleyState, id: usize| {
+        let task = state.foragers[id].task.as_ref();
+        task.is_some_and(|task| task.kind == TaskKind::Sleep)
+    };
+    let sleepers: Vec<usize> = (0..state.foragers.len())
+        .filter(|&id| state.foragers[id].nature.weight_kg.0 > 40 && asleep(&state, id))
+        .collect();
+    let [cold, warm, ..] = sleepers[..] else {
+        panic!("two asleep at half past one: {sleepers:?}");
+    };
+    // Four degrees below 37.
+    state.foragers[cold].heat.owed = 200 * i64::from(state.foragers[cold].nature.weight_kg.0);
+    advance_valley(&mut state, Minute(DAY + 121));
+    assert!(state.foragers[cold].chilled(&state.config));
+    assert!(!asleep(&state, cold), "sleeps on, chilled through");
+    assert!(asleep(&state, warm));
 }
 
 #[test]

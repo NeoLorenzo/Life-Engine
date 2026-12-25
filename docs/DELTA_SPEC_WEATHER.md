@@ -133,7 +133,10 @@ The weighing of minutes and food stays as it is; weather only changes the prices
 - By day a fire burns when someone sits by it and it is cold.
 - Whoever is chilled by day, or shivers while sitting up at night, creeps into their bed until warm.
 - Whoever would freeze in a night like the last ones without a fire sees to bed and roof before they eat, as long
-  as a quarter of their fat is left.
+  as a quarter of their fat is left. They reckon with being as wet as they are now, so that whoever is soaked at dusk
+  fetches wood for a night they could bear dry.
+- Whoever is chilled through in their sleep wakes, and nobody drops off while they are: on wet ground without a bed
+  they lose more lying than sitting up.
 - Whoever goes on cooling in bed or by the fire faster than they would at work gets up and works.
 - Whoever shivers in the dark with no fire and no wood at home goes to the nearest fire where they are welcome, for the
   warmth as much as for the company, and may stay there while its people sleep. With a bed at home, the bed comes first, and nobody leaves a fire of their own in
@@ -146,6 +149,9 @@ The weighing of minutes and food stays as it is; weather only changes the prices
 
 - Nothing gets into a basket, net or noose that stands in a frozen lake, and people leave those they take to be
   frozen in until they see the water open, or it is time to look again. Snow hides acorns and mushrooms as it hides nuts.
+- Nobody digs burdock out of frozen ground, or pulls reedmace beside a lake they take to be frozen; by running water
+  it can be had all winter. Frost in the ground is not measured: it counts as frozen while any lake of the valley is,
+  and the ponds freeze first (*estimate*). A land without lakes has no frozen ground.
 - Whoever would freeze and is only hungry themselves sees to wood, bed, cape and roof before they fetch food left at an
   old home. For children and families food comes first.
 

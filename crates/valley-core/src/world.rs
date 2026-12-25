@@ -41,7 +41,7 @@ use crate::ties::fade_ties;
 use crate::traps::{age_traps, catch_ahead};
 use crate::units::Minute;
 use crate::wake::{address, person_wake_with_workspace};
-use crate::warming::{driven_in, drowned_groups, fire_drowns, wants_a_day_fire};
+use crate::warming::{driven_in, drowned_groups, fire_drowns, wakes_from_cold, wants_a_day_fire};
 use crate::weapons::age_arms;
 use crate::weather::SkyEvent;
 use crate::work::{tend_fire, warmth_at};
@@ -343,7 +343,8 @@ pub(crate) fn world_wake_with_workspace(
     if state.config.weather {
         for id in 0..count {
             feel_the_air(state, id, minute);
-            if daylight && state.foragers[id].alive && driven_in(state, id, minute) {
+            let driven = daylight && driven_in(state, id, minute) || wakes_from_cold(state, id);
+            if state.foragers[id].alive && driven {
                 address(state, id, minute);
             }
             if state.foragers[id].alive && state.foragers[id].frozen(&state.config) {

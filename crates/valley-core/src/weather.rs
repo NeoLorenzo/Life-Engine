@@ -349,6 +349,12 @@ impl Sky {
         (below + (above - below) * up / i64::from((high - low).max(1))) as i32
     }
 
+    /// Whether the ground is frozen too hard to dig. Nothing here measures the frost in it. A pond gives
+    /// off more heat than bare soil before it freezes, so the soil is taken to be shut once a lake is.
+    pub fn ground_frozen(&self) -> bool {
+        self.lakes.iter().any(Lake::frozen)
+    }
+
     /// Whether the lake `body_id` is frozen over.
     pub fn frozen(&self, body_id: i32) -> bool {
         self.lakes

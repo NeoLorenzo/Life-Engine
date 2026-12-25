@@ -393,7 +393,6 @@ fn nobody_settles_on_top_of_a_shelter() {
         seed: 20_260_813,
         founder_skills: SkillSet::of(&[Skill::Fire, Skill::Flakes, Skill::Bark, Skill::LeanTo]),
         // In the cold they come to building later than the six days looked at here.
-        weather: false,
         ..ValleyConfig::default()
     })
     .expect("create valley");

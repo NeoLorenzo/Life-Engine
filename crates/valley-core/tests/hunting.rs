@@ -35,8 +35,6 @@ fn camp(founders: i32, seed: u32, day: i64, hour: i64) -> ValleyState {
     let mut cfg = ValleyConfig::default().sized(Cm(300_000)).skilled();
     cfg.founders = founders;
     cfg.seed = seed;
-    // What people do about the cold has tests of its own, and leaves less time for hunting.
-    cfg.weather = false;
     let mut s = create_valley(cfg).expect("create valley");
     s.minute = start;
     s.queue = WakeQueue::new();
@@ -408,7 +406,8 @@ fn reasons_over(s: &mut ValleyState, days: i64) -> std::collections::BTreeMap<St
 fn people_practise_where_they_can_get_their_spears_back() {
     let (mut thrown, mut away) = (0, 0);
     for seed in 1..=8 {
-        let mut s = hunters(seed, 60);
+        // In autumn, before the cold takes up their days.
+        let mut s = hunters(seed, 25);
         for p in &mut s.foragers {
             p.weapons.thrown = 0;
             p.hunting.ledgers = [Ledger {
@@ -428,7 +427,8 @@ fn people_practise_where_they_can_get_their_spears_back() {
 
 #[test]
 fn hunters_practise_throwing_at_home_when_they_have_nothing_better_to_do() {
-    let mut s = hunters(5, 60);
+    // In autumn, before the cold takes up their days.
+    let mut s = hunters(5, 25);
     for p in &mut s.foragers {
         p.weapons.thrown = 0;
         p.hunting.ledgers = [Ledger {

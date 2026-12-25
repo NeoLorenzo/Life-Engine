@@ -108,6 +108,8 @@ pub struct PlaceTable {
     oak_trees: Vec<u32>,
     /// Where the mushrooms are of a sort that makes people ill.
     harmful: BTreeSet<u32>,
+    /// The water that each place of reedmace stands beside.
+    reed_waters: BTreeMap<u32, i32>,
     /// Broad-leaved trees in each place.
     broadleaves: Vec<i32>,
     /// The most plants any one place of each kind has.
@@ -132,6 +134,23 @@ impl PlaceTable {
         self.harmful = (0..self.count)
             .filter(|&id| self.kind[id] == PlaceKind::Mushrooms && harmful())
             .map(|id| id as u32)
+            .collect();
+    }
+
+    /// The water that the reedmace of place `id` stands beside, or `None` for anything else.
+    #[inline]
+    pub fn reed_water(&self, id: usize) -> Option<i32> {
+        self.reed_waters.get(&(id as u32)).copied()
+    }
+
+    /// Notes for each place of reedmace the water that `beside` gives for one of its plants.
+    pub(crate) fn set_reed_waters(&mut self, beside: impl Fn(PointCm) -> Option<i32>) {
+        self.reed_waters = (0..self.count)
+            .filter(|&id| self.kind[id] == PlaceKind::Reedmace)
+            .filter_map(|id| {
+                let water = self.plants(id).find_map(|p| beside(self.plant_point(p)))?;
+                Some((id as u32, water))
+            })
             .collect();
     }
 
@@ -686,6 +705,7 @@ pub(crate) fn group_places(
             .sum(),
         oak_trees: Vec::new(),
         harmful: BTreeSet::new(),
+        reed_waters: BTreeMap::new(),
         broadleaves: Vec::new(),
         most_plants: [0; PlaceKind::COUNT],
     };

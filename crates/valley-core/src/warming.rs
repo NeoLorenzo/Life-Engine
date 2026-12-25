@@ -12,6 +12,7 @@ use crate::forager::{TaskChoice, at_hearth};
 use crate::heat::{fire_is_warm_enough, leaf_shelter, nights_freeze};
 use crate::household::home_wood;
 use crate::huts::hut_over;
+use crate::kin::can_walk;
 use crate::leaves::bed_share;
 use crate::nature::trait_factor;
 use crate::tasks::{ActionReason, TaskKind};
@@ -225,6 +226,13 @@ pub(crate) fn driven_in(state: &ValleyState, id: usize, minute: Minute) -> bool 
     choice.is_some()
 }
 
+/// Whether `id` sleeps and is so cold that it wakes them.
+pub(crate) fn wakes_from_cold(state: &ValleyState, id: usize) -> bool {
+    let person = &state.foragers[id];
+    let asleep = (person.task.as_ref()).is_some_and(|task| task.kind == TaskKind::Sleep);
+    asleep && can_walk(&state.config, person) && person.chilled(&state.config)
+}
+
 /// Whether they are at it because of the weather already.
 const fn is_shelter(reason: ActionReason) -> bool {
     matches!(
@@ -366,6 +374,19 @@ mod tests {
         state.foragers[0].bed.leaves = Kg(0);
         state.nights.air = 1_800;
         assert!(!feel_of(&state, 0, state.minute).freezing_nights, "mild");
+    }
+
+    #[test]
+    fn the_soaked_see_that_a_night_they_could_bear_dry_is_too_cold_for_them() {
+        let mut state = camp(0);
+        state.nights = Nights {
+            air: 1_400,
+            wind: 700,
+        };
+        let freezing = |state: &ValleyState| feel_of(state, 0, state.minute).freezing_nights;
+        assert!(!freezing(&state), "dry");
+        state.foragers[0].heat.wet = 100 * 60;
+        assert!(freezing(&state), "soaked");
     }
 
     #[test]

@@ -674,6 +674,8 @@ pub struct Forager {
     pub heat: crate::heat::Heat,
     /// Snow where they are, in mm.
     pub snow_mm: i32,
+    /// Whether the ground under their feet is frozen too hard to dig.
+    pub ground_frozen: bool,
     /// Lakes they saw frozen over, and when.
     pub frozen_lakes: BTreeMap<i32, Minute>,
     pub memory: PersonMemory,
