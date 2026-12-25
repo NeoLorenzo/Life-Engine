@@ -5,7 +5,6 @@ use crate::food::FoodLot;
 use crate::hunting::WAITS_MINUTES;
 use crate::routes::walkable_triangle;
 use crate::shots::Missile;
-use crate::trunks::by_a_tree;
 use crate::weapons::Craft;
 
 /// Spears that hunters like to have by them.
@@ -197,12 +196,7 @@ fn stalk(
     if go < 100 {
         return None;
     }
-    // They stop short of a trunk that stands there.
-    let to = (100..=go)
-        .rev()
-        .step_by(20)
-        .map(|go| crate::hares::between(person.position, at, go, far))
-        .find(|&to| !by_a_tree(view.config, view.places, to))?;
+    let to = crate::hares::between(person.position, at, go, far);
     if person.hunting.gave_up.contains(&to) {
         return None;
     }
@@ -310,11 +304,9 @@ fn look_round(
         let at = |home: Cm, salt: i64| Cm(home.0 + draw(salt) * (reach / 1_000));
         let to = PointCm::new(at(person.hearth.x, 43), at(person.hearth.y, 44));
         let far = distance(to, person.position).0;
-        (far > 20_000
-            && !person.hunting.gave_up.contains(&to)
-            && !by_a_tree(view.config, view.places, to))
-        .then(|| towards(view, to, ActionReason::LookingForDeer, speed, shared))
-        .flatten()
+        (far > 20_000 && !person.hunting.gave_up.contains(&to))
+            .then(|| towards(view, to, ActionReason::LookingForDeer, speed, shared))
+            .flatten()
     })
 }
 
@@ -461,14 +453,8 @@ pub(super) fn shaping_at_home(view: &ForagerView<'_>) -> Option<TaskChoice> {
 }
 
 /// The two ends of the place near camp where somebody throws at a mark on the ground. It lies
-/// where they can walk behind the mark too, for that is where their spears end up, and with no tree
-/// at either end.
-pub(crate) fn practice_range(
-    config: &ValleyConfig,
-    nav: &NavMap,
-    places: &PlaceTable,
-    person: &Forager,
-) -> Option<[PointCm; 2]> {
+/// where they can walk behind the mark too, for that is where their spears end up.
+pub(crate) fn practice_range(nav: &NavMap, person: &Forager) -> Option<[PointCm; 2]> {
     let ways = [(1, 0), (0, 1), (-1, 0), (0, -1)];
     let known = Some(person.memory.knowledge.as_ref());
     (0..4).find_map(|turn| {
@@ -486,8 +472,7 @@ pub(crate) fn practice_range(
             ends[1] + PAST_CM,
         ];
         let clear = |far: i32| walkable_triangle(&nav.mesh, known, at(far)).is_some();
-        let free = |far: i32| !by_a_tree(config, places, at(far));
-        (ground.into_iter().all(clear) && ends.into_iter().all(free)).then(|| ends.map(at))
+        ground.into_iter().all(clear).then(|| ends.map(at))
     })
 }
 
@@ -528,7 +513,7 @@ pub(super) fn practice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     {
         return None;
     }
-    let ends = practice_range(view.config, view.nav, view.places, person)?;
+    let ends = practice_range(view.nav, person)?;
     let near = ends[0];
     if ends
         .iter()

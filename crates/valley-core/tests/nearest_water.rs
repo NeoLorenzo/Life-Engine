@@ -94,9 +94,10 @@ fn people_drink_at_the_water_beside_them() {
 
 #[test]
 fn people_fish_at_the_water_beside_them() {
+    // They build all morning, and after a cool night they are hungry and dig roots before they fish.
     let walks = walks(
         &[ActionReason::Fishing, ActionReason::FishingToDry],
-        12 * 60,
+        16 * 60,
     );
     assert!(walks.len() > 10, "only {} walks", walks.len());
     let far: Vec<_> = walks

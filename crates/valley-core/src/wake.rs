@@ -385,6 +385,10 @@ fn schedule_task(
                     | ActionReason::SeekingWood
                     | ActionReason::OutForAWalk
                     | ActionReason::LookingForDeer
+                    | ActionReason::StalkingDeer
+                    | ActionReason::StalkingAHare
+                    | ActionReason::PractisingThrows
+                    | ActionReason::PractisingShooting
             );
         let habitual = habitual_target(state, &state.foragers[id], &choice);
         let mut walk = choice.walk.take().or_else(|| {
