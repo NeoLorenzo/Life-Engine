@@ -1,4 +1,4 @@
-# Step: Animals from outside (proposed 2026-12-25, waiting for the owner's approval)
+# Step: Animals from outside (proposed 2026-12-25, approved by the owner the same day)
 
 People may hunt anything until none is left. Animals cross the valley's edges both ways, as they would if the same land went on outside. No rule looks at how many are left in the valley.
 
@@ -40,7 +40,7 @@ People may hunt anything until none is left. Animals cross the valley's edges bo
 - **Pattern Checks:** Three valleys for ten years, with and without people, before and after. Report density, arrivals, departures and kills by kind and sex, and how long each animal was absent. No density is a target. The step is wrong if a valley without people gains more from outside than the difference in density explains.
 - **Explicitly Left Out:** Grown animals crossing, such as stags in the rut. Animals passing straight through. Hard winters or hunters outside. Moral views about hunting.
 
-## Decisions for the owner
+## Decided by the owner, all as recommended
 
 1. **Does the land outside stay full, however much people hunt?** Recommended: yes. The simulation has no people there. The price is that hunters can never exhaust it.
 2. **May an animal be missing for years?** Recommended: yes. Red deer hinds seldom go far, so a quick return would need a made-up number.
