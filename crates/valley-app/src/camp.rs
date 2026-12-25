@@ -1352,7 +1352,6 @@ mod tests {
             let p = &mut state.foragers[id];
             p.partner_id = Some(1 - id);
             (p.hearth, p.position, p.group_id) = (hearth, hearth, group_id);
-            p.store = vec![FoodLot::new(FoodKind::Nuts, Kcal(12_000), Minute(0))];
             (p.wood, p.stacked) = (Kg(20), Kg(20));
         }
         advance_valley_with_cache(&mut state, Minute(60), &mut workspace);
@@ -1365,6 +1364,10 @@ mod tests {
         // They may have settled somewhere else.
         let hearth = state.foragers[keeper].hearth;
         assert_eq!(state.foragers[builder].hearth, hearth);
+        // Only now, or the nuts would stay behind when the two settle there.
+        let lots = [12_000; 2].map(|kcal| FoodLot::new(FoodKind::Nuts, Kcal(kcal), Minute(0)));
+        assert_eq!(state.foragers[keeper].store_at, hearth);
+        state.foragers[keeper].store = lots.to_vec();
         let larder = &mut state.foragers[keeper].larder;
         (larder.at, larder.racks, larder.tier) = (hearth, 2, StoreTier::Heap);
         state.foragers[keeper].building = None;
