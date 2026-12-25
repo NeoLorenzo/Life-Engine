@@ -62,7 +62,7 @@ Every wake-up timed over 60 days.
 | Settling, arrivals, meeting, setting off | 1.7% | 1.4% |
 | The rest of a wake-up | 37% | 30% |
 
-"The rest" was not timed piece by piece. The profile of the nut season shows in it bending walks round trunks (9%), checking for ducks (4%) and deer (7%) along the way. Asking for memory and copying are about 10% of all time, spread over every part.
+"The rest" was not timed piece by piece. The profile of the nut season shows in it bending walks round trunks (9%), checking for ducks (4%) and deer (4%) along the way. Asking for memory and copying are about 10% of all time, spread over every part.
 
 A wake-up takes 0.034 ms in the middle, 0.19 ms at the slowest tenth and 1.5 ms at the slowest hundredth. The 2% that take over 1 ms hold 37% of the time.
 
