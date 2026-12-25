@@ -10,7 +10,9 @@ use valley_core::engine::{
 };
 use valley_core::food::{FoodKind, FoodLot, carried_kcal};
 use valley_core::forager::{decide_task, family_food_need, in_range};
+use valley_core::geometry::distance;
 use valley_core::growth::{age_milli, age_years, day_need};
+use valley_core::homes::MovePlan;
 use valley_core::huts::{hut_over, hut_ties};
 use valley_core::invariants::{check_interval_invariants, check_valley_invariants};
 use valley_core::kin::{are_kin_foragers, can_walk, carrier_of, fire_warms, relatedness_of};
@@ -21,11 +23,12 @@ use valley_core::lifecycle::{
 use valley_core::lore::Skill;
 use valley_core::nature::Sex;
 use valley_core::nursing::{feed_children, milk_only, wants_feed};
-use valley_core::stores::DependentChild;
+use valley_core::stores::{DependentChild, day_kcal};
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::ties::{NO_TIE, Tie, put_tie};
 use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
 use valley_core::view::PlaceKind;
+use valley_core::wading::{LAND, wades};
 
 fn no_deaths_config(founders: i32) -> ValleyConfig {
     let mut cfg = ValleyConfig::flat_land().skilled();
@@ -649,6 +652,32 @@ fn a_parent_hands_food_to_a_hungrier_child_before_eating() {
 }
 
 #[test]
+fn a_hungry_parent_shares_a_meal_with_a_child_as_hungry_as_they_are() {
+    // One who is worse off than the child, and one who is starving beside a starving child.
+    for (parents, childs) in [(50, 60), (12, 20)] {
+        let (mut s, child) = hungry_child(childs);
+        let full = s.foragers[0].nature.reserve_max_kcal.0;
+        s.foragers[0].energy_kcal = Kcal(full * parents / 100);
+        s.foragers[0].hungry = true;
+        s.foragers[0].carried = vec![FoodLot::new(FoodKind::Berries, Kcal(1_500), s.minute)];
+        assert!(!s.family_need(0, s.minute).1);
+        rebalance(&mut s);
+        let age = age_milli(&s.config, s.foragers[child].birth_minute, s.minute);
+        let need = i64::from(day_need(&s.config, s.foragers[child].nature.weight_kg, age).0);
+        let day = need + day_kcal(&s.config, s.foragers[0].nature.weight_kg);
+        let part = (1_500 * need / day) as i32;
+        let before = [0, child].map(|id| s.foragers[id].energy_kcal.0);
+        let next = step_valley(&s, Minute(s.minute.0 + 5));
+        let gained = |k: usize, id: usize| next.foragers[id].energy_kcal.0 - before[k];
+        // Less what they burned in those five minutes.
+        let (childs, theirs) = (gained(1, child), gained(0, 0));
+        assert!((part - 20..=part).contains(&childs), "{childs} of {part}");
+        let rest = 1_500 - part;
+        assert!((rest - 40..=rest).contains(&theirs), "{theirs} of {rest}");
+    }
+}
+
+#[test]
 fn a_parent_forages_for_a_thin_child_and_takes_the_food_home() {
     let (mut s, child) = hungry_child(20);
     s.foragers[0].energy_kcal = Kcal(s.foragers[0].nature.reserve_max_kcal.0 * 9 / 10);
@@ -669,6 +698,37 @@ fn a_parent_forages_for_a_thin_child_and_takes_the_food_home() {
     let choice = decide_task(&s.local_view_of(0, s.minute));
     assert_eq!(choice.reason, ActionReason::TakingFoodHomeToTheFamily);
     assert_eq!(choice.target, Some(s.foragers[0].hearth));
+}
+
+#[test]
+fn a_child_too_small_to_wade_is_carried_when_their_home_moves() {
+    let mut s = family(2, 10 * 60);
+    let child = spawn_child(&mut s, 0, 1, 3_750);
+    s.foragers[0].alive = false;
+    s.foragers[1].partner_id = None;
+    s.foragers[1].memory.own_knowledge().fill_all();
+    assert!(can_walk(&s.config, &s.foragers[child]));
+    assert_eq!(wades(&s.foragers[child].nature), LAND);
+    let old = s.foragers[1].hearth;
+    for id in [1, child] {
+        s.foragers[id].settled = true;
+    }
+    s.foragers[1].move_to = Some(MovePlan {
+        proposer: 1,
+        day: day_of(s.minute),
+        group_id: None,
+        flag: PointCm::new(Cm(old.x.0 + 20_000), old.y),
+        host: None,
+    });
+    let mut carried = false;
+    while s.foragers[1].hearth == old || s.foragers[1].on_the_move {
+        assert!(s.minute.0 < 12 * 60, "the father has not arrived");
+        s = step_valley(&s, Minute(s.minute.0 + 1));
+        carried |= (s.foragers[child].task.as_ref()).is_some_and(|t| t.kind == TaskKind::Carried);
+    }
+    assert!(distance(s.foragers[1].hearth, old).0 > 10_000);
+    assert!(carried, "the child went on foot");
+    assert_eq!(s.foragers[child].position, s.foragers[1].hearth);
 }
 
 #[test]
