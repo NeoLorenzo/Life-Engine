@@ -421,8 +421,8 @@ pub fn broadleaf_near() -> ModelMeshData {
     {
         // Out first, and then up to the light.
         let knee = from.lerp(tip, 0.55) - Vec3::Y * 0.12 * (tip - from).length();
-        push_limb(&mut m, &[(from, 0.09), (knee, 0.055), (tip, 0.02)], 5, bark);
-        for k in 0..3 {
+        push_limb(&mut m, &[(from, 0.09), (knee, 0.055), (tip, 0.02)], 4, bark);
+        for k in 0..2 {
             let a = (i * 3 + k) as f32 * 2.1;
             let end = tip + v(a.cos() * r * 0.85, 0.2 + 0.2 * k as f32, a.sin() * r * 0.85);
             let foot = knee.lerp(tip, 0.3 * k as f32);
@@ -462,7 +462,7 @@ pub fn broadleaf_far() -> ModelMeshData {
         Crown {
             center: v(0.0, 7.7, 0.0),
             radii: v(3.5, 4.4, 3.5),
-            grid: (6, 3),
+            grid: (5, 3),
             lumps: 0.4,
             color: scaled(WHITE, 0.86),
             kind: LEAF,
@@ -475,7 +475,7 @@ pub fn broadleaf_far() -> ModelMeshData {
         Crown {
             center: v(0.7, 4.4, 0.5),
             radii: v(2.9, 1.8, 2.9),
-            grid: (5, 2),
+            grid: (4, 2),
             lumps: 0.5,
             color: scaled(WHITE, 0.80),
             kind: LEAF,
@@ -682,7 +682,7 @@ fn push_low_boughs(m: &mut ModelMeshData, full: f32, bark: [f32; 3], leaf: [f32;
             (on(long, high + 0.50), 0.020),
             (on(long + 0.6, high + 0.30), 0.006),
         ];
-        push_limb(m, &bough, 4, bark);
+        push_limb(m, &bough, 3, bark);
         // Leaves along it, one bunch behind and over the other, thinner towards its end.
         let side = Vec3::new(-way.y, 0.0, way.x) * (h(4) - 0.5);
         for (k, (center, r)) in [
@@ -703,8 +703,8 @@ fn push_low_boughs(m: &mut ModelMeshData, full: f32, bark: [f32; 3], leaf: [f32;
                 Crown {
                     center,
                     radii: Vec3::new(r, r * 0.68, r),
-                    grid: (7, 4),
-                    lumps: 0.7,
+                    grid: (6, 3),
+                    lumps: 0.6,
                     color: scaled(leaf, 0.78 + 0.10 * h(5 + k as u32)),
                     kind,
                     seed: 60 + (2 * b + k) as u32,
@@ -717,7 +717,7 @@ fn push_low_boughs(m: &mut ModelMeshData, full: f32, bark: [f32; 3], leaf: [f32;
             let fork = bough[0].0.lerp(bough[1].0, 0.8);
             // Out over the bend and down under its own weight.
             let bend = Vec3::new(out.x * 0.76, up + (fork.y - up) * 0.75, out.y * 0.76);
-            push_limb(m, &[(fork, 0.014), (bend, 0.010), (tip, 0.004)], 4, bark);
+            push_limb(m, &[(fork, 0.014), (bend, 0.010), (tip, 0.004)], 3, bark);
             push_bunches(m, i, bend, tip, leaf, kind);
         }
     }
