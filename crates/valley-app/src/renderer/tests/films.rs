@@ -219,7 +219,7 @@ fn films_of_movements() {
             vec![
                 (T::Cook, plain, 1.5),
                 (T::EatStore, plain, 0.5),
-                (T::Build, |c| c.high = true, 0.4),
+                (T::Build, movements::overhead, 0.4),
                 (T::Build, |c| c.low = true, 0.4),
             ],
         ),

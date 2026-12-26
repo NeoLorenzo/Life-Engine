@@ -3,10 +3,22 @@
 
 use super::*;
 use crate::camp::Piece;
-use crate::people::Motion;
+use crate::people::{Motion, Reach};
 use valley_core::carcass::Remains;
+use valley_core::weapons::Craft;
 
 type Dress = fn(&mut Carrying);
+
+/// At work on a pole over their head, and on an upright one.
+pub(super) fn overhead(c: &mut Carrying) {
+    let (at, along) = (Vec3::new(0.0, 1.34, 0.42), Vec3::X);
+    c.works_at = Some(Reach { at, along });
+}
+
+fn upright(c: &mut Carrying) {
+    let (at, along) = (Vec3::new(0.0, 1.1, 0.42), Vec3::Y);
+    c.works_at = Some(Reach { at, along });
+}
 
 /// How somebody is dressed for a picture, and at which moments of the movement they are shown: the
 /// first, and how much later each of the others is.
@@ -33,43 +45,81 @@ fn sheets() -> Vec<(&'static str, Vec<Scene>)> {
         (
             "cut-pole",
             vec![
-                shape(|c| c.act = Act::CutAPole),
-                shape(|c| c.act = Act::ScrapeABow),
+                Scene(T::Shape, |c| c.made = 0.2, 0.1, 0.3),
+                Scene(T::Shape, |c| c.made = 0.5, 0.1, 1.8),
+            ],
+        ),
+        (
+            "trim-pole",
+            vec![
+                Scene(T::Shape, |c| c.made = 0.7, 0.1, 0.3),
+                Scene(
+                    T::Shape,
+                    |c| (c.craft, c.made) = (Some(Craft::Shafts), 0.95),
+                    0.1,
+                    1.8,
+                ),
             ],
         ),
         (
             "scrape",
             vec![
-                shape(|c| c.act = Act::ScrapeASpear),
-                shape(|c| c.act = Act::ScrapeAnArrow),
+                shape(|c| (c.act, c.made) = (Act::ScrapeASpear, 0.2)),
+                Scene(
+                    T::Shape,
+                    |c| (c.act, c.made) = (Act::ScrapeASpear, 0.45),
+                    8.2,
+                    0.55,
+                ),
+            ],
+        ),
+        (
+            "scrape-more",
+            vec![
+                shape(|c| (c.act, c.made) = (Act::ScrapeABow, 0.4)),
+                shape(|c| (c.act, c.made) = (Act::ScrapeAnArrow, 0.3)),
             ],
         ),
         (
             "harden",
             vec![
-                shape(|c| c.act = Act::HardenASpear),
-                shape(|c| c.act = Act::HeatAnArrow),
+                Scene(T::Shape, |c| c.act = Act::HardenASpear, 0.5, 2.3),
+                Scene(T::Shape, |c| c.act = Act::HeatAnArrow, 0.5, 2.3),
             ],
         ),
         (
             "dig",
             vec![
-                Scene(T::Pick, |c| c.act = Act::Dig, 0.1, 0.65),
+                Scene(T::Pick, |c| c.act = Act::Dig, 1.0, 0.52),
                 Scene(T::Drink, plain, 0.05, 0.16),
             ],
         ),
         (
             "build",
             vec![
-                Scene(T::Build, |c| c.high = true, 0.1, 0.16),
-                Scene(T::Build, |c| c.low = true, 0.1, 0.16),
+                Scene(T::Build, overhead, 0.2, 0.95),
+                Scene(T::Build, |c| c.low = true, 0.1, 0.5),
             ],
         ),
         (
             "tie",
             vec![
-                Scene(T::Build, plain, 0.1, 0.16),
-                Scene(T::Trap, plain, 0.1, 0.16),
+                Scene(T::Build, upright, 0.1, 0.9),
+                Scene(T::Trap, plain, 0.2, 0.95),
+            ],
+        ),
+        (
+            "grave",
+            vec![
+                Scene(T::Build, |c| (c.digs, c.antler) = (true, true), 0.1, 0.3),
+                Scene(T::Build, |c| c.digs = true, 0.1, 0.3),
+            ],
+        ),
+        (
+            "child",
+            vec![
+                walk(|c| c.child = true),
+                walk(|c| (c.child, c.spears) = (true, 1)),
             ],
         ),
         (
@@ -84,10 +134,7 @@ fn sheets() -> Vec<(&'static str, Vec<Scene>)> {
                 ),
             ],
         ),
-        (
-            "wood",
-            vec![walk(|c| c.log = true), walk(|c| c.sticks = 9)],
-        ),
+        ("wood", vec![walk(|c| c.log = true), walk(|c| c.sticks = 9)]),
         (
             "wood-back",
             vec![
@@ -213,24 +260,14 @@ fn sheets() -> Vec<(&'static str, Vec<Scene>)> {
             "sit-work",
             vec![
                 Scene(T::Knap, plain, 0.05, 0.16),
-                Scene(
-                    T::Tend,
-                    |c| (c.act, c.woven) = (Act::Weave, 0.6),
-                    0.05,
-                    0.16,
-                ),
+                Scene(T::Tend, |c| (c.act, c.woven) = (Act::Weave, 0.6), 0.1, 0.48),
             ],
         ),
         (
             "net",
             vec![
-                Scene(
-                    T::Tend,
-                    |c| (c.act, c.woven) = (Act::Knot, 0.6),
-                    0.05,
-                    0.16,
-                ),
-                Scene(T::Tend, |c| c.act = Act::TieNooses, 0.05, 0.16),
+                Scene(T::Tend, |c| (c.act, c.woven) = (Act::Knot, 0.6), 0.1, 0.33),
+                Scene(T::Tend, |c| c.act = Act::TieNooses, 0.1, 0.33),
             ],
         ),
         (
@@ -325,8 +362,8 @@ fn movements_from_near() {
                     let mut figure = Figure::staged(Some(task), motion, id, with.clone());
                     (figure.pos, figure.left) = (ground, ground);
                     set.studio.staged = vec![(id, figure)];
-                    let up = if moving { 0.95 } else { 0.72 };
-                    let camera = set.camera(at, (up, 3.7, 0.20, yaw));
+                    let up = if moving { 0.95 } else { 0.80 };
+                    let camera = set.camera(at, (up, 4.4, 0.20, yaw));
                     set.studio.frame(&mut set.world, &set.snap, &camera, 0.0);
                     pictures.push(set.cut());
                 }
@@ -334,5 +371,75 @@ fn movements_from_near() {
         }
         set.studio.staged.clear();
         save_sheet(&format!("near-{name}"), &pictures, N);
+    }
+}
+
+/// Shelters, a rack and a spit at several moments of building them, with whoever builds. A row of
+/// six from one side and one from the other for each, saved as `target/films/near-built-*.png`;
+/// `FILMS=lean-to,rack` makes only those.
+/// `cargo test --release -p valley-app half_built_from_near -- --ignored --nocapture`
+#[test]
+#[ignore = "pictures to look at; needs a graphics card"]
+fn half_built_from_near() {
+    use valley_core::cooking::Structure;
+    use valley_core::huts::Tier::{BarkHut, LeanTo, PostHouse};
+    let mut set = Set::new(true);
+    let at = set.clearing(9.0);
+    let shares = [0.02, 0.15, 0.30, 0.45, 0.65, 0.90];
+    let shelters = [
+        ("lean-to", (LeanTo, 0), (LeanTo, 1)),
+        ("wide", (LeanTo, 0), (LeanTo, 3)),
+        ("hut", (LeanTo, 2), (BarkHut, 2)),
+        ("house", (BarkHut, 2), (PostHouse, 2)),
+        ("new-house", (PostHouse, 0), (PostHouse, 2)),
+    ];
+    let things = [("rack", Structure::Rack), ("spit", Structure::Spit)];
+    let names = shelters.map(|s| s.0).into_iter().chain(things.map(|t| t.0));
+    for name in names.filter(|name| wanted(name)) {
+        let mut pictures = Vec::new();
+        for yaw in [0.55, 2.6] {
+            for up in shares {
+                let p = set.only(at, Vec2::Y);
+                p.task = Some(TaskKind::Build);
+                p.hearth_pos = p.world_pos;
+                p.group_id = None;
+                (p.roof, p.frame) = (None, None);
+                p.work = Some(Work {
+                    start: 11 * 60,
+                    end: 12 * 60,
+                    ..Work::default()
+                });
+                let foot = p.world_pos;
+                set.snap.huts.clear();
+                if let Some(&(_, now, will)) = shelters.iter().find(|s| s.0 == name) {
+                    set.snap.persons[0].frame = Some(0);
+                    set.snap.huts = vec![HutSnap {
+                        world_pos: foot,
+                        up,
+                        covered: 0.0,
+                        ..hut_for_a_picture(&set.state.config, now, will)
+                    }];
+                } else if let Some(&(_, what)) = things.iter().find(|t| t.0 == name) {
+                    let goods = &mut set.snap.persons[0].goods;
+                    goods.building = Some((what, up));
+                    goods.rack_begun = (what == Structure::Rack).then_some(up);
+                }
+                set.studio.scratch.camps.update(&set.world, &set.snap);
+                set.go((0.9, 6.0, 0.25, yaw), 1.5);
+                let person = set.studio.scratch.animator.get(set.snap.persons[0].id);
+                let person = plan(person.expect("somebody").pos);
+                let house = name.contains("house");
+                let mid = if set.snap.huts.is_empty() {
+                    person
+                } else {
+                    (person + at) * 0.5
+                };
+                let far = if house { 8.0 } else { 6.2 };
+                let camera = set.camera(mid, (0.8, far, 0.25, yaw));
+                set.studio.frame(&mut set.world, &set.snap, &camera, 0.0);
+                pictures.push(set.cut());
+            }
+        }
+        save_sheet(&format!("near-built-{name}"), &pictures, 6);
     }
 }

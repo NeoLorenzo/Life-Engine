@@ -22,6 +22,7 @@ use crate::goods::{
     FIREWOOD_KG_M3, LEAVES, LOG_BARK, Pole, SHEET_BARK, SHEET_M, TIE, TUFT_M, Thing, hash, mix,
     part_of, pole, shade,
 };
+use crate::grip::{Grip, grips, with_the_next};
 use crate::ground::Ground;
 use crate::ruin::{BARK, LOGS, POLES as OF_POLES, Part, TIES, aged, draw_heap, loose, slipped};
 use crate::snapshot::HutSnap;
@@ -845,29 +846,82 @@ impl Shape {
         out
     }
 
-    /// Where somebody stands who works on the frame that takes a shelter from `from` to this, with
-    /// `up` of it done: from its middle, the way they face, and whether their hands are above their
-    /// shoulders. `hand` counts those at it.
-    pub fn work_spot(self, from: Option<Self>, up: f32, hand: usize) -> (Vec2, Vec2, bool) {
-        let [lo, hi] = self.span();
-        let out = self.deep() - DEEP_M + 0.42;
-        match hand % 3 {
-            0 => {
-                let new = self.new_lines(from);
-                let i = part_of(new.len(), up).min(new.len().max(1) - 1);
-                let x = new.get(i).map_or(0.0, |l| (l.0.x + l.1.x) * 0.5);
-                // Inside the open front of a lean-to, between the legs, and before what is closed.
-                let x = x.clamp(lo + 0.30, hi - 0.30);
-                let z = if self.tier == Tier::LeanTo {
-                    RIDGE.1 + 0.42
-                } else {
-                    self.deep() + 0.35
-                };
-                (Vec2::new(x, z), Vec2::NEG_Y, true)
-            }
-            1 => (Vec2::new(hi + out, 0.10), Vec2::NEG_X, false),
-            _ => (Vec2::new(lo - out, 0.10), Vec2::X, false),
+    /// Where somebody works on the frame that takes a shelter from `from` to this, with `up` of it
+    /// done, from its middle: at what went up last, or for more hands at what did before. `hand`
+    /// counts those at it.
+    pub fn work_spot(self, from: Option<Self>, up: f32, hand: usize) -> Grip {
+        let hand = hand % 3;
+        let all: Vec<Line> = (self.logs().into_iter().map(|(a, b, _)| (a, b)))
+            .chain(self.lines())
+            .collect();
+        let (logs, poles) = self.stands(from, up);
+        let new = self.new_lines(from);
+        let old = from.map(Self::lines).unwrap_or_default();
+        let there: Vec<Line> = (old.into_iter())
+            .chain(self.new_logs(from)[..logs].iter().map(|&(a, b, _)| (a, b)))
+            .chain(new[..poles].iter().copied())
+            .collect();
+        let mut found = grips(&there, &all, hand + 1, |_| true);
+        if found.len() > hand {
+            return found.swap_remove(hand);
         }
+        // Little of it stands yet: they hold what there is from beyond its ends.
+        let [lo, hi] = self.span();
+        let out = 0.62 + 0.70 * (hand / 2) as f32;
+        let (x, face) = if hand % 2 == 1 {
+            (hi + out, Vec2::NEG_X)
+        } else {
+            (lo - out, Vec2::X)
+        };
+        let stand = Vec2::new(x, 0.10);
+        let to = stand + face * 0.42;
+        Grip {
+            stand,
+            face,
+            at: Vec3::new(to.x, 0.95, to.y),
+            along: Vec3::Z,
+        }
+    }
+
+    /// How many of the new logs and of the new poles of a frame stand with `up` of the work done,
+    /// the one being put up among them. Logs come first and bark last.
+    fn stands(self, from: Option<Self>, up: f32) -> (usize, usize) {
+        let up = if self.barked(from) {
+            (up / FRAME_SHARE).min(1.0)
+        } else {
+            up
+        };
+        let new = self.new_lines(from);
+        let (logs, up) = if self.house() && from.is_none_or(|s| !s.house()) {
+            let logs = with_the_next(self.new_logs(from).len(), up * 3.0);
+            (logs, ((up * 3.0 - 1.0) / 2.0).max(0.0))
+        } else {
+            (with_the_next(self.new_logs(from).len(), up * 3.0), up)
+        };
+        let mut poles = with_the_next(new.len(), up);
+        // A leg has nothing to lean on but the pole that crosses it.
+        if let Some(&[a, b]) = poles
+            .checked_sub(1)
+            .and_then(|i| new.get(i..i + 2)?.as_array())
+            && a.0.x == b.0.x
+            && a == leg(a.0.x)
+            && b == rafter(b.0.x)
+        {
+            poles += 1;
+        }
+        (logs, poles)
+    }
+
+    fn new_logs(self, from: Option<Self>) -> Vec<Pole> {
+        let old = from.map(Self::logs).unwrap_or_default();
+        let mut logs = self.logs();
+        logs.retain(|l| !old.contains(l));
+        logs
+    }
+
+    /// Whether a roof of bark goes on it, which comes last.
+    fn barked(self, from: Option<Self>) -> bool {
+        from.map_or(0, |s| s.sheets().len()) < self.sheets().len()
     }
 
     /// Where somebody stands who lays leaves on it, and the way they face.
@@ -942,8 +996,7 @@ pub fn draw_hut(
     let (now, will) = (hut.now(), hut.will());
     let [old_kg, new_kg] = hut.frame_kg.map(|kg| kg as f32);
     let up = hut.up;
-    // A roof of bark goes on last.
-    let barked = now.map_or(0, |s| s.sheets().len()) < will.sheets().len();
+    let barked = will.barked(now);
     let (frame_up, bark_up) = if barked {
         (
             (up / FRAME_SHARE).min(1.0),
@@ -954,10 +1007,9 @@ pub fn draw_hut(
     };
 
     // Posts and beams first.
-    let logs = will.logs();
     let old_logs = now.map(Shape::logs).unwrap_or_default();
-    let new_logs: Vec<Pole> = logs.into_iter().filter(|l| !old_logs.contains(l)).collect();
-    let posts_up = some_of(new_logs.len(), (frame_up * 3.0).min(1.0));
+    let new_logs = will.new_logs(now);
+    let (posts_up, poles_up) = will.stands(now, up);
     for (i, &(a, b, r)) in old_logs.iter().chain(&new_logs[..posts_up]).enumerate() {
         let part = wear.part(LOGS, id, i);
         if i >= old_logs.len() || part != Part::Gone {
@@ -970,12 +1022,14 @@ pub fn draw_hut(
     let r = will.frame(new_kg)[0].2;
     // Poles of a hut that go into the house built over it stay in the hut until that is done.
     let each = (new_kg - old_kg).max(0.0) / new.len().max(1) as f32;
-    let share = if will.house() && now.is_some_and(|s| !s.house()) {
-        ((frame_up * 3.0 - 1.0) / 2.0).max(0.0) * (1.0 - old_kg / new_kg)
+    let raised = will.house() && now.is_some_and(|s| !s.house());
+    let kept = if raised { 1.0 - old_kg / new_kg } else { 1.0 };
+    let share = if will.house() && now.is_none_or(|s| !s.house()) {
+        ((frame_up * 3.0 - 1.0) / 2.0).max(0.0) * kept
     } else {
         frame_up
     };
-    let poles_up = some_of(new.len(), share);
+    let poles_up = (poles_up as f32 * kept).floor() as usize;
     for (i, &(a, b, r)) in standing.iter().enumerate() {
         let part = wear.part(OF_POLES, id, i);
         let (a, b) = match part {
@@ -1341,7 +1395,9 @@ mod tests {
     fn those_who_work_on_it_stand_clear_of_its_poles_and_of_each_other() {
         for (shape, _) in sizes() {
             let n = shape;
-            let spots: Vec<Vec2> = (0..3).map(|k| shape.work_spot(None, 0.5, k).0).collect();
+            let spots: Vec<Vec2> = (0..3)
+                .map(|k| shape.work_spot(None, 0.5, k).stand)
+                .collect();
             for (i, at) in spots.iter().enumerate() {
                 assert!(spots[..i].iter().all(|o| o.distance(*at) > 0.6), "{n:?}");
                 for (a, b) in shape.lines() {
