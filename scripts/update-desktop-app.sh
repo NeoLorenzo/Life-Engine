@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Builds the viewer as target/desktop-app/Hearthvale.exe, which the shortcut on the owner's desktop
+# Builds the viewer as target/desktop-app/LifeSim.exe, which the shortcut on the owner's desktop
 # starts through play.ps1. The post-commit and post-merge hooks run this in the background, so the
 # latest valley is usually ready; play.ps1 runs it with --wait, which shows the build and waits for
 # one already going. It only runs in the main checkout, never in a session's worktree.
@@ -10,7 +10,7 @@ cd "$(git rev-parse --show-toplevel)"
 [ -d .git ] || exit 0
 
 state=target/desktop-app
-app="$state/Hearthvale.exe"
+app="$state/LifeSim.exe"
 mkdir -p "$state"
 # One build at a time. A lock older than an hour was left by a build that was cut off.
 find "$state" -maxdepth 1 -name lock -mmin +60 -exec rmdir {} \;
@@ -37,7 +37,7 @@ while [ ! -f "$app" ] || [ "$(version)" != "$(cat "$state/built" 2>/dev/null)" ]
   [ ! -f "$app" ] || mv "$app" "$state/old-$(date +%s).exe"
   mv "$state/new.exe" "$app"
   echo "$building" >"$state/built"
-  now="Hearthvale is now $(git log -1 --format='%h %s')"
+  now="Life Sim is now $(git log -1 --format='%h %s')"
   echo "$now"
   [ "${1:-}" != --wait ] || echo "$now" >"$state/log.txt"
 done

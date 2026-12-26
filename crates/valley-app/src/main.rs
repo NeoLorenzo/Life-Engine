@@ -217,7 +217,7 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([800.0, 560.0])
             .with_active(screenshot.is_none())
             .with_icon(icon)
-            .with_title("Hearthvale"),
+            .with_title("Life Sim"),
         wgpu_options: wgpu_cfg,
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()

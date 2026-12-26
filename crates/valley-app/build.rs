@@ -4,8 +4,8 @@ fn main() {
     #[cfg(windows)]
     winresource::WindowsResource::new()
         .set_icon("assets/icon.ico")
-        .set("FileDescription", "Hearthvale")
-        .set("ProductName", "Hearthvale")
+        .set("FileDescription", "Life Sim")
+        .set("ProductName", "Life Sim")
         .compile()
         .expect("could not add the icon");
 }
