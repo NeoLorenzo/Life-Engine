@@ -441,6 +441,9 @@ pub(crate) fn work_on_clothes(
                     own.thread.0 -= seams.0;
                 } else if person.gear.cord.0 >= seams.0 {
                     person.gear.cord.0 -= seams.0;
+                    state.totals.cord.cord_tied += i64::from(seams.0);
+                    // The cord goes with what is sewn, as with an axe.
+                    state.totals.cord.ties_gone += i64::from(seams.0);
                 } else {
                     return None;
                 }
@@ -678,6 +681,19 @@ mod tests {
         assert_eq!(steps, [Making::CleanHide, cape]);
         assert_eq!(state.foragers[0].worn_clo(), Garment::Cape.clo());
         assert_eq!(state.clothes_used.hides, 1);
+    }
+
+    #[test]
+    fn cord_sewn_into_a_cape_is_accounted_for() {
+        let mut state = camp(1);
+        state.foragers[0].skins.soft = 100;
+        state.foragers[0].gear.cord = Garment::Cape.seams() + Cm(100);
+        let before = crate::cord::gear_faults(&state);
+        let cape = Making::Sew(Garment::Cape, Stuff::Hare(1));
+        let left = making_left(&state, 0, cape);
+        assert!(work_on_clothes(&mut state, 0, cape, left).is_some());
+        assert_eq!(state.foragers[0].gear.cord, Cm(100));
+        assert_eq!(crate::cord::gear_faults(&state), before);
     }
 
     /// What the first of them does at `hour` after nights of frost, with a deer hide at home, half a bed

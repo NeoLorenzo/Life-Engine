@@ -69,7 +69,7 @@ use crate::warming::{Feel, away_from_the_weather, back_to_bed};
 use crate::water::CellHeap;
 use crate::ways::{WalkFound, find_walk_scratch};
 use crate::wild_foods::{crop_rule, dig_rate, dig_rate_with};
-use crate::year::{MILLION, REAL_DAYS, loss_over, nature_days};
+use crate::year::{MILLION, REAL_DAYS, loss_over};
 
 /// Precomputes every place's terrain height once for a layout.
 pub fn build_place_heights(nav: &NavMap, places: &PlaceTable) -> Vec<i32> {
@@ -584,13 +584,20 @@ struct StockExpecter {
 /// What is left on `today` of what hung there on `day`, where `losses` are as in `StockExpecter`.
 fn dwindled(stock: i64, day: i64, today: i64, dpy: i64, losses: [i64; 2]) -> i64 {
     let mut left = stock;
-    for day in day + 1..=today {
+    // How far each day of the valley begins into a natural day, in parts of `dpy`: a day in which
+    // that comes to a whole one has one natural day more.
+    let mut part = ((day + 1) * REAL_DAYS).rem_euclid(dpy);
+    let step = REAL_DAYS % dpy;
+    for _ in day + 1..=today {
         if left == 0 {
             break;
         }
-        let nature = nature_days(dpy, day);
-        let more = nature.end - nature.start - REAL_DAYS / dpy;
-        left = left * (MILLION - losses[more as usize]) / MILLION;
+        part += step;
+        let more = part >= dpy;
+        if more {
+            part -= dpy;
+        }
+        left = left * (MILLION - losses[usize::from(more)]) / MILLION;
     }
     left
 }
@@ -751,6 +758,28 @@ impl StockExpecter {
             .min(self.capacity * plants) as i32
     }
 
+    /// How much must have hung there each number of days ago for at least `least` to be left today,
+    /// out of season: the other way round from [`dwindled`].
+    fn enough_then(&self, least: i64) -> Vec<i64> {
+        let first_day = self.start_minute.div_euclid(MINUTES_PER_DAY);
+        let mut enough = Vec::with_capacity((self.today - first_day + 1).max(1) as usize);
+        let mut then = least;
+        enough.push(then);
+        for day in (first_day + 1..=self.today).rev() {
+            let part = (day * REAL_DAYS).rem_euclid(self.dpy);
+            let more = part + REAL_DAYS % self.dpy >= self.dpy;
+            let kept = (MILLION - self.losses[usize::from(more)]).max(1);
+            // No place holds as much as that.
+            then = ((then * MILLION + kept - 1) / kept).min(1 << 40);
+            enough.push(then);
+        }
+        enough
+    }
+
+    fn days_since(&self, minute: i64) -> usize {
+        (self.today - minute.div_euclid(MINUTES_PER_DAY)) as usize
+    }
+
     /// What a place of `plants` bushes holds, given what was found there this season.
     #[inline]
     fn expected(&self, plants: i32, seen: Option<&Checked>, share_per_mille: PerMille) -> i32 {
@@ -792,10 +821,17 @@ fn expects_at(view: &ForagerView<'_>, kind: PlaceKind, least: i32) -> bool {
     let this_season = memory.checked[kind as usize]
         .iter()
         .filter(|(_, c)| c.minute >= expect.start_minute);
+    let enough = (!expect.in_window).then(|| expect.enough_then(i64::from(least)));
     let mut checked = 0;
     for (&id, seen) in this_season {
-        let plants = view.places.plant_count(id as usize);
-        if expect.expected(plants, Some(seen), share) >= least {
+        let is_enough = match &enough {
+            Some(enough) => i64::from(seen.stock) >= enough[expect.days_since(seen.minute)],
+            None => {
+                let plants = view.places.plant_count(id as usize);
+                expect.expected_checked(plants, seen) >= least
+            }
+        };
+        if is_enough {
             return true;
         }
         checked += 1;
@@ -2739,13 +2775,19 @@ fn food_goal_body(
         let all_year = kind.is_root();
         let in_window = expect.in_window;
         let seen_here = if all_year { &[] } else { checked.as_slice() };
+        // What one bush must have held each number of days ago to be worth picking today.
+        let one_bush = ceil_div(
+            i128::from(pick_cost + 1) * i128::from(laden),
+            i128::from(full) * 1_000,
+        );
+        let enough = (!in_window).then(|| expect.enough_then(one_bush.max(1)));
         for &(id_u32, ref seen) in seen_here {
             if seen.minute >= expect.start_minute {
-                if !in_window {
+                if let Some(enough) = &enough {
                     let id = id_u32 as usize;
                     // They may have heard that there is more by now.
                     let told = view.hearsay.tells_of(id);
-                    if seen.stock <= 0 && !told {
+                    if i64::from(seen.stock) < enough[expect.days_since(seen.minute)] && !told {
                         continue;
                     }
                     let plants = places.plant_count(id);
@@ -2784,19 +2826,27 @@ fn food_goal_body(
         }
         let cap = i64::from(thicket_capacity(view.config, kind).0);
         let most_there = (cap * i64::from(places.most_plants[kind as usize])) as i32;
+        // Past the last one they know of there is nothing more to weigh.
+        let mut unseen = memory.known_places[kind as usize];
+        // The ring and the best so far that were last found worth going on for.
+        let mut worth_it = None;
         places.patches_outwards(
             person.position.x.0,
             person.position.y.0,
             |least_cm, patch| {
-                let travel = ceil_div(i128::from(least_cm), speed_i128);
-                if least_cm > farthest
-                    || travel + 1 > daylight
-                    || Score::of_work(most, most_there, travel).lt(floor.max(found.score))
-                {
-                    return false;
+                if worth_it != Some((least_cm, found.id)) {
+                    let travel = ceil_div(i128::from(least_cm), speed_i128);
+                    if least_cm > farthest
+                        || travel + 1 > daylight
+                        || Score::of_work(most, most_there, travel).lt(floor.max(found.score))
+                    {
+                        return false;
+                    }
+                    worth_it = Some((least_cm, found.id));
                 }
-                if memory.known_patches[patch] {
+                if places.holds(patch, kind) && memory.known_patches[patch] {
                     for id in places.places_of(patch, kind) {
+                        unseen -= 1;
                         let seen = checked.get(&(id as u32));
                         if all_year || seen.is_none_or(|c| c.minute < expect.start_minute) {
                             let plants = places.plant_count(id);
@@ -2808,7 +2858,7 @@ fn food_goal_body(
                         }
                     }
                 }
-                true
+                unseen > 0
             },
         );
     }
@@ -2869,6 +2919,15 @@ fn food_goal_body(
 
     if full_fish > pick_cost && daylight > 1 && Score::whole(i64::from(full_fish)).gt(best_score) {
         let least = floor.max(best_score);
+        // What each water they fished brings, worked out once.
+        let fished: Vec<(i32, i32)> = (person.fish_memory.keys())
+            .map(|&body_id| (body_id, fish_rate_at(body_id)))
+            .collect();
+        let fished_rate = |body_id: i32| {
+            let at = fished.binary_search_by_key(&body_id, |&(id, _)| id).ok()?;
+            Some(fished[at].1)
+        };
+        let fish_rate_at = |body_id| fished_rate(body_id).unwrap_or_else(|| fish_rate_at(body_id));
         let known_bodies = person.memory.known_banks.known_body_set();
         let unfished = untried;
         let mut top_rate = unfished;
@@ -3036,10 +3095,10 @@ fn food_goal_body(
                 shared.body_stamp[slot] = bstamp;
                 if person.memory.known_banks.contains_body_slot(slot) {
                     let b = boxes[slot];
-                    let rate = if heard_or_fished(b.id) {
-                        fish_rate_at(b.id)
-                    } else {
-                        unknown_rate
+                    let rate = match fished_rate(b.id) {
+                        Some(rate) => rate,
+                        None if view.hearsay.tells_of_water(b.id) => fish_rate_at(b.id),
+                        None => unknown_rate,
                     };
                     let bounds = (b.x0, b.y0, b.x1, b.y1, b.height);
                     offer_box(b.id, rate, bounds, best_score, ready);
@@ -5145,6 +5204,64 @@ mod tests {
     use crate::perception::CropSeen;
 
     const FULL: PerMille = PerMille(1_000);
+
+    #[test]
+    fn enough_is_left_where_enough_hung_there() {
+        let config = ValleyConfig::flat_land();
+        for day in 0..200 {
+            let now = Minute(day * MINUTES_PER_DAY + 600);
+            for kind in [
+                PlaceKind::HazelThicket,
+                PlaceKind::BerryThicket,
+                PlaceKind::Oak,
+            ] {
+                let expect = StockExpecter::new(&config, kind, now);
+                if expect.in_window {
+                    continue;
+                }
+                for least in [1, 57, 4_000] {
+                    let enough = expect.enough_then(least);
+                    for minute in (expect.start_minute..=now.0).step_by(700) {
+                        let then = enough[expect.days_since(minute)];
+                        let most = i64::from(i32::MAX);
+                        for stock in [-1, 0, 1, then - 1, then, then + 1, 48_000, most] {
+                            // More than any place can hold.
+                            let Ok(held) = i32::try_from(stock) else {
+                                continue;
+                            };
+                            let seen = Checked {
+                                minute,
+                                stock: held,
+                                logs: 0,
+                                leaves_gone: 0,
+                                fibre_gone: 0,
+                            };
+                            let left = i64::from(expect.expected_checked(1, &seen));
+                            assert_eq!(left >= least, stock >= then, "{kind:?} {day} {minute}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stock_dwindles_by_each_day_of_natures_clock() {
+        for dpy in [7, 90, 365, 366] {
+            let losses = [20_000, 35_000];
+            for day in [-40, 0, 13, 200] {
+                let mut left = 900_000;
+                for today in day..day + 100 {
+                    if today > day {
+                        let nature = crate::year::nature_days(dpy, today);
+                        let more = nature.end - nature.start - REAL_DAYS / dpy;
+                        left = left * (MILLION - losses[more as usize]) / MILLION;
+                    }
+                    assert_eq!(dwindled(900_000, day, today, dpy, losses), left);
+                }
+            }
+        }
+    }
 
     #[test]
     fn nobody_sets_out_for_food_they_were_told_of_and_cannot_use() {

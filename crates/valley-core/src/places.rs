@@ -76,6 +76,9 @@ pub enum TreeKind {
     Broadleaf,
 }
 
+// `PlaceTable::patch_kinds` has a bit for each kind.
+const _: () = assert!(PlaceKind::COUNT <= u8::BITS as usize);
+
 /// Every plant and loose stone, grouped by place. Places and plants are both in the order of
 /// [`KINDS`], so those that bear food are the first plants.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +97,8 @@ pub struct PlaceTable {
     patch_start: Vec<u32>,
     /// Places people can walk to, by patch and then kind.
     patch_places: Vec<u32>,
+    /// The kinds of the places in each patch that people can walk to, a bit for each.
+    patch_kinds: Vec<u8>,
     /// First plant of each place, and the plant count at the end.
     plant_start: Vec<u32>,
     pub plant_x: Vec<i32>,
@@ -259,6 +264,12 @@ impl PlaceTable {
     pub fn places_of(&self, patch: usize, kind: PlaceKind) -> impl Iterator<Item = usize> + '_ {
         self.places_in(patch)
             .filter(move |&id| self.kind[id] == kind)
+    }
+
+    /// Whether a patch holds a place of `kind` that people can walk to.
+    #[inline]
+    pub fn holds(&self, patch: usize, kind: PlaceKind) -> bool {
+        self.patch_kinds[patch] & (1 << kind as u8) != 0
     }
 
     /// Whether someone at `point` can start work at a place: anywhere in its patch, since they work
@@ -688,6 +699,7 @@ pub(crate) fn group_places(
         split,
         patch_start: Vec::with_capacity(patches * patches + 1),
         patch_places: Vec::new(),
+        patch_kinds: vec![0; patches * patches],
         plant_start: vec![0],
         tree_start: Vec::new(),
         plant_x: Vec::new(),
@@ -730,6 +742,7 @@ pub(crate) fn group_places(
                 .expect("a patch with plants");
             if bank.is_some() {
                 in_patch[patch].push(table.count as u32);
+                table.patch_kinds[patch] |= 1 << kind as u8;
             }
             table.kind.push(kind);
             table.x.push(target.x.0);
