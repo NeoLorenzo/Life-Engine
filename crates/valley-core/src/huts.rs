@@ -523,6 +523,14 @@ pub(crate) fn leave_places(state: &mut ValleyState, minute: Minute, events: &mut
         }
         leave_if_empty(state, old, id, minute, events);
     }
+    // Nobody had a place yet in one that was going up.
+    let begun = |hut: &&Hut| hut.stands() && hut.sleeps <= 0 && hut.abandoned_minute.is_none();
+    let begun: Vec<(PointCm, usize)> = (state.huts.iter().filter(begun))
+        .map(|hut| (hut.hearth, hut.builder_id))
+        .collect();
+    for (hearth, builder) in begun {
+        leave_if_empty(state, hearth, builder, minute, events);
+    }
     // Whoever came to live at an empty shelter gets a place in it.
     let empty = |hearth: PointCm| {
         let mut huts = state.huts.iter();
@@ -797,7 +805,7 @@ fn begin_frame(state: &mut ValleyState, id: usize, minute: Minute) -> Option<usi
         roof.hut?
     } else {
         let position = free_site(state, hearth)?;
-        let wood = clear_site(state, position, hut_wood(&state.config, to));
+        let (wood, bark) = clear_site(state, position, hut_wood(&state.config, to));
         let hut = state.huts.len();
         state.huts.push(Hut {
             id: hut,
@@ -810,7 +818,7 @@ fn begin_frame(state: &mut ValleyState, id: usize, minute: Minute) -> Option<usi
             planned: 0,
             wood,
             ties: Cm(0),
-            bark: Cm(0),
+            bark,
             logs: 0,
             worked_minutes: 0,
             leaves: Kg::ZERO,

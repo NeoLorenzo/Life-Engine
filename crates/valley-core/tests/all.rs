@@ -28,6 +28,7 @@ mod household;
 mod hunting;
 mod influence;
 mod leaves;
+mod left_shelters;
 mod mushrooms;
 mod nearest_water;
 mod nets;

@@ -195,6 +195,8 @@ const SIZES_BY_NAME: &[&str] = &[
     "spear_wood",
     "fell_wood",
     "hut_fall_per_mille",
+    "hut_unlash_per_mille",
+    "hut_break_per_mille",
     "wood_load",
     "wood_armful",
     "logs_per_tree",

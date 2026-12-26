@@ -23,7 +23,7 @@ use crate::forager::{FoodSource, at_hearth, food_sources, route_for_scratch};
 use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, day_need};
 use crate::household;
-use crate::huts::{Tier, hut_over, whole_minutes, wind_kcal_per_hour};
+use crate::huts::{Hut, Tier, hut_over, whole_minutes, wind_kcal_per_hour};
 use crate::influence::{ProposedEvent, believed};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
 use crate::leaves::{cover_of, drop_leaves, leaves_of_a_tree};
@@ -31,8 +31,11 @@ use crate::left_food::{LeftFood, leave};
 use crate::nature::trait_factor;
 use crate::routes::{self, chunk_of, learn_triangle};
 use crate::shelter_ideas::knows;
-use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
+use crate::social::{
+    CAMP_REACH_CM, choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group,
+};
 use crate::stores::{day_kcal, store_kcal, unshelled_per_hour};
+use crate::taking_apart::{peeling_saved, work_lost};
 use crate::tasks::TaskKind;
 use crate::ties::tie_of;
 use crate::trade::NIGHT_HOURS;
@@ -505,12 +508,22 @@ impl<'a> Evening<'a> {
                 && people().any(|p| knows(p, *tier))
         };
         let had = hut.map_or(Tier::LeanTo, |hut| hut.tier);
-        let cold = successors(Some(had), |tier| tier.plainer())
-            .filter(can_build)
-            .map(|tier| (bare + whole_minutes(config, tier, places)) / days + missed(Some(tier)))
-            .fold(bare, i64::min);
         let speed = i64::from(head.nature.walk_cm_per_second.0.max(1)) * 60;
         let walk = i64::from(distance(head.hearth, place).0) / speed;
+        // They take the sheets of a closed one along.
+        let build = |tier: Tier| {
+            let old = hut.filter(|_| tier.closed());
+            let saved = old.map_or(0, |hut| peeling_saved(config, hut, head, walk));
+            whole_minutes(config, tier, places) - saved
+        };
+        let cold = successors(Some(had), |tier| tier.plainer())
+            .filter(can_build)
+            .map(|tier| (bare + build(tier)) / days + missed(Some(tier)))
+            .fold(bare, i64::min);
+        // One they have begun would be left for nothing.
+        let begun = |hut: &&Hut| hut.stands() && hut.sleeps <= 0 && hut.hearth == head.hearth;
+        let begun = state.huts.iter().filter(begun).filter(|_| !has_hut_there);
+        let begun: i64 = begun.map(|hut| work_lost(config, hut)).sum();
         // They go back for the rest load by load, or gather as much again while there are nuts.
         let anew = in_window(config, config.nut_season, state.minute)
             .then(|| i64::from(unshelled_per_hour(config, head.skills.nut_rate).max(1)));
@@ -546,7 +559,7 @@ impl<'a> Evening<'a> {
                 part(work, stock)
             })
             .sum();
-        cold + (refill + lost + rebuild) / days
+        cold + (refill + lost + rebuild + begun) / days
     }
 }
 
@@ -1174,6 +1187,25 @@ pub(crate) fn set_off(
         joins: plan.group_id.is_some(),
     }));
     people
+}
+
+/// What it would cost the household of `id` to live by a fire at `flag`, in minutes of work: the walk
+/// there, the way to their food over the days they look ahead, and the work in a shelter they have or
+/// have begun, if it is too far from there to live in.
+pub(crate) fn spot_cost(state: &ValleyState, id: usize, flag: PointCm) -> i64 {
+    let person = &state.foragers[id];
+    let home = household_of(state, id);
+    let mut evening = Evening::new(state);
+    evening.learn(id);
+    let mouths = home.people().count() as i64;
+    let speed = i64::from(person.nature.walk_cm_per_second.0.max(1)) * 60;
+    let walk = |to: PointCm| i64::from(distance(person.position, to).0) / speed;
+    let near = distance(person.hearth, flag).0 <= CAMP_REACH_CM;
+    let lost: i64 = (state.huts.iter())
+        .filter(|hut| !near && hut.stands() && hut.hearth == person.hearth)
+        .map(|hut| work_lost(&state.config, hut))
+        .sum();
+    walk(flag) + evening.toil_at(&home, id, id, flag, mouths) * outlook_days(&state.config) + lost
 }
 
 /// A clear spot by the new fire for each household, which the proposer can walk to. They show

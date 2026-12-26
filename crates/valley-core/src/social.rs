@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::config::ValleyConfig;
-use crate::geometry::{distance_sq, isqrt_u64, ring_offset};
+use crate::geometry::{distance, distance_sq, isqrt_u64, ring_offset};
 use crate::huts::Hut;
 use crate::mesh::{GroundMesh, footprint_slope_and_spread};
 use crate::places::PlaceTable;
@@ -284,7 +284,7 @@ pub fn clear_of_huts(huts: &[Hut], flag: PointCm) -> bool {
 }
 
 /// Where those who live at `own` settle by the fire at `flag`: in their own shelter if it stands near
-/// enough, or else an empty one, which saves them building; or on clear ground away from every
+/// enough, or else an empty one, finished or not, which saves them building; or on clear ground away from every
 /// shelter. `need` is how many of them need a place, and `lived_in` the hearths of everyone else.
 #[allow(clippy::too_many_arguments)]
 pub fn choose_home(
@@ -303,10 +303,11 @@ pub fn choose_home(
     let sq = |cm: i32| (i64::from(cm) * i64::from(cm)) as u64;
     let mut empty: Vec<(bool, i32, u64, usize)> = huts
         .iter()
-        .filter(|hut| hut.stands() && hut.sleeps > 0 && hut.position == hut.hearth)
+        .filter(|hut| hut.stands() && hut.position == hut.hearth)
+        .filter(|hut| hut.sleeps.max(hut.planned) > 0)
         .filter(|hut| !lived_in.contains(&hut.hearth))
         .map(|hut| {
-            let short = (need - hut.sleeps).max(0);
+            let short = (need - hut.sleeps.max(hut.planned)).max(0);
             let from_fire = distance_sq(hut.hearth, flag);
             (hut.hearth != own, short, from_fire, hut.id)
         })
@@ -526,10 +527,14 @@ fn join_family_at(
 /// Family, place, and routing queries injected into [`meet`] so `social` stays decoupled from Stage F `kin`/`engine`.
 pub struct MeetHooks<'a> {
     pub lives_with_parent: &'a dyn Fn(usize) -> bool,
+    /// Whether someone is on the way to live elsewhere by choice, and nobody they meet holds them back.
+    pub leaving: &'a dyn Fn(usize) -> bool,
     pub children_at_home: &'a dyn Fn(usize) -> Vec<usize>,
     pub can_route: &'a dyn Fn(usize, PointCm) -> bool,
     pub places: &'a PlaceTable,
     pub huts: &'a [Hut],
+    /// What a fire at a spot would cost someone, in minutes of work.
+    pub spot_cost: &'a dyn Fn(usize, PointCm) -> i64,
 }
 
 /// An ungrouped person meets the nearest living person within talking distance recorded at `minute`,
@@ -556,7 +561,9 @@ pub fn meet(
             if met_at != minute.0 {
                 return None;
             }
-            if person.group_id.is_none() && (hooks.lives_with_parent)(person.id) {
+            if person.group_id.is_none()
+                && ((hooks.lives_with_parent)(person.id) || (hooks.leaving)(person.id))
+            {
                 return None;
             }
             let pos = members[forager_idx]
@@ -639,14 +646,27 @@ pub fn meet(
             && route_triangle(nav, k_a, p, None).is_some()
             && route_triangle(nav, k_b, p, None).is_some()
     };
-    let flag = choose_camp_flag(
-        config,
-        &nav.mesh,
-        hooks.places,
-        midpoint,
-        &active_flags,
-        &both_know,
-    )?;
+    let site = |near: PointCm, ok: &dyn Fn(PointCm) -> bool| {
+        choose_camp_flag(config, &nav.mesh, hooks.places, near, &active_flags, ok)
+    };
+    // Where they met, or by a shelter that one of them has or has begun.
+    let mut spots: Vec<PointCm> = site(midpoint, &both_know).into_iter().collect();
+    let founders = [forager_idx, other_idx].map(|idx| members[idx].hearth);
+    for hut in hooks.huts.iter().filter(|hut| hut.stands()) {
+        if founders.contains(&hut.hearth) {
+            let reach = |p: PointCm| distance(p, hut.hearth).0 <= CAMP_REACH_CM && both_know(p);
+            spots.extend(site(hut.hearth, &reach));
+        }
+    }
+    let flag = if spots.len() > 1 {
+        let cost = |spot: &PointCm| -> i64 {
+            let of = |id: usize| (hooks.spot_cost)(id, *spot);
+            of(forager_id) + of(other_id)
+        };
+        spots.into_iter().min_by_key(cost)
+    } else {
+        spots.pop()
+    }?;
 
     let group_id = groups.len();
     let mut group = new_group(group_id, flag, minute);
@@ -771,7 +791,6 @@ pub fn dissolve_if_alone(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::distance;
     use crate::layout::generate_layout;
     use crate::routes::nav_from_layout;
 
@@ -840,6 +859,8 @@ mod tests {
                 can_route: &|_, _| true,
                 places: &layout.places,
                 huts,
+                leaving: &|_| false,
+                spot_cost: &|_, _| 0,
             };
             match meet(
                 &c,
@@ -914,6 +935,8 @@ mod tests {
             can_route: &always_route,
             places: &layout.places,
             huts: &[],
+            leaving: &|_| false,
+            spot_cost: &|_, _| 0,
         };
 
         // Nobody seen yet -> no group founded.

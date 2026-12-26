@@ -773,6 +773,10 @@ pub struct ValleyConfig {
     pub graveside_minutes: i32,
     /// Opening the cover of a shelter and closing it again, however little is mended.
     pub hut_mend_minutes: i32,
+    /// Work to take the sheets off a bark hut whole, as a share of building it.
+    pub hut_unlash_per_mille: PerMille,
+    /// How much of what is taken out of a shelter breaks.
+    pub hut_break_per_mille: PerMille,
     /// Natural days in which the whole cover of a shelter rots away.
     pub hut_cover_days: i32,
     /// Days in which a sleeper crushes one kg of their bed.
@@ -1354,6 +1358,8 @@ impl Default for ValleyConfig {
             mourning_days: 7,
             graveside_minutes: 30,
             hut_mend_minutes: 30,
+            hut_unlash_per_mille: PerMille(250),
+            hut_break_per_mille: PerMille(100),
             hut_cover_days: 200,
             bed_kg_days: 3,
             leisure_walk_days: 7,
@@ -2794,6 +2800,13 @@ impl ValleyConfig {
             ("grave_away_cm", self.grave_away_cm.0, 500, 20_000),
             ("body_near_cm", self.body_near_cm.0, 500, 50_000),
             ("hut_fall_per_mille", self.hut_fall_per_mille.0, 100, 900),
+            (
+                "hut_unlash_per_mille",
+                self.hut_unlash_per_mille.0,
+                0,
+                1_000,
+            ),
+            ("hut_break_per_mille", self.hut_break_per_mille.0, 0, 900),
             (
                 "shelter_seen_per_mille",
                 self.shelter_seen_per_mille.0,

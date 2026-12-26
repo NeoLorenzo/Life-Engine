@@ -46,7 +46,7 @@ use crate::geometry::distance_sq;
 use crate::hares::{flush_cm, pass_quietly};
 use crate::heat::{feel_the_air, look_ahead};
 use crate::hides::{SkinEvent, skin_work_left, skin_work_of, work_on_skin};
-use crate::homes::{set_off, weigh_home};
+use crate::homes::{set_off, spot_cost, weigh_home};
 use crate::household::{
     children_day_kcal, drop_second_store, need_kcal, settle, speakers, take_up, winter_target,
     wood_target,
@@ -88,6 +88,7 @@ use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
 use crate::spear::{pass_on_spear, wear};
 use crate::store_tiers::look_at_stores;
 use crate::stores::{day_kcal, store_kcal, take_from_store};
+use crate::taking_apart::{apart_minutes, lay_aside, old_shelter, take_apart};
 use crate::tales::{Happening, after_asking, live_through, regard_for, seen_by_all_near};
 use crate::tasks::{
     ActionReason, StartTaskParams, TaskKind, TaskRecord, position_at_map, start_task,
@@ -110,7 +111,6 @@ use crate::weapons::{
     Craft, edge_lasts, make_weapon, making_left, pass_on_weapons, pick_up, show_weapons, skin_hare,
     throw,
 };
-use crate::wear::take_old_poles;
 use crate::wild_foods::food_of;
 use crate::work::{tend_fire, warmth_at};
 
@@ -856,6 +856,8 @@ fn schedule_task(
         let work = begin_work(state, id, minute, mends);
         end = minute.0 + work.map_or(1, |(_, minutes)| minutes);
         frame = work.map(|(hut, _)| hut);
+    } else if takes_apart(choice.kind, choice.reason, choice.place_id) {
+        end = minute.0 + old_shelter(state, id).map_or(1, |old| apart_minutes(state, id, &old));
     } else if matches!(
         choice.reason,
         ActionReason::DiggingAGrave | ActionReason::CoveringTheDead
@@ -1413,6 +1415,7 @@ fn credit_task(
         }
     } else if task.kind == TaskKind::Build
         && task.reason != ActionReason::Building(Structure::Hut)
+        && task.reason != ActionReason::TakingApartAShelter
         && let Some(built) = work_on_building(state, id, elapsed, minute)
     {
         events.push(ValleyEvent::Built(built));
@@ -1541,24 +1544,21 @@ fn credit_task(
         state.foragers[id].seconds_worked.gather += elapsed * 60;
     }
 
-    if task.kind == TaskKind::Gather && task.place_id.is_none() {
-        // Poles out of a shelter nobody uses.
-        let rate = i64::from(task.production_per_hour);
-        let room =
-            stick_load(&state.config, &state.foragers[id]).0 - state.foragers[id].trip_wood.0;
-        let wanted = (rate * elapsed / 60).min(i64::from(room.max(0))) as i32;
-        let taken = take_old_poles(state, state.foragers[id].position, wanted);
-        produced.wood = taken;
-        let person = &mut state.foragers[id];
-        settle_stack(person);
-        person.wood.0 += taken;
-        person.trip_wood.0 += taken;
-        person.seconds_today.gather += elapsed * 60;
-        person.seconds_worked.gather += elapsed * 60;
+    if takes_apart(task.kind, task.reason, task.place_id) {
+        produced.wood = take_apart(state, id, elapsed, minute, events);
     }
 
     stand_at(state, id, worked_at, minute);
     produced
+}
+
+/// Whether someone takes parts out of a shelter nobody uses, or off the heap it left.
+fn takes_apart(kind: TaskKind, reason: ActionReason, place: Option<usize>) -> bool {
+    match kind {
+        TaskKind::Build => reason == ActionReason::TakingApartAShelter,
+        TaskKind::Gather => place.is_none(),
+        _ => false,
+    }
 }
 
 /// Leaves a worker beside the plant they ended at, with the small children they have with them.
@@ -2248,6 +2248,7 @@ fn wake_up(
             if let Some(hut) = hut_over(state, id).filter(|&hut| state.huts[hut].unfinished()) {
                 lay_parts(state, id, hut);
             }
+            lay_aside(state, id, minute);
             drop_parts(state, id);
         }
         let person = &mut state.foragers[id];
@@ -2363,6 +2364,7 @@ fn wake_up(
     let meeting =
         if state.foragers[id].group_id.is_none() && !state.foragers[id].settled && !asks_first {
             let mut members = state.social_members();
+            let mut groups = state.groups.clone();
             // Orphans nobody raises neither found nor join a camp: they ask to be taken in, and
             // brothers and sisters stay at one hearth until then.
             let lives_fn = |pid: usize| {
@@ -2387,22 +2389,30 @@ fn wake_up(
                 )
                 .is_some()
             };
+            let leaving_fn = |pid: usize| {
+                let person = &state.foragers[pid];
+                person.settled && person.on_the_move
+            };
+            let spot_fn = |pid: usize, flag: PointCm| spot_cost(state, pid, flag);
             let hooks = MeetHooks {
                 lives_with_parent: &lives_fn,
+                leaving: &leaving_fn,
                 children_at_home: &children_fn,
                 can_route: &route_fn,
                 places: &state.layout.places,
                 huts: &state.huts,
+                spot_cost: &spot_fn,
             };
             let ev = meet(
                 &state.config,
                 &state.nav,
-                &mut state.groups,
+                &mut groups,
                 &mut members,
                 id,
                 minute,
                 &hooks,
             );
+            state.groups = groups;
             state.apply_social_members(members);
             ev
         } else {

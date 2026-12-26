@@ -57,6 +57,7 @@ use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
 use crate::store_tiers::{StoreTier, is_full, next_known};
 use crate::stores::{cracked_per_hour, day_kcal, store_kcal, unshelled_per_hour};
+use crate::taking_apart::{OldShelter, carrying, sheets_save};
 use crate::tales::Hearsay;
 use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, loaded_speed};
 use crate::tidy::{Mess, mess_bearable};
@@ -204,7 +205,7 @@ pub struct ForagerView<'a> {
     others_build: [bool; 2],
     roof: Roof,
     mend: Roof,
-    old_poles: Option<(PointCm, Kg)>,
+    old_shelter: Option<OldShelter>,
     duty: Option<Duty>,
     mourns: bool,
     hunt: Option<HuntSeen>,
@@ -260,7 +261,7 @@ impl<'a> ForagerView<'a> {
             others_build: [false; 2],
             roof: Roof::default(),
             mend: Roof::default(),
-            old_poles: None,
+            old_shelter: None,
             duty: None,
             mourns: false,
             hunt: None,
@@ -372,8 +373,8 @@ impl<'a> ForagerView<'a> {
     /// What the shelter over them needs mended, and the nearest one in sight that nobody uses, with
     /// the good poles in it.
     #[inline]
-    pub fn with_wear(mut self, mend: Roof, old_poles: Option<(PointCm, Kg)>) -> Self {
-        (self.mend, self.old_poles) = (mend, old_poles);
+    pub fn with_wear(mut self, mend: Roof, old_shelter: Option<OldShelter>) -> Self {
+        (self.mend, self.old_shelter) = (mend, old_shelter);
         self
     }
 
@@ -3760,6 +3761,16 @@ fn better_work(
         return Some(build());
     }
     let sheets = sheets_wanted(view, &roof);
+    if sheets > 0
+        && let Some(old) = view.old_shelter.filter(|old| old.bark.0 > 0)
+    {
+        let expected = |id: usize| expected_wood(view, id);
+        let stand = nearest_stand(view, trees, speed, expected, kcache, shared, first_tri);
+        let reason = ActionReason::Gathering;
+        if let Some(choice) = from_old_shelter(view, &old, stand, reason, speed, shared) {
+            return Some(choice);
+        }
+    }
     if sheets > 0 {
         let peel = match gear_step(view, Job::PeelSheets, speed, kcache, shared, first_tri) {
             GearStep::Ready => cut_fibre(view, trees, sheets, speed, kcache, shared, first_tri)
@@ -3891,6 +3902,44 @@ fn axe_step(
     Some(make())
 }
 
+/// Parts of a shelter nobody uses, when to get and carry them takes less than to go to the `stand` of
+/// trees for as much.
+fn from_old_shelter(
+    view: &ForagerView<'_>,
+    old: &OldShelter,
+    stand: Option<(usize, i64)>,
+    gathers: ActionReason,
+    speed: i32,
+    shared: &mut SharedNavScratch,
+) -> Option<TaskChoice> {
+    let (config, person) = (view.config, view.person);
+    if person.skills.wood_rate <= 0 || !can_visit(view, old.at, speed, &mut shared.height_cache) {
+        return None;
+    }
+    let minutes = |from, to| estimate_minutes(config, from, to, speed, 0).0;
+    let home = minutes(old.at, person.hearth);
+    let there = minutes(person.position, old.at) + home + carrying(person, old.load, home);
+    if let Some((id, trip)) = stand {
+        let trees = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
+        let back = carrying(person, old.load, minutes(trees, person.hearth));
+        if there > trip + back + sheets_save(config, old) {
+            return None;
+        }
+    }
+    Some(match (person.position == old.at, old.stands) {
+        (true, true) => TaskChoice {
+            kind: TaskKind::Build,
+            ..TaskChoice::rest(ActionReason::TakingApartAShelter)
+        },
+        (true, false) => TaskChoice {
+            kind: TaskKind::Gather,
+            ..TaskChoice::rest(gathers)
+        },
+        (false, true) => TaskChoice::walk_to(old.at, ActionReason::GoingToAnOldShelter),
+        (false, false) => TaskChoice::walk_to(old.at, gathers),
+    })
+}
+
 fn wood_goal(
     view: &ForagerView<'_>,
     speed: i32,
@@ -3909,25 +3958,10 @@ fn wood_goal(
     let rate = person.skills.wood_rate;
     let on_the_ground = person.finds_sticks(rate);
     let stand = nearest_stand(view, trees, speed, expected, kcache, shared, first_tri);
-    // The good poles of a shelter nobody uses, when that is no farther.
-    if let Some((at, poles)) = view.old_poles
-        && rate > 0
-        && can_visit(view, at, speed, &mut shared.height_cache)
+    if let Some(old) = view.old_shelter.filter(|old| old.wood.0 > 0)
+        && let Some(choice) = from_old_shelter(view, &old, stand, reason, speed, shared)
     {
-        let minutes = |from, to| estimate_minutes(view.config, from, to, speed, 0).0;
-        let there = minutes(person.position, at) + minutes(at, person.hearth);
-        if stand.is_none_or(|(_, trip)| there <= trip) {
-            return Some(if person.position == at {
-                TaskChoice {
-                    kind: TaskKind::Gather,
-                    production_per_hour: rate,
-                    expected_stock: poles.0,
-                    ..TaskChoice::rest(reason)
-                }
-            } else {
-                TaskChoice::walk_to(at, reason)
-            });
-        }
+        return Some(choice);
     }
     stand.map(|(id, _)| {
         work_at(
@@ -4325,6 +4359,20 @@ pub fn decide_task_with_workspace(
         };
     }
     if person.on_the_move && !at_hearth(person) {
+        // They take along what they can use, in one go.
+        if person.trip_wood.0 == 0
+            && person.bark.0 == 0
+            && person.log == 0
+            && let Some(old) = view.old_shelter
+        {
+            let trees = PlaceKind::WoodStand;
+            let expected = |id: usize| expected_wood(view, id);
+            let stand = nearest_stand(view, trees, speed, expected, kcache, shared, &mut first_tri);
+            let reason = ActionReason::Gathering;
+            if let Some(choice) = from_old_shelter(view, &old, stand, reason, speed, shared) {
+                return choice;
+            }
+        }
         return TaskChoice::walk_to(person.hearth, ActionReason::MovingCamp);
     }
     if person

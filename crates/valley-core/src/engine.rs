@@ -56,6 +56,7 @@ use crate::skills::{
 use crate::social::{DissolveEvent, FoundEvent, Group, JoinEvent, SocialMember, starting_groups};
 use crate::spear::Spear;
 use crate::stores::{StoredEvent, store_kcal};
+use crate::taking_apart::old_shelter;
 use crate::tasks::{ActionReason, RoutePath, TaskActor, TaskKind, TaskRecord, Warmth};
 use crate::terrain::Terrain;
 use crate::tidy::mess_seen;
@@ -70,7 +71,7 @@ use crate::view::PlaceKind;
 use crate::wake::{arrival, person_wake_with_workspace};
 use crate::water::WaterBodyKind;
 use crate::ways::{WalkPlan, WayMemory};
-use crate::wear::{mend_of, old_poles};
+use crate::wear::mend_of;
 use crate::world::world_wake_with_workspace;
 
 /// Active pregnancy state recorded on a woman at conception.
@@ -308,6 +309,7 @@ pub enum ValleyEvent {
     Abandon(AbandonEvent),
     Fall(FallEvent),
     Mended(crate::wear::MendedEvent),
+    TookApart(crate::taking_apart::TookApartEvent),
     Buried(crate::burial::BuriedEvent),
     Stored(StoredEvent),
     FromStore {
@@ -375,6 +377,7 @@ impl ValleyEvent {
             Self::Abandon(e) => Some(e.forager_id),
             Self::Fall(e) => Some(e.builder_id),
             Self::Mended(e) => Some(e.forager_id),
+            Self::TookApart(e) => Some(e.forager_id),
             Self::Buried(e) => e.by.first().copied(),
             Self::Stored(e) => Some(e.forager_id),
             Self::FromStore { forager_id, .. } => Some(*forager_id),
@@ -1570,7 +1573,7 @@ impl ValleyState {
         .with_skin_work(skin_work(self, id, firelight))
         .with_clothes_work(crate::clothes::clothes_work(self, id, firelight))
         .with_roof(roof_of(self, id, minute))
-        .with_wear(mend_of(self, id, minute), old_poles(self, id))
+        .with_wear(mend_of(self, id, minute), old_shelter(self, id))
         .with_the_dead(duty_of(self, id, minute), mourns(self, id, minute))
         .with_hunt(crate::hunting::hunt_seen(self, id, minute))
         .with_feel(crate::warming::feel_of(self, id, minute))

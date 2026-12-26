@@ -5,7 +5,6 @@ use crate::comfort::of_a_mended_roof;
 use crate::config::ValleyConfig;
 use crate::cord::{Job, bark_peels, tie_up};
 use crate::engine::{ValleyEvent, ValleyState};
-use crate::geometry::distance_sq;
 use crate::huts::{
     FallEvent, Hut, Parts, Roof, Tier, hut_over, parts, ready_minutes, stand_days, whole_minutes,
     wind_kcal_per_hour,
@@ -104,7 +103,7 @@ impl Hut {
     }
 
     /// Whether nobody lives here or will again, so that its poles are there for the taking.
-    const fn unused(&self) -> bool {
+    pub(crate) const fn unused(&self) -> bool {
         self.fallen.is_some() || (self.abandoned_minute.is_some() && self.stands())
     }
 
@@ -247,7 +246,7 @@ fn gives_way(config: &ValleyConfig, hut: &Hut) -> bool {
 }
 
 /// Counts what is gone from a shelter for good.
-fn lose(state: &mut ValleyState, gone: Stuff) {
+pub(crate) fn lose(state: &mut ValleyState, gone: Stuff) {
     let totals = &mut state.totals;
     totals.left_wood += i64::from(gone.wood.0);
     totals.cord.ties_gone += i64::from(gone.ties.0);
@@ -485,31 +484,6 @@ impl Mending {
     }
 }
 
-/// The nearest shelter that nobody uses, in sight of `id`, and the good poles in it.
-pub(crate) fn old_poles(state: &ValleyState, id: usize) -> Option<(PointCm, Kg)> {
-    let from = state.foragers[id].position;
-    let sight = i64::from(state.config.sight_radius_cm.0).pow(2);
-    state
-        .huts
-        .iter()
-        .filter(|hut| hut.unused() && hut.sound().wood.0 > 0)
-        .map(|hut| (distance_sq(hut.position, from) as i64, hut))
-        .filter(|&(away, _)| away <= sight)
-        .min_by_key(|&(away, hut)| (away, hut.id))
-        .map(|(_, hut)| (hut.position, hut.sound().wood))
-}
-
-/// Takes up to `wanted` kg of good poles out of the unused shelter at `at`.
-pub(crate) fn take_old_poles(state: &mut ValleyState, at: PointCm, wanted: i32) -> i32 {
-    let unused = |hut: &&mut Hut| hut.position == at && hut.unused() && hut.sound().wood.0 > 0;
-    let Some(hut) = state.huts.iter_mut().find(unused) else {
-        return 0;
-    };
-    let taken = wanted.clamp(0, hut.sound().wood.0);
-    hut.wood.0 -= taken;
-    taken
-}
-
 /// Good poles in the heap where the next shelter at `site` goes.
 pub(crate) fn poles_at(huts: &[Hut], site: PointCm) -> Kg {
     let there = |hut: &&Hut| hut.fallen.is_some() && hut.position == site;
@@ -517,9 +491,9 @@ pub(crate) fn poles_at(huts: &[Hut], site: PointCm) -> Kg {
 }
 
 /// Clears the heap at `site` for a new shelter that takes up to `wanted` kg of the good poles in it.
-/// Returns how many it got.
-pub(crate) fn clear_site(state: &mut ValleyState, site: PointCm, wanted: Kg) -> Kg {
-    let mut got = 0;
+/// Returns how many it got, and the good bark, which is put by for when the shelter is closed.
+pub(crate) fn clear_site(state: &mut ValleyState, site: PointCm, wanted: Kg) -> (Kg, Cm) {
+    let (mut got, mut sheets) = (0, 0);
     for hut in 0..state.huts.len() {
         let ruin = &mut state.huts[hut];
         if ruin.fallen.is_none() || ruin.position != site {
@@ -528,10 +502,13 @@ pub(crate) fn clear_site(state: &mut ValleyState, site: PointCm, wanted: Kg) -> 
         let some = ruin.sound().wood.0.min(wanted.0 - got);
         got += some;
         ruin.wood.0 -= some;
+        let bark = ruin.sound().bark.0;
+        sheets += bark;
+        ruin.bark.0 -= bark;
         let rest = ruin.stuff();
         ruin.hold(Stuff::default());
         ruin.worn = Stuff::default();
         lose(state, rest);
     }
-    Kg(got)
+    (Kg(got), Cm(sheets))
 }

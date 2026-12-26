@@ -192,6 +192,9 @@ pub enum ActionReason {
     MendingAShelter(Tier),
     GoingHomeToMend(Tier),
     FetchingPolesToMend(Tier),
+    /// Getting parts for the next shelter out of one nobody uses.
+    TakingApartAShelter,
+    GoingToAnOldShelter,
     /// What people do for their dead.
     GoingToBuryTheDead,
     CarryingTheDead,
