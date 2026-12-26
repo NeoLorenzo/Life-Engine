@@ -6,7 +6,7 @@
 //! their left. A cycle counts single strokes, and goes on from one to the next.
 
 use super::*;
-use crate::grip::Grip;
+use crate::grip::{Grip, LOW_WORK_M};
 
 /// How a pole is worked on at present.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -40,6 +40,8 @@ const FELLED: f32 = 0.60;
 pub(super) struct Moment {
     pub pose: Pose,
     pub hands: [Vec3; 2],
+    /// What they are at, where they look.
+    pub at: Vec3,
     /// Moves with hand 0 or 1.
     in_hand: Vec<(usize, Part, Mat4)>,
     on_ground: Vec<(Part, Mat4)>,
@@ -51,9 +53,15 @@ impl Moment {
         Self {
             pose: pose.put(0, hands[0]).put(1, hands[1]),
             hands,
+            at: between(hands),
             in_hand: Vec::new(),
             on_ground: Vec::new(),
         }
+    }
+
+    fn at(mut self, at: Vec3) -> Self {
+        self.at = at;
+        self
     }
 
     fn with(mut self, hand: usize, part: Part, at: Mat4) -> Self {
@@ -118,6 +126,50 @@ impl Pose {
     pub(super) fn put(self, i: usize, at: Vec3) -> Self {
         let to = self.torso().inverse().transform_point3(at);
         self.hold(i, to)
+    }
+}
+
+/// Where hands are at work, more at the right one.
+fn between(hands: [Vec3; 2]) -> Vec3 {
+    hands[0].lerp(hands[1], 0.7)
+}
+
+/// What the hands of somebody at `task` are at, from how they hold themselves; nothing if it is not
+/// work of the hands.
+pub(super) fn hands_at(task: Option<TaskKind>, pose: &Pose) -> Option<Vec3> {
+    use TaskKind as T;
+    let hands = [0, 1].map(|i| (pose.torso() * pose.arm(i)[2].w_axis).truncate());
+    match task? {
+        T::Cut => Some(BITE),
+        // At what is over the fire at the end of the stick.
+        T::Cook => Some(between(hands) + Vec3::Z * 0.40),
+        T::Pick | T::Nuts | T::Store | T::Gather | T::Tidy | T::Make | T::Knap | T::Strip => {
+            Some(between(hands))
+        }
+        T::Twist | T::Tend | T::Hang | T::Trap | T::Butcher | T::Skins | T::Lay | T::Leaves => {
+            Some(between(hands))
+        }
+        _ => None,
+    }
+}
+
+/// Where an axe bites a tree.
+const BITE: Vec3 = Vec3::new(0.0, 0.75, 0.85);
+/// How far a head turns to the side and nods, against the trunk.
+const TURNS: f32 = 1.10;
+const NODS: f32 = 0.95;
+
+impl Pose {
+    /// Turns the head to a point as far as the neck goes. What is right before the face, as water in
+    /// the hands, leaves it as it is.
+    pub(super) fn looking_at(mut self, at: Vec3) -> Self {
+        let to = self.torso().inverse().transform_point3(at) - v(0.0, SPINE + 0.16, 0.0);
+        let much = ease((to.length() - 0.22) / 0.15);
+        let yaw = to.x.atan2(to.z.max(0.05)).clamp(-TURNS, TURNS);
+        let nod = (-to.y).atan2(to.x.hypot(to.z)).clamp(-NODS, NODS);
+        self.head_yaw = mix(self.head_yaw, yaw, much);
+        self.head_pitch = mix(self.head_pitch, nod + self.lean * 0.6, much);
+        self
     }
 }
 
@@ -265,8 +317,9 @@ fn cutting_a_shoot(c: f32, with: &Carrying) -> Moment {
     };
     if with.made < FELLED {
         let through = with.made / FELLED;
-        // It gives way as it is cut, and springs a little with every stroke.
-        let bent = mix(0.20, 0.95, through * through) + 0.04 * s + 0.03 * (c * 0.9).sin();
+        // Held aside, clear of the head, it gives way as it is cut, and springs a little with
+        // every stroke.
+        let bent = mix(0.40, 0.95, through * through) + 0.04 * s + 0.03 * (c * 0.9).sin();
         let way = v(bent.sin() * 0.92, bent.cos(), bent.sin() * 0.39).normalize();
         let grip = cut + way * 0.42;
         let on = cut + v(-0.012 * thick, 0.004, -0.045 + 0.10 * s);
@@ -274,11 +327,10 @@ fn cutting_a_shoot(c: f32, with: &Carrying) -> Moment {
         let pose = Pose {
             lean: 0.84 + 0.07 * s - 0.20 * rest,
             twist: 0.05 * s,
-            head_pitch: 0.12 + 0.10 * rest,
-            head_yaw: 0.10,
             ..LOW_KNEE
         };
         return Moment::new(pose, [grip, palm])
+            .at(on)
             .with(1, Part::Scraper, flake)
             .with(0, Part::Rod, pole(cut, cut + way * long, thick))
             .with(0, Part::Crown, crown(cut, way))
@@ -296,11 +348,10 @@ fn cutting_a_shoot(c: f32, with: &Carrying) -> Moment {
     let pose = Pose {
         lean: 0.42 + 0.10 * s,
         twist: -0.10 * s,
-        head_pitch: 0.42 - 0.10 * rest,
-        head_yaw: -0.25 - 0.12 * s,
         ..LOW_KNEE
     };
     let mut moment = Moment::new(pose, [hold, palm])
+        .at(on)
         .with(1, Part::Scraper, flake)
         .with(0, Part::Rod, pole(foot, foot + way * long, thick))
         .standing(Part::Rod, stump);
@@ -331,12 +382,11 @@ fn scraping_lengthwise(c: f32, done: f32, long: f32, thick: f32) -> Moment {
     let pose = Pose {
         lean: 0.32 + 0.10 * s - 0.14 * look,
         twist: -0.16 * s,
-        head_pitch: 0.40 - 0.30 * look,
-        head_yaw: -0.10 - 0.35 * s + 0.90 * look,
         ..CROSS_LEGGED
     };
     let bare = on(0.12).lerp(foot, (done - 0.6).max(0.0) * 2.5);
     Moment::new(pose, [on(0.27), palm])
+        .at(at)
         .with(1, Part::Scraper, flake)
         .with(0, Part::Rod, pole(foot, bare, thick))
         .with(0, Part::Peeled, pole(bare, tip, thick))
@@ -355,14 +405,13 @@ fn shaving_a_stave(c: f32, done: f32) -> Moment {
     let pose = Pose {
         lean: 0.26 + 0.18 * s - 0.12 * rest,
         twist: 0.22 + 0.05 * s,
-        head_pitch: 0.45 + 0.05 * s - 0.15 * rest,
-        head_yaw: 0.12,
         ..KNEELING
     };
     // Turned to look at the other side of it in the pauses.
     let turn = Mat4::from_rotation_y(rest * PI);
     let shaved = foot + way * mix(0.30, 1.10, done.clamp(0.0, 1.0));
     Moment::new(pose, [hold, palm])
+        .at(on)
         .with(1, Part::Scraper, flake)
         .with(0, Part::Peeled, pole(foot, shaved, 1.55) * turn)
         .with(0, Part::Rod, pole(shaved, foot + way * 1.52, 1.55) * turn)
@@ -385,8 +434,6 @@ fn over_the_embers(c: f32, spear: bool) -> Moment {
     let pose = Pose {
         lean: 0.30 + 0.02 * (c * 0.8).sin() - 0.12 * look,
         twist: -0.22,
-        head_pitch: 0.16 + 0.10 * look,
-        head_yaw: 0.12 + 0.04 * (c * 0.5).sin(),
         ..CROSS_LEGGED
     };
     let lies = Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Z, way), tip)
@@ -398,7 +445,9 @@ fn over_the_embers(c: f32, spear: bool) -> Moment {
     };
     let lies = lies * Mat4::from_translation(Vec3::Z * -half);
     let roll = Vec3::Y * 0.012 * turn;
-    Moment::new(pose, [rear + way * apart + roll, rear - roll]).with(1, part, lies)
+    Moment::new(pose, [rear + way * apart + roll, rear - roll])
+        .at(tip)
+        .with(1, part, lies)
 }
 
 /// Kneeling beside a root with the stick in both hands: three thrusts, a heave on its end, and then
@@ -433,7 +482,6 @@ fn digging(c: f32) -> Moment {
         lean: 0.86 - 0.42 * up - 0.04 * tilt + 0.34 * bend - 0.10 * lifts * (1.0 - lays)
             + 0.22 * lays * (1.0 - back),
         twist: -0.05 + 0.22 * bend - 0.12 * lays * (1.0 - back),
-        head_pitch: 0.15,
         ..ON_KNEES
     };
     let left = point + way * mix(0.55, 0.50, bend);
@@ -445,7 +493,9 @@ fn digging(c: f32) -> Moment {
         .lerp(rest, back);
     let stick =
         Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Y, way), point + way * 0.56);
-    let moment = Moment::new(pose, [left, right]).with(0, Part::DiggingStick, stick);
+    let moment = Moment::new(pose, [left, right])
+        .at(ground.lerp(right, grasps * (1.0 - back)))
+        .with(0, Part::DiggingStick, stick);
     if (0.25..0.76).contains(&pull) {
         let root = Mat4::from_translation(right + Vec3::Y * 0.02);
         return moment.with(1, Part::OneRoots, root * Mat4::from_scale(Vec3::splat(0.6)));
@@ -482,7 +532,6 @@ fn rinsing(c: f32) -> Moment {
     let pose = Pose {
         lean: 0.98 + 0.03 * a.sin(),
         twist: 0.05 * a.cos(),
-        head_pitch: 0.12,
         ..ON_HEELS
     };
     let round = |turn: f32| v((a + turn).cos() * 0.05, 0.0, (a + turn).sin() * 0.07) * slow;
@@ -509,26 +558,24 @@ fn cutting_nettles(c: f32) -> Moment {
     let pose = Pose {
         lean: 0.16 + 0.80 * down + 0.03 * draw,
         twist: -0.18 * draw,
-        head_pitch: 0.34 - 0.20 * down,
-        head_yaw: -0.10 * (1.0 - down),
         hip: [0.05 + 1.35 * down, 0.05 + 1.25 * down],
         knee: [0.10 + 1.95 * down, 0.10 + 1.90 * down],
         ..STANDING
     };
     let foot = v(0.0, 0.10, 0.60);
-    let grip = v(0.16, 1.02, 0.34).lerp(foot + v(0.015, 0.16, 0.0), down);
-    // Bent away where it grew, and across the front once it is cut.
+    // Bent over to the right where it grew, clear of the face, and across the front once it is cut.
     let way = v(-0.90, 0.22, 0.36)
         .normalize()
-        .lerp(v(0.45, 0.80, 0.50), down)
+        .lerp(v(-0.80, 0.42, 0.42), down)
         .normalize();
+    let grip = v(0.16, 1.02, 0.34).lerp(foot + way * 0.16, down);
     let along = grip + way * mix(0.10, 0.50, draw);
     let on = along.lerp(foot + v(-0.015, 0.02, saw), down);
     let up = v(0.0, 1.0, -0.15).lerp(v(-0.62, 0.62, -0.48), down);
     let (palm, flake) = blade(on, up, Vec3::Z);
     let stem = Mat4::from_rotation_translation(
         Quat::from_rotation_arc(v(0.10, 0.98, 0.12).normalize(), way),
-        grip - way * (0.10 * down),
+        grip - way * (0.12 * down),
     );
     Moment::new(pose, [grip, palm])
         .with(1, Part::Scraper, flake)
@@ -558,8 +605,6 @@ fn weaving(c: f32, done: f32) -> Moment {
     let pose = Pose {
         lean: 0.24 + 0.05 * press + 0.02 * (c * 0.7).sin(),
         twist: 0.10 * round,
-        head_pitch: 0.30 + 0.20 * (0.6 - rim).max(0.0),
-        head_yaw: -0.08 + 0.16 * round,
         ..CROSS_LEGGED
     };
     let stands = Mat4::from_translation(v(0.0, 0.5 * long, BASKET_M))
@@ -584,8 +629,6 @@ fn knotting(c: f32, with: &Carrying) -> Moment {
     let pose = Pose {
         lean: 0.27 - 0.04 * pulls + 0.02 * (c * 0.6).sin(),
         twist: -0.10 * pulls,
-        head_pitch: 0.40 - 0.08 * pulls,
-        head_yaw: 0.08 - 0.15 * pulls,
         ..CROSS_LEGGED
     };
     let moment = Moment::new(pose, [left, right]).with(1, Part::Twine, strip(left, right));
@@ -611,12 +654,11 @@ fn turning_a_spit(c: f32) -> Moment {
     let pose = Pose {
         lean: 0.18 + 0.012 * (a * 3.0).sin() + 0.07 * turn,
         twist: 0.18 + 0.05 * turn,
-        head_pitch: 0.10 + 0.08 * turn,
-        head_yaw: 0.22 * a.sin() * (1.0 - turn),
         ..KNEELING
     };
     let knee = v(0.13, pose.hip_height() + 0.03, 0.30);
-    Moment::new(pose, [knee, v(-0.16, 0.80 + wrist, 0.42)])
+    // The roast is further along it.
+    Moment::new(pose, [knee, v(-0.16, 0.80 + wrist, 0.42)]).at(v(-0.14, 0.78, 0.85))
 }
 
 /// At a place where two poles meet, from the knees to above the head: the left hand holds them
@@ -633,19 +675,17 @@ fn tying(c: f32, at: Vec3, along: Vec3) -> Moment {
         along
     };
     let sway = 0.03 * a.sin() * winds;
-    let body = if at.y < 0.62 {
-        let low = ease((0.62 - at.y) / 0.40);
+    let body = if at.y < LOW_WORK_M {
+        let low = ease((LOW_WORK_M - at.y) / 0.40);
         Pose {
             lean: mix(0.45, 1.05, low) + sway - 0.05 * tight,
-            head_pitch: 0.15,
-            ..KNEELING
+            ..ON_KNEES
         }
     } else {
         let high = ease((at.y - 0.95) / 0.45);
-        let low = 1.0 - ease((at.y - 0.62) / 0.40);
+        let low = 1.0 - ease((at.y - LOW_WORK_M) / 0.40);
         Pose {
             lean: mix(0.34 + 0.30 * low, 0.10, high) + 0.6 * sway - 0.05 * tight,
-            head_pitch: mix(0.30, -0.10, high),
             hip: [0.30 + 0.55 * low, 0.10 + 0.45 * low],
             knee: [0.34 + 0.85 * low, 0.26 + 0.75 * low],
             ..STANDING
@@ -654,7 +694,6 @@ fn tying(c: f32, at: Vec3, along: Vec3) -> Moment {
     let aside = at.x.atan2(at.z.max(0.2));
     let pose = Pose {
         twist: 0.70 * aside,
-        head_yaw: 0.25 * aside,
         ..body
     };
     let left = at + along * 0.09 - v(0.0, 0.02, 0.02);
@@ -666,11 +705,12 @@ fn tying(c: f32, at: Vec3, along: Vec3) -> Moment {
         - Vec3::Z * 0.05 * (1.0 - winds) * (1.0 - tight);
     // From the joint to the hand that winds.
     let from = at - along * 0.03;
-    Moment::new(pose, [left, right]).with(1, Part::Twine, strip(from, right))
+    let moment = Moment::new(pose, [left, right]).at(at);
+    moment.with(1, Part::Twine, strip(from, right))
 }
 
 /// A strip of bast from one point to another, a finger wide.
-fn strip(from: Vec3, to: Vec3) -> Mat4 {
+pub(super) fn strip(from: Vec3, to: Vec3) -> Mat4 {
     Mat4::from_scale_rotation_translation(
         Vec3::new(from.distance(to), 2.5, 2.5),
         Quat::from_rotation_arc(Vec3::X, (to - from).normalize_or(Vec3::X)),
@@ -683,17 +723,20 @@ fn strip(from: Vec3, to: Vec3) -> Mat4 {
 fn planting(c: f32, at: Vec3) -> Moment {
     let (s, rest) = stroke(c, 5.0, 2.0);
     let low = ease((1.05 - at.y) / 0.45);
-    let body = if at.y < 0.62 { KNEELING } else { STANDING };
+    let body = if at.y < LOW_WORK_M {
+        ON_KNEES
+    } else {
+        STANDING
+    };
     let pose = Pose {
         lean: mix(0.16, 0.48, low) + 0.13 * s - 0.05 * rest,
-        head_pitch: 0.18 - 0.20 * rest,
         twist: 0.70 * at.x.atan2(at.z.max(0.2)),
-        hip: if at.y < 0.62 {
+        hip: if at.y < LOW_WORK_M {
             body.hip
         } else {
             [0.42 + 0.10 * s, 0.05 + 0.10 * s]
         },
-        knee: if at.y < 0.62 {
+        knee: if at.y < LOW_WORK_M {
             body.knee
         } else {
             [0.45 + 0.15 * s, 0.22 + 0.15 * s]
@@ -725,8 +768,6 @@ fn laying_a_stick(c: f32) -> Moment {
     let pose = Pose {
         lean: 1.00 - 0.25 * lift + 0.06 * press,
         twist: -0.40 * fetch,
-        head_pitch: 0.10,
-        head_yaw: -0.15 * fetch,
         ..ON_KNEES
     };
     let hands = [1.0, -1.0].map(|side: f32| middle + wiggle + Vec3::X * 0.15 * side);
@@ -743,7 +784,6 @@ fn raking(c: f32, antler: bool) -> Moment {
     let lift = pulse(c.fract(), 0.50, 1.0) * (1.0 - rest).min(1.0);
     let pose = Pose {
         lean: 1.12 - 0.22 * s - 0.20 * rest,
-        head_pitch: 0.05,
         twist: -0.06 * s,
         ..ON_KNEES
     };
@@ -999,6 +1039,63 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Where their face is, and the way it looks.
+    fn face(task: TaskKind, m: Motion, with: &Carrying) -> Mat4 {
+        let pose = pose_for(Some(task), m, 1, with);
+        let mut head = Mat4::IDENTITY;
+        let none = Carrying::default();
+        place_parts(&pose, Mat4::IDENTITY, None, m, &none, 1.0, |part, at| {
+            if part == Part::Head {
+                head = at;
+            }
+        });
+        head * Mat4::from_translation(Vec3::Y * 0.10)
+    }
+
+    #[test]
+    fn people_look_at_what_their_hands_are_at() {
+        let mut wrong = Vec::new();
+        for (name, task, with) in crafts() {
+            let mut most = (0.0_f32, 0.0);
+            for i in 0..400 {
+                let m = at_work(i as f32 * 0.05);
+                let at = moment(Some(task), m, &with).expect("a moment").at;
+                let to = face(task, m, &with).inverse().transform_point3(at);
+                let off = to.angle_between(Vec3::Z);
+                // Water in the hands is at the mouth.
+                if to.length() > 0.40 && off > most.0 {
+                    most = (off, m.cycle);
+                }
+            }
+            // The eyes do the rest.
+            if most.0 > 0.45 {
+                wrong.push(format!("{name}: {:.2} off at {:.2}", most.0, most.1));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn a_nettle_is_cut_clear_of_the_face() {
+        let with = Carrying::default();
+        for i in 0..100 {
+            let m = at_work(i as f32 * 0.01);
+            let face = face(TaskKind::Strip, m, &with).inverse();
+            let pose = pose_for(Some(TaskKind::Strip), m, 1, &with);
+            let task = Some(TaskKind::Strip);
+            place_parts(&pose, Mat4::IDENTITY, task, m, &with, 1.0, |part, at| {
+                if part != Part::Nettle {
+                    return;
+                }
+                for &p in points(part) {
+                    let p = face.transform_point3(at.transform_point3(p));
+                    let before = p.x.abs() < 0.10 && p.y.abs() < 0.12 && (0.0..0.30).contains(&p.z);
+                    assert!(!before, "at {}: {p}", m.cycle);
+                }
+            });
+        }
     }
 
     /// Hands in real time go no faster than hands do.

@@ -43,7 +43,7 @@ use crate::wound::{FRESH, PEEL_M, RIND, gathered, gripped, pulled};
 use valley_core::view::PlaceKind;
 use valley_core::weapons::Craft;
 
-use carry::{AT_THE_BELT, Hands, axe_in_belt, axe_in_hand, slung};
+use carry::{AT_THE_BELT, Hands, axe_in_belt, axe_in_hand, belt, bundle_on_the_back, slung};
 pub use craft::Reach;
 
 /// Wood hardened in the fire.
@@ -1602,9 +1602,9 @@ fn pose_in_fair_weather(task: Option<TaskKind>, m: Motion, id: usize, with: &Car
     }
     let c = m.cycle;
     if let Some(moment) = craft::moment(task, m, with) {
-        return moment.pose;
+        return moment.pose.looking_at(moment.at);
     }
-    match task {
+    let pose = match task {
         Some(TaskKind::Sleep) => sleeping(c),
         Some(TaskKind::Rest) => match &with.sitting {
             Some(sitting) => evening::pose(c, id, sitting),
@@ -1646,6 +1646,10 @@ fn pose_in_fair_weather(task: Option<TaskKind>, m: Motion, id: usize, with: &Car
         }
         // The work that `craft::moment` has a pose for goes on only where they stand.
         _ => standing(c),
+    };
+    match craft::hands_at(task, &pose) {
+        Some(at) => pose.looking_at(at),
+        None => pose,
     }
 }
 
@@ -1749,6 +1753,20 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
             _ if m.moving => Held::OnBody(Part::Coil, at(-0.23, 0.02, -0.05) * hangs),
             _ => Held::Ground(Part::Coil, at(-0.50, 0.01, 0.10)),
         });
+    }
+    let catch = !with.strung.is_empty() && hands.catch.is_none();
+    let hang: Vec<f32> = (out.iter())
+        .filter_map(|held| match held {
+            Held::Hanging(_, at) => Some(at.x),
+            Held::OnBody(Part::Axe | Part::Coil, at) => Some(at.w_axis.x),
+            _ => None,
+        })
+        .chain(catch.then_some(AT_THE_BELT[0].x))
+        .collect();
+    if m.moving && !with.body && !hang.is_empty() {
+        let sides = [1.0, -1.0].into_iter();
+        let used = sides.filter(|side| hang.iter().any(|x| x * side > 0.0));
+        out.extend(belt(used).map(|(part, m)| Held::OnBody(part, m)));
     }
     if with.spears > 0 {
         out.extend(spears_held(task, m, with));
@@ -1964,7 +1982,9 @@ fn loads(
     } else {
         torso * at(0.0, 0.235, 0.24)
     };
-    if with.strap {
+    let on_back = with.on_back.min(with.sticks);
+    let slung = on_back > 0 && (m.moving || taking);
+    if with.strap && !slung {
         put(Part::Strap, torso);
     }
     // Five turns one above the other, then a layer over them.
@@ -1990,12 +2010,9 @@ fn loads(
             put(Part::Coil, root * at(0.30, 0.0, 0.34) * coil_turn(i));
         }
     }
-    let on_back = with.on_back.min(with.sticks);
-    if on_back > 0 && (m.moving || taking) {
-        let back = torso * at(0.0, 0.06, -0.24);
-        for (y, z) in armful_of(on_back) {
-            let wild = visual_hash01((y * 9_000.0 + z * 700.0) as i32 as u32) - 0.5;
-            put(Part::Stick, back * at(0.10 * wild, y, z));
+    if slung {
+        for (part, m) in bundle_on_the_back(on_back) {
+            put(part, torso * m);
         }
     }
     let mut up = 0.0;

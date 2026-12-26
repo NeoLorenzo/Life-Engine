@@ -163,9 +163,73 @@ pub(super) fn axe_in_hand() -> Mat4 {
 }
 
 pub(super) fn axe_in_belt() -> Mat4 {
-    Mat4::from_translation(Vec3::new(-0.235, -0.40, -0.06))
+    // The handle hangs back and out from the belt, clear of the leg.
+    Mat4::from_translation(Vec3::new(-0.235, BELT_M, -0.05))
+        * Mat4::from_rotation_z(-0.04)
+        * Mat4::from_rotation_x(0.22)
+        * Mat4::from_translation(Vec3::Y * -0.44)
         * Mat4::from_rotation_y(PI * 0.5)
         * Mat4::from_rotation_x(-PI * 0.5)
+}
+
+/// How high the belt is round the hips.
+const BELT_M: f32 = 0.03;
+
+/// A cord round the hips, with a loop on each of the `sides` (1 left, -1 right) where something
+/// hangs.
+pub(super) fn belt(sides: impl Iterator<Item = f32>) -> impl Iterator<Item = (Part, Mat4)> {
+    let round =
+        Mat4::from_translation(Vec3::Y * BELT_M) * Mat4::from_scale(Vec3::new(1.07, 1.0, 1.0));
+    let loops = sides.flat_map(|side| {
+        let at = |x: f32, z: f32| Vec3::new(side * x, BELT_M, z);
+        line(&[
+            at(0.16, -0.08),
+            at(0.26, -0.075),
+            at(0.26, -0.025),
+            at(0.17, -0.02),
+        ])
+    });
+    std::iter::once((Part::Turn, round)).chain(loops)
+}
+
+/// Cord along `points`.
+fn line(points: &[Vec3]) -> Vec<(Part, Mat4)> {
+    (points.windows(2))
+        .map(|ends| (Part::Twine, craft::strip(ends[0], ends[1])))
+        .collect()
+}
+
+/// `n` sticks flat against the back, four one above the other in each layer, and the two loops of
+/// the strap that go under and behind them and over the shoulders.
+pub(super) fn bundle_on_the_back(n: usize) -> Vec<(Part, Mat4)> {
+    const FIRST_M: f32 = -0.155;
+    const MIDDLE_M: f32 = 0.27;
+    let mut behind = 0.0_f32;
+    let mut out: Vec<_> = armful_of(n)
+        .map(|(out, up)| {
+            behind = behind.max(out);
+            let wild = visual_hash01((out * 9_000.0 + up * 700.0) as i32 as u32) - 0.5;
+            let at = Vec3::new(0.10 * wild, MIDDLE_M + up, FIRST_M - out);
+            (Part::Stick, Mat4::from_translation(at))
+        })
+        .collect();
+    let back = FIRST_M - behind - 0.035;
+    let (low, high) = (MIDDLE_M - 0.115, MIDDLE_M + 0.115);
+    for side in [-1.0, 1.0] {
+        let at = |x: f32, y: f32, z: f32| Vec3::new(side * x, y, z);
+        out.extend(line(&[
+            at(0.185, 0.18, 0.0),
+            at(0.11, low, -0.12),
+            at(0.11, low, back),
+            at(0.11, high, back),
+            at(0.11, 0.47, -0.11),
+            at(0.12, 0.535, 0.0),
+            at(0.13, 0.43, 0.12),
+            at(0.17, 0.24, 0.09),
+            at(0.185, 0.18, 0.0),
+        ]));
+    }
+    out
 }
 
 /// What is slung on the back, along +Z before it is slung: from the right hip up over the left
