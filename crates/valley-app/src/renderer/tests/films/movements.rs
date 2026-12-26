@@ -41,7 +41,25 @@ fn sheets() -> Vec<(&'static str, Vec<Scene>)> {
     let plain: Dress = |_| {};
     let shape = |act: Dress| Scene(T::Shape, act, 0.1, 0.45);
     let walk = |load: Dress| Scene(T::Walk, load, 0.0, WALK);
+    const FULL: crate::bucket::Held = crate::bucket::Held {
+        litres: 4.0,
+        ice: false,
+    };
     vec![
+        (
+            "bucket",
+            vec![
+                walk(|c| c.bucket = Some(FULL)),
+                walk(|c| (c.bucket, c.spear, c.axe) = (Some(FULL), true, true)),
+            ],
+        ),
+        (
+            "at-the-bucket",
+            vec![
+                Scene(T::Fill, |c| c.bucket = Some(FULL), 0.0, 0.17),
+                Scene(T::Drink, |c| c.act = Act::AtABucket, 0.0, 0.17),
+            ],
+        ),
         (
             "cut-pole",
             vec![
