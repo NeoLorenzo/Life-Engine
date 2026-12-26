@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
+use valley_core::camp_care::is_care;
 use valley_core::clothes::{Garment, Making};
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
@@ -34,6 +35,7 @@ use valley_core::water::WaterGrid;
 
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
+use crate::camp_care::{GroundSnap, grounds_of};
 use crate::evening::{EveningDetail, lap_of};
 use crate::fibre::Fibre;
 use crate::goods::{LeftSnap, left_of};
@@ -136,6 +138,8 @@ pub struct PersonSnap {
     pub task: Option<TaskKind>,
     /// At home, keeping out of the cold.
     pub warming: bool,
+    /// Busy with the ground round the fire.
+    pub cares: bool,
     pub group_id: Option<usize>,
     pub height_cm: i32,
     pub weight_kg: i32,
@@ -445,6 +449,8 @@ pub struct LiveSnapshot {
     pub sets: Vec<SetSnap>,
     /// Food where people lived before.
     pub left_food: Vec<LeftSnap>,
+    /// The ground round every fire that people live by or lived by.
+    pub grounds: Vec<GroundSnap>,
     pub hunt: HuntSnap,
     pub fibre: Fibre,
     /// Plants that changed since the previous snapshot. Every snapshot must be applied, in order.
@@ -1001,6 +1007,7 @@ pub fn extract_live_snapshot(
             hearth_pos,
             facing_xz,
             task: task_kind,
+            cares: !walking && p.task.as_ref().is_some_and(|t| is_care(t.reason)),
             warming: !walking
                 && p.task
                     .as_ref()
@@ -1211,6 +1218,7 @@ pub fn extract_live_snapshot(
         graves: graves_of(state, half_cm),
         sets: sets_of(state, half_cm),
         left_food: left_of(state, half_cm),
+        grounds: grounds_of(state, half_cm),
         hunt: HuntSnap::of(state, half_cm),
         fibre: Fibre::of(state, plants_seen),
         plant_changes,
@@ -1437,7 +1445,7 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Skins) => "Working on a skin",
         Some(TaskKind::Leaves) => "Picking leaves",
         Some(TaskKind::Lay) => "Laying leaves",
-        Some(TaskKind::Tidy) => "Stacking wood",
+        Some(TaskKind::Tidy) => "Tidying the camp",
         Some(TaskKind::Store) => "Storing nuts",
         Some(TaskKind::EatStore) => "Eating from store",
         Some(TaskKind::Carried) => "Being carried",
@@ -1470,6 +1478,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GoingHome) => "Going home",
         Some(ActionReason::Sleepy) => "Tired",
         Some(ActionReason::ByTheFire) => "Sitting by the fire",
+        Some(ActionReason::RestingAtHome) => "Resting at home",
         Some(ActionReason::WarmingUp) => "Warming up",
         Some(ActionReason::GoingHomeToWarmUp) => "Going home to warm up",
         Some(ActionReason::OutOfTheRain) => "Sheltering from the rain",
@@ -1629,6 +1638,9 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::TakingLeavesHome) => "Taking leaves home",
         Some(ActionReason::StackingWood) => "Stacking the wood lying about",
         Some(ActionReason::GoingToStackWood) => "Going to stack wood lying about",
+        Some(ActionReason::ClearingTheCamp) => "Clearing the ground round the fire",
+        Some(ActionReason::LayingALog) => "Laying a log to sit on by the fire",
+        Some(ActionReason::GoingToCare) => "Going to look after the camp",
         Some(ActionReason::MakingABed) => "Making a bed of leaves",
         Some(ActionReason::CoveringTheHut) => "Covering the shelter with leaves",
         Some(ActionReason::CuttingAPole) => "Cutting a pole for a spear",

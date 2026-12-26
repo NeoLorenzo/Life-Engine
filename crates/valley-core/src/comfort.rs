@@ -159,6 +159,22 @@ pub(crate) fn feel_the_night(
     person.comfort = Some((before + (felt - before) * slept.min(back) / back) as i32);
 }
 
+/// `id` sat up for `minutes`, on a log or on the bare ground. A log is as much better than the ground
+/// as a bed of leaves is for as long.
+pub(crate) fn feel_the_seat(state: &mut ValleyState, id: usize, minutes: i64, on_a_log: bool) {
+    let person = &mut state.foragers[id];
+    if let Some(felt) = person.comfort {
+        let change = LEAVES * 1_000 * minutes / (2 * NIGHTS * NIGHT_MINUTES);
+        let change = if on_a_log { change } else { -change };
+        person.comfort = Some((i64::from(felt) + change).clamp(0, FULL * 1_000) as i32);
+    }
+}
+
+/// What a log to sit on for `minutes` is worth to `person`, in thousandths of a minute of work.
+pub(crate) fn of_a_seat(config: &ValleyConfig, person: &Forager, minutes: i64) -> i64 {
+    worth(config, person, LEAVES * minutes / NIGHT_MINUTES)
+}
+
 /// Work a day, in thousandths of a minute, that `gain` more comfort is worth to someone. The less
 /// they have, the more it is worth, and people high in neuroticism feel it more.
 pub(crate) fn worth(config: &ValleyConfig, person: &Forager, gain: i64) -> i64 {

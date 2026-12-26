@@ -10,6 +10,7 @@ use crate::axes::{
 use crate::body::{energy_at_map, water_at_map, water_thresholds};
 use crate::burial::{begin_grave, dies, give_up, look_and_tell, take_up_the_dead, work_at_grave};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
+use crate::camp_care::{care_for, drop_leavings, is_care};
 use crate::carcass::{cut_up, cutting_left};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::clothes;
@@ -948,10 +949,8 @@ fn schedule_task(
         end = minute.0 + 1;
     }
     let cold = choice.kind == TaskKind::Sleep
-        || matches!(
-            choice.reason,
-            ActionReason::ByTheFire | ActionReason::WarmingUp
-        );
+        || choice.reason.sits_up()
+        || choice.reason == ActionReason::WarmingUp;
     let guest = |p: &Forager| fire_away_burns(&state.foragers, &state.groups, p).is_some();
     let guest = !at_hearth(&state.foragers[id]) && guest(&state.foragers[id]);
     if cold && !light && !fire_drowns(state, id) && state.foragers[id].group_id.is_none() && !guest
@@ -978,7 +977,8 @@ fn schedule_task(
         }
     }
 
-    let fire = fire_warms(&state.foragers, &state.groups, &state.foragers[id]);
+    let fire = fire_warms(&state.foragers, &state.groups, &state.foragers[id])
+        && choice.reason != ActionReason::RestingAtHome;
     let sheltered = state.sheltered_at(id);
     let warmth = warmth_at(light, fire, sheltered);
     let mut task = {
@@ -1305,7 +1305,9 @@ fn credit_task(
         let rate = i64::from(task.production_per_hour);
         lay_leaves(state, id, (rate * elapsed).div_euclid(60) as i32);
     }
-    if task.kind == TaskKind::Tidy {
+    if is_care(task.reason) {
+        care_for(state, id, task, elapsed, minute, events);
+    } else if task.kind == TaskKind::Tidy {
         let rate = i64::from(task.production_per_hour);
         stack_wood(state, id, (rate * elapsed).div_euclid(60) as i32);
     }
@@ -2175,6 +2177,7 @@ fn wake_up(
         (eaten.taken_kcal, eaten.taken)
     };
     count_eaten(&mut state.today.eaten, &eaten_lots);
+    drop_leavings(state, id, &eaten_lots, minute);
     // Nuts for the store are still in their shells, those picked to eat are not.
     if state.foragers[id].store_trip
         && (ended_task.as_ref()).is_none_or(|t| t.kind != TaskKind::Nuts)

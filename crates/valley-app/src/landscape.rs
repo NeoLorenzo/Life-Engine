@@ -7,6 +7,7 @@ use valley_core::routes::NavMap;
 use valley_core::terrain::{DIRT, STONE};
 
 use crate::camera::Camera;
+use crate::camp_care::GROUND_M;
 use crate::geometry::{SharedMesh, TERRAIN_FLOATS_PER_VERT};
 use crate::ground::Ground;
 use crate::season::visual_hash01;
@@ -326,7 +327,8 @@ pub fn ground_cover(
     nav: &NavMap,
     half_cm: f32,
     around: Vec2,
-    keep_clear: &[Vec2],
+    keep_clear: &[(Vec2, f32)],
+    bare: &[(Vec2, f32)],
 ) -> Vec<CoverPlant> {
     let mesh = &nav.mesh;
     let lo = ((around - Vec2::splat(COVER_RADIUS_M)) / COVER_SPACING_M).floor();
@@ -349,13 +351,12 @@ pub fn ground_cover(
             if mesh.area[t] != GROUND_AREA {
                 continue;
             }
-            // Worn ground round fires and doorways.
-            let worn = keep_clear
-                .iter()
-                .map(|c| c.distance_squared(p))
-                .fold(f32::INFINITY, f32::min)
-                .sqrt();
-            if worn < 3.0 + 5.0 * roll(3) {
+            // Beds, stores and the fire itself, and the ground round it so far as it is cleared.
+            let taken = |&(at, r): &(Vec2, f32)| at.distance(p) < r * (0.8 + 0.4 * roll(3));
+            let cleared = |&(at, share): &(Vec2, f32)| {
+                at.distance(p) < GROUND_M * (0.9 + 0.2 * roll(3)) && roll(7) < share
+            };
+            if keep_clear.iter().any(taken) || bare.iter().any(cleared) {
                 continue;
             }
             let ground = nav.ground.get(t).copied().unwrap_or(mesh.ground[t]);

@@ -49,7 +49,23 @@ pub struct EveningSoFar {
     pub alone: Option<Minute>,
     /// The fire they last went home from, and on what day.
     pub left: Option<(PointCm, i64)>,
+    /// Their place at the fire where they sit: ten go round it, and the next ten behind those.
+    pub place: Option<usize>,
+    /// When they sat down there, or last looked up.
+    pub sat: Minute,
+    /// Minutes they have sat on the bare ground at the fire they live by, since they last had a log.
+    pub bare_minutes: i64,
+    pub bare_at: Option<PointCm>,
 }
+
+/// Places in one ring round a fire.
+pub const PLACES: usize = 10;
+
+/// What a log is worth to someone who chooses where to sit, and what they lose beside somebody they
+/// do not know or behind the others, in thousandths of all the company they could want.
+const LOG: i64 = 300;
+const STRANGER: i64 = 100;
+const BEHIND: i64 = 1_000;
 
 /// What someone feels about going to sit with others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -165,7 +181,7 @@ pub(crate) fn evening_of(state: &ValleyState, id: usize, minute: Minute) -> Even
         .foragers
         .iter()
         .filter(|o| {
-            let sits = |r| matches!(r, ActionReason::ByTheFire | ActionReason::GoingToTheFire);
+            let sits = |r: ActionReason| r.sits_up() || r == ActionReason::GoingToTheFire;
             o.alive && o.id != id && o.task.as_ref().is_some_and(|t| sits(t.reason))
         })
         .collect();
@@ -207,7 +223,21 @@ pub(crate) fn evening_of(state: &ValleyState, id: usize, minute: Minute) -> Even
     let cold =
         config.weather && me.heat.owed > 0 && !crate::cooking::home_fire(state, id, minute).ready;
     let warmth = if cold { WARMTH } else { 0 };
-    let pull = |fire, camp| company(fire, camp) * outgoing / 1_000 * mood / 1_000 + warmth;
+    // The beds of a camp are away from its fire, so its people go to it for the warmth they miss.
+    let shivers = me.heat.unwarmed - i64::from(me.nature.rates.rest_kcal_per_hour.0);
+    let own = if config.weather && !cold {
+        WARMTH * shivers.clamp(0, SHIVERS) / SHIVERS
+    } else {
+        0
+    };
+    let pull = |fire, camp: Option<usize>| {
+        let own = if camp.is_some() && camp == me.group_id {
+            own
+        } else {
+            0
+        };
+        company(fire, camp) * outgoing / 1_000 * mood / 1_000 + warmth + own
+    };
 
     if let Some(&(fire, camp)) = fires
         .iter()
@@ -250,6 +280,9 @@ pub(crate) fn evening_of(state: &ValleyState, id: usize, minute: Minute) -> Even
 
 /// What a fire is worth to somebody who shivers without one: as much as all the company there could be.
 const WARMTH: i64 = 1_000;
+
+/// Food an hour lost to the cold at which the fire is worth that much.
+const SHIVERS: i64 = 60;
 
 /// What a kilometre in the dark takes away from the pleasure of company, in its thousandths, and
 /// what it takes to get up at all.
@@ -309,6 +342,68 @@ pub(crate) fn leave_talks(state: &mut ValleyState, id: usize, now: Option<PointC
     }
 }
 
+/// The place at `fire` that `id` likes best: beside those they like, and on a log if there is one.
+fn best_place(state: &ValleyState, id: usize, fire: PointCm) -> Option<usize> {
+    let me = &state.foragers[id];
+    let others: Vec<(usize, &Forager)> = sitting_at(state, fire)
+        .into_iter()
+        .filter(|&o| o != id)
+        .filter_map(|o| Some((state.foragers[o].evening.place?, &state.foragers[o])))
+        .collect();
+    let ground = crate::camp_care::ground_at(state, fire);
+    let likes = |place: usize| {
+        let row = place / PLACES;
+        let beside = [1, PLACES - 1].map(|step| row * PLACES + (place + step) % PLACES);
+        let company: i64 = others
+            .iter()
+            .filter(|(at, _)| beside.contains(at))
+            .map(|(_, o)| match worth_of(state, me, o) {
+                0 => -STRANGER,
+                worth => worth,
+            })
+            .sum();
+        let log = i64::from(ground.is_some_and(|g| g.seats(place))) * LOG;
+        company + log - row as i64 * BEHIND
+    };
+    // Whoever comes first to a bare fire sits down across from the way they came, or anywhere.
+    let first = id % PLACES;
+    (0..PLACES * (2 + others.len() / PLACES))
+        .filter(|place| others.iter().all(|(at, _)| at != place))
+        .max_by_key(|&place| {
+            (
+                likes(place),
+                (first + PLACES - place % PLACES) % PLACES,
+                place,
+            )
+        })
+}
+
+/// Settles how `id` sat at the fire `was` until now.
+fn settle_seat(state: &mut ValleyState, id: usize, was: Option<PointCm>, minute: Minute) {
+    let Some(fire) = was else {
+        return;
+    };
+    let person = &state.foragers[id];
+    let Some(place) = person.evening.place else {
+        return;
+    };
+    let on_a_log = crate::camp_care::ground_at(state, fire).is_some_and(|g| g.seats(place));
+    let minutes = (minute.0 - person.evening.sat.0).max(0);
+    let lives_there = crate::camp_care::fire_of(state, person) == fire;
+    crate::comfort::feel_the_seat(state, id, minutes, on_a_log);
+    let so_far = &mut state.foragers[id].evening;
+    so_far.sat = minute;
+    if lives_there {
+        if on_a_log || so_far.bare_at != Some(fire) {
+            so_far.bare_minutes = 0;
+            so_far.bare_at = Some(fire);
+        }
+        if !on_a_log {
+            so_far.bare_minutes += minutes;
+        }
+    }
+}
+
 /// `id` has turned to something else, or sat down again, having sat at the fire `was` before.
 pub(crate) fn settle_evening(
     state: &mut ValleyState,
@@ -317,6 +412,13 @@ pub(crate) fn settle_evening(
     minute: Minute,
 ) {
     let now = sits_at(state, id);
+    settle_seat(state, id, was, minute);
+    if now != was || state.foragers[id].evening.place.is_none() {
+        state.foragers[id].evening.place = None;
+        let place = now.and_then(|fire| best_place(state, id, fire));
+        let so_far = &mut state.foragers[id].evening;
+        (so_far.place, so_far.sat) = (place, minute);
+    }
     leave_talks(state, id, now);
     if was.is_none() && now.is_none() {
         return;

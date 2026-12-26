@@ -23,6 +23,7 @@ use valley_core::weather::SkyNews;
 
 use crate::badges::skill_icon;
 use crate::camera::Camera;
+use crate::camp_care::did_for_camp;
 use crate::evening::told_of;
 use crate::icons::Icon;
 use crate::season::crop_name;
@@ -540,7 +541,9 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::GoingToBuildATrap | R::BuildingATrap | R::CheckingTraps | R::SettingATrap => Icon::Trap,
         R::SkinningAHare => Icon::Hare,
         R::ScrapingASkin | R::SofteningASkin | R::MakingClothes(_) => Icon::Skin,
-        R::StackingWood | R::GoingToStackWood => Icon::Wood,
+        R::StackingWood | R::GoingToStackWood | R::LayingALog => Icon::Wood,
+        R::ClearingTheCamp | R::GoingToCare => Icon::Leaf,
+        R::RestingAtHome => Icon::Fire,
         R::GatheringLeaves | R::TakingLeavesHome | R::MakingABed | R::CoveringTheHut => Icon::Leaf,
         R::Building(what) | R::GoingHomeToBuild(what) | R::FetchingWoodToBuild(what) => {
             structure_icon(what)
@@ -787,6 +790,11 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             ];
             text.extend(from);
             told(skill_icon(e.skill), &[e.forager_id], text)
+        }
+        ValleyEvent::Care(e) => {
+            let icon = if e.log { Icon::Wood } else { Icon::Leaf };
+            let text = vec![who(e.forager_id), say(did_for_camp(e))];
+            told(icon, &[e.forager_id], text)
         }
         ValleyEvent::Told(e) => {
             let mut text = vec![who(e.forager_id), say(" told ")];
@@ -1093,6 +1101,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Sale(e) => e.minute,
         ValleyEvent::Skill(e) => e.minute,
         ValleyEvent::Told(e) => e.minute,
+        ValleyEvent::Care(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::FellIll(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,

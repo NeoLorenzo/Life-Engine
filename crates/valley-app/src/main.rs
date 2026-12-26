@@ -6,6 +6,7 @@
 mod badges;
 mod camera;
 mod camp;
+mod camp_care;
 mod cape;
 mod charts;
 mod deer;

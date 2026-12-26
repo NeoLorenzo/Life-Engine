@@ -3,8 +3,9 @@
 use std::f32::consts::TAU;
 
 use glam::Vec3;
+use valley_core::camp_care::ground_at;
 use valley_core::engine::{Forager, ValleyEvent, ValleyState};
-use valley_core::evenings::{sits_at, sitting_at};
+use valley_core::evenings::{PLACES, sits_at, sitting_at};
 use valley_core::tales::{Happening, Tale};
 use valley_core::tasks::TaskKind;
 use valley_core::units::Minute;
@@ -15,15 +16,17 @@ use crate::people::{Pose, pulse, resting};
 use crate::season::visual_hash01;
 
 /// From the middle of the fire to those who sit round it, and to those behind them.
-const RING_M: f32 = 1.65;
+pub const RING_M: f32 = 1.65;
 const ROW_M: f32 = 0.95;
-/// Places in the first ring.
-const PLACES: usize = 10;
 
 /// Someone who sits at a fire of an evening.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sitting {
     pub role: Role,
+    /// Their place round the fire.
+    pub place: usize,
+    /// They sit on a log.
+    pub on_a_log: bool,
     /// Who is talking, unless it is they.
     pub teller: Option<usize>,
     /// How far they turn their head to whoever that is.
@@ -107,8 +110,11 @@ impl Sitting {
             Some(t) if t.listeners.contains(&p.id) => hearing(t.tale.what),
             _ => Role::Quiet,
         };
+        let place = p.evening.place.unwrap_or(0);
         Some(Self {
             role,
+            place,
+            on_a_log: ground_at(state, fire).is_some_and(|g| g.seats(place)),
             teller: talk.map(|t| t.teller).filter(|&t| t != p.id),
             look: 0.0,
             company: sitting_at(state, fire).len() > 1,
@@ -123,11 +129,10 @@ impl Sitting {
     }
 }
 
-/// Place `k` at a fire: first across from each other, then in between, then behind.
+/// Place `k` at a fire: ten side by side round it, and the next ten behind those.
 pub fn seat(fire: Vec3, k: usize, id: usize) -> (Vec3, Vec3) {
-    const ORDER: [usize; PLACES] = [0, 5, 3, 8, 1, 6, 4, 9, 2, 7];
     let row = k / PLACES;
-    let place = ORDER[k % PLACES] as f32 + 0.5 * row as f32;
+    let place = (k % PLACES) as f32 + 0.5 * row as f32;
     // Nobody sits just so.
     let about = |salt: u32| visual_hash01((id as u32).wrapping_mul(7_919) ^ salt) - 0.5;
     let a = (place + 0.35 * about(17)) / PLACES as f32 * TAU;
@@ -373,8 +378,9 @@ mod tests {
                 assert!(at.distance(*other) > 0.6);
             }
         }
-        // Two sit across from each other.
-        assert!(seats[0].1.dot(seats[1].1) < -0.9);
+        // Those of places next to each other sit side by side.
+        assert!(seats[0].0.distance(seats[1].0) < 1.4);
+        assert!(seats[0].1.dot(seats[PLACES / 2].1) < -0.9);
     }
 
     #[test]
@@ -385,6 +391,8 @@ mod tests {
         assert!(look(Vec3::ZERO, Vec3::Z, Vec3::new(-3.0, 0.0, 3.0)) < -0.7);
         let laughs = Sitting {
             role: Role::Laughs,
+            place: 0,
+            on_a_log: false,
             teller: Some(9),
             look: 0.4,
             company: true,

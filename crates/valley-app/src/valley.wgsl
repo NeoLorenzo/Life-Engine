@@ -15,7 +15,7 @@ struct SceneUniforms {
     target_pos: vec4<f32>,     // xyz = camera target, w = camera distance
     leaf: vec4<f32>,           // xyz = deciduous leaf rgb, w = share of leaves out
     misc: vec4<f32>,           // number of camps, shadow strength, shadow texel (m), valley half size (m)
-    camps: array<vec4<f32>, 32>, // xyz = hearth, w = camp radius
+    camps: array<vec4<f32>, 32>, // xz = fire, y = how bare its ground is, w = radius of that
     bush_leaf: array<vec4<f32>, 2>, // hazel, bilberry: xyz = leaf rgb, w = 1 in fruit
     weather: vec4<f32>,        // cloud 0..1, rain and snowfall in mm an hour, wet ground 0..1
     snow: vec4<f32>,           // m of snow low down and high up, and the heights (m) of those
@@ -283,12 +283,14 @@ fn ground_albedo(p: vec2<f32>, paint: vec3<f32>, n: vec3<f32>, near: f32) -> vec
     let lichen = mix(rock, vec3<f32>(0.44, 0.45, 0.34), smoothstep(0.45, 0.7, fbm(p / 3.0)));
     c = mix(c, lichen, stone * 0.85);
 
-    // Ground worn bare round the hearths.
+    // Ground cleared and worn bare round the fires.
     let count = i32(u.misc.x + 0.5);
     for (var i = 0; i < count; i = i + 1) {
         let camp = u.camps[i];
-        let d = distance(p, camp.xz) + (mid - 0.5) * 7.0 + (fine - 0.5) * 2.5;
-        let worn = 1.0 - smoothstep(camp.w * 0.25, camp.w * 0.95, d);
+        let d = distance(p, camp.xz) + (mid - 0.5) * 1.6 + (fine - 0.5) * 1.2;
+        // Half bare ground is bare in patches.
+        let patchy = smoothstep(fine - 0.35, fine + 0.15, camp.y * 1.4 - 0.25);
+        let worn = (1.0 - smoothstep(camp.w * 0.75, camp.w * 1.1, d)) * patchy;
         c = mix(c, vec3<f32>(0.44, 0.37, 0.27), worn * 0.85);
     }
     return c * (0.86 + 0.20 * fine + 0.12 * (grain - 0.5) + 0.10 * (broad - 0.5));
