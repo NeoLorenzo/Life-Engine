@@ -120,16 +120,20 @@ pub fn share_kcal(state: &ValleyState, id: usize) -> i64 {
 }
 
 /// Whose household `id` belongs to: their own and their partner's, else that of a parent at their
-/// hearth. Orphans at one hearth stay with the eldest, or with whoever took them in there.
+/// hearth. Orphans belong to whoever took them in, and until somebody has, to the eldest of them.
 fn keeper(state: &ValleyState, id: usize) -> usize {
     let people = &state.foragers;
     let mut at = id;
-    // Every step leads to somebody older, or to the grown-up who looks after an orphan.
+    // Every step leads to somebody older, or to the grown-up who raises an orphan.
     for _ in 0..people.len() {
         let p = &people[at];
         let here = |&o: &usize| people[o].alive && people[o].hearth == p.hearth;
         if let Some(partner) = p.partner_id.filter(here) {
             return at.min(partner);
+        }
+        if let Some(carer) = p.raised_by.filter(here) {
+            at = carer;
+            continue;
         }
         let parents = [p.mother_id, p.father_id];
         if parents == [None, None] {
@@ -141,6 +145,7 @@ fn keeper(state: &ValleyState, id: usize) -> usize {
             for o in people {
                 if o.alive
                     && o.hearth == p.hearth
+                    && o.raised_by.is_none()
                     && (o.birth_minute, o.id) < (p.birth_minute, p.id)
                     && (shares(o.mother_id, p.mother_id) || shares(o.father_id, p.father_id))
                     && best_sib.is_none_or(|b| (o.birth_minute, o.id) < b)
@@ -148,11 +153,7 @@ fn keeper(state: &ValleyState, id: usize) -> usize {
                     best_sib = Some((o.birth_minute, o.id));
                 }
             }
-            best_sib.map(|(_, oid)| oid).or_else(|| {
-                let orphan = p.nature.work_per_mille.0 < 1_000
-                    && !parents.into_iter().flatten().any(|o| people[o].alive);
-                orphan.then(|| state.guardian_of(p)).flatten().filter(here)
-            })
+            best_sib.map(|(_, oid)| oid)
         });
         match next {
             Some(next) => at = next,

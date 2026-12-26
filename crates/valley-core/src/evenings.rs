@@ -227,7 +227,7 @@ pub(crate) fn evening_of(state: &ValleyState, id: usize, minute: Minute) -> Even
     }
     let child = me.nature.work_per_mille.0 < 1_000;
     let with_parent = |fire: PointCm| {
-        [me.mother_id, me.father_id]
+        [me.mother_id, me.father_id, me.raised_by]
             .into_iter()
             .flatten()
             .any(|p| state.foragers[p].position == fire && state.foragers[p].alive)

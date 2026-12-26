@@ -572,6 +572,25 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
                 format!("person {} lives apart from their household", person.id),
             ));
         }
+        if person.alive
+            && let Some(by) = person.raised_by
+        {
+            let carer = &state.foragers[by];
+            let parents = person.family().parents().into_iter().flatten();
+            if by == person.id
+                || !carer.alive
+                || carer.nature.work_per_mille.0 < 1_000
+                || carer.hearth != person.hearth
+                || person.nature.work_per_mille.0 >= 1_000
+                || person.partner_id.is_some()
+                || parents.into_iter().any(|p| state.foragers[p].alive)
+            {
+                violations.push(InvariantViolation::new(
+                    InvariantKind::GenerationConsistency,
+                    format!("person {} cannot be raised by person {by}", person.id),
+                ));
+            }
+        }
         if person.alive && !person.store.is_empty() && person.store_at != person.hearth {
             violations.push(InvariantViolation::new(
                 InvariantKind::StructuralBounds,
@@ -770,9 +789,15 @@ pub fn check_interval_invariants(
         match event {
             ValleyEvent::Fed(fed) => {
                 let child = after.foragers.get(fed.forager_id);
+                // Only a motherless baby gets milk from another, who has borne a child herself.
+                let other_nurse = |c: &Forager| {
+                    let bore = |o: &Forager| o.mother_id == Some(fed.mother_id);
+                    c.mother_id.is_some_and(|m| !after.foragers[m].alive)
+                        && after.foragers.iter().any(bore)
+                };
                 if fed.kcal < Kcal::ZERO
                     || fed.water_ml < Ml::ZERO
-                    || child.is_none_or(|c| c.mother_id != Some(fed.mother_id))
+                    || child.is_none_or(|c| c.mother_id != Some(fed.mother_id) && !other_nurse(c))
                     || fed.forager_id == fed.mother_id
                 {
                     violations.push(InvariantViolation::new(

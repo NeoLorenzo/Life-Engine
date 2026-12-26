@@ -141,6 +141,11 @@ fn cares(state: &ValleyState, id: usize, dead: &Dead, minutes: i64) -> bool {
     )
 }
 
+/// Whether `id` knows that `person` has died.
+pub(crate) fn knows_dead(state: &ValleyState, id: usize, person: usize) -> bool {
+    (state.dead.iter()).any(|d| d.person == person && d.known_since(id).is_some())
+}
+
 /// Everyone who is there sees that `id` has died.
 pub(crate) fn dies(state: &mut ValleyState, id: usize, partner: Option<usize>, minute: Minute) {
     let at = state.foragers[id].position;

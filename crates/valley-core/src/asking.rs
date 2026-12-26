@@ -6,11 +6,13 @@ use crate::calendar::{day_of, dusk_minute, is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
 use crate::engine::{Forager, ValleyEvent, ValleyState, ValleyWorkspace};
 use crate::food::carried_kcal;
+use crate::forager::in_range;
 use crate::geometry::distance;
 use crate::homes::{self, MovePlan};
 use crate::kin::{can_walk, closeness};
 use crate::mesh::{GroundMesh, mesh_height};
 use crate::nature::{Personality, trait_factor};
+use crate::orphans::left_alone;
 use crate::stores::store_kcal;
 use crate::tasks::TaskKind;
 use crate::ties::{NO_TIE, Tie, put_tie, tie_of};
@@ -74,6 +76,8 @@ pub struct HelpNear {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PleaNews {
     SetOut,
+    /// A child left alone sets out to find somebody to raise them.
+    SetOutAlone,
     /// `at_once` if they live there from now on, and do not go home for others first.
     TakenIn {
         host_id: usize,
@@ -117,8 +121,7 @@ fn plight(state: &ValleyState, id: usize, minute: Minute) -> (i64, bool) {
     children.chain([of(id)]).max().expect("themselves at least")
 }
 
-/// Whether hunger drives `id` to others: it has grown past what they put up with, their reserves
-/// are falling, and there is less than a day's food at home.
+/// Whether hunger drives `id` to others.
 pub(crate) fn driven(state: &ValleyState, id: usize, minute: Minute) -> bool {
     let p = &state.foragers[id];
     if !p.alive
@@ -127,8 +130,17 @@ pub(crate) fn driven(state: &ValleyState, id: usize, minute: Minute) -> bool {
         || p.nature.work_per_mille.0 < 1_000
         || !homes::grown(state, id)
         || !can_walk(&state.config, p)
-        || carried_kcal(&p.carried) > 0
     {
+        return false;
+    }
+    in_need(state, id, minute)
+}
+
+/// Whether the hunger of `id` and of those they provide for has grown past what they put up with,
+/// with their reserves falling, no food in hand and less than a day's at home.
+pub(crate) fn in_need(state: &ValleyState, id: usize, minute: Minute) -> bool {
+    let p = &state.foragers[id];
+    if carried_kcal(&p.carried) > 0 {
         return false;
     }
     let (hunger, falling) = plight(state, id, minute);
@@ -165,7 +177,8 @@ pub(crate) fn turned_away_lately(config: &ValleyConfig, person: &Forager, minute
 }
 
 /// Where `id` could go for help now: the camps they know of, or else where they last saw somebody.
-/// Someone who only just came to live with others goes nowhere.
+/// Someone who only just came to live with others goes nowhere. Children left alone do not wait for
+/// hunger, and go no further than they may at their age.
 pub(crate) fn help_near(state: &ValleyState, id: usize, minute: Minute) -> Vec<HelpNear> {
     let person = &state.foragers[id];
     let stay = i64::from(state.config.guest_days);
@@ -174,7 +187,7 @@ pub(crate) fn help_near(state: &ValleyState, id: usize, minute: Minute) -> Vec<H
         || !is_daylight(&state.config, minute)
         || minute_of_day(minute) < SETS_OUT_FROM
         || person.plea.is_some()
-        || !driven(state, id, minute)
+        || !(driven(state, id, minute) || left_alone(state, id))
     {
         return Vec::new();
     }
@@ -182,7 +195,12 @@ pub(crate) fn help_near(state: &ValleyState, id: usize, minute: Minute) -> Vec<H
     let today = day_of(minute);
     // Whom they hold something against they would rather not ask, until they are starving.
     let (hunger, _) = plight(state, id, minute);
-    let endured = endures(config, &person.nature.traits);
+    let child = person.nature.work_per_mille.0 < 1_000;
+    let endured = if child {
+        0
+    } else {
+        endures(config, &person.nature.traits)
+    };
     let bears_asking = |others: &[usize]| {
         let held: i64 = others
             .iter()
@@ -205,6 +223,7 @@ pub(crate) fn help_near(state: &ValleyState, id: usize, minute: Minute) -> Vec<H
         .iter()
         .filter(|&&gid| person.group_id != Some(gid))
         .filter(|&&gid| state.groups[gid].dissolved_minute.is_none())
+        .filter(|&&gid| in_range(person, state.groups[gid].flag))
         .filter(|&&gid| !tried(config, person, Host::Camp(gid), today))
         .filter_map(|&gid| {
             let known = homes::known_in(state, id, gid);
@@ -239,7 +258,7 @@ pub(crate) fn help_near(state: &ValleyState, id: usize, minute: Minute) -> Vec<H
     .filter_map(|(o, _)| {
         Some(HelpNear {
             host: Host::Person(o),
-            at: person.memory.met_position[o]?,
+            at: person.memory.met_position[o].filter(|&at| in_range(person, at))?,
             liking: liking(vec![o]),
         })
     })
@@ -305,9 +324,9 @@ fn hear_of_camps(
     }
 }
 
-/// Whether `host` takes `id` in: their goodwill, by nature, by what they shared and by blood, must
-/// outweigh what is owed them, what they hold against `id`, and their own hunger.
-fn takes_in(state: &ValleyState, host: usize, id: usize) -> bool {
+/// Minutes of goodwill `host` has for taking `id` in: what they feel by nature, by what they shared
+/// and by blood, less what is owed them, what they hold against `id`, and their own hunger.
+pub(crate) fn goodwill(state: &ValleyState, host: usize, id: usize) -> i64 {
     let config = &state.config;
     let (them, me) = (&state.foragers[host], &state.foragers[id]);
     let tie = them.ties.get(&id).copied().unwrap_or(NO_TIE);
@@ -317,7 +336,21 @@ fn takes_in(state: &ValleyState, host: usize, id: usize) -> bool {
     let shared = tie.familiarity * i64::from(config.trust_per_mille.0) / 1_000;
     let good = (shared + welcome) * kind / 1_000 + config.kin_goodwill_minutes.0 * kin / 1_000;
     let strain = welcome * (500 + them.hunger_per_mille(config)) / 1_000;
-    good >= tie.credit.max(0) + tie.grievance + strain
+    good - tie.credit.max(0) - tie.grievance - strain
+}
+
+/// `id` remembers that `host` turned them away today, and holds it against them.
+pub(crate) fn turned_down(state: &mut ValleyState, id: usize, host: usize, today: i64) {
+    let grievance = state.config.refusal_grievance_minutes.0;
+    let cap = state.config.ties_remembered as usize;
+    let person = &mut state.foragers[id];
+    person.turned_away.insert(Host::Person(host), today);
+    let held = tie_of(&person.ties, host);
+    let tie = Tie {
+        grievance: held.grievance + grievance,
+        ..held
+    };
+    put_tie(&mut person.ties, cap, host, tie);
 }
 
 /// What came of asking.
@@ -343,7 +376,7 @@ pub(crate) fn ask_for_a_place(
     if state.foragers[id].move_to.is_some() || state.foragers[id].on_the_move {
         state.foragers[id].plea = None;
     }
-    if state.foragers[id].plea.is_none() && !driven(state, id, minute) {
+    if state.foragers[id].plea.is_none() && !driven(state, id, minute) && !left_alone(state, id) {
         return Asked::default();
     }
     look_for_fires(state, id, minute);
@@ -358,8 +391,11 @@ pub(crate) fn ask_for_a_place(
         }));
     };
     let me = &state.foragers[id];
+    // Children do not ask for a place as guests, but for somebody to raise them.
+    let asks = me.nature.work_per_mille.0 >= 1_000;
     let mut hosts: Vec<(i64, i64, usize, usize)> = near
         .iter()
+        .filter(|_| asks)
         .filter_map(|&o| {
             let p = &state.foragers[o];
             let gid = p.group_id.filter(|&gid| me.group_id != Some(gid))?;
@@ -375,7 +411,7 @@ pub(crate) fn ask_for_a_place(
         .collect();
     hosts.sort_unstable();
     for (_, _, host, gid) in hosts {
-        if takes_in(state, host, id) {
+        if goodwill(state, host, id) >= 0 {
             let plan = MovePlan {
                 proposer: id,
                 day: today + 1,
@@ -397,16 +433,7 @@ pub(crate) fn ask_for_a_place(
                 rehomed,
             };
         }
-        let grievance = state.config.refusal_grievance_minutes.0;
-        let cap = state.config.ties_remembered as usize;
-        let person = &mut state.foragers[id];
-        person.turned_away.insert(Host::Person(host), today);
-        let held = tie_of(&person.ties, host);
-        let tie = Tie {
-            grievance: held.grievance + grievance,
-            ..held
-        };
-        put_tie(&mut person.ties, cap, host, tie);
+        turned_down(state, id, host, today);
         tell(events, Some(gid), PleaNews::Refused { host_id: host });
     }
 

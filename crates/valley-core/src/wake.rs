@@ -61,7 +61,7 @@ use crate::huts::{
 };
 use crate::kin::{
     are_kin_foragers, can_walk, carrier_of, children_at_home, closeness, fire_warms, is_carried,
-    lives_with_parent,
+    lives_with_parent, needs_raising,
 };
 use crate::leaves::{bedding_of, drop_leaves, lay_leaves, leaf_load, leaves_of_a_tree, night_rate};
 use crate::left_food::{leave_stores_behind, load_up, take_back};
@@ -71,7 +71,8 @@ use crate::mushrooms::{dies_of_it, eat_mushrooms};
 use crate::nets::{
     fished_at, look_at_spot, notice_sets, pass_on_sets, saw_ducks, spell_minutes, work_on_sets,
 };
-use crate::nursing::{feed_children, milk_only, wants_feed};
+use crate::nursing::{feed_children, milk_only, nurse_wanted};
+use crate::orphans::ask_to_be_raised;
 use crate::perception::{
     GroupFlag, ObservationContext, for_each_person_in_chunk, observe_at_scratch,
     schedule_arrivals_scratch,
@@ -505,7 +506,11 @@ fn schedule_task(
                         Host::Camp(gid) => Some(gid),
                         Host::Person(_) => None,
                     },
-                    news: PleaNews::SetOut,
+                    news: if state.foragers[id].nature.work_per_mille.0 >= 1_000 {
+                        PleaNews::SetOut
+                    } else {
+                        PleaNews::SetOutAlone
+                    },
                 }));
             }
             if matches!(
@@ -2074,6 +2079,9 @@ fn wake_up(
             state.foragers[pid].partner_id = None;
         }
         leave_home_to_family(state, id, partner, minute);
+        for child in &mut state.foragers {
+            child.raised_by = child.raised_by.filter(|&by| by != id);
+        }
         dies(state, id, partner, minute);
         leave_places(state, minute, &mut events);
         events.push(ValleyEvent::Death(DeathEvent {
@@ -2088,7 +2096,8 @@ fn wake_up(
             .foragers
             .iter()
             .filter(|c| {
-                c.mother_id == Some(id)
+                // Whoever nurses a motherless baby may be the one who died.
+                c.mother_id.is_some_and(|m| !state.foragers[m].alive)
                     && c.alive
                     && c.task.is_none()
                     && c.last_wake_minute == minute
@@ -2263,9 +2272,8 @@ fn wake_up(
         state.foragers[id].trip_wood = Kg::ZERO;
     }
 
-    if wants_feed(state, &state.foragers[id], minute) {
-        let mother_id = state.foragers[id].mother_id.expect("wants_feed has mother");
-        address(state, mother_id, minute);
+    if let Some(nurse) = nurse_wanted(state, &state.foragers[id], minute) {
+        address(state, nurse, minute);
         state.foragers[id].hungry = was_hungry;
         state.foragers[id].thirsty = was_thirsty;
         return events;
@@ -2342,7 +2350,12 @@ fn wake_up(
     let meeting =
         if state.foragers[id].group_id.is_none() && !state.foragers[id].settled && !asks_first {
             let mut members = state.social_members();
-            let lives_fn = |pid: usize| lives_with_parent(&state.foragers, &state.foragers[pid]);
+            // Orphans nobody raises neither found nor join a camp: they ask to be taken in, and
+            // brothers and sisters stay at one hearth until then.
+            let lives_fn = |pid: usize| {
+                let person = &state.foragers[pid];
+                lives_with_parent(&state.foragers, person) || needs_raising(&state.foragers, person)
+            };
             let children_fn = |pid: usize| children_at_home(&state.foragers, &state.foragers[pid]);
             let ws_cell = core::cell::RefCell::new(&mut *workspace);
             let route_fn = |pid: usize, target: PointCm| {
@@ -2411,6 +2424,7 @@ fn wake_up(
         }
     }
 
+    rehomed |= ask_to_be_raised(state, id, minute, &seen_people, &mut events);
     let place = ask_for_a_place(state, id, minute, &seen_people, workspace, &mut events);
     rehomed |= place.rehomed;
     rehomed |= move_in_with_partner(state, id, minute);
@@ -2557,6 +2571,12 @@ fn wake_up(
                     },
                 );
                 state.apply_tie_day_totals(tie_day);
+                // Whoever has a partner is nobody's child any more.
+                for ev in &paired {
+                    for who in [ev.forager_id, ev.other_id] {
+                        state.foragers[who].raised_by = None;
+                    }
+                }
                 if record {
                     for ev in paired {
                         events.push(ValleyEvent::Paired(ev));
@@ -2613,7 +2633,7 @@ fn wake_up(
             .map(|&pid| {
                 let wt = wood_target(state, pid);
                 if pid != id {
-                    let spare = state.spare_store_kcal(pid);
+                    let spare = state.spare_store_kcal(pid, id);
                     let feeds = state.provided_children(pid, minute).contains(&id);
                     let first = feeds && state.family_need(pid, minute).1;
                     (wt, spare, feeds, first, 0, false)

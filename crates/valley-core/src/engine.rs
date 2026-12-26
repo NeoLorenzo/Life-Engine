@@ -34,7 +34,7 @@ use crate::huts::{
     AbandonEvent, BetterEvent, FallEvent, Help, HelpEvent, HelpPaidEvent, Hut, Tier, hut_over,
     roof_of,
 };
-use crate::kin::{Family, can_walk, carrier_of, is_carried, relatedness_of};
+use crate::kin::{Family, can_walk, carrier_of, is_carried};
 use crate::layout::{
     LayoutError, Talents, ValleyLayout, draw_birth_minutes, draw_natures, draw_talents,
     generate_land, settle_land,
@@ -268,6 +268,7 @@ pub enum ValleyEvent {
     GroupDissolved(DissolveEvent),
     Moved(crate::homes::MovedEvent),
     Plea(crate::asking::PleaEvent),
+    TookIn(crate::orphans::TookInEvent),
     Fire(FireEvent),
     FireTend(FireTendEvent),
     FeedFire(FeedEvent),
@@ -340,6 +341,7 @@ impl ValleyEvent {
             Self::GroupJoined(e) => Some(e.forager_id),
             Self::Moved(e) => Some(e.proposer),
             Self::Plea(e) => Some(e.forager_id),
+            Self::TookIn(e) => Some(e.child),
             Self::FireTend(e) => Some(e.forager_id),
             Self::FeedFire(e) => Some(e.forager_id),
             Self::Cooked(e) => Some(e.forager_id),
@@ -650,8 +652,12 @@ pub struct Forager {
     /// at home.
     pub household: usize,
     pub partner_id: Option<usize>,
+    /// Who took them in after both their parents had died.
+    pub raised_by: Option<usize>,
     pub pregnancy: Option<Pregnancy>,
     pub last_fed_minute: i64,
+    /// Who last gave them milk.
+    pub nursed_by: Option<usize>,
     pub child_kg: Kg,
     pub water_deficit_ml: Ml,
     pub water_base_remainder: i64,
@@ -1147,11 +1153,9 @@ impl ValleyState {
         let p = &self.foragers[id];
         let young = p.nature.work_per_mille.0 < 1_000;
         let parents = [p.mother_id, p.father_id].into_iter().filter(|_| young);
-        let orphan = young && !parents.clone().flatten().any(|o| self.foragers[o].alive);
-        let guardian = orphan.then(|| self.guardian_of(p)).flatten();
         let mut out: Vec<usize> = Vec::new();
         out.extend(Some(p.household).filter(|&home| home != id));
-        for oid in [p.partner_id, guardian]
+        for oid in [p.partner_id, p.raised_by]
             .into_iter()
             .chain(parents)
             .flatten()
@@ -1167,7 +1171,7 @@ impl ValleyState {
     }
 
     /// The children `id` feeds: those at home with them who eat solid food and cannot yet provide
-    /// for themselves, and orphans in the same camp who have nobody closer.
+    /// for themselves, and the orphans they took in.
     pub fn provided_children(&self, id: usize, minute: Minute) -> Vec<usize> {
         let p = &self.foragers[id];
         if !p.alive || p.nature.work_per_mille.0 < 1_000 {
@@ -1186,29 +1190,10 @@ impl ValleyState {
                 if parents.clone().any(|pid| self.foragers[pid].alive) {
                     return parents.clone().any(|pid| pid == id) && p.hearth == c.hearth;
                 }
-                self.guardian_of(c) == Some(id)
+                c.raised_by == Some(id)
             })
             .map(|c| c.id)
             .collect()
-    }
-
-    /// The grown-up in an orphan's camp who takes them in: the closest relative, and among equals
-    /// the one the child knows best.
-    pub(crate) fn guardian_of(&self, child: &Forager) -> Option<usize> {
-        self.foragers
-            .iter()
-            .filter(|o| {
-                o.alive
-                    && o.nature.work_per_mille.0 >= 1_000
-                    && (o.hearth == child.hearth
-                        || (child.group_id.is_some() && o.group_id == child.group_id))
-            })
-            .max_by_key(|o| {
-                let known = child.ties.get(&o.id).map_or(0, |t| t.familiarity);
-                let kin = relatedness_of(&self.foragers, o, child);
-                (kin, known, std::cmp::Reverse(o.id))
-            })
-            .map(|o| o.id)
     }
 
     /// Food `id` sets out to bring the children they feed, and whether those come first. A child
@@ -1243,7 +1228,7 @@ impl ValleyState {
             let feeds = if mother_alive || father_alive {
                 (c.mother_id == Some(id) || c.father_id == Some(id)) && p.hearth == c.hearth
             } else {
-                self.guardian_of(c) == Some(id)
+                c.raised_by == Some(id)
             };
             if !feeds {
                 continue;
@@ -1282,8 +1267,8 @@ impl ValleyState {
             })
     }
 
-    /// A motherless child past milk whom `id` carries and must see to: one left somewhere out of
-    /// reach to fetch (`false`), or one within reach who needs water (`true`). A living mother
+    /// A motherless child whom `id` carries, or would take in, and must see to: one left somewhere
+    /// out of reach to fetch (`false`), or one within reach who needs water (`true`). A living mother
     /// keeps her children by her and gives them milk.
     fn child_errand(&self, id: usize, minute: Minute) -> Option<(PointCm, bool)> {
         let person = &self.foragers[id];
@@ -1293,14 +1278,16 @@ impl ValleyState {
             .filter(|c| {
                 c.alive
                     && !can_walk(&self.config, c)
-                    && !milk_only(&self.config, c, minute)
                     && c.mother_id.is_none_or(|m| !self.foragers[m].alive)
                     && c.nature.weight_kg.0 <= person.nature.load_capacity_kg.0
-                    && carrier_of(&self.config, &self.foragers, c) == Some(id)
+                    && (carrier_of(&self.config, &self.foragers, c) == Some(id)
+                        || crate::orphans::fetches(self, id, c, minute))
             })
             .find_map(|c| {
                 let near = distance_sq(c.position, person.position) <= (talk * talk) as u64;
-                let wanted = c.thirsty || (!near && c.position != person.hearth);
+                // Water is no use to a baby that lives on milk.
+                let thirsty = c.thirsty && !milk_only(&self.config, c, minute);
+                let wanted = thirsty || (!near && c.position != person.hearth);
                 wanted.then_some((c.position, near))
             })
     }
@@ -1311,10 +1298,6 @@ impl ValleyState {
         let young = p.nature.work_per_mille.0 < 1_000;
         let mother = if young { p.mother_id } else { None };
         let father = if young { p.father_id } else { None };
-        let orphan = young
-            && !mother.is_some_and(|o| self.foragers[o].alive)
-            && !father.is_some_and(|o| self.foragers[o].alive);
-        let guardian = orphan.then(|| self.guardian_of(p)).flatten();
         let mut seen = [usize::MAX; 5];
         let mut len = 0usize;
         let mut total = 0i64;
@@ -1323,7 +1306,7 @@ impl ValleyState {
             len += 1;
             total += store_kcal(&self.foragers[p.household].store);
         }
-        for oid in [p.partner_id, guardian, mother, father]
+        for oid in [p.partner_id, p.raised_by, mother, father]
             .into_iter()
             .flatten()
         {
@@ -1343,15 +1326,25 @@ impl ValleyState {
         total
     }
 
-    /// What `id` could hand over from their store: what it holds beyond `store_keep_days` of
-    /// their household's food, and only while they are at their hearth.
-    pub(crate) fn spare_store_kcal(&self, id: usize) -> i64 {
+    /// What `id` could hand `asker` from their store: what it holds beyond `store_keep_days` of
+    /// their household's food, and only while they are at their hearth. For a child they keep back
+    /// less, the hungrier it is than the worst off of the household.
+    pub(crate) fn spare_store_kcal(&self, id: usize, asker: usize) -> i64 {
         let p = &self.foragers[id];
         if !p.alive || p.position != p.hearth || p.store.is_empty() {
             return 0;
         }
+        let child = &self.foragers[asker];
+        let hungrier = if child.nature.work_per_mille.0 < 1_000 {
+            let own = crate::household::members(self, id).map(|m| m.id);
+            let own = crate::asking::hunger_of(self, own);
+            (child.hunger_per_mille(&self.config) - own).clamp(0, 1_000)
+        } else {
+            0
+        };
         let day = crate::household::day_need_kcal(self, id);
-        (store_kcal(&p.store) - day * i64::from(self.config.store_keep_days)).max(0)
+        let kept = day * i64::from(self.config.store_keep_days) * (1_000 - hungrier) / 1_000;
+        (store_kcal(&p.store) - kept).max(0)
     }
 
     /// Whether `id` is at home under a roof.

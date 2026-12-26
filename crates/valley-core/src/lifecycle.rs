@@ -139,8 +139,10 @@ pub fn new_person(
         father_id: p.father_id,
         household: p.id,
         partner_id: None,
+        raised_by: None,
         pregnancy: None,
         last_fed_minute: -1,
+        nursed_by: None,
         sleep_pressure: crate::sleep::rested(),
         short_of_sleep: false,
         child_kg: Kg::ZERO,
@@ -584,6 +586,10 @@ pub fn lifecycle(
             continue;
         }
         set_nature(&mut state.foragers[id], next, minute);
+        if next.work_per_mille.0 >= 1_000 {
+            // They are grown, and nobody's child any more.
+            state.foragers[id].raised_by = None;
+        }
         address(state, id);
     }
 

@@ -130,7 +130,7 @@ fn household_of(state: &ValleyState, id: usize) -> Household {
     let young = state
         .foragers
         .iter()
-        .filter(|c| c.alive && !grown(state, c.id))
+        .filter(|c| c.alive && (!grown(state, c.id) || c.raised_by.is_some()))
         .filter(|c| c.group_id == me.group_id)
         .filter(|c| {
             let parents = [c.mother_id, c.father_id].into_iter().flatten();
@@ -141,10 +141,9 @@ fn household_of(state: &ValleyState, id: usize) -> Household {
                     && (c.hearth == o.hearth || c.group_id.is_some())
             });
             // Children go with their mother, else their father, else whoever took them in.
-            match near.next() {
-                Some(parent) => heads.contains(&parent),
-                None => state.guardian_of(c).is_some_and(|g| heads.contains(&g)),
-            }
+            near.next()
+                .or(c.raised_by)
+                .is_some_and(|with| heads.contains(&with))
         })
         .map(|c| c.id)
         .collect();
@@ -158,6 +157,7 @@ fn households(state: &ValleyState, group_id: usize) -> Vec<Household> {
         if p.alive
             && p.group_id == Some(group_id)
             && grown(state, p.id)
+            && p.raised_by.is_none()
             && !out.iter().any(|h| h.heads.contains(&p.id))
         {
             out.push(household_of(state, p.id));
@@ -1345,7 +1345,7 @@ fn pack_stocks(
 }
 
 /// Leaves the camp `id` belongs to and joins `to`.
-fn enter(state: &mut ValleyState, id: usize, to: Option<usize>, minute: Minute) {
+pub(crate) fn enter(state: &mut ValleyState, id: usize, to: Option<usize>, minute: Minute) {
     let person = &mut state.foragers[id];
     person.group_id = to;
     person.joined_minute = to.map(|_| minute);

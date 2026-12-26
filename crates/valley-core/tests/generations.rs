@@ -215,6 +215,9 @@ fn carrier_priority_and_non_walker_task_work() {
     assert_eq!(carrier_of(&s.config, &s.foragers, &s.foragers[baby]), None);
     // Make person 2 the mother of mother 0 (grandmother of baby).
     s.foragers[0].mother_id = Some(aunt);
+    // A relative carries them only once they have taken them in.
+    assert_eq!(carrier_of(&s.config, &s.foragers, &s.foragers[baby]), None);
+    s.foragers[baby].raised_by = Some(aunt);
     assert_eq!(
         carrier_of(&s.config, &s.foragers, &s.foragers[baby]),
         Some(aunt)
@@ -844,7 +847,7 @@ fn a_starving_parent_eats_first() {
 }
 
 #[test]
-fn an_orphan_is_fed_by_the_campmate_they_know_best() {
+fn an_orphan_is_fed_by_the_campmate_who_took_them_in() {
     let mut s = family(4, 10 * 60);
     let child = spawn_child(&mut s, 0, 1, 5_000);
     for id in 0..s.foragers.len() {
@@ -855,11 +858,8 @@ fn an_orphan_is_fed_by_the_campmate_they_know_best() {
     for parent in [0, 1] {
         s.foragers[parent].alive = false;
     }
-    let known = Tie {
-        familiarity: 500,
-        ..NO_TIE
-    };
-    put_tie(&mut s.foragers[child].ties, 150, 3, known);
+    assert!(s.provided_children(3, s.minute).is_empty());
+    s.foragers[child].raised_by = Some(3);
     assert_eq!(s.provided_children(3, s.minute), [child]);
     assert!(s.provided_children(2, s.minute).is_empty());
 

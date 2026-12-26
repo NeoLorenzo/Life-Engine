@@ -238,6 +238,15 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
                         say(" for help"),
                     ],
                 ),
+                PleaNews::SetOutAlone => (
+                    Icon::Walk,
+                    vec![
+                        me(),
+                        say(" has nobody left and went to ask "),
+                        there,
+                        say(" for a home"),
+                    ],
+                ),
                 PleaNews::TakenIn { host_id, .. } => (
                     Icon::Join,
                     vec![
@@ -277,6 +286,22 @@ fn big_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent) -
                 text,
                 camps: vec![e.group_id],
                 forager_id: Some(e.forager_id),
+                at: None,
+            }
+        }
+        ValleyEvent::TookIn(e) => {
+            let child = &state.foragers[e.child];
+            let mut text = vec![who(e.by), say(" took in ")];
+            // Children are known by their mother.
+            if let Some(mother) = child.mother_id {
+                text.extend([who(mother), say("'s child ")]);
+            }
+            text.push(who(e.child));
+            Told {
+                icon: Icon::Join,
+                text,
+                camps: vec![e.group_id],
+                forager_id: Some(e.child),
                 at: None,
             }
         }
@@ -950,6 +975,7 @@ pub fn follow_homes(homes: &mut Vec<Option<usize>>, event: &ValleyEvent) {
             news: PleaNews::TakenIn { at_once: true, .. },
             ..
         }) => settle(&[*forager_id], *group_id),
+        ValleyEvent::TookIn(e) => settle(&[e.child], e.group_id),
         ValleyEvent::GroupDissolved(e) => settle(e.survivor_id.as_slice(), None),
         ValleyEvent::Born(e) => settle(&[e.forager_id], e.group_id),
         _ => {}
@@ -1057,6 +1083,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Gift(e) => e.minute,
         ValleyEvent::Refusal(e) => e.minute,
         ValleyEvent::Plea(e) => e.minute,
+        ValleyEvent::TookIn(e) => e.minute,
         ValleyEvent::Stored(e) => e.minute,
         ValleyEvent::Built(e) => e.minute,
         ValleyEvent::Help(e) => e.minute,

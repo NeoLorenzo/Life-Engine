@@ -52,6 +52,7 @@ pub mod mushrooms;
 pub mod nature;
 pub mod nets;
 pub mod nursing;
+pub mod orphans;
 pub mod outside;
 pub mod perception;
 pub mod places;
