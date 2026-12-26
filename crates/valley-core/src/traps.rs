@@ -486,10 +486,11 @@ fn work_minutes(state: &ValleyState, id: usize) -> i64 {
     }
 }
 
-/// Minutes to pick up the wood for a trap and build it.
+/// Minutes to pick up the wood for a trap, make it and set it.
 pub(crate) fn build_minutes(config: &ValleyConfig, wood_rate: i32) -> i64 {
     let rate = i64::from(wood_rate.max(1));
-    config.trap_build_minutes.0 + (i64::from(config.trap_wood.0) * 60 + rate - 1) / rate
+    let wood = (i64::from(config.trap_wood.0) * 60 + rate - 1) / rate;
+    wood + config.trap_build_minutes.0 + config.trap_reset_minutes.0
 }
 
 /// A trap somebody has begun to build.

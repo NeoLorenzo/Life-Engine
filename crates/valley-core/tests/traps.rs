@@ -374,6 +374,22 @@ fn someone_who_knows_a_run_builds_a_trap_there() {
     assert!(signs.iter().all(|g| g.run != sign.run));
 }
 
+/// Pick up five short logs, cut three sticks to hold them, lay it together and set it.
+#[test]
+fn a_trap_stands_within_a_quarter_of_an_hour_of_beginning_it() {
+    let (mut s, _) = trapper();
+    let until = s.minute.0 + 3 * MINUTES_PER_DAY;
+    let mut at_work = 0;
+    while s.minute.0 < until && s.traps.list.is_empty() {
+        let next = Minute(s.minute.0 + 1);
+        advance_valley(&mut s, next);
+        let task = s.foragers[0].task.as_ref();
+        at_work += i64::from(task.is_some_and(|t| t.reason == ActionReason::BuildingATrap));
+    }
+    assert!(!s.traps.list.is_empty(), "no trap");
+    assert!((5..=15).contains(&at_work), "{at_work} minutes");
+}
+
 #[test]
 fn a_trapper_brings_the_catch_home_and_cooks_it() {
     let (mut s, sign) = trapper();
