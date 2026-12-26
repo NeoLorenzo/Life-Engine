@@ -466,7 +466,7 @@ impl FrameScratch {
             } else if let Some(sitting) = goal.with.sitting {
                 self.sit_down(&mut goal, flat(home.fire), sitting.place, person.id);
             } else if person.cares {
-                (goal.pos, goal.facing) = at_the_ground(flat(home.fire), person.id, cycle);
+                (goal.pos, goal.facing) = self.clears(flat(home.fire), person.id, cycle);
             } else if let Some((at, face)) = self.camps.work_place(person, home) {
                 goal.pos = flat(at);
                 goal.facing = flat(face) - Vec3::Y * base.y;
@@ -510,7 +510,7 @@ impl FrameScratch {
             return goal;
         }
         if let Some(fire) = hearth.filter(|_| person.cares) {
-            (goal.pos, goal.facing) = at_the_ground(fire, person.id, cycle);
+            (goal.pos, goal.facing) = self.clears(fire, person.id, cycle);
             return goal;
         }
         if let Some(fire) = hearth {
@@ -533,6 +533,11 @@ impl FrameScratch {
             let mut fires = self.camps.fires.iter();
             fires.any(|f| f.at.distance(plan(pos)) < RING_M + 0.25)
         })
+    }
+
+    /// Where someone clears the ground round `fire`, outside of all that stands on it.
+    fn clears(&self, fire: Vec3, id: usize, cycle: f32) -> (Vec3, Vec3) {
+        at_the_ground(fire, id, cycle, |p| self.camps.has_room(p))
     }
 
     /// Gives someone place `k` round `fire`, looking at whoever talks.
@@ -4728,6 +4733,21 @@ mod tests {
                 };
                 let heap = s.huts.iter().find(laid)?;
                 Some((None, metres(s, heap.position), (0.3, 6.0, 0.45, 0.8)))
+            }),
+            ("clear-camp", 0, |s, n| {
+                let (who, at, _) = busy(s, n, |r| r == R::ClearingTheCamp)?;
+                Some((who, at, (0.8, 5.0, 0.45, 0.9)))
+            }),
+            ("lay-log", 0, |s, n| {
+                let (who, at, _) = busy(s, n, |r| r == R::LayingALog)?;
+                Some((who, at, (0.8, 5.0, 0.45, 0.9)))
+            }),
+            ("kept-camp", 12, |s, _| {
+                let kept = |g: &&valley_core::camp_care::CampGround| {
+                    (0..10).filter(|&k| g.seats(k)).count() > 4
+                };
+                let ground = s.grounds.iter().find(kept)?;
+                Some((None, metres(s, ground.at), (0.5, 9.0, 0.6, 0.9)))
             }),
             ("basket", 0, |s, n| in_water(s, n, SetKind::Basket)),
             ("net", 0, |s, n| in_water(s, n, SetKind::Net)),

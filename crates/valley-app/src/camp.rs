@@ -1055,6 +1055,13 @@ impl Camps {
         self.places.iter().map(|(&item, (_, plot))| (item, plot))
     }
 
+    /// Whether someone has room to work at `p`, clear of shelters, stores and racks.
+    pub fn has_room(&self, p: Vec2) -> bool {
+        let clear = |plot: &Plot| plot.distance(p) > 0.4;
+        self.places().all(|(_, plot)| clear(plot))
+            && (self.homes.iter()).all(|h| h.at.distance(p) > 8.0 || clear(&h.house()))
+    }
+
     /// The home of someone.
     pub fn home(&self, id: usize) -> Option<&Home> {
         self.home_of.get(&id).map(|&h| &self.homes[h])

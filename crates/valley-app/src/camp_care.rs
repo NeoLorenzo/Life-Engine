@@ -67,13 +67,24 @@ pub fn did_for_camp(e: &CareEvent) -> String {
 }
 
 /// Where someone who clears the ground is at a moment of their movement, and which way they look.
-/// They go from spot to spot.
-pub fn at_the_ground(fire: Vec3, id: usize, cycle: f32) -> (Vec3, Vec3) {
-    let spot = (cycle / 4.0) as usize;
-    let a = (hash(id, 3) + spot as f32 * 0.13) * TAU;
-    let out = Vec3::new(a.sin(), 0.0, a.cos());
-    let far = 2.3 + 1.5 * hash(id * 31 + spot, 7);
-    (fire + out * far, Vec3::new(out.z, 0.0, -out.x))
+/// They go from spot to spot, and round those that are not `free`.
+pub fn at_the_ground(
+    fire: Vec3,
+    id: usize,
+    cycle: f32,
+    free: impl Fn(Vec2) -> bool,
+) -> (Vec3, Vec3) {
+    let first = (cycle / 4.0) as usize;
+    let at = |spot: usize| {
+        let a = (hash(id, 3) + spot as f32 * 0.13) * TAU;
+        let out = Vec3::new(a.sin(), 0.0, a.cos());
+        let far = 2.3 + 1.5 * hash(id * 31 + spot, 7);
+        (fire + out * far, Vec3::new(out.z, 0.0, -out.x))
+    };
+    (first..first + 24)
+        .map(at)
+        .find(|&(p, _)| free(plan(p)))
+        .unwrap_or_else(|| at(first))
 }
 
 /// The middle of the log on `side` of the fire, and the way it lies.
@@ -165,6 +176,20 @@ const HEAP: [f32; 3] = [0.33, 0.29, 0.17];
 mod tests {
     use super::*;
     use crate::evening::seat;
+
+    #[test]
+    fn who_clears_the_ground_goes_round_what_stands_on_it() {
+        let fire = Vec3::new(3.0, 0.0, 9.0);
+        // A shelter takes up everything to one side of the fire.
+        let free = |p: Vec2| p.x > 2.5;
+        for id in 0..40 {
+            for spot in 0..30 {
+                let (at, _) = at_the_ground(fire, id, spot as f32 * 4.0 + 1.0, free);
+                assert!(free(plan(at)), "{id} works in the shelter at {at}");
+                assert!(at.distance(fire) < GROUND_M);
+            }
+        }
+    }
 
     #[test]
     fn two_sit_on_every_log() {
