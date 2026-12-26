@@ -1048,6 +1048,45 @@ Two things are counted once in valleys without people and then fixed in `Outside
 - **Pattern check:** the same example with `empty` and with `people`, for ten years. It gives density, arrivals and departures by kind and sex, kills by kind, and the days on which each animal was missing.
 - **Taken from our own rules, not from a source:** young hinds draw at the age at which stags leave, since hinds had no such age. The hares outside live by the same rules as those in the valley, on as much land, and one that comes in is not taken from them.
 
+Ten years in three valleys (seeds 20260813, 3 and 1), one run each, so differences between two runs are partly chance. "Before" is the same code without crossings.
+
+| In and out, for one valley in one year | Without people | With people |
+|---|---|---|
+| Stags | 1.8 in, 1.2 out | 1.8 in, 1.5 out |
+| Hinds | 0.27 in, 0.03 out | 0.27 in, 0.1 out |
+| Roe, both sexes | 3.7 in, 3.5 out | 3.7 in, 3.3 out |
+| Hares | 0.3 in, 77 out | 10 in, 22 out |
+| Ducks | 0 in, 424 out | 0 in, 272 out |
+
+| Before → now, by seed in the order above | Without people | With people |
+|---|---|---|
+| Red deer, mean number | 75→80, 79→97, 110→106 | 73→85, 94→82, 83→84 |
+| Roe deer, mean number | 83→67, 93→94, 68→57 | 70→63, 97→77, 58→63 |
+| Hares, mean number | 573→524, 580→543, 605→570 | 152→158, 99→144, 138→170 |
+| Red deer killed in ten years | | 23→29, 39→41, 30→42 |
+| Roe deer killed in ten years | | 25→37, 57→71, 32→59 |
+| Hares trapped in ten years | | 1,202→1,125, 1,084→1,217, 1,039→1,204 |
+| Ducks caught in ten years | | 139→126, 158→131, 85→104 |
+
+- **Ducks** hardly changed in number. None came in, because the valley's own ducks filled every stretch.
+- **Hares** without people are 6 to 9% fewer: the valley starts with 25 per km² and the land outside has 16, so more leave than come.
+- **Red deer** without people gain about 0.9 a year from outside, in valleys that hold fewer of them than the land outside. Hares and ducks lose, and roe are about even. This does not show a gain beyond the difference in density, but three valleys are few.
+- **Absent:** no kind was missing on any day of these runs.
+- **Where hunted hares live:** after five years with people (seed 3), 75 hares lived on the 312 spots within 500 m of the edge and 54 on the 702 further in, about three times as many for each spot near the edge. Without people it is the other way round after ten years: 121 and 395.
+
+The same three valleys without people, started without deer, hares and ducks (`emptied`), to see how they come back:
+
+| | Seed 20260813 | Seed 3 | Seed 1 |
+|---|---|---|---|
+| Hares in years 1, 5 and 10, mean number | 20, 105, 265 | 17, 147, 335 | 14, 147, 337 |
+| Ducks in the first spring | 368 | 368 | 364 |
+| First stag / first hind, year | 2 / 3 | 2 / 2 | 2 / 8 |
+| First roebuck / first doe, year | 2 / 2 | 2 / 2 | 2 / 3 |
+| Red deer at the end of year 10 | 18 | 22 | 23 |
+| Roe deer at the end of year 10 | 42 | 60 | 31 |
+
+Ducks are back at full number in one spring. Hares and deer are still well below their usual number after ten years, and hinds come last.
+
 ## Step 19.15: hunting with spears and bows, 2026-12-23
 
 [Specification](DELTA_SPEC_HUNTING.md). Nothing was tuned towards a number of deer killed. "Estimate" means that no figure was found; several figures come from people of our time with modern arrowheads or dogs, which is said where it matters.

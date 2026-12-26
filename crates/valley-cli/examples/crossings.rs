@@ -3,7 +3,8 @@
 //!
 //! `cargo run --release -p valley-cli --example crossings -- <what> <seed> <years> [days per year]`
 //!
-//! `<what>` is `people`, `empty` for a valley without people, or `count` for a valley without people
+//! `<what>` is `people`, `empty` for a valley without people, `emptied` for one that begins without
+//! deer, hares and ducks as well, or `count` for a valley without people
 //! whose edges no animal crosses, except the ducks that find no stretch in spring.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,7 +75,10 @@ fn main() {
             .map(|a| a.parse::<i64>().expect("a whole number"))
     };
     let what = args[0].as_str();
-    assert!(["people", "empty", "count"].contains(&what), "{what}?");
+    assert!(
+        ["people", "empty", "emptied", "count"].contains(&what),
+        "{what}?"
+    );
     let seed = number(1).expect("a seed");
     let years = number(2).expect("a number of years");
     let dpy = number(3).unwrap_or(90);
@@ -94,6 +98,17 @@ fn main() {
         for p in &mut state.foragers {
             p.alive = false;
         }
+    }
+    if what == "emptied" {
+        for d in &state.deer.list {
+            state.deer.died[d.species as usize] += 1;
+        }
+        state.deer.list.clear();
+        state.deer.herds.clear();
+        state.hares.died += state.hares.list.len() as i64;
+        state.hares.list.clear();
+        state.ducks.died += state.ducks.list.len() as i64;
+        state.ducks.list.clear();
     }
     let mut workspace = ValleyWorkspace::for_valley(&state);
     let leaving_age = |kind: usize| i64::from(DEER[kind].0.leaving_age()) * dpy * MINUTES_PER_DAY;
@@ -172,6 +187,21 @@ fn main() {
         (before, killed) = (then, state.deer.killed);
         (now, missing) = ([Tally::default(); 4], [0; 2]);
     }
+    // Hares on each km² near the edges and further in: hunting does not thin them evenly.
+    let size = state.config.valley_size_cm.0;
+    let land = &state.hares.land;
+    let near = |s: u16| {
+        let p = land.spots[usize::from(s)];
+        let off = p.x.0.min(p.y.0).min(size - p.x.0).min(size - p.y.0);
+        off < 50_000
+    };
+    let spots = (0..land.spots.len() as u16).filter(|&s| near(s)).count();
+    let hares = state.hares.list.iter().filter(|h| near(h.round[0])).count();
+    println!(
+        "seed {seed}: {hares} hares by {spots} spots within 500 m of the edge, {} by {} further in",
+        state.hares.list.len() - hares,
+        land.spots.len() - spots
+    );
     if what == "count" && years > SETTLING_YEARS {
         // Both sexes together, as the deer outside are given.
         for (kind, t) in all.iter().enumerate() {
