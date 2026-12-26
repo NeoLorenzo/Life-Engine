@@ -1740,7 +1740,7 @@ here is an estimate.
 | Picking up rubbish | 0.5 kg a minute | A handful at a time |
 | Treading | 1% of the plants left a day for each who lives there | Ten people wear it half bare in a week |
 | Growing over | All of it in half a year, in the season of leaves | Weeds on bare soil |
-| Shells and bones | 550 g of a kilogram of nuts, 150 of fish and hare, 200 of duck, 100 of roots and eggs | Shells are over half the weight of a hazelnut. Only what is eaten out of the store at home |
+| Shells and bones | 550 g of a kilogram of nuts, 150 of fish and hare, 200 of duck, 100 of roots and eggs | Shells are over half the weight of a hazelnut. Only what is eaten in the camp |
 | Rotting of rubbish | The part that would be all of it in a year | |
 | Settling in | People put up with 14 times as much on day 1, twice as much on day 7, and the usual from day 14 | Rubbish is left lying in stays up to a week or two |
 | A log | 12 kg, 2 m, two people, 5 minutes, 3 years | 11 cm thick at 600 kg a m³ |

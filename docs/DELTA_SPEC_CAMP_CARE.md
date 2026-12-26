@@ -43,3 +43,22 @@ the stones of the valley lie at a few outcrops.
 - **Checked against:** more care in longer stays and by the conscientious.
 - **Left out:** hearth stones, mats and skins to sit on, ash, dogs, sleepers in a camp being warmed by its fire from afar (that is part of
   the shelters).
+
+## As built, 2026-12-26
+
+Ten days of seeds 1 to 4, before other branches were merged (`cargo run --release -p valley-cli --example camp_care -- 10 1 2 3 4`):
+
+| Seed | Care, minutes a day for each grown person | Least, middle and most conscientious third | By a fire after dark, minutes | Of those on a log | At home after dark, minutes |
+|---|---|---|---|---|---|
+| 1 | 1.6 | 0.0 / 0.0 / 4.7 | 26 | 5 | 68 |
+| 2 | 2.1 | 0.0 / 0.5 / 5.9 | 37 | 8 | 52 |
+| 3 | 0.8 | 0.1 / 0.6 / 1.8 | 37 | 6 | 56 |
+| 4 | 1.6 | 0.1 / 0.0 / 5.0 | 33 | 5 | 47 |
+
+- After ten days camps were from 0 to 98% cleared, with no log or one, and up to 17 kg of rubbish.
+- People still spend more of the evening at home than by a fire. The evenings before this change were not measured the
+  same way, so there is no comparison.
+- Rubbish falls where people eat what they carry in the camp, not where they take it out of the store.
+- Seen in pictures: rings of people round the fire, and a cleared camp next to an overgrown one, from near by and
+  from 45 m. Somebody clearing the ground or laying a log was not seen.
+- The tests of this feature were written after its code.
