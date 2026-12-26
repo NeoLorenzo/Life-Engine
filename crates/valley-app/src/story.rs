@@ -26,6 +26,7 @@ use valley_core::units::{MINUTES_PER_DAY, Minute, PointCm};
 use crate::badges::skill_icon;
 use crate::camera::Camera;
 use crate::feed::{Part, death_icon, follow_homes, say, who};
+use crate::following::{Following, Say};
 use crate::icons::Icon;
 use crate::season::season_name;
 
@@ -162,6 +163,7 @@ pub struct Stories {
     lives: Vec<Life>,
     /// Each person's group as of the event being read.
     homes: Vec<Option<usize>>,
+    following: Following,
 }
 
 impl Stories {
@@ -187,6 +189,7 @@ impl Stories {
         Self {
             lives: lives.collect(),
             homes: state.foragers.iter().map(|f| f.group_id).collect(),
+            following: Following::default(),
         }
     }
 
@@ -194,6 +197,7 @@ impl Stories {
     pub fn read(&mut self, state: &ValleyState) {
         for event in &state.last_interval {
             self.note(state, event);
+            self.following.note(event, state.config.days_per_year);
             follow_homes(&mut self.homes, event);
         }
     }
@@ -589,6 +593,7 @@ impl Stories {
             founder: life.parents == [None, None],
             died: life.died.map(|(m, cause)| (m, season(state, m), cause)),
             deer: life.deer,
+            say: self.say(state, id),
             family: self.family(state, id),
             friends: bonds(friends, closest, &|other| self.why_close(id, other)),
             grudges: bonds(grudges, one_refusal, &|other| {
@@ -599,6 +604,12 @@ impl Stories {
             }),
             moments,
         })
+    }
+
+    fn say(&self, state: &ValleyState, id: usize) -> Option<Say> {
+        self.lives[id].died.is_none().then_some(())?;
+        let year = state.config.days_per_year;
+        self.following.say(id, &self.homes, state.minute.0, year)
     }
 
     fn why_close(&self, id: usize, other: usize) -> String {
@@ -1247,6 +1258,8 @@ pub struct Page {
     pub founder: bool,
     pub died: Option<(i64, (i64, u8), DeathCause)>,
     pub deer: u32,
+    /// How much they count for in their camp, if anybody followed them there.
+    pub say: Option<Say>,
     pub family: Family,
     pub friends: Vec<Bond>,
     pub grudges: Vec<Bond>,
@@ -1526,7 +1539,11 @@ pub mod tests {
         }
         lives[2].partners.push(4);
         let homes = vec![None; lives.len()];
-        let stories = Stories { lives, homes };
+        let stories = Stories {
+            lives,
+            homes,
+            following: Following::default(),
+        };
         for (id, other, relation) in [
             (6, 2, "mother"),
             (6, 4, "father"),

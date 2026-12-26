@@ -229,6 +229,10 @@ fn heading(ui: &mut Ui, page: &Page) {
         let text = format!("{} deer killed", page.deer);
         ui.label(RichText::new(text).color(INK_MUTED));
     }
+    if let Some(say) = &page.say {
+        ui.label(RichText::new(say.title()).strong().color(INK_MAIN));
+        nothing(ui, &say.told());
+    }
 }
 
 fn capital(text: &str) -> String {
