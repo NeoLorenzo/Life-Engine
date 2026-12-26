@@ -827,7 +827,8 @@ fn bows_break_in_the_end() {
 }
 
 /// Ten years of people who start out able to make a spear and have never hunted: how many deer they
-/// kill, what that gives them, how often they hit from how far, and whether the herds last.
+/// kill, what that gives them, how often they hit from how far, and how the herds do. People may hunt
+/// a herd until none are left (the owner's choice, 25 December 2026).
 /// `cargo test --release -p valley-core --test all ten_years -- --ignored --nocapture`
 fn ten_years(seed: u32) {
     let mut s = create_valley(ValleyConfig {
@@ -897,10 +898,6 @@ fn ten_years(seed: u32) {
             s.arms.hares_hit,
         );
         (before, venison, eaten) = (killed, venison + meat, eaten + all);
-        assert!(
-            red as f64 / km2 > 0.8 && roe as f64 / km2 > 0.8,
-            "the herds last"
-        );
     }
     println!(
         "seed {seed}: {} deer in {hunter_days} hunter-days, {:.2}% of food; {:?}; {:?}; bows {:?}; \
