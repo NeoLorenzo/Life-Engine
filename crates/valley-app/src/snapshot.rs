@@ -32,6 +32,7 @@ use valley_core::terrain::{DIRT, STONE, Terrain};
 use valley_core::units::{Cm, PointCm};
 use valley_core::water::WaterGrid;
 
+use crate::bucket::Held;
 use crate::camera::Camera;
 use crate::camp::{Goods, home_way, plan};
 use crate::evening::{EveningDetail, lap_of};
@@ -43,7 +44,7 @@ use crate::hunt::HuntSnap;
 use crate::inspect::bed_name;
 use crate::landscape::{Land, build_land};
 use crate::metrics::{buffer_days, gini_coefficient, group_concentration, min_median_max};
-use crate::people::Carrying;
+use crate::people::{Act, Carrying};
 use crate::plants::{PlantScene, PlantState, PlantsSeen, drawn_plants};
 use crate::ruin::{Ruin, Wear};
 use crate::season::SkyParams;
@@ -312,6 +313,8 @@ pub struct FollowedDetail {
     pub axe_logs_left: i32,
     pub has_spare_axe: bool,
     pub gear: Gear,
+    /// The bucket at their hearth.
+    pub bucket: Option<Held>,
     pub weapons: Weapons,
     pub total_ties: usize,
     pub close_ties: usize,
@@ -1151,7 +1154,7 @@ pub fn extract_live_snapshot(
         let px_cm = (p.world_pos[0] * 100.0 + half_cm).round() as i32;
         let py_cm = (p.world_pos[2] * 100.0 + half_cm).round() as i32;
 
-        if by_the_water(p.task) {
+        if by_the_water(p) {
             if let Some(dir) = toward_water(mesh, px_cm, py_cm) {
                 p.facing_xz = dir;
             }
@@ -1398,6 +1401,7 @@ fn extract_followed_detail(
         axe_logs_left: p.axe.map_or(0, |a| a.logs_left),
         has_spare_axe: p.spare_axe.is_some(),
         gear: p.gear.clone(),
+        bucket: Held::at_home(&state.foragers[p.household]),
         weapons: p.weapons.clone(),
         total_ties,
         close_ties,
@@ -1445,6 +1449,7 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Strip) => "Cutting bark or nettles",
         Some(TaskKind::Twist) => "Twisting cord",
         Some(TaskKind::Leach) => "Rinsing acorns",
+        Some(TaskKind::Fill) => "Filling a bucket",
         Some(TaskKind::Tend) => "Seeing to things by the water",
         Some(TaskKind::Shape) => "Shaping wood",
         Some(TaskKind::Wait) => "Keeping still",
@@ -1454,18 +1459,26 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
     }
 }
 
-/// Whether a task is done at the edge of the water.
-pub fn by_the_water(task: Option<TaskKind>) -> bool {
-    matches!(
-        task,
-        Some(TaskKind::Fish | TaskKind::Drink | TaskKind::Leach)
-    )
+/// Whether what they do is done at the edge of the water.
+pub fn by_the_water(p: &PersonSnap) -> bool {
+    match p.task {
+        Some(TaskKind::Drink) => p.carrying.act != Act::AtABucket,
+        task => matches!(
+            task,
+            Some(TaskKind::Fish | TaskKind::Leach | TaskKind::Fill)
+        ),
+    }
 }
 
 pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
     match reason {
         Some(ActionReason::Drinking) => "Drinking",
         Some(ActionReason::SeekingWater) => "Seeking water",
+        Some(ActionReason::DrinkingFromABucket) => "Drinking from the bucket by the fire",
+        Some(ActionReason::FetchingWater) => "Going to fetch water",
+        Some(ActionReason::FillingABucket) => "Filling a bucket",
+        Some(ActionReason::TakingWaterHome) => "Taking water home",
+        Some(ActionReason::PeelingBirch) => "Peeling a sheet of birch bark for a bucket",
         Some(ActionReason::NoKnownRoute) => "No known route",
         Some(ActionReason::GoingHome) => "Going home",
         Some(ActionReason::Sleepy) => "Tired",
@@ -1539,10 +1552,12 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Building(Structure::Crib)) => "Putting walls round the store",
         Some(ActionReason::Building(Structure::Hut)) => "Building a shelter",
         Some(ActionReason::Building(Structure::Tray)) => "Folding a bark tray",
+        Some(ActionReason::Building(Structure::Bucket)) => "Folding a bucket of birch bark",
         Some(ActionReason::Building(Structure::Strap)) => "Knotting a carrying strap",
         Some(ActionReason::Building(Structure::Spear)) => "Scraping a fishing spear to a point",
         Some(ActionReason::GoingHomeToBuild(Structure::Hut)) => "Going to build a shelter",
         Some(ActionReason::GoingHomeToBuild(Structure::Tray)) => "Going home to fold a tray",
+        Some(ActionReason::GoingHomeToBuild(Structure::Bucket)) => "Going home to fold a bucket",
         Some(ActionReason::GoingHomeToBuild(Structure::Strap)) => "Going home to knot a strap",
         Some(ActionReason::GoingHomeToBuild(Structure::Spear)) => "Going home to make a spear",
         Some(ActionReason::Building(Structure::DiggingStick)) => {
@@ -1556,9 +1571,9 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         }
         Some(ActionReason::FetchingWoodToBuild(Structure::Spear)) => "Fetching wood for a spear",
         Some(ActionReason::FetchingWoodToBuild(Structure::Hut)) => "Fetching poles for a shelter",
-        Some(ActionReason::FetchingWoodToBuild(Structure::Tray | Structure::Strap)) => {
-            "Fetching wood to build with"
-        }
+        Some(ActionReason::FetchingWoodToBuild(
+            Structure::Tray | Structure::Strap | Structure::Bucket,
+        )) => "Fetching wood to build with",
         Some(ActionReason::StrikingAFlake) => "Striking a stone flake to cut with",
         Some(ActionReason::FetchingAStoneForFlakes) => "Fetching stone for flakes",
         Some(ActionReason::PeelingSheets) => "Peeling sheets of bark for a hut",

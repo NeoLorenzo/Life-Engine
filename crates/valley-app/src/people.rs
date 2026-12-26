@@ -98,6 +98,9 @@ pub enum Part {
     Turn,
     /// A sheet of bark folded up and tied at the corners.
     Tray,
+    /// A bucket of birch bark by its cord, with the hand at the origin, and the top of the water.
+    Bucket,
+    Water,
     /// The two loops of a strap for the back, round the shoulders.
     Strap,
     /// A straight pole with a point, along +z, held near its middle at the origin.
@@ -144,7 +147,7 @@ pub enum Part {
     GaiterOfHare,
     ShoeOfHare,
 }
-pub const PARTS: [Part; 62] = [
+pub const PARTS: [Part; 64] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -175,6 +178,8 @@ pub const PARTS: [Part; 62] = [
     Part::Coil,
     Part::Turn,
     Part::Tray,
+    Part::Bucket,
+    Part::Water,
     Part::Strap,
     Part::ThrowingSpear,
     Part::RoastCut,
@@ -491,6 +496,8 @@ pub struct Carrying {
     pub spear: bool,
     pub strap: bool,
     pub tray: bool,
+    /// The bucket in their hand.
+    pub bucket: Option<crate::bucket::Held>,
     /// Baskets, square metres of net and rows of nooses on the way to the water.
     pub sets: [i32; 3],
     /// How much of the one they are making is done.
@@ -567,6 +574,8 @@ pub enum Act {
     AtANest,
     /// Sets one of them in the water, or takes out what it caught.
     AtTheWater,
+    /// Drinks from the bucket at a hearth.
+    AtABucket,
 }
 
 impl Act {
@@ -587,6 +596,7 @@ impl Act {
             ActionReason::Making(SetKind::Net) => Self::Knot,
             ActionReason::Making(SetKind::Nooses) => Self::TieNooses,
             ActionReason::TakingEggs => Self::AtANest,
+            ActionReason::DrinkingFromABucket => Self::AtABucket,
             ActionReason::Setting(_) | ActionReason::Emptying(_) => Self::AtTheWater,
             ActionReason::MakingASpear | ActionReason::MakingAnArrow => {
                 let craft = Craft::of(task.reason).expect("they shape something");
@@ -1470,6 +1480,17 @@ fn drinking(c: f32) -> Pose {
     }
 }
 
+/// On the knees at the edge, holding a bucket down into the water.
+fn dipping(c: f32) -> Pose {
+    let low = 0.24 + 0.03 * (c * TAU).sin();
+    let p = Pose {
+        lean: 0.70,
+        head_pitch: 0.20,
+        ..KNEELING
+    };
+    p.reach(0, (0.11, 0.52, low)).reach(1, (-0.11, 0.52, low))
+}
+
 /// On the knees at the water, stirring what lies in a hollow of the wet sand with both hands.
 fn rinsing(c: f32) -> Pose {
     let a = c * TAU;
@@ -1719,7 +1740,7 @@ fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
         Some(TaskKind::Make | TaskKind::Knap) => (1.10, 1.0),
         Some(TaskKind::Strip) => (0.12, 1.0),
         Some(TaskKind::Twist) => (0.45, 1.0),
-        Some(TaskKind::Leach) => (0.40, 1.0),
+        Some(TaskKind::Leach | TaskKind::Fill) => (0.40, 1.0),
         Some(TaskKind::Tend) => (0.25, 1.0),
         Some(TaskKind::Lay) => (0.45, 1.0),
         Some(TaskKind::Leaves) => (0.35, 1.0),
@@ -1802,6 +1823,7 @@ fn pose_in_fair_weather(task: Option<TaskKind>, m: Motion, id: usize, with: &Car
         Some(TaskKind::Strip) => cutting_nettles(c),
         Some(TaskKind::Twist) => twisting(c),
         Some(TaskKind::Leach) => rinsing(c),
+        Some(TaskKind::Fill) => dipping(c),
         Some(TaskKind::Tend) => match with.act {
             Act::Weave | Act::Knot | Act::TieNooses => weaving(c),
             _ => gathering(c),
@@ -1944,11 +1966,21 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
             {
                 out.push(Held::RightHand(Part::Axe));
             }
-            if with.spear && !with.log && !with.armful() {
+            if with.spear && !with.log && !with.armful() && with.bucket.is_none() {
                 out.push(Held::LeftHand(Part::Spear));
             }
         }
         _ => {}
+    }
+    if let Some(held) = with.bucket {
+        let grip = at(0.0, crate::bucket::GRIP, 0.0);
+        let hold = |part, on: Mat4| match task {
+            _ if m.moving => Held::Turned(0, part, on),
+            Some(TaskKind::Fill) => Held::Ground(part, at(0.0, 0.06, 0.52) * grip * on),
+            _ => Held::Ground(part, at(0.45, 0.0, 0.20) * grip * on),
+        };
+        out.push(hold(Part::Bucket, Mat4::IDENTITY));
+        out.extend(crate::bucket::water_in_hand(held).map(|on| hold(Part::Water, on)));
     }
     let [baskets, net, nooses] = with.sets;
     if baskets > 0 {
@@ -3519,6 +3551,8 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 }
             }
         }
+        Part::Bucket => m = crate::bucket::bucket_mesh(true),
+        Part::Water => m = crate::bucket::water_mesh(false),
         Part::Eggs => m = clutch_mesh(),
         Part::RoastFish | Part::RoastHalf | Part::RoastCut | Part::RoastRoots | Part::RoastDuck => {
             let flesh = match part {
@@ -3594,8 +3628,9 @@ mod tests {
     use super::*;
     use crate::wound::{Bare, STRIP_CM, pull};
 
-    const TASKS: [Option<TaskKind>; 31] = [
+    const TASKS: [Option<TaskKind>; 32] = [
         Some(TaskKind::Leach),
+        Some(TaskKind::Fill),
         Some(TaskKind::Tend),
         Some(TaskKind::Shape),
         Some(TaskKind::Wait),

@@ -171,6 +171,9 @@ fn films_of_movements() {
     use TaskKind as T;
     type Scene = (T, fn(&mut Carrying), f32);
     let plain: fn(&mut Carrying) = |_| {};
+    fn full(litres: f32) -> crate::bucket::Held {
+        crate::bucket::Held { litres, ice: false }
+    }
     let sheets: Vec<(&str, Vec<Scene>)> = vec![
         (
             "walk",
@@ -228,6 +231,14 @@ fn films_of_movements() {
                 (T::Skins, plain, 0.15),
                 (T::Butcher, plain, 0.15),
                 (T::Lay, |c| c.leaves_kg = 3.0, 0.3),
+            ],
+        ),
+        (
+            "bucket",
+            vec![
+                (T::Walk, |c| c.bucket = Some(full(4.0)), 0.18),
+                (T::Fill, |c| c.bucket = Some(full(2.0)), 0.5),
+                (T::Drink, |c| c.act = Act::AtABucket, 0.5),
             ],
         ),
         (

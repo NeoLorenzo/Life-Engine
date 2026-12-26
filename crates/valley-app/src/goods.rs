@@ -11,6 +11,7 @@ use valley_core::engine::ValleyState;
 use valley_core::food::{FoodKind, kcal_per_kg_of};
 use valley_core::store_tiers::StoreTier;
 
+use crate::bucket::{ICE, WATER, bucket_mesh, water_mesh};
 use crate::camp::{
     Camps, Fire, Goods, Hung, Item, Piece, Plot, SkinPiles, household_goods, right_of, spit_line,
 };
@@ -140,6 +141,9 @@ pub enum Thing {
     Coil,
     Flake,
     Tray,
+    /// A bucket of birch bark, and the top of what is in it.
+    Bucket,
+    Water,
     /// Where a strip of bark came off a trunk.
     Scar,
     /// One nettle more than this, with leaves or dry.
@@ -161,7 +165,7 @@ const SET: usize = DUCK + DUCK_PARTS;
 const DUCK: usize = HUNT + HUNT_PARTS;
 const HUNT: usize = DEER + DEER_PARTS;
 const DEER: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + NUT_FILL_KG.len();
-const NETTLES: usize = 24;
+const NETTLES: usize = 26;
 
 impl Thing {
     pub fn slot(self) -> usize {
@@ -190,6 +194,8 @@ impl Thing {
             Self::Sheet => 21,
             Self::Roots => 22,
             Self::DiggingStick => 23,
+            Self::Bucket => 24,
+            Self::Water => 25,
             Self::Nettles(more, dry) => NETTLES + more + if dry { BUNCHES } else { 0 },
             Self::Nuts(size) => NETTLES + 2 * BUNCHES + size,
             Self::NutFill(size) => NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + size,
@@ -221,6 +227,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
     out.extend(hare_meshes());
     out.extend([meat_mesh(), skin_mesh(false), skin_mesh(true), sheet_mesh()]);
     out.extend([root_bunch(TINTED), digging_stick()]);
+    out.extend([bucket_mesh(false), water_mesh(true)]);
     for dry in [false, true] {
         out.extend((0..BUNCHES).map(|more| nettles_mesh(more, dry)));
     }
@@ -1545,6 +1552,15 @@ fn draw_store(
     close: bool,
     put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
+    if let Some(held) = goods.bucket {
+        let at = lie(ground, crate::bucket::place(plot), plot.way, 0.12);
+        put(Thing::Bucket, at, WHITE);
+        if held.litres > 0.0 {
+            let top = Mat4::from_translation(Vec3::Y * held.level());
+            let colour = if held.ice { ICE } else { WATER };
+            put(Thing::Water, at * top, colour);
+        }
+    }
     // Each lies on the ground under it.
     let mut seat = |z: f32, reach: f32| {
         let p = plot.at(0.0, z);

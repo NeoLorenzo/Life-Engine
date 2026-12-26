@@ -20,6 +20,7 @@ use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::tidy::loose_wood;
 use valley_core::weapons::Craft;
 
+use crate::bucket::{Held, seat};
 use crate::goods::{Flesh, RAW_AT};
 use crate::plants::{PlantKind, PlantState, log_points};
 use crate::season::visual_hash01;
@@ -168,6 +169,10 @@ pub struct Goods {
     pub flakes: i32,
     pub tied_m: f32,
     pub trays: i32,
+    /// The bucket of their household at the hearth, by who keeps its stock.
+    pub bucket: Option<Held>,
+    /// Whose bucket they are drinking from.
+    pub drinks_from: Option<usize>,
     /// Baskets, square metres of net and rows of nooses that are not in the water yet.
     pub sets: [i32; 3],
     /// Spears and poles for them, while their owner is there, and what they keep of deer.
@@ -284,6 +289,8 @@ impl Goods {
             flakes: if here { p.gear.flakes } else { 0 },
             tied_m: if here { tied_m(p) } else { 0.0 },
             trays: i32::from(here && p.gear.tray.is_some()),
+            bucket: Held::at_home(p),
+            drinks_from: p.task.as_ref().and_then(|t| t.dipped).map(|d| d.owner),
             sets: if here { p.setting.ready } else { [0; 3] },
             spears: arms(p.weapons.spears, None),
             poles: arms(p.weapons.poles, Some(Craft::Spear)),
@@ -330,6 +337,7 @@ impl Goods {
                 > 0
             || self.sets != [0; 3]
             || self.tied_m > 0.0
+            || self.bucket.is_some()
             || self.store_begun.is_some()
             || self.spears + self.poles + self.bows + self.staves + self.arrows + self.shafts > 0
             || self.kept != Remains::default()
@@ -1097,6 +1105,7 @@ impl Camps {
                 Some((plot.at(RAW_AT.x, plot.half.y + SCRAPING_FROM), -plot.way))
             }
             (TaskKind::EatStore, _) => store(p.household),
+            (TaskKind::Drink, _) => self.place(Item::Store(p.goods.drinks_from?)).map(seat),
             (TaskKind::Hang, _) => rack(self.place(Item::Rack(p.household, 0))),
             (TaskKind::Build, Some((Structure::Floor | Structure::Crib, _))) => store(p.household),
             // The new one is the last.

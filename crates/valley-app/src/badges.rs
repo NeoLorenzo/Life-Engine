@@ -68,6 +68,7 @@ pub const fn skill_icon(skill: Skill) -> Icon {
         Skill::Shoes => Icon::Shoes,
         Skill::Needle => Icon::Needle,
         Skill::Tunic => Icon::Tunic,
+        Skill::Bucket => Icon::Bucket,
     }
 }
 
@@ -88,7 +89,7 @@ const fn cloth(skill: Skill) -> Color32 {
         | Skill::Shooting => FOOD,
         Skill::Fire | Skill::Spit | Skill::Rack => FIRE,
         Skill::Flakes | Skill::FlakedAxe | Skill::TranchetAxe | Skill::GroundAxe => STONE,
-        Skill::Bark | Skill::Cord | Skill::Tray | Skill::Strap => FIBRE,
+        Skill::Bark | Skill::Cord | Skill::Tray | Skill::Strap | Skill::Bucket => FIBRE,
         Skill::Floor
         | Skill::Crib
         | Skill::LeanTo

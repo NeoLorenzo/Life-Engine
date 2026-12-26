@@ -21,6 +21,7 @@ use valley_core::units::PointCm;
 use valley_core::view::PlaceKind;
 use valley_core::wild_foods::food_of;
 
+use crate::bucket::Held;
 use crate::camp::{Camps, Goods, Hung, Item, Piece, plan, right_of, skins_carried, tied_m};
 use crate::evening::Sitting;
 use crate::fibre::cut_spot;
@@ -201,6 +202,10 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         strap: p.gear.strap.is_some(),
         // At home these lie by the store.
         tray: p.gear.tray.is_some() && goods.trays == 0,
+        bucket: p.in_hand.map(|b| Held {
+            litres: b.water.0 as f32 * 1e-3,
+            ice: b.frozen,
+        }),
         sets: if goods.sets == [0; 3] {
             p.setting.ready
         } else {

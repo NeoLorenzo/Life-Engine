@@ -4,6 +4,7 @@
 #![cfg_attr(feature = "desktop", windows_subsystem = "windows")]
 
 mod badges;
+mod bucket;
 mod camera;
 mod camp;
 mod cape;

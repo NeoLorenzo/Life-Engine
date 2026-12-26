@@ -240,6 +240,7 @@ impl Scene<'_> {
                         > 0
                     || g.sets != [0; 3]
                     || g.tied_m > 0.0
+                    || g.bucket.is_some()
                     || g.store_begun.is_some();
                 any.then_some(())?;
                 (part(store, 0.40, Vec2::new(0.45, 0.68)), 0.35)
@@ -581,6 +582,10 @@ impl Scene<'_> {
                     let much = format!("{:.1} m of bark strip and cord", g.tied_m);
                     line("Beside it", much.clone());
                     short.push(much);
+                }
+                if let Some(held) = g.bucket {
+                    line("Beside it", held.words());
+                    short.push(held.words());
                 }
                 let kept = match g.tier {
                     StoreTier::Heap => "a heap on the ground",

@@ -62,6 +62,7 @@ pub enum Icon {
     Bark,
     Cord,
     Tray,
+    Bucket,
     Strap,
     Platform,
     FlakedAxe,
@@ -757,6 +758,18 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             pen.dot(5.4, 5.0, 1.5);
             pen.dot(8.4, 4.0, 1.5);
             pen.dot(11.0, 5.2, 1.5);
+        }
+        Icon::Bucket => {
+            // Folded at its corners, with water in it and a cord to hold it by.
+            pen.outline(&[(2.4, 7.2), (13.6, 7.2), (12.6, 14.6), (3.4, 14.6)]);
+            pen.line(&[
+                (2.8, 9.8),
+                (5.4, 9.2),
+                (8.0, 10.0),
+                (10.6, 9.2),
+                (13.2, 9.8),
+            ]);
+            pen.line(&arc(8.0, 7.2, 5.2, PI, TAU));
         }
         Icon::Strap => {
             // A bundle of sticks with a loop round it.
