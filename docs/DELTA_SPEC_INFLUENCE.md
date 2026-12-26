@@ -1,4 +1,4 @@
-# Step 20: Influence (proposed 2026-12-24, waiting for the owner's approval)
+# Step 20: Influence (proposed 2026-12-24, approved by the owner with its recommendations)
 
 People come to count for more or less in each other's eyes, by what they are seen to bring home and by what they give. When somebody proposes to move the camp, that decides how far each household believes them. Nobody is given a rank, and nobody has to obey. Conflict and dominance stay out.
 
@@ -147,3 +147,18 @@ Read for this plan; "abstract" or "news" means only that was read.
 8. Wood & Marlowe 2013, abstract. https://onwork.edu.au/bibitem/2013-Wood,Brian+M-Marlowe,Frank+W-Household+and+kin+provisioning+by+Hadza+men/
 
 Prestige also mattered more than dominance for who was elected among the Chabu, former foragers in Ethiopia (Garfield & Hagen 2019, abstract). https://par.nsf.gov/servlets/purl/10094844
+
+## As built, 2026-12-26
+
+Where the plan left something open or did not fit the code, the simplest reading was taken:
+
+- **What counts as brought home.** What somebody gathered and still carries when they reach their hearth. Food eaten or lost on the way is seen by nobody, and nobody is credited with more than they still carry. It is counted before it is shared or stored.
+- **"Knows of no food near"** means none within 500 m of the place, the distance the code already uses for new ground (`NEW_GROUND_CM`).
+- **A proposer who knows of no food near the new place** has no say about it either, for the same reason as at the present home.
+- **The event** is written for each place put to the others, not once an evening, and carries nobody who came if the proposer gave it up. Someone who lives alone or whom nobody could hear proposes to nobody, so there is none.
+- **The count is kept in the tie.** Each person remembers a limited number of people, so it can be forgotten with the rest of the tie.
+- **The check** that nobody remembers more of a person's food than that person counts themselves allows 1 kcal, because the two fade with their own rounding.
+- **Share of say counts who really set off.** It is counted by camp over the households who live there now. The people one could have followed are those who proposed a move in that year.
+- **One household is enough for "chief"** if nobody else was followed, because decision 3 sets no lowest number. The line beneath always gives the counts.
+
+What it did in a year is in [CALIBRATION.md](CALIBRATION.md). In short: by this plan's own list it is **not working yet**. Say is spread no differently from chance.

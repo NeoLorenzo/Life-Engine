@@ -110,6 +110,8 @@ fn run(seed: u32, days: i64) -> String {
     // [after
     let mut asked: BTreeMap<usize, [usize; 3]> = BTreeMap::new();
     let mut seen_skill: Vec<(f64, f64)> = Vec::new();
+    // How much the proposer's word weighed with those who came and those who did not, in percent.
+    let mut weight: [Vec<f64>; 2] = Default::default();
     // after]
     for hour in 1..=days * 24 {
         hearths.clear();
@@ -164,6 +166,15 @@ fn run(seed: u32, days: i64) -> String {
                     let count = asked.entry(e.proposer).or_default();
                     count[0] += 1;
                     if !e.came.is_empty() {
+                        for &who in &e.asked {
+                            let me = &state.foragers[who];
+                            let seen = me.ties.get(&e.proposer).map_or(0, |t| t.seen);
+                            let word = match seen + me.brought {
+                                0 => 50.0,
+                                all => seen as f64 * 100.0 / all as f64,
+                            };
+                            weight[usize::from(e.came.contains(&who))].push(word);
+                        }
                         count[1] += e.asked.len();
                         count[2] += e.came.len();
                     }
@@ -358,6 +369,16 @@ fn run(seed: u32, days: i64) -> String {
         "  food seen of someone against their true fishing skill: correlation {:.2} ({})\n",
         correlation(&seen_skill),
         seen_skill.len()
+    );
+    let early = moves
+        .iter()
+        .filter(|m| m.day < 15)
+        .map(|m| m.followed.len());
+    out += &format!(
+        "  weight of the proposer's word: {:.0}% with those who came, {:.0}% with those who did not; followed in the first 15 days {}\n",
+        mean(&weight[1]),
+        mean(&weight[0]),
+        early.sum::<usize>(),
     );
     // after]
     out

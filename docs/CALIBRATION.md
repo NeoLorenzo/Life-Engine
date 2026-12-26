@@ -1675,3 +1675,54 @@ after the loss; the rest died, but for a few too recent to tell.
 No child over six months died of thirst any more while their father lived. Of the 69 who lost both and died, 46 died of thirst; in a trace made before the last fixes most of those lay away from camp with nobody near.
 At the end 152 people were alive in the twelve valleys, against 183 before: fewer in six, more in four, the same in two. Two valleys (3
 and 6) make up 30 of the 31. That can be chance, or the cost of raising more children; twelve valleys do not tell.
+
+## Influence (step 20)
+
+No new number. Assumptions, none from a source: what was seen fades like a tie (half in 180 days); it is seen from 30 m; a kilocalorie seen
+counts as much as one's own; with no record on either side each view counts half; an unknown place is taken to be like the present home.
+
+Counted over one year of 90 days on seeds 1 to 3 (`crates/valley-cli/examples/influence.rs`), before this step and after it. A follower is a
+household that moved on somebody else's proposal.
+
+| | Before: 1, 2, 3 | After: 1, 2, 3 |
+| --- | --- | --- |
+| Alive, of all who ever lived | 42 of 43, 41 of 41, 42 of 43 | 42 of 44, 41 of 41, 41 of 42 |
+| Moves | 88, 71, 48 | 62, 52, 69 |
+| of the whole camp | 1, 4, 2 | 2, 0, 3 |
+| that split a camp | 51, 31, 21 | 31, 24, 31 |
+| back to within 500 m of a home left in the last 60 days | 36, 29, 20 | 20, 14, 25 |
+| Households that followed | 58, 48, 40 | 32, 24, 44 |
+| Share that followed the most followed person | 24%, 17%, 20% | 28%, 17%, 14% |
+| the same parties dealt out at random | 15%, 16%, 16% | 31%, 20%, 13% |
+| how often chance gives as much | 1%, 49%, 19% | 100%, 100%, 56% |
+| Fat of followers 30 days after a split, kcal | -4,952, -2,669, -1,270 | -1,375, -2,112, -1,043 |
+| Fat of those who stayed | -4,118, -3,559, -1,380 | -2,681, -1,248, -829 |
+| Households living with someone, correlated with their fishing skill | 0.11, -0.03, -0.12 | 0.10, 0.04, 0.01 |
+| correlated with food they gave | 0.06, 0.19, 0.40 | 0.22, 0.31, 0.39 |
+
+Against the plan's list of what would mean that it is not working:
+
+- **Say is no different from chance: yes, in all three.** Households go in parties, so parties are dealt out whole. Dealt one household at a
+  time, say looks concentrated in seed 1, but that is one party of many.
+- **One person holds it for life: no.** Another person was most followed in the second half of the year.
+- **Followers are hungrier afterwards than those who stayed: not shown.** A little thinner in seeds 2 and 3, fatter in seed 1, on 10 to 47
+  households each. Those who stayed were counted, not those who were asked and declined.
+- **Camps stop splitting, or go to and fro.** They still split. A third of moves went back near an earlier home, against two fifths before.
+- **Old people are never followed: cannot be told.** Nobody was 50 or older.
+
+Why, as far as it was looked at: a proposer's word weighed 11 to 17% with the households that came and 8 to 10% with those that did not.
+So it points the way the plan meant, but little. People see all of their own food and only some of another's. And 63 of the 100 followers
+moved within the first 15 days, when nobody had seen much of anybody.
+
+Food seen of a person hardly matched their fishing skill (correlation 0.16, -0.03 and -0.06), less than the "noisy" of the source. Fishing
+is only one of the kinds of food work in it. Among households asked where a party formed, 77%, 71% and 61% came. The most followed were declined by
+none of 9, 4 of 8 and 4 of 11. They were given 2,258, 307 and 0 kcal against 2,191, 3,084 and 1,883 for the mean grown-up, gave 2,920, 3,996
+and 0 against about the same means, and had 0.5, 2.0 and 1.2 times the mean store.
+
+Three valleys for one year are few, and nothing was tuned. The ten-year run is still to be done, and it should be counted again after roles
+and deals.
+
+**What it costs to run.** `valley-cli bench --days 90`, by turns on the same busy computer: 1,090 and 1,119 ms a day before, 856 and 769 after.
+Each wake-up is quicker too (4,700 to 4,800 a second before, 5,600 to 6,200 after), as an evening's estimates are now kept. The histories differ.
+At the end of that run 273,000 kcal were stored against 535,000 before, with the same 42 alive; why was not looked at.
+
