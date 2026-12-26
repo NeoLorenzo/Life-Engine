@@ -1659,4 +1659,19 @@ stores that last to day 40.
 
 No new number. Two assumptions beyond those in [the plan](DELTA_SPEC_ORPHANS.md), neither from a source: a woman has milk for another's baby
 if she bore or nursed a child within the last day, and a house with nobody who nurses refuses a baby under six months.
-How many orphans are taken in, refused or die has not been counted yet.
+
+Counted over ten years on seeds 1 to 12 (`crates/valley-cli/examples/orphans.rs`), before this step and after it. "Through" is alive a year
+after the loss; the rest died, but for a few too recent to tell.
+
+| Lost | Age at the loss | Before: through | After: through |
+| --- | --- | --- | --- |
+| both parents | under 6 months | 0 of 6 | 2 of 8 |
+| both parents | 6 months to 3 years | 0 of 65 | 19 of 75 |
+| both parents | 3 to 14 | 1 of 5 | 1 of 9 |
+| the mother only | under 6 months | 0 of 21 | 1 of 17 |
+| the mother only | 6 months to 3 years | 22 of 91 | 38 of 93 |
+| the mother only | 3 to 14 | 3 of 19 | 2 of 17 |
+
+No child over six months died of thirst any more while their father lived. Of the 69 who lost both and died, 46 died of thirst; in a trace made before the last fixes most of those lay away from camp with nobody near.
+At the end 152 people were alive in the twelve valleys, against 183 before: fewer in six, more in four, the same in two. Two valleys (3
+and 6) make up 30 of the 31. That can be chance, or the cost of raising more children; twelve valleys do not tell.
