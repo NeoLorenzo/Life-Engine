@@ -1654,3 +1654,9 @@ against a build without weather.
 
 In `tests/fingerprints.rs` only the valleys of forty have weather. The small ones run without it, as their checks need camps and
 stores that last to day 40.
+
+## Taking in orphans (step 19.18)
+
+No new number. Two assumptions beyond those in [the plan](DELTA_SPEC_ORPHANS.md), neither from a source: a woman has milk for another's baby
+if she bore or nursed a child within the last day, and a house with nobody who nurses refuses a baby under six months.
+How many orphans are taken in, refused or die has not been counted yet.

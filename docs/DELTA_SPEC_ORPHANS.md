@@ -74,6 +74,19 @@ No source gives how often forager orphans are refused, or the hours a carer spen
   - `an_orphan_is_fed_by_the_campmate_they_know_best` (`tests/generations.rs:747`) changes: the child must be taken in first.
 - **Explicitly Left Out:** Giving a child up later. Harming orphans, as reported for the Ache. Stepfathers and stepmothers. Children who move while their parents live. Relatives who come from another camp because they heard of a death. Grief. Telling stories about who took in whom.
 
+## As built, 2026-12-26
+
+Where the plan left something open or did not fit the code, the simplest reading was taken:
+
+- **Milk (points 2 and 3).** A baby under six months lives on milk alone, so a house where nobody nurses says no and the next is asked. For any child under three the carer on record is the one of a couple who has milk. A woman has milk if she bore a child or nursed one within the last day.
+- **A baby whose father lives** is nursed by a woman of their camp who knows the mother has died.
+- **Who tells (boundary).** A child who can walk says so only if they themselves know of the deaths. If a parent's body is never found, nobody knows, and the child is not taken in.
+- **Until somebody says yes** the eldest brother or sister at the same hearth who is strong enough carries a toddler, wherever they live. No other relative does.
+- **Orphans nobody raises no longer found or join a camp by meeting somebody** (`social.rs`, `meet`). Two of them alone counted as strangers who met, and got a hearth each, so the elder left the toddler behind. They ask instead.
+- **Children who set out alone** (point 9) go though they are not hungry, so the news has its own line for it.
+- **Two older tests changed, not one.** `carrier_priority_and_non_walker_task_work` (`tests/generations.rs`) had a grandmother carry an orphan she had not taken in, which points 5 and 10 end.
+- **The check on feeds** used to allow milk from the mother only. It now also allows a feed to a baby whose mother is dead, from a woman who has borne a child. It does not check that she is the carer or of the father's camp; the unit tests do.
+
 ## Sources, all opened
 
 1. Hewlett and others, 2024: [stepfamilies, adoption and other forms of the family in hunter-gatherers](https://anthro.vancouver.wsu.edu/documents/772/Hewlett_et_al._intro_final.pdf). How common, who, treatment, children's say. It cites the Ache report from Hurtado and others, 1992, which was not read.
