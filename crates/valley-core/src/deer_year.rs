@@ -281,9 +281,10 @@ impl Deers {
         let mut all = outside::draws(config, minute, Crossing::DeerOut);
         let second = minute.0 * 60;
         let part = year_part(config, minute);
-        let young = self.list.iter().filter(|d| {
-            !d.chose && d.age_per_mille(config, minute) >= kind_of(d.species).chooses
-        });
+        let young = self
+            .list
+            .iter()
+            .filter(|d| !d.chose && d.age_per_mille(config, minute) >= kind_of(d.species).chooses);
         let young: Vec<u32> = young.map(|d| d.id).collect();
         for id in young {
             let mut rng = outside::one(&mut all);

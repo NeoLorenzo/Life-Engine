@@ -12,7 +12,7 @@ use valley_core::invariants::check_valley_invariants;
 use valley_core::lore::{Skill, SkillSet};
 use valley_core::mesh::{mesh_height, plane_height, triangle_at, walkable_at};
 use valley_core::outside::OutsideRules;
-use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PerMille, PointCm};
+use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 use valley_core::view::PlaceKind;
 
 /// Dry flat land 3 km across, with one couple of founders.
@@ -585,18 +585,18 @@ fn a_lost_deer_is_noticed() {
     assert!(!broken(&s).is_empty());
 }
 
-/// Ten years of an empty valley: numbers, groups, births and ages at death. No deer cross its edges,
-/// so whoever is gone has died.
+/// Ten years of an empty valley: numbers, groups, births and ages at death. Young deer leave it
+/// and come into it over the edges, as they do in any valley.
 fn ten_years(seed: u32) {
     let mut s = emptied(valley(seed));
-    let outside = &mut s.config.outside;
-    (outside.far_stags, outside.far_hinds, outside.far_roe) =
-        (PerMille(0), PerMille(0), PerMille(0));
     let mut workspace = ValleyWorkspace::new();
     let km2 = land_km2(&s);
     let mut born: BTreeMap<u32, (Species, bool, Minute)> = BTreeMap::new();
     let mut alive: BTreeMap<u32, (Species, bool, Minute)> = BTreeMap::new();
     let mut died: BTreeMap<u32, i64> = BTreeMap::new();
+    let mut left: BTreeMap<u32, i64> = BTreeMap::new();
+    let mut leaving: BTreeSet<u32> = BTreeSet::new();
+    let (mut came, mut went) = ([0; 2], [0; 2]);
     let mut ages: BTreeMap<(Species, bool), Vec<i64>> = BTreeMap::new();
     let mut summer: BTreeMap<Species, Vec<usize>> = BTreeMap::new();
     let mut winter: BTreeMap<Species, Vec<usize>> = BTreeMap::new();
@@ -615,15 +615,30 @@ fn ten_years(seed: u32) {
                 let part = day_of_year(&s.config, s.minute) * 1_000 / year;
                 assert!((150..=270).contains(&part), "born at {part} per mille");
                 born.insert(*id, *d);
+            } else if day > 1 && !alive.contains_key(id) {
+                came[d.0 as usize] += 1;
             }
         }
+        if day == 1 {
+            came = s.deer.came;
+        }
+        let mut out = [0, 1].map(|i| s.deer.left[i] - went[i]);
+        went = s.deer.left;
         for (id, d) in &alive {
             if !now.contains_key(id) {
                 let age = (s.minute.0 - d.2.0) / MINUTES_PER_DAY * 100 / year;
+                if leaving.contains(id) && out[d.0 as usize] > 0 {
+                    out[d.0 as usize] -= 1;
+                    left.insert(*id, age);
+                    continue;
+                }
                 died.insert(*id, age);
                 ages.entry((d.0, d.1)).or_default().push(age);
             }
         }
+        assert_eq!(out, [0, 0], "deer left that were not on their way out");
+        let groups = s.deer.herds.iter().filter(|h| h.leaves.is_some());
+        leaving = groups.flat_map(|h| h.members.iter().copied()).collect();
         alive = now;
         let part = day_of_year(&s.config, s.minute) * 1_000 / year;
         for herd in &s.deer.herds {
@@ -670,11 +685,23 @@ fn ten_years(seed: u32) {
                 .filter(|(_, b)| (b.0, b.1) == (species, female) && s.minute.0 - b.2.0 >= two_years)
                 .map(|(id, _)| *id)
                 .collect();
-            let reached = young
+            // One that left was alive until then, and nobody knows how long it lives. So each death
+            // is a share of those that were still here at that age.
+            let end = |id: &u32| died.get(id).or(left.get(id)).map_or(i64::MAX, |age| *age);
+            let mut deaths: Vec<i64> = young
                 .iter()
-                .filter(|id| died.get(id).is_none_or(|age| *age >= 200))
-                .count();
-            let part = reached * 100 / young.len();
+                .filter_map(|id| died.get(id))
+                .copied()
+                .collect();
+            deaths.sort_unstable();
+            deaths.dedup();
+            let mut reached = 1.0;
+            for age in deaths.into_iter().filter(|age| *age < 200) {
+                let here = young.iter().filter(|id| end(id) >= age).count();
+                let dead = young.iter().filter(|id| died.get(id) == Some(&age)).count();
+                reached *= 1.0 - dead as f64 / here as f64;
+            }
+            let part = (reached * 100.0) as i64;
             let mean_age = grown.iter().sum::<i64>() as f64 / grown.len() as f64 / 100.0;
             println!(
                 "{species:?} female {female}: {} born, {part}% reached two years, \
@@ -686,6 +713,8 @@ fn ten_years(seed: u32) {
             assert!((5.0..=12.5).contains(&mean_age), "{mean_age}");
         }
     }
+    println!("red and roe deer: {came:?} came in, {went:?} left");
+    assert_eq!(came, s.deer.came, "those seen to come in");
     println!("{with_stag} of {hind_groups} hind groups held by a stag");
     assert!(with_stag * 10 > hind_groups * 4);
 }

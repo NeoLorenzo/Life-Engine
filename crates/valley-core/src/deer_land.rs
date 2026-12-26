@@ -215,10 +215,7 @@ impl DeerLand {
                 let spot = [0, -1, 1, -2, 2]
                     .into_iter()
                     .map(|aside| {
-                        let (x, y) = (
-                            at.x.0 + aside * SIDE_CM / 8,
-                            at.y.0 + aside * SIDE_CM / 8,
-                        );
+                        let (x, y) = (at.x.0 + aside * SIDE_CM / 8, at.y.0 + aside * SIDE_CM / 8);
                         let (x, y) = match out {
                             0 => (rim, y),
                             1 => (size - rim, y),

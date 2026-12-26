@@ -69,7 +69,10 @@ fn others(state: &ValleyState) -> [[i64; 5]; 2] {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let number = |i: usize| args.get(i).map(|a| a.parse::<i64>().expect("a whole number"));
+    let number = |i: usize| {
+        args.get(i)
+            .map(|a| a.parse::<i64>().expect("a whole number"))
+    };
     let what = args[0].as_str();
     assert!(["people", "empty", "count"].contains(&what), "{what}?");
     let seed = number(1).expect("a seed");
@@ -139,7 +142,10 @@ fn main() {
             let (species, female) = DEER[kind];
             let name = format!("{species:?} {}", if female { "female" } else { "male" });
             // Deaths are not told apart by sex.
-            line(&name, [t.days / dpy, t.came, t.left, t.reached, 0, 0, t.missing]);
+            line(
+                &name,
+                [t.days / dpy, t.came, t.left, t.reached, 0, 0, t.missing],
+            );
             if year > SETTLING_YEARS {
                 all[kind].days += t.days;
                 all[kind].reached += t.reached;

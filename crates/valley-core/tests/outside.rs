@@ -229,7 +229,10 @@ fn deer_that_go_far_walk_out_over_the_edge() {
             let at = before.deer.pose(d, s.minute.0 * 60).point;
             s.deer.get(d.id).is_none() && to_the_edge(&s, at) <= AT_THE_EDGE_CM
         });
-        assert!(out.count() as i64 >= left, "one left from inside the valley");
+        assert!(
+            out.count() as i64 >= left,
+            "one left from inside the valley"
+        );
         seen += left;
     }
     assert!(seen > 5, "{seen} left in a year");
@@ -351,7 +354,10 @@ fn ducks_without_a_stretch_leave_and_others_take_what_is_free() {
     let from = s.minute.0 * 60;
     let mut places = BTreeSet::new();
     for duck in &s.ducks.list {
-        assert!(places.insert((duck.stretch, duck.female)), "two on one place");
+        assert!(
+            places.insert((duck.stretch, duck.female)),
+            "two on one place"
+        );
         let mut last = s.ducks.pose(&s.config, duck, from).expect("here").point;
         assert!(to_the_edge(&s, last) <= AT_THE_EDGE_CM);
         for second in from + 1..from + 1_200 {

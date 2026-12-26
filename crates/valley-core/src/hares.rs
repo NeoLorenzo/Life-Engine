@@ -900,13 +900,7 @@ impl Hare {
     }
 
     /// Leaves the spot it is at to go out of the valley at `edge`.
-    fn leave(
-        &mut self,
-        land: &HareLand,
-        minute: Minute,
-        (pose, step): (Pose, i64),
-        edge: PointCm,
-    ) {
+    fn leave(&mut self, land: &HareLand, minute: Minute, (pose, step): (Pose, i64), edge: PointCm) {
         self.flight = Some(Flight {
             cs: minute.0 * 6_000,
             from: pose.point,
