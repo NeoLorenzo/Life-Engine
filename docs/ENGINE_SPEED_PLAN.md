@@ -151,6 +151,30 @@ Which parts would suit a card: plants and stocks do, but they are too small. Dec
 
 Exact whole-number results are possible, with limits. The card's language has whole numbers of 32 bits ([WGSL specification](https://www.w3.org/TR/WGSL/)). Numbers of 64 bits are an extra that not every card and system offers ([wgpu features](https://docs.rs/wgpu/latest/wgpu/struct.Features.html)). This card has it. We found none of 128 bits there, and the engine uses those in its routes, shores and bodies, so these would have to be rewritten.
 
+## 5b. Why a wake costs more in the fourth winter, and what to do
+
+Counted on 26 December 2026, seed 1, for each wake, in the first half-year and in the eighth (the fourth winter). The timers add some cost of their own.
+
+| For each wake | First half-year | Fourth winter |
+|---|---|---|
+| Time in all | 106 us | 327 us |
+| Searches for food to eat | 0.024 | 0.208 |
+| Time in those and in searches for the store | 11 us | 116 us |
+| Patches of land looked at | 64 | 929, of which 223 held a place of the food looked for |
+| Remembered thickets gone through to see whether food is left | 4 | 523 |
+| Times the catch of a water was worked out | 0.1 | 151 |
+| Searches for a way that nobody had looked for before | 0.061 | 0.096, each over three times as much ground |
+
+In the fourth winter people are hungry. They look for food about nine times as often as in the first half-year, and each look goes through everything they know. Searches for food in the same hour at the same spot are few (0.05 a wake), so keeping answers would save little. Of the searches for a way, 2 in 100 had been made before, so **step 3 of the plan would save almost nothing in the fourth winter**.
+
+**Design.** Three lists are gone through in full where a short look is enough. No choice changes.
+
+1. **Patches without the food.** The land keeps, for each food, which patches hold it. The outward search passes over all others at once. Expected: 45 of 327 us.
+2. **Thickets with too little left.** One table says how much must have hung there on each day for enough to be left today. One comparison then replaces working out the loss of every day since. Expected: 17 us.
+3. **Waters fished before.** What each is expected to bring is worked out once for each search. Expected: 25 us.
+
+Expected in all: about 87 us, or 27% of the fourth winter. The searches for a way (69 us) are left alone: they are new each time, and a quicker method could give another way.
+
 ## 6. What was not measured
 
 - The gain of steps 1 and 2: the computer was too busy for a fair before and after.
