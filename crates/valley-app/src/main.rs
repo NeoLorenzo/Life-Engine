@@ -209,12 +209,15 @@ fn main() -> eframe::Result<()> {
         wgpu_cfg.wgpu_setup = WgpuSetup::CreateNew(create_new);
     }
 
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+        .expect("the icon is a valid picture");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([cli.width.max(640.0), cli.height.max(480.0)])
             .with_min_inner_size([800.0, 560.0])
             .with_active(screenshot.is_none())
-            .with_title("Econ-Engine · Life 19 (3D Live Valley)"),
+            .with_icon(icon)
+            .with_title("Hearthvale"),
         wgpu_options: wgpu_cfg,
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()

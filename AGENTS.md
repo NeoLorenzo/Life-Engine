@@ -43,7 +43,7 @@ The owner directs the simulation and does not write code. Explain design trade-o
 
 ## The Owner's Desktop App
 
-`Valley.exe` on the owner's desktop must always be the latest valley. The `post-commit` and `post-merge` hooks rebuild it in the background with `scripts/update-desktop-app.sh`, only in the main checkout. After merging, check that `target/desktop-app/log.txt` ends with the new commit. Build unfinished features in a worktree, so the desktop never gets half of one.
+The `Hearthvale` shortcut on the owner's desktop must always start the latest valley. It runs `play.ps1`, which builds first if anything changed. The `post-commit` and `post-merge` hooks already do that build in the background with `scripts/update-desktop-app.sh`, only in the main checkout, so it usually starts at once. After merging, check that `target/desktop-app/log.txt` ends with the new commit. Build unfinished features in a worktree, so the desktop never gets half of one.
 
 ## Git Rules (Enforced by `.githooks/`)
 

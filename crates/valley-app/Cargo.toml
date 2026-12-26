@@ -19,6 +19,9 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 kira = { version = "0.12.6", default-features = false, features = ["cpal", "ogg", "vorbis"] }
 valley-core = { path = "../valley-core" }
 
+[build-dependencies]
+winresource = "0.1"
+
 [dev-dependencies]
 valley-video = { path = "../valley-video" }
 
