@@ -1342,7 +1342,7 @@ pub mod tests {
     #[test]
     fn stories_hold_what_happened_and_who_belongs_to_whom() {
         // A camp this small dies out in its first winters, so the family trees grow without weather.
-        compare_with_the_valley(false, 2, 14, 260, 3);
+        compare_with_the_valley(false, 2, 20, 200, 3);
     }
 
     #[test]
