@@ -584,42 +584,6 @@ fn dwindled(stock: i64, day: i64, today: i64, dpy: i64, losses: [i64; 2]) -> i64
     left
 }
 
-/// The most that can be left today of what hung there on an earlier day: a share for each day from
-/// the season's first, rounded up. It rules out most of what somebody remembers at a glance.
-struct Fading {
-    first_day: i64,
-    shares: Vec<i64>,
-}
-
-impl Fading {
-    const WHOLE: i64 = 1 << 30;
-
-    fn of(expect: &StockExpecter) -> Self {
-        let first_day = expect.start_minute.div_euclid(MINUTES_PER_DAY);
-        let mut shares = Vec::new();
-        if !expect.in_window {
-            // The fewest natural days that any day of the valley has take the least.
-            let keeps = MILLION - expect.losses[0].min(expect.losses[1]);
-            shares = vec![Self::WHOLE; (expect.today - first_day + 1).max(0) as usize];
-            for i in (1..shares.len()).rev() {
-                shares[i - 1] = (shares[i] * keeps + MILLION - 1) / MILLION;
-            }
-        }
-        Self { first_day, shares }
-    }
-
-    /// No less than [`StockExpecter::expected_checked`] gives for the same `seen` out of season.
-    #[inline]
-    fn at_most(&self, seen: &Checked) -> i64 {
-        let day = seen.minute.div_euclid(MINUTES_PER_DAY) - self.first_day;
-        let stock = i64::from(seen.stock);
-        match self.shares.get(day as usize) {
-            Some(share) if stock > 0 => (stock * share + Self::WHOLE - 1) / Self::WHOLE,
-            _ => stock,
-        }
-    }
-}
-
 impl StockExpecter {
     fn new(config: &ValleyConfig, kind: PlaceKind, minute: Minute) -> Self {
         let Some(rule) = crop_rule(config, kind) else {
@@ -776,6 +740,28 @@ impl StockExpecter {
             .min(self.capacity * plants) as i32
     }
 
+    /// How much must have hung there each number of days ago for at least `least` to be left today,
+    /// out of season: the other way round from [`dwindled`].
+    fn enough_then(&self, least: i64) -> Vec<i64> {
+        let first_day = self.start_minute.div_euclid(MINUTES_PER_DAY);
+        let mut enough = Vec::with_capacity((self.today - first_day + 1).max(1) as usize);
+        let mut then = least;
+        enough.push(then);
+        for day in (first_day + 1..=self.today).rev() {
+            let part = (day * REAL_DAYS).rem_euclid(self.dpy);
+            let more = part + REAL_DAYS % self.dpy >= self.dpy;
+            let kept = (MILLION - self.losses[usize::from(more)]).max(1);
+            // No place holds as much as that.
+            then = ((then * MILLION + kept - 1) / kept).min(1 << 40);
+            enough.push(then);
+        }
+        enough
+    }
+
+    fn days_since(&self, minute: i64) -> usize {
+        (self.today - minute.div_euclid(MINUTES_PER_DAY)) as usize
+    }
+
     /// What a place of `plants` bushes holds, given what was found there this season.
     #[inline]
     fn expected(&self, plants: i32, seen: Option<&Checked>, share_per_mille: PerMille) -> i32 {
@@ -817,15 +803,17 @@ fn expects_at(view: &ForagerView<'_>, kind: PlaceKind, least: i32) -> bool {
     let this_season = memory.checked[kind as usize]
         .iter()
         .filter(|(_, c)| c.minute >= expect.start_minute);
-    let fading = Fading::of(&expect);
+    let enough = (!expect.in_window).then(|| expect.enough_then(i64::from(least)));
     let mut checked = 0;
     for (&id, seen) in this_season {
-        if !expect.in_window && fading.at_most(seen) < i64::from(least) {
-            checked += 1;
-            continue;
-        }
-        let plants = view.places.plant_count(id as usize);
-        if expect.expected(plants, Some(seen), share) >= least {
+        let is_enough = match &enough {
+            Some(enough) => i64::from(seen.stock) >= enough[expect.days_since(seen.minute)],
+            None => {
+                let plants = view.places.plant_count(id as usize);
+                expect.expected_checked(plants, seen) >= least
+            }
+        };
+        if is_enough {
             return true;
         }
         checked += 1;
@@ -2759,18 +2747,23 @@ fn food_goal_body(
         let all_year = kind.is_root();
         let in_window = expect.in_window;
         let seen_here = if all_year { &[] } else { checked.as_slice() };
-        let fading = Fading::of(&expect);
+        // What one bush must have held each number of days ago to be worth picking today.
+        let one_bush = ceil_div(
+            i128::from(pick_cost + 1) * i128::from(laden),
+            i128::from(full) * 1_000,
+        );
+        let enough = (!in_window).then(|| expect.enough_then(one_bush.max(1)));
         for &(id_u32, ref seen) in seen_here {
             if seen.minute >= expect.start_minute {
-                if !in_window {
+                if let Some(enough) = &enough {
                     let id = id_u32 as usize;
                     // They may have heard that there is more by now.
                     let told = view.hearsay.tells_of(id);
-                    if seen.stock <= 0 && !told {
+                    if i64::from(seen.stock) < enough[expect.days_since(seen.minute)] && !told {
                         continue;
                     }
                     let plants = places.plant_count(id);
-                    let max_rate = pick_rate(full, fading.at_most(seen), i64::from(plants), laden);
+                    let max_rate = pick_rate(full, i64::from(seen.stock), i64::from(plants), laden);
                     if !told
                         && (max_rate <= pick_cost
                             || Score::whole(i64::from(max_rate)).lt(bush_floor.max(found.score)))
@@ -2823,7 +2816,7 @@ fn food_goal_body(
                     }
                     worth_it = Some((least_cm, found.id));
                 }
-                if memory.known_patches[patch] {
+                if places.holds(patch, kind) && memory.known_patches[patch] {
                     for id in places.places_of(patch, kind) {
                         unseen -= 1;
                         let seen = checked.get(&(id as u32));
@@ -2898,6 +2891,15 @@ fn food_goal_body(
 
     if full_fish > pick_cost && daylight > 1 && Score::whole(i64::from(full_fish)).gt(best_score) {
         let least = floor.max(best_score);
+        // What each water they fished brings, worked out once.
+        let fished: Vec<(i32, i32)> = (person.fish_memory.keys())
+            .map(|&body_id| (body_id, fish_rate_at(body_id)))
+            .collect();
+        let fished_rate = |body_id: i32| {
+            let at = fished.binary_search_by_key(&body_id, |&(id, _)| id).ok()?;
+            Some(fished[at].1)
+        };
+        let fish_rate_at = |body_id| fished_rate(body_id).unwrap_or_else(|| fish_rate_at(body_id));
         let known_bodies = person.memory.known_banks.known_body_set();
         let unfished = untried;
         let mut top_rate = unfished;
@@ -3065,10 +3067,10 @@ fn food_goal_body(
                 shared.body_stamp[slot] = bstamp;
                 if person.memory.known_banks.contains_body_slot(slot) {
                     let b = boxes[slot];
-                    let rate = if heard_or_fished(b.id) {
-                        fish_rate_at(b.id)
-                    } else {
-                        unknown_rate
+                    let rate = match fished_rate(b.id) {
+                        Some(rate) => rate,
+                        None if view.hearsay.tells_of_water(b.id) => fish_rate_at(b.id),
+                        None => unknown_rate,
                     };
                     let bounds = (b.x0, b.y0, b.x1, b.y1, b.height);
                     offer_box(b.id, rate, bounds, best_score, ready);
@@ -5088,7 +5090,7 @@ mod tests {
     const FULL: PerMille = PerMille(1_000);
 
     #[test]
-    fn nothing_is_ruled_out_that_may_still_be_there() {
+    fn enough_is_left_where_enough_hung_there() {
         let config = ValleyConfig::flat_land();
         for day in 0..200 {
             let now = Minute(day * MINUTES_PER_DAY + 600);
@@ -5101,19 +5103,26 @@ mod tests {
                 if expect.in_window {
                     continue;
                 }
-                let fading = Fading::of(&expect);
-                for minute in (expect.start_minute..=now.0).step_by(700) {
-                    for stock in [-1, 0, 1, 57, 900, 48_000, 2_000_000] {
-                        let seen = Checked {
-                            minute,
-                            stock,
-                            logs: 0,
-                            leaves_gone: 0,
-                            fibre_gone: 0,
-                        };
-                        let left = i64::from(expect.expected_checked(1, &seen));
-                        let most = fading.at_most(&seen);
-                        assert!(left <= most, "{kind:?} {day} {minute} {stock}");
+                for least in [1, 57, 4_000] {
+                    let enough = expect.enough_then(least);
+                    for minute in (expect.start_minute..=now.0).step_by(700) {
+                        let then = enough[expect.days_since(minute)];
+                        let most = i64::from(i32::MAX);
+                        for stock in [-1, 0, 1, then - 1, then, then + 1, 48_000, most] {
+                            // More than any place can hold.
+                            let Ok(held) = i32::try_from(stock) else {
+                                continue;
+                            };
+                            let seen = Checked {
+                                minute,
+                                stock: held,
+                                logs: 0,
+                                leaves_gone: 0,
+                                fibre_gone: 0,
+                            };
+                            let left = i64::from(expect.expected_checked(1, &seen));
+                            assert_eq!(left >= least, stock >= then, "{kind:?} {day} {minute}");
+                        }
                     }
                 }
             }
