@@ -295,9 +295,11 @@ pub struct SetEvent {
     pub news: SetNews,
 }
 
-/// What `id` has standing in the water.
+/// What `id` has standing in water that they do not take to be frozen over.
 pub(crate) fn own_sets(state: &ValleyState, id: usize, minute: Minute) -> Vec<OwnSet> {
+    let person = &state.foragers[id];
     let own = state.sets.list.iter().filter(|s| s.owner == id);
+    let own = own.filter(|s| !person.thinks_frozen(s.body_id, minute));
     own.map(|s| OwnSet {
         kind: s.kind,
         at: s.at,
@@ -328,13 +330,16 @@ pub(crate) fn day_worth(
     }
 }
 
-/// Every hour fish and ducks get into what stands in the water, and at midnight it wears.
+/// Every hour fish and ducks get into what stands in open water, and at midnight it wears.
 pub(crate) fn age_sets(state: &mut ValleyState, minute: Minute) {
     if state.sets.list.is_empty() {
         return;
     }
     let mut rng = RngStream::for_substream(state.config.seed, StreamKind::Sets { minute });
     for i in 0..state.sets.list.len() {
+        if state.sky.frozen(state.sets.list[i].body_id) {
+            continue;
+        }
         if state.sets.list[i].kind.is_for_fish() {
             fish_go_in(state, i, minute, &mut rng);
         } else {

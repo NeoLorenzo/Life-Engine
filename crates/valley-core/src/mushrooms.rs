@@ -51,8 +51,10 @@ pub fn risk_per_hour(config: &ValleyConfig, person: &Forager) -> i32 {
 /// Mushrooms that `person` picks in an hour where they stand thickest. Whoever is quick at berries
 /// is quick at this.
 pub(crate) fn mushroom_rate(config: &ValleyConfig, person: &Forager) -> i32 {
-    (i64::from(config.wild.mushroom_kcal_per_hour.0) * i64::from(person.skills.forage_rate)
-        / i64::from(config.berry_kcal_per_hour.0.max(1))) as i32
+    let bare = i64::from(config.wild.mushroom_kcal_per_hour.0)
+        * i64::from(person.skills.forage_rate)
+        / i64::from(config.berry_kcal_per_hour.0.max(1));
+    person.finds_fallen(bare as i32)
 }
 
 /// Whether `person` is down with what they ate.

@@ -48,13 +48,29 @@ use crate::plants::{
 use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01, year_fraction};
 use crate::sets::{self, SetSnap, draw_sets};
 use crate::shelter::draw_hut;
+use crate::sky_look::{SKY_FLOATS, SkyLook};
 use crate::snapshot::{HutSnap, LiveSnapshot, PersonSnap, StaticWorld, by_the_water};
 use crate::traps::{self, draw_traps};
 use crate::work::{Doing, Works};
 
 const MSAA_SAMPLES: u32 = 4;
 /// Layout in `SceneUniforms`: 248 floats up to the end of the camps, then the leaves of hazel and bilberry.
-const UNIFORM_FLOATS: usize = 256;
+/// Where the weather starts in the uniforms, and the breaths after it.
+const SKY_AT: usize = 256;
+const BREATH_AT: usize = SKY_AT + SKY_FLOATS;
+const MAX_BREATHS: usize = 12;
+const UNIFORM_FLOATS: usize = BREATH_AT + 4 * MAX_BREATHS;
+/// Below this many degrees breath shows.
+const BREATH_SHOWS: f32 = 7.0;
+/// How far off the camera sees it, in metres.
+const BREATH_SEEN_M: f32 = 40.0;
+/// The first flake and the first puff of breath among what falls, and puffs to a breath. The shader
+/// knows these numbers too.
+const FIRST_FLAKE: u32 = 20_000;
+const FIRST_PUFF: u32 = 60_000;
+const PUFFS: u32 = 6;
+/// Marks a thing that lies under the open sky, for snow to settle on.
+const OPEN_SKY: f32 = -1.25;
 const MAX_CAMPS: usize = 32;
 const SHADOW_MAP_PX: u32 = 4096;
 const MESH_COUNT: usize = 4 + PARTS.len() + THINGS;
@@ -131,6 +147,7 @@ pub struct ValleyGpuState {
     plant_vb: Option<[wgpu::Buffer; 2]>,
     line_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
+    fall_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
     blit_layout: wgpu::BindGroupLayout,
     blit_sampler: wgpu::Sampler,
@@ -171,6 +188,8 @@ pub struct FrameScratch {
     /// The things of the camps near `goods_at`, one list per [`Thing::slot`].
     goods: Vec<Vec<f32>>,
     goods_at: Option<(i32, i32)>,
+    /// The weather as last drawn, for which run and when.
+    sky: Option<(u64, f32, SkyLook)>,
     /// Who can be pointed at, as they were last drawn.
     pub drawn: Drawn,
 }
@@ -315,11 +334,17 @@ impl FrameScratch {
             plant: person.plant,
             ..Doing::default()
         });
+        // Whoever warms up in bed lies under the leaves as sleepers do.
+        let in_bed = person.warming && self.camps.bed(person).is_some();
         let mut goal = Goal {
             pos: base,
             facing,
             walking: false,
-            task: person.task,
+            task: if in_bed {
+                Some(TaskKind::Sleep)
+            } else {
+                person.task
+            },
             with: doing.with,
             carried_by: person.carried_by,
             height: height / 1.7,
@@ -411,7 +436,7 @@ impl FrameScratch {
         let (spot, k) = self.seats.get(&person.id).copied().unwrap_or_default();
         let side = (k.div_ceil(2) as f32) * if k % 2 == 1 { 1.0 } else { -1.0 };
         let across = |way: Vec3| Vec3::Y.cross(way).normalize_or(Vec3::X);
-        let asleep = person.task == Some(TaskKind::Sleep);
+        let asleep = goal.task == Some(TaskKind::Sleep);
         let at_water = by_the_water(person.task);
         let home = self.camps.home_at(plan(base)).filter(|_| !at_water);
         if let Some(home) = home {
@@ -617,6 +642,7 @@ impl Default for FrameScratch {
             waterside: BTreeMap::new(),
             cover_key: (0, 0, 0, 0, 0),
             cover: Vec::new(),
+            sky: None,
         }
     }
 }
@@ -644,6 +670,9 @@ pub struct FrameDrawData {
     plant_draws: Vec<PlantDraw>,
     plant_shadow_draws: Vec<PlantDraw>,
     cast_shadows: bool,
+    /// Drops of rain and flakes of snow to draw.
+    falling: [u32; 2],
+    breaths: u32,
 }
 
 impl ValleyGpuState {
@@ -1118,6 +1147,40 @@ impl ValleyGpuState {
             cache: None,
         });
 
+        // Rain, snow and breath: made in the shader, seen through, behind whatever is nearer.
+        let fall_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("valley-fall-pipeline"),
+            layout: Some(&scene_pipe_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_fall"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_fall"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                depth_write_enabled: Some(false),
+                ..depth_stencil.clone().expect("depth is on")
+            }),
+            multisample: wgpu::MultisampleState {
+                count: MSAA_SAMPLES,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+
         let blit_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("valley-blit-layout"),
             entries: &[
@@ -1244,6 +1307,7 @@ impl ValleyGpuState {
             plant_vb: None,
             line_pipeline,
             overlay_pipeline,
+            fall_pipeline,
             blit_pipeline,
             blit_layout,
             blit_sampler,
@@ -1626,6 +1690,15 @@ impl CallbackTrait for SizedValleyCallback {
                 rpass.set_vertex_buffer(0, gpu.line_vb.slice(..));
                 rpass.draw(0..self.data.line_vert_count, 0..1);
             }
+
+            let [drops, flakes] = self.data.falling;
+            let breaths = self.data.breaths * PUFFS;
+            if drops + flakes + breaths > 0 {
+                rpass.set_pipeline(&gpu.fall_pipeline);
+                rpass.draw(0..6, 0..drops);
+                rpass.draw(0..6, FIRST_FLAKE..FIRST_FLAKE + flakes);
+                rpass.draw(0..6, FIRST_PUFF..FIRST_PUFF + breaths);
+            }
         }
 
         Vec::new()
@@ -1707,7 +1780,15 @@ pub fn build_frame_data(
     target_is_srgb: bool,
     scratch: &mut FrameScratch,
 ) -> FrameDrawData {
-    let atmo = atmosphere_at(world.sky, display_minute);
+    let sky = match scratch.sky {
+        Some((run, then, shown)) if run == world.run_id && scene_sec > then => {
+            shown.eased(&snap.sky, scene_sec - then)
+        }
+        _ => snap.sky,
+    };
+    scratch.sky = Some((world.run_id, scene_sec, sky));
+    let mut atmo = atmosphere_at(world.sky, display_minute);
+    sky.dim(&mut atmo);
     let vp = camera.view_proj(aspect);
     let eye = camera.eye();
     let sun_dir = atmo.sun.direction_world();
@@ -1732,7 +1813,7 @@ pub fn build_frame_data(
     uniforms[0..16].copy_from_slice(&vp.to_cols_array());
     uniforms[16..20].copy_from_slice(&[eye.x, eye.y, eye.z, scene_sec]);
     uniforms[20..24].copy_from_slice(&[sun_dir.x, sun_dir.y, sun_dir.z, atmo.sun_intensity]);
-    let fog_density = 0.000050 + 0.000060 * (1.0 - atmo.sun.light);
+    let fog_density = 0.000050 + 0.000060 * (1.0 - atmo.sun.light) + sky.haze();
     uniforms[24..28].copy_from_slice(&[
         atmo.sun_color[0],
         atmo.sun_color[1],
@@ -1798,6 +1879,8 @@ pub fn build_frame_data(
         uniforms[base..base + 4].copy_from_slice(&[r, g, b, f32::from(u8::from(ripe))]);
     }
 
+    uniforms[SKY_AT..BREATH_AT].copy_from_slice(&sky.uniforms());
+
     let (plant_draws, plant_shadow_draws) = world.plants.draws(&PlantView {
         eye,
         frustum: frustum_planes(vp),
@@ -1813,6 +1896,7 @@ pub fn build_frame_data(
     scratch.line_verts.clear();
     scratch.overlay_verts.clear();
 
+    let mut breaths = 0;
     let target = camera.target;
     if camera.distance < COVER_RADIUS_M * 2.0 {
         scratch.refresh_cover(world, snap, target, &atmo);
@@ -2033,6 +2117,9 @@ pub fn build_frame_data(
         let head = 1.0 + 0.55 * (1.0 - person.height_cm as f32 / 160.0).clamp(0.0, 0.6);
         let FrameScratch { buckets, drawn, .. } = scratch;
         let standing = figure.lying == 0.0 && figure.riding == 0.0;
+        let breathes = sky.air < BREATH_SHOWS
+            && (breaths as usize) < MAX_BREATHS
+            && draw_pos.distance(eye) < BREATH_SEEN_M;
         place_parts(
             &figure.pose,
             root,
@@ -2051,6 +2138,13 @@ pub fn build_frame_data(
                 } else {
                     m
                 };
+                if part == Part::Head && breathes {
+                    let mouth = m.transform_point3(Vec3::new(0.0, 0.08, 0.16));
+                    let base = BREATH_AT + 4 * breaths as usize;
+                    let turn = visual_hash01(person.id as u32);
+                    uniforms[base..base + 4].copy_from_slice(&[mouth.x, mouth.y, mouth.z, turn]);
+                    breaths += 1;
+                }
                 let slot = MeshSlot::Person as usize + part as usize;
                 push_instance(&mut buckets[slot], m, col, -1.0);
                 drawn.put_part(person.id, part, m);
@@ -2222,6 +2316,8 @@ pub fn build_frame_data(
         plant_draws,
         plant_shadow_draws,
         cast_shadows: light.strength > 0.0,
+        falling: sky.falling(),
+        breaths,
     }
 }
 
@@ -2265,7 +2361,12 @@ fn frustum_planes(vp: Mat4) -> [Vec4; 5] {
 
 fn push_thing(lists: &mut [Vec<f32>], thing: Thing, at: Mat4, color: [f32; 3]) {
     // Not foliage, however it is tinted. Below -1.5 it is left out of the picture with its tree.
-    let flags = if thing == Thing::Scar { -2.0 } else { -1.0 };
+    let flags = match thing {
+        Thing::Scar => -2.0,
+        // What roofs and wood piles are made of.
+        Thing::Firewood | Thing::Tuft | Thing::Sheet => OPEN_SKY,
+        _ => -1.0,
+    };
     push_instance(&mut lists[thing.slot()], at, color, flags);
 }
 
@@ -3982,6 +4083,81 @@ mod tests {
         assert!(taken[0] > 0 && taken[1] > 0, "{taken:?}");
     }
 
+    /// Pictures of dressed people, saved as `target/pictures/clothes-*.png`: founders at work on a
+    /// spring day, dressed by hand, from a cape alone to everything there is.
+    ///
+    /// `cargo test --release -p valley-app clothes_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn clothes_pictures() {
+        /// Cape, leggings, shoes and tunic, and whether they are of hares' skins.
+        const WORN: [([i64; 4], u8); 6] = [
+            ([500, 0, 0, 0], 0),
+            ([500, 0, 0, 0], 1),
+            ([500, 500, 500, 0], 0),
+            ([0, 500, 500, 500], 0),
+            ([0, 500, 500, 500], 8),
+            ([500, 500, 500, 500], 0),
+        ];
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        let mut shown = std::collections::BTreeSet::new();
+        for minute in (1_440 + 9 * 60)..(3 * 1_440) {
+            advance_valley_with_cache(&mut state, Minute(minute), &mut workspace);
+            let air = state.sky.now.air;
+            state.sky.now.air = 200;
+            let people = state
+                .foragers
+                .iter_mut()
+                .filter(|p| p.nature.weight_kg.0 > 40);
+            for (p, (hours, of_hare)) in people.zip(WORN) {
+                (p.clothes.hours, p.clothes.of_hare) = (hours, of_hare);
+            }
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            state.sky.now.air = air;
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            let dressed = state.foragers.iter().filter(|p| p.clothes.hours != [0; 4]);
+            for (look, person) in dressed.enumerate() {
+                let p = &snap.persons[person.id];
+                let way = match p.route.as_ref().filter(|_| p.walking) {
+                    Some(route) => route.heading(minute as f64).unwrap_or(Vec3::X),
+                    None => continue,
+                };
+                if !shown.insert(look) {
+                    continue;
+                }
+                let route = p.route.as_ref().expect("walking");
+                let at = Vec3::from_array(route.sample(minute as f64).expect("there"));
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                camera.target = at + Vec3::Y * 0.8;
+                (camera.pitch, camera.distance) = (0.18, 4.0);
+                for (view, turn) in [("side", 0.3), ("back", 1.9)] {
+                    camera.yaw = (-way.z).atan2(way.x) + turn;
+                    studio.frame(&mut world, &snap, &camera, 0.0);
+                    let path = dir.join(format!("clothes-{look}-{view}.png"));
+                    let rows = studio.picture();
+                    image::save_buffer(&path, &rows, WIDTH, HEIGHT, image::ColorType::Rgba8)
+                        .expect("saved");
+                }
+            }
+            if shown.len() == WORN.len() {
+                break;
+            }
+        }
+        assert_eq!(shown.len(), WORN.len(), "all of them seen walking");
+    }
+
     /// Pictures of hares, saved as `target/pictures/hare-*.png`: every way they hold themselves in a
     /// row, in summer and in winter coat, and real ones by day, at dusk and running from somebody.
     /// `cargo test --release -p valley-app hare_pictures -- --ignored --nocapture`
@@ -5473,6 +5649,169 @@ mod tests {
             let path = path.join(format!("../../target/slope-{name}.png"));
             save_picture(gpu, &device, &queue, &path);
         }
+    }
+
+    /// The weather as it comes in a run: each picture is taken the first time its weather is there,
+    /// saved as `target/pictures/weather-*.png`. `SHOTS=rain-camp,ice` takes only those.
+    /// `cargo test --release -p valley-app weather_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn weather_pictures() {
+        type When = fn(&SkyLook, i64) -> bool;
+        #[derive(Clone, Copy, PartialEq)]
+        enum From {
+            /// Beside the biggest camp, over it, a long way over the valley, and at a lake shore.
+            Camp,
+            Above,
+            Valley,
+            Lake,
+        }
+        fn noon(m: i64) -> bool {
+            (10 * 60..15 * 60).contains(&m)
+        }
+        fn night(m: i64) -> bool {
+            !(5 * 60..22 * 60).contains(&m)
+        }
+        let mut wanted: Vec<(&str, From, When)> = vec![
+            ("clear-camp", From::Camp, |s, m| noon(m) && s.cloud < 0.2),
+            ("clear-valley", From::Valley, |s, m| {
+                noon(m) && s.cloud < 0.2
+            }),
+            ("cloud-camp", From::Camp, |s, m| {
+                noon(m) && s.cloud > 0.9 && s.rain < 0.05
+            }),
+            ("cloud-valley", From::Valley, |s, m| {
+                noon(m) && s.cloud > 0.9 && s.rain < 0.05
+            }),
+            ("rain-camp", From::Camp, |s, m| noon(m) && s.rain > 1.5),
+            ("rain-lake", From::Lake, |s, m| noon(m) && s.rain > 1.5),
+            ("rain-valley", From::Valley, |s, m| noon(m) && s.rain > 1.5),
+            ("rain-night", From::Camp, |s, m| night(m) && s.rain > 1.0),
+            ("snowfall-camp", From::Camp, |s, m| {
+                noon(m) && s.snowfall > 0.4 && s.snow_m[0] > 0.01
+            }),
+            ("snowfall-valley", From::Valley, |s, m| {
+                noon(m) && s.snowfall > 0.4
+            }),
+            ("thin-snow-camp", From::Camp, |s, m| {
+                noon(m) && (0.008..0.03).contains(&s.snow_m[0]) && s.snowfall == 0.0
+            }),
+            ("snow-camp", From::Camp, |s, m| {
+                noon(m) && s.snow_m[0] > 0.045 && s.snowfall == 0.0
+            }),
+            ("snow-above", From::Above, |s, m| {
+                noon(m) && s.snow_m[0] > 0.045 && s.snowfall == 0.0
+            }),
+            ("snow-valley", From::Valley, |s, m| {
+                noon(m) && s.snow_m[0] > 0.045 && s.snowfall == 0.0
+            }),
+            ("snow-night", From::Camp, |s, m| {
+                night(m) && s.snow_m[0] > 0.045
+            }),
+            ("snow-dusk", From::Camp, |s, m| {
+                (15 * 60..18 * 60).contains(&m) && s.snow_m[0] > 0.045
+            }),
+            ("ice-lake", From::Lake, |s, m| noon(m) && s.ice_mm[0] > 15.0),
+            ("ice-snow-lake", From::Lake, |s, m| {
+                noon(m) && s.ice_mm[0] > 40.0 && s.snow_m[0] > 0.03
+            }),
+        ];
+        if let Ok(only) = std::env::var("SHOTS") {
+            wanted.retain(|w| only.split(',').any(|name| name == w.0));
+        }
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        state.record_events = false;
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+
+        // The longest straight bit of shore of the first lake, and the way to the water.
+        let nav = Arc::clone(&world.nav);
+        let mesh = &nav.mesh;
+        let lake = crate::sky_look::lake_ids(&state)[0];
+        let shore = (0..mesh.triangles)
+            .filter(|&t| mesh.area[t] != GROUND_AREA && mesh.body[t] == lake)
+            .flat_map(|t| (0..3).map(move |e| (t, e)))
+            .filter(|&(t, e)| mesh.shore[3 * t + e] != 0)
+            .map(|(t, e)| {
+                let at = |k: usize| {
+                    let v = mesh.tv[3 * t + k % 3] as usize;
+                    plan(Camera::cm_to_world(mesh.vx[v], 0, mesh.vy[v], half_cm))
+                };
+                let (a, b, c) = (at(e), at(e + 1), at(e + 2));
+                let mid = (a + b) * 0.5;
+                let way = (b - a).perp().normalize();
+                (a.distance(b), mid, way * (c - mid).dot(way).signum())
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("a shore");
+
+        for hour in 1..=100 * 24 {
+            advance_valley_with_cache(&mut state, Minute(hour * 60 - 30), &mut workspace);
+            let look = SkyLook::of(&state);
+            let of_day = state.minute.0 % 1440;
+            if !wanted.iter().any(|w| (w.2)(&look, of_day)) {
+                continue;
+            }
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            wanted.retain(|&(name, from, when)| {
+                if !when(&look, of_day) {
+                    return true;
+                }
+                studio.scratch = FrameScratch::default();
+                studio.scratch.camps.update(&world, &snap);
+                let crowd = |g: &crate::snapshot::GroupSnap| {
+                    let at = Vec3::from_array(g.flag_pos);
+                    let near = |p: &&PersonSnap| Vec3::from_array(p.world_pos).distance(at) < 14.0;
+                    snap.persons.iter().filter(near).count()
+                };
+                let camp = snap.groups.iter().max_by_key(|g| crowd(g)).expect("a camp");
+                let camp = plan(Vec3::from_array(camp.flag_pos));
+                let (at, way, distance, pitch) = match from {
+                    From::Camp => (camp, Vec2::new(0.5, 1.0), 11.0, 0.24),
+                    From::Above => (camp, Vec2::new(0.5, 1.0), 38.0, 0.75),
+                    From::Valley => (camp, Vec2::new(0.3, 1.0), 900.0, 0.42),
+                    From::Lake => (shore.1 + shore.2 * 3.0, -shore.2, 14.0, 0.24),
+                };
+                let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                let y = Ground::new(&world.nav.mesh, half_cm).height(at.x, at.y);
+                camera.target = Vec3::new(at.x, y + 0.6, at.y);
+                (camera.distance, camera.pitch) = (distance, pitch);
+                camera.yaw = way.x.atan2(way.y);
+                studio.frame(&mut world, &snap, &camera, 0.0);
+                let path = dir.join(format!("weather-{name}.png"));
+                let all = studio.picture();
+                image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8)
+                    .expect("saved");
+                println!(
+                    "{name}: day {}, {:02}:{:02}, {:.1} C, {}, snow {:.0} mm, ice up to {:.0} mm, wet {:.2}",
+                    day_of(state.minute),
+                    of_day / 60,
+                    of_day % 60,
+                    look.air,
+                    look.words(),
+                    look.snow_m[0] * 1e3,
+                    look.ice_mm.iter().fold(0.0, |most: f32, &mm| most.max(mm)),
+                    look.wet
+                );
+                false
+            });
+            if wanted.is_empty() {
+                break;
+            }
+        }
+        let missed: Vec<&str> = wanted.iter().map(|w| w.0).collect();
+        println!("never seen: {missed:?}");
     }
 
     /// The water's edge on a big lake, a small one and a river, near and far, at noon and in low sun,

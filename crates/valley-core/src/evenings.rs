@@ -203,7 +203,11 @@ pub(crate) fn evening_of(state: &ValleyState, id: usize, minute: Minute) -> Even
         },
     );
     let mood = 500 + i64::from(rng.int(1_001));
-    let pull = |fire, camp| company(fire, camp) * outgoing / 1_000 * mood / 1_000;
+    // Whoever shivers with no fire at home goes for the warmth, whoever sits there.
+    let cold =
+        config.weather && me.heat.owed > 0 && !crate::cooking::home_fire(state, id, minute).ready;
+    let warmth = if cold { WARMTH } else { 0 };
+    let pull = |fire, camp| company(fire, camp) * outgoing / 1_000 * mood / 1_000 + warmth;
 
     if let Some(&(fire, camp)) = fires
         .iter()
@@ -215,7 +219,10 @@ pub(crate) fn evening_of(state: &ValleyState, id: usize, minute: Minute) -> Even
         let own = camp.is_some() && camp == me.group_id;
         return Evening {
             go: None,
-            stay: !waited && (own || welcome(state, id, &there)) && pull(fire, camp) > home,
+            // While everybody there sleeps, nobody minds someone who warms up.
+            stay: (cold || !waited)
+                && (own || welcome(state, id, &there) || cold && there.is_empty())
+                && pull(fire, camp) > home,
         };
     }
     let child = me.nature.work_per_mille.0 < 1_000;
@@ -240,6 +247,9 @@ pub(crate) fn evening_of(state: &ValleyState, id: usize, minute: Minute) -> Even
         .map(|(_, fire)| fire);
     Evening { go, stay: false }
 }
+
+/// What a fire is worth to somebody who shivers without one: as much as all the company there could be.
+const WARMTH: i64 = 1_000;
 
 /// What a kilometre in the dark takes away from the pleasure of company, in its thousandths, and
 /// what it takes to get up at all.
@@ -460,4 +470,62 @@ pub(crate) fn talk_violations(state: &ValleyState) -> Vec<String> {
         }
     }
     errors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ValleyConfig;
+    use crate::engine::{advance_valley, create_valley};
+    use crate::heat::place_of;
+    use crate::units::Kg;
+
+    #[test]
+    fn whoever_shivers_without_wood_goes_to_a_fire_nearby_and_is_warmed_there() {
+        let config = ValleyConfig {
+            weather: true,
+            ..ValleyConfig::flat_land()
+        };
+        let mut state = create_valley(config).expect("test land");
+        advance_valley(&mut state, Minute(3 * 60));
+        let night = Minute(22 * 60);
+        let home = state.foragers[0].position;
+        // The others sleep out of reach, but for one 60 m away with a fire.
+        for (id, p) in state.foragers.iter_mut().enumerate() {
+            p.group_id = None;
+            p.position = home;
+            p.position.x.0 += match id {
+                0 => 0,
+                1 => 6_000,
+                _ => 60_000,
+            };
+            p.hearth = p.position;
+            (p.wood, p.warm, p.heat.owed) = (Kg(0), id == 1, 0);
+            p.nature.work_per_mille = crate::units::PerMille(1_000);
+            p.task = None;
+        }
+        state.groups.clear();
+        let fire = state.foragers[1].hearth;
+        assert_eq!(
+            evening_of(&state, 0, night).go,
+            None,
+            "warm, and nobody is up"
+        );
+        state.foragers[0].heat.owed = 60;
+        assert_eq!(evening_of(&state, 0, night).go, Some(fire));
+        state.foragers[0].wood = Kg(500);
+        assert_eq!(
+            evening_of(&state, 0, night).go,
+            None,
+            "wood for a fire at home"
+        );
+
+        state.foragers[0].wood = Kg(0);
+        let cold = place_of(&state, 0, night).fire;
+        state.foragers[0].position = fire;
+        assert!(place_of(&state, 0, night).fire > cold);
+        assert!(evening_of(&state, 0, night).stay);
+        state.foragers[0].heat.owed = 0;
+        assert!(!evening_of(&state, 0, night).stay, "warm again");
+    }
 }

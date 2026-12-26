@@ -2,13 +2,16 @@
 
 use crate::common::give_shelter;
 use crate::shared_land::create_valley;
-use valley_core::calendar::run_day_of;
+use valley_core::calendar::{dusk_minute, run_day_of};
 use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyState, step_valley};
+use valley_core::fire::night_hours_left;
+use valley_core::heat::Nights;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;
-use valley_core::units::{Kg, MINUTES_PER_DAY, Minute};
+use valley_core::units::{Kcal, Kg, MINUTES_PER_DAY, Minute};
+use valley_core::view::PlaceKind;
 
 /// Founders with full stomachs at their hearths on `day`, with plenty of wood.
 fn camp(founders: i32, day: i64, hour: i64) -> ValleyState {
@@ -78,6 +81,105 @@ fn people_make_beds_once_the_trees_are_in_leaf() {
     assert!(beds.iter().all(|&kg| kg > 0), "{beds:?}");
     assert!(end.stocks.trees.values().any(|t| t.leaves_taken > 0));
     assert_eq!(broken(&end), Vec::<String>::new());
+}
+
+#[test]
+fn the_hungry_see_to_their_bed_first_only_when_they_would_freeze_without_one() {
+    let leaves_in_an_hour = |air| {
+        let mut s = camp(1, 30, 10);
+        s.config.weather = true;
+        s.nights = Nights { air, wind: 500 };
+        let p = &mut s.foragers[0];
+        let hungry = Kcal(p.nature.hungry_below_kcal.0 - 1);
+        s.totals.initial_kcal -= i64::from(p.energy_kcal.0 - hungry.0);
+        (p.energy_kcal, p.hungry) = (hungry, true);
+        let end = step_valley(&s, Minute(s.minute.0 + 60));
+        end.totals.gathered_leaves
+    };
+    assert!(leaves_in_an_hour(0) > 0, "frost");
+    assert_eq!(leaves_in_an_hour(2_000), 0, "mild");
+}
+
+/// Wood fetched in an hour by the first of so many hungry people, on a morning after such nights. There
+/// are no roots to be had: the hungry fetch wood to roast those, whatever the night is like.
+fn wood_in_an_hour(founders: i32, change: impl Fn(&mut ValleyState)) -> i64 {
+    let mut s = camp(founders, 30, 10);
+    s.config.weather = true;
+    s.nights = Nights { air: 0, wind: 500 };
+    for p in &mut s.foragers {
+        let hungry = Kcal(p.nature.hungry_below_kcal.0 - 1);
+        s.totals.initial_kcal -= i64::from(p.energy_kcal.0 - hungry.0);
+        (p.energy_kcal, p.hungry) = (hungry, true);
+        s.totals.initial_wood -= i64::from(p.wood.0);
+        p.wood = Kg(0);
+    }
+    let places = std::sync::Arc::clone(&s.layout.places);
+    for id in 0..places.count {
+        if matches!(places.kind[id], PlaceKind::Burdock | PlaceKind::Reedmace) {
+            s.totals.initial_kcal -= i64::from(s.stocks.food_stock[id]);
+            s.stocks.set_food(&places, id, 0);
+        }
+    }
+    change(&mut s);
+    let end = step_valley(&s, Minute(s.minute.0 + 60));
+    end.totals.gathered_wood
+}
+
+#[test]
+fn the_hungry_fetch_a_nights_wood_first_only_when_they_would_freeze_without_a_fire() {
+    let stocked = |kg| wood_in_an_hour(1, move |s| s.foragers[0].wood = Kg(kg));
+    assert!(stocked(0) > 0, "frost and no wood");
+    assert!(stocked(4) > 0, "the fire would go out before dawn");
+    assert_eq!(stocked(40), 0, "enough till morning");
+    let mild = wood_in_an_hour(1, |s| s.nights.air = 2_000);
+    assert_eq!(mild, 0, "mild nights");
+    let starving = wood_in_an_hour(1, |s| {
+        let p = &mut s.foragers[0];
+        p.energy_kcal = Kcal(p.nature.reserve_max_kcal.0 / 5);
+    });
+    assert_eq!(starving, 0, "nearly starved");
+}
+
+#[test]
+fn wood_that_covers_the_night_only_if_the_fire_burns_none_before_dark_is_not_enough() {
+    let gathered = |hours: fn(&ValleyConfig, Minute) -> i64| {
+        wood_in_an_hour(1, |s| {
+            s.foragers[0].nature.traits = Default::default();
+            let kg = hours(&s.config, s.minute) * i64::from(s.config.fire_wood_per_hour.0);
+            s.foragers[0].wood = Kg(kg as i32);
+        })
+    };
+    assert!(gathered(night_hours_left) > 0, "the night alone");
+    let both = |config: &ValleyConfig, now: Minute| {
+        night_hours_left(config, now) + dusk_minute(config, now) / 60 - now.0 / 60 % 24
+    };
+    assert_eq!(gathered(both), 0, "the rest of the day and the night");
+}
+
+#[test]
+fn the_chilled_with_nothing_to_burn_fetch_wood_instead_of_lying_down_whether_they_have_a_bed_or_not()
+ {
+    let chilled = |bed: bool, change: fn(&mut ValleyState)| {
+        wood_in_an_hour(1, |s| {
+            // The last nights did not make them afraid of the next one.
+            s.nights.air = 2_000;
+            if bed {
+                give_bed(s, 0);
+            }
+            s.foragers[0].heat.owed = 9_000;
+            assert!(s.foragers[0].chilled(&s.config));
+            change(s);
+        })
+    };
+    assert!(chilled(true, |_| ()) > 0, "a bed and no wood");
+    assert!(chilled(false, |_| ()) > 0, "no bed and no wood");
+    let stocked = chilled(true, |s| s.foragers[0].wood = Kg(40));
+    assert_eq!(stocked, 0, "a fire to sit by");
+    let starving = chilled(true, |s| {
+        let p = &mut s.foragers[0];
+        p.energy_kcal = Kcal(p.nature.reserve_max_kcal.0 / 5);
+    });
+    assert_eq!(starving, 0, "no strength for it");
 }
 
 #[test]

@@ -27,11 +27,17 @@ pub(super) fn at_the_water(view: &ForagerView<'_>) -> Option<TaskChoice> {
     {
         return Some(tend(ActionReason::Emptying(set.kind)));
     }
-    let spot = person.setting.spots.iter().find(|s| s.at == here)?;
+    let mut spots = person.setting.spots.iter();
+    let spot = spots.find(|s| s.at == here && is_open(view, s))?;
     let to_set = SetKind::ALL
         .into_iter()
         .find(|&kind| is_ready(view, kind) && is_free(spot, kind, &view.sets))?;
     Some(tend(ActionReason::Setting(to_set)))
+}
+
+/// Whether they take the water at `spot` to be free of ice.
+fn is_open(view: &ForagerView<'_>, spot: &Spot) -> bool {
+    !view.person.thinks_frozen(spot.body_id, view.minute)
 }
 
 fn is_ready(view: &ForagerView<'_>, kind: SetKind) -> bool {
@@ -97,7 +103,7 @@ fn spot_for<'a>(view: &ForagerView<'a>, kind: SetKind) -> Option<&'a Spot> {
         return None;
     }
     let free = person.setting.spots.iter();
-    free.filter(|spot| is_free(spot, kind, &view.sets))
+    free.filter(|spot| is_open(view, spot) && is_free(spot, kind, &view.sets))
         .min_by_key(|spot| {
             (
                 distance_sq(spot.at, person.hearth),

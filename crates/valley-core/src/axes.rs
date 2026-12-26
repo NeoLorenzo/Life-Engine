@@ -433,7 +433,7 @@ pub fn stone_fetch_seconds(actor: &AxeActor) -> i64 {
         return 0;
     }
     actor.nearest_stone_cm.map_or(0, |dist| {
-        let speed = i128::from(actor.nature.walk_cm_per_second.0.max(1));
+        let speed = i128::from(actor.nature.walks().0);
         ((2 * i128::from(dist) + speed - 1).div_euclid(speed)) as i64
     })
 }

@@ -1119,6 +1119,7 @@ pub const fn death_words(cause: DeathCause) -> &'static str {
         DeathCause::StarvationAndDehydration => "died of hunger and thirst",
         DeathCause::Illness => "died of illness",
         DeathCause::Poisoning => "died of poisonous mushrooms",
+        DeathCause::Cold => "froze to death",
     }
 }
 
@@ -1327,22 +1328,38 @@ pub mod tests {
 
     #[test]
     fn stories_hold_what_happened_and_who_belongs_to_whom() {
-        compare_with_the_valley(2, 14, 200, 3);
+        // A camp this small dies out in its first winters, so the family trees grow without weather.
+        compare_with_the_valley(false, 2, 14, 200, 3);
+    }
+
+    #[test]
+    fn stories_hold_what_happened_in_hard_winters() {
+        compare_with_the_valley(true, 2, 14, 60, 1);
     }
 
     /// `cargo test --release -p valley-app over_five_generations -- --ignored --nocapture`
     #[test]
     #[ignore = "65 years of a growing valley"]
     fn stories_hold_what_happened_over_five_generations() {
-        compare_with_the_valley(4, 40, 520, 5);
+        compare_with_the_valley(false, 4, 40, 520, 5);
     }
 
-    fn compare_with_the_valley(world_km: u32, founders: i32, days: i64, generations: usize) {
+    fn compare_with_the_valley(
+        weather: bool,
+        world_km: u32,
+        founders: i32,
+        days: i64,
+        generations: usize,
+    ) {
         let (mut state, mut stories) = valley(8, world_km, founders);
-        // Land so rich that they live to have grandchildren: this is about the books, not the food.
-        state.config.berry_kcal_per_year.0 *= 10;
-        state.config.hazel_kcal_per_year.0 *= 10;
-        state.config.fish_kg_per_hectare *= 10;
+        if !weather {
+            // Land so rich that they live to have grandchildren: this is about the books, not the food.
+            state.config.berry_kcal_per_year.0 *= 10;
+            state.config.hazel_kcal_per_year.0 *= 10;
+            state.config.fish_kg_per_hectare *= 10;
+            state.config.weather = false;
+            state.felt = state.config.clone();
+        }
         let mut kills = BTreeMap::new();
         let mut gifts: BTreeMap<(usize, usize), [u32; 2]> = BTreeMap::new();
         let mut shelters = BTreeMap::new();

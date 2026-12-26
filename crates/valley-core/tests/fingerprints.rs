@@ -93,6 +93,9 @@ fn config_for(kind: ScenarioKind, seed: u32, days_per_year: i32) -> ValleyConfig
     };
     cfg.seed = seed;
     cfg.days_per_year = days_per_year;
+    // Forty days end in midwinter. With so few people the cold leaves no stores and no camps to look
+    // for, so only the valleys of forty have weather.
+    cfg.weather = kind == ScenarioKind::Forty;
     cfg
 }
 
@@ -343,8 +346,8 @@ fingerprint_test!(
         ScenarioKind::Flat,
         20_260_813,
         90,
-        0x63b73a6170105723,
-        0xbcc572ec9eb3737c,
+        0xe1d7e16ef0b9c402,
+        0xbfd096e2a2ada9fb,
         false,
         false,
         false,
@@ -358,8 +361,8 @@ fingerprint_test!(
         ScenarioKind::Flat,
         1,
         90,
-        0xf94bdd065fee78c1,
-        0x1459f86ee8cc4ea2,
+        0xc44cf034906dd5ae,
+        0x852a8299077ed8e8,
         false,
         false,
         false,
@@ -373,8 +376,8 @@ fingerprint_test!(
         ScenarioKind::Flat,
         2,
         90,
-        0xad99c3a79fc58d4e,
-        0xde8bcc7eb573b4b9,
+        0xb5e62bb79be60c70,
+        0x9056549940c89c28,
         false,
         false,
         false,
@@ -396,8 +399,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         20_260_813,
         90,
-        0x903fb26e217c1c4c,
-        0x24db97e800f9c4bb,
+        0xc67a609196443fb0,
+        0xcb3b34201ad43a3a,
         true,
         true,
         false,
@@ -411,8 +414,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         1,
         90,
-        0xf93381849ffbba2c,
-        0x088ffaff3cb20fad,
+        0x5f7add526b4a20b9,
+        0xa76d780a3c595622,
         true,
         true,
         false,
@@ -426,8 +429,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         2,
         90,
-        0xe0f5b44328095553,
-        0x455106015565726d,
+        0xacc58dec30cba67f,
+        0xf7062d8e27b74ae3,
         true,
         true,
         false,
@@ -441,8 +444,8 @@ fingerprint_test!(
         ScenarioKind::Together,
         20_260_813,
         90,
-        0x4f758caf578ad390,
-        0xda44ade9d3954c30,
+        0x8851f8f556db72f0,
+        0xa24d9aeb1a318d07,
         true,
         true,
         true,
@@ -456,8 +459,8 @@ fingerprint_test!(
         ScenarioKind::Together,
         1,
         90,
-        0xb5ad7f55c43ad486,
-        0xf2a6ac7df7fb45fa,
+        0x809180463305f9e2,
+        0xcb205ef6c4d843ff,
         true,
         true,
         false, // Wood is picked up in minutes, so nobody here pays food for it
@@ -471,8 +474,8 @@ fingerprint_test!(
         ScenarioKind::Together,
         2,
         90,
-        0xb339954e24cc2f85,
-        0x05dc895b192242f2,
+        0xe2e7373704bdbce0,
+        0x3b1c0549d97de0ad,
         true,
         true,
         false, // People with stores no longer sell wood for food; none here needed to.
@@ -486,8 +489,8 @@ fingerprint_test!(
         ScenarioKind::Spread,
         20_260_813,
         90,
-        0xd9ede766831e8738,
-        0xd4b002e40bb6596b,
+        0xac6c3adb2f256b29,
+        0x79f012f369c6c4fa,
         true,
         true,
         false,
@@ -501,8 +504,8 @@ fingerprint_test!(
         ScenarioKind::Spread,
         1,
         90,
-        0xe38b0eea3db2c2cd,
-        0xe341fe0fef1b5cf8,
+        0xff766503b8e86d74,
+        0x5ff468bcd9ee3ad6,
         true,
         true,
         false,
@@ -516,8 +519,8 @@ fingerprint_test!(
         ScenarioKind::Spread,
         2,
         90,
-        0xd9d01e2f378ef497,
-        0xee6ec4e60b1df78d,
+        0x463dc96d9a681de4,
+        0x64e33a3577ac9aab,
         true,
         true,
         false,
@@ -531,8 +534,8 @@ fingerprint_test!(
         ScenarioKind::Talent,
         20_260_813,
         90,
-        0xc7ba5ff9d901d07d,
-        0x81b751386e746af0,
+        0x9d68a719fc68e9c0,
+        0x32a02b2777e328e9,
         true,
         true,
         false,
@@ -546,8 +549,8 @@ fingerprint_test!(
         ScenarioKind::Talent,
         1,
         90,
-        0x02eda544e0d3b285,
-        0x7c64b8530a717044,
+        0x6da9ea159e0e1b8f,
+        0x948be06fd88d8418,
         true,
         true,
         false,
@@ -561,8 +564,8 @@ fingerprint_test!(
         ScenarioKind::Talent,
         2,
         90,
-        0x942363149eb7d1f5,
-        0xb80f3a699d78610e,
+        0x95ab26890be48650,
+        0x84e406a15f5fe83d,
         true,
         true,
         false,
@@ -576,8 +579,8 @@ fingerprint_test!(
         ScenarioKind::Twelve,
         20_260_813,
         90,
-        0x20d4667b98b329ab,
-        0xe5e9388633a879fd,
+        0xe6979863c9453488,
+        0x16f50de3580dd2cf,
         true,
         true,
         false,
@@ -591,8 +594,8 @@ fingerprint_test!(
         ScenarioKind::Twelve,
         1,
         90,
-        0x8648048992057f99,
-        0xa378debfc830040f,
+        0xf99d3ed01ee76947,
+        0x2b0c55c9496819c5,
         true,
         true,
         false,
@@ -606,8 +609,8 @@ fingerprint_test!(
         ScenarioKind::Twelve,
         2,
         90,
-        0x98ecb6807fc254cc,
-        0xa9201250c4212a40,
+        0x37d30a8a812cdaaf,
+        0x373fbcd5a01cfde2,
         true,
         true,
         false,
@@ -621,8 +624,8 @@ fingerprint_test!(
         ScenarioKind::Alike,
         20_260_813,
         90,
-        0x01438c669656b625,
-        0x0529340fcd216cec,
+        0xace3ae47794be195,
+        0xa0b437c02a726eb4,
         true,
         true,
         false,
@@ -636,8 +639,8 @@ fingerprint_test!(
         ScenarioKind::Alike,
         1,
         90,
-        0xf9baa2c2ed032291,
-        0xdcbd7a96720ea394,
+        0xf492932f5cb73c89,
+        0x415d3a2732ef8be8,
         true,
         true,
         false,
@@ -651,8 +654,8 @@ fingerprint_test!(
         ScenarioKind::Alike,
         2,
         90,
-        0xee7b77e7f1792a07,
-        0x338e96f583775bd2,
+        0xa1f6f5596ade4c32,
+        0x334e653d07de5baa,
         true,
         true,
         false,
@@ -666,8 +669,8 @@ fingerprint_test!(
         ScenarioKind::Forty,
         20_260_813,
         90,
-        0x7cc9aa253e84f234,
-        0x83e4e0602ce75106,
+        0x66a26d90e8e6b696,
+        0xfaa40b45e5972fcc,
         true,
         true,
         false, // Wood is so easy to pick up that the first trade comes after day 90
@@ -681,8 +684,8 @@ fingerprint_test!(
         ScenarioKind::Forty,
         3,
         90,
-        0x14c4a2db6301e065,
-        0x68905f946a256cfb,
+        0xeb1170ef7a0e3606,
+        0x8fa927db8d8844ec,
         true,
         true,
         false,
@@ -692,31 +695,59 @@ fingerprint_test!(
 );
 
 /// Forty people spread over 7 km trade now and then: in one valley within 40 days, in another not
-/// within 90. Over a season and three valleys it does not hang on a chance meeting. The same goes
-/// for the first axe. They know how to make one: to think of it takes most people longer.
+/// within 90. Counted over seeds 1 to 12 on 26 December 2026, wood changed hands in 8 valleys of 12.
+/// Three valleys were too few to tell that from chance, so this asks for half of twelve. The same goes
+/// for the first axe. They know how to make one: to think of it takes most people longer. In the cold
+/// people keep their wood for themselves, so this is without weather.
 #[test]
-#[ignore = "four valleys of 90 days; run in release with --include-ignored"]
+#[ignore = "thirteen valleys of 90 days; run in release with --include-ignored"]
 fn people_make_axes_and_trade_wood_within_a_season() {
     let season = |kind: ScenarioKind, seed: u32| {
-        let cfg = config_for(kind, seed, 90).skilled();
-        let run = run_valley(cfg, &format!("{kind:?}"), 90, false);
-        (run.8, run.9)
+        let cfg = ValleyConfig {
+            weather: false,
+            ..config_for(kind, seed, 90).skilled()
+        };
+        let mut state = create_valley(cfg).expect("create_valley should succeed");
+        // Four valleys at a time would fill the memory with events.
+        state.record_events = false;
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        advance_valley_with_cache(&mut state, Minute(90 * MINUTES_PER_DAY), &mut workspace);
+        assert_eq!(check_valley_invariants(&state), Ok(()), "seed {seed}");
+        (state.totals.axes_made, state.totals.swapped_wood)
     };
-    // Two at a time.
-    let two = |kinds: [(ScenarioKind, u32); 2]| {
-        std::thread::scope(|scope| {
-            let runs = kinds.map(|(kind, seed)| scope.spawn(move || season(kind, seed)));
-            runs.map(|run| run.join().expect("a season"))
-        })
-    };
-    let [camp, first] = two([(ScenarioKind::Together, 1), (ScenarioKind::Forty, 1)]);
-    let [second, third] = two([(ScenarioKind::Forty, 2), (ScenarioKind::Forty, 3)]);
-    let valleys = [first, second, third];
+    let camp = season(ScenarioKind::Together, 1);
     assert!(camp.0 > 0, "nobody in the camp made an axe");
-    assert!(valleys.iter().all(|v| v.0 > 0), "axes, wood: {valleys:?}");
-    let traded: Vec<i64> = valleys.iter().map(|v| v.1).collect();
-    let valleys = traded.iter().filter(|&&wood| wood > 0).count();
-    assert!(valleys >= 2, "wood that changed hands: {traded:?}");
+    let next = std::sync::atomic::AtomicU32::new(1);
+    let valleys: Vec<(u32, usize, i64)> = std::thread::scope(|scope| {
+        let hands: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if seed > 12 {
+                            return done;
+                        }
+                        let (axes, wood) = season(ScenarioKind::Forty, seed);
+                        done.push((seed, axes, wood));
+                    }
+                })
+            })
+            .collect();
+        hands
+            .into_iter()
+            .flat_map(|hand| hand.join().expect("a season"))
+            .collect()
+    });
+    assert!(
+        valleys.iter().all(|v| v.1 > 0),
+        "seed, axes, wood: {valleys:?}"
+    );
+    let traded = valleys.iter().filter(|v| v.2 > 0).count();
+    assert!(
+        traded >= 6,
+        "seed, axes, wood that changed hands: {valleys:?}"
+    );
 }
 fingerprint_test!(
     ignored canonical_dpy8,
@@ -724,8 +755,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         20_260_813,
         8,
-        0x304870c3c7456441,
-        0x8b2b3cb53537f45b,
+        0x3c998b392cde8322,
+        0x2f3660d656daeff9,
         true,
         true,
         false, // Eight people spread over 7 km rarely meet to trade
@@ -739,8 +770,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         2,
         8,
-        0xdb418ff1729ce569,
-        0x575e8c289a24ce66,
+        0x4194d19d1bc31f7b,
+        0x982663373dc094bf,
         true,
         true,
         false, // Eight people spread over 7 km rarely meet to trade
@@ -754,8 +785,8 @@ fingerprint_test!(
         ScenarioKind::Canonical,
         20_260_813,
         365,
-        0x50e0ed575a137fe7,
-        0x854ae8fca824c5a3,
+        0xcd9994f052b0fe06,
+        0xc5e2c9e4c0bc5993,
         true,
         false,
         false,

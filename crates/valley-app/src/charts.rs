@@ -395,10 +395,11 @@ pub fn draw_demographics_tab(ui: &mut Ui, snap: &LiveSnapshot) {
             level_chart(ui, size, "Births and deaths", "since the start", h, &lines);
         }
         3 => {
-            let lines: [Series; 3] = [
+            let lines: [Series; 4] = [
                 ("Starvation", BLUE, |m| m.cum_starved),
                 ("Thirst", ORANGE, |m| m.cum_thirst),
                 ("Illness", GREEN, |m| m.cum_illness),
+                ("Cold", VIOLET, |m| m.cum_cold),
             ];
             level_chart(ui, size, "Causes of death", "since the start", h, &lines);
         }
@@ -468,7 +469,7 @@ fn age_pyramid(ui: &mut Ui, size: Vec2, snap: &LiveSnapshot) {
 
 pub fn draw_work_tab(ui: &mut Ui, snap: &LiveSnapshot) {
     let h = snap.history.as_slice();
-    chart_grid(ui, 6, |ui, i, size| match i {
+    chart_grid(ui, 8, |ui, i, size| match i {
         0 => {
             let bands: [Series; 6] = [
                 ("Sleeping", BLUE, |m| m.hours[0]),
@@ -501,6 +502,23 @@ pub fn draw_work_tab(ui: &mut Ui, snap: &LiveSnapshot) {
             let lines: [Series; 1] = [("Firewood", BLUE, |m| m.wood_on_land / 1e3)];
             let unit = "tonnes in thickets and stands";
             flow_chart(ui, size, "Firewood on the land", unit, h, &lines);
+        }
+        6 => {
+            let lines: [Series; 3] = [
+                ("Warmest hour", ORANGE, |m| m.air_high),
+                ("Mean", AMBER, |m| m.air_mean),
+                ("Coldest hour", BLUE, |m| m.air_low),
+            ];
+            let unit = "°C in the valley bottom";
+            flow_chart(ui, size, "Temperature", unit, h, &lines);
+        }
+        7 => {
+            let lines: [Series; 3] = [
+                ("Rain, mm", BLUE, |m| m.rain_mm),
+                ("Snow, mm of water", VIOLET, |m| m.snow_mm),
+                ("Snow lying, cm", GREEN, |m| m.snow_lying_cm),
+            ];
+            flow_chart(ui, size, "Rain and snow", "a day", h, &lines);
         }
         _ => {
             let lines: [Series; 3] = [

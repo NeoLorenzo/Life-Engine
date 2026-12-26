@@ -41,6 +41,7 @@ const BREAKS_STREAM_SALT: u32 = 0x4252_4b53;
 const WILD_PLANTS_STREAM_SALT: u32 = 0x5749_4c44;
 const POISON_STREAM_SALT: u32 = 0x504f_4953;
 const DUCKS_STREAM_SALT: u32 = 0x4455_434b;
+const WEATHER_STREAM_SALT: u32 = 0x5754_4852;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
 #[inline]
@@ -250,6 +251,11 @@ pub enum StreamKind {
     },
     /// Where the plants of `wild_foods.rs` stand.
     WildPlants,
+    /// One knot of one of the waves the weather is made of.
+    Weather {
+        layer: u32,
+        knot: u32,
+    },
 }
 
 #[inline]
@@ -365,6 +371,9 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
             mix_seed(root ^ POISON_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
         }
         StreamKind::WildPlants => mix_seed(root ^ WILD_PLANTS_STREAM_SALT),
+        StreamKind::Weather { layer, knot } => {
+            mix_seed(root ^ WEATHER_STREAM_SALT ^ mix_seed(mix_seed(knot) ^ layer.wrapping_add(1)))
+        }
     };
     normalize_seed(mixed)
 }

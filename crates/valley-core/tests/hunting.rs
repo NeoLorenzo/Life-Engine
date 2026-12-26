@@ -406,7 +406,9 @@ fn reasons_over(s: &mut ValleyState, days: i64) -> std::collections::BTreeMap<St
 fn people_practise_where_they_can_get_their_spears_back() {
     let (mut thrown, mut away) = (0, 0);
     for seed in 1..=8 {
-        let mut s = hunters(seed, 60);
+        // In autumn, before the cold takes up their days. In winter a throw of these seeds goes wide and
+        // out of reach, and is given up as in the next test.
+        let mut s = hunters(seed, 25);
         for p in &mut s.foragers {
             p.weapons.thrown = 0;
             p.hunting.ledgers = [Ledger {
@@ -424,9 +426,50 @@ fn people_practise_where_they_can_get_their_spears_back() {
     assert_eq!(away, 0, "spears out of reach after {thrown} throws");
 }
 
+/// A spear in the water stays there, and whoever threw it goes for the one that lies beyond. A
+/// beginner's throw now and then ends out of reach like that.
+#[test]
+fn a_spear_that_nobody_can_reach_is_left_and_the_others_are_fetched() {
+    let mut s = hunters(6, 25);
+    let who = grown(&s)[0];
+    let hearth = s.foragers[who].hearth;
+    let steps = -120..=120;
+    let mut spots: Vec<_> = steps
+        .clone()
+        .flat_map(|x| steps.clone().map(move |y| (x * 100, y * 100)))
+        .map(|(x, y)| PointCm::new(Cm(hearth.x.0 + x), Cm(hearth.y.0 + y)))
+        .filter(|&p| (2_000..12_000).contains(&distance(p, hearth).0))
+        .collect();
+    spots.sort_by_key(|&p| (distance(p, hearth).0, p.x, p.y));
+    let on_land = |p: &PointCm| walkable_triangle(&s.nav.mesh, None, *p).is_some();
+    let wet = spots.iter().position(|p| !on_land(p)).expect("water");
+    let beyond = wet + spots[wet..].iter().position(on_land).expect("land");
+    s.foragers[who].weapons.spears = 0;
+    for (id, at) in [(9_000, spots[wet]), (9_001, spots[beyond])] {
+        s.arms.lying.push(valley_core::weapons::Lying {
+            id,
+            owner: who,
+            missile: Missile::Spear,
+            at,
+            stand: at,
+            from: hearth,
+            up: 0,
+            since: s.minute,
+            hidden: false,
+        });
+    }
+    let start = s.minute.0;
+    advance_valley(&mut s, Minute(start + 3 * 60));
+    let lies = |id: u32| s.arms.lying.iter().any(|l| l.id == id);
+    assert!(lies(9_000), "nobody can get at it");
+    assert!(!lies(9_001), "it was there to fetch");
+    assert_eq!(broken(&s), [""; 0]);
+}
+
 #[test]
 fn hunters_practise_throwing_at_home_when_they_have_nothing_better_to_do() {
-    let mut s = hunters(5, 60);
+    // In autumn, before the cold takes up their days.
+    let mut s = hunters(5, 25);
     for p in &mut s.foragers {
         p.weapons.thrown = 0;
         p.hunting.ledgers = [Ledger {
@@ -784,7 +827,8 @@ fn bows_break_in_the_end() {
 }
 
 /// Ten years of people who start out able to make a spear and have never hunted: how many deer they
-/// kill, what that gives them, how often they hit from how far, and whether the herds last.
+/// kill, what that gives them, how often they hit from how far, and how the herds do. People may hunt
+/// a herd until none are left (the owner's choice, 25 December 2026).
 /// `cargo test --release -p valley-core --test all ten_years -- --ignored --nocapture`
 fn ten_years(seed: u32) {
     let mut s = create_valley(ValleyConfig {
@@ -854,10 +898,6 @@ fn ten_years(seed: u32) {
             s.arms.hares_hit,
         );
         (before, venison, eaten) = (killed, venison + meat, eaten + all);
-        assert!(
-            red as f64 / km2 > 0.8 && roe as f64 / km2 > 0.8,
-            "the herds last"
-        );
     }
     println!(
         "seed {seed}: {} deer in {hunter_days} hunter-days, {:.2}% of food; {:?}; {:?}; bows {:?}; \

@@ -52,7 +52,7 @@ fn stopped(state: &ValleyState, id: usize, stop: Minute) -> (TaskEndEvent, Valle
         stop,
         WakePhase::Person,
         id as u32,
-        WakeKind::Threshold,
+        WakeKind::Address,
     ));
     let mut workspace = ValleyWorkspace::for_valley(&state);
     let start = state.foragers[id].task.as_ref().map(|t| t.start_minute);
@@ -398,8 +398,12 @@ fn whoever_stops_picking_has_what_is_gone_from_the_bushes() {
                 assert!(takes > 0 || worked < 60, "{kind:?} of {id}: {worked}");
                 assert_eq!(had.produced.kcal, i64::from(takes));
                 for s in shares {
-                    let others: i32 = (pickers(state).filter(|&(o, _)| o != id))
-                        .flat_map(|(o, _)| picked(state, o, stop))
+                    // Somebody may also have come to it since.
+                    let others: i32 = [state, &after]
+                        .into_iter()
+                        .flat_map(|state| pickers(state).map(move |(o, _)| (state, o)))
+                        .filter(|&(_, o)| o != id)
+                        .flat_map(|(state, o)| picked(state, o, stop))
                         .filter(|o| o.plant == s.plant)
                         .map(|o| o.takes)
                         .sum();

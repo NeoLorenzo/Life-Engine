@@ -34,8 +34,9 @@ pub(crate) fn acorn_rate(config: &ValleyConfig, person: &Forager) -> i32 {
     if !person.knows(Skill::Leaching) {
         return 0;
     }
-    (i64::from(config.wild.acorn_kcal_per_hour.0) * i64::from(person.skills.nut_rate)
-        / i64::from(config.nut_kcal_per_hour.0.max(1))) as i32
+    let bare = i64::from(config.wild.acorn_kcal_per_hour.0) * i64::from(person.skills.nut_rate)
+        / i64::from(config.nut_kcal_per_hour.0.max(1));
+    person.finds_fallen(bare as i32)
 }
 
 /// Bitter acorns that someone carries.

@@ -64,6 +64,17 @@ pub const fn night_hours_left(config: &ValleyConfig, minute: Minute) -> i64 {
     }
 }
 
+/// Clock hours that strike in daylight after the one containing `minute`, before the night does.
+#[inline]
+pub const fn day_hours_left(config: &ValleyConfig, minute: Minute) -> i64 {
+    if !is_daylight(config, minute) {
+        return 0;
+    }
+    let first = (dusk_minute(config, minute) + 59).div_euclid(60);
+    let left = first - 1 - minute_of_day(minute).div_euclid(60);
+    if left > 0 { left } else { 0 }
+}
+
 /// Wood a member at their hearth puts into a fire burning `burn` per hour: spare wood above
 /// `target`, plus stock wood up to what the fire still lacks of `care` times the rest of the night.
 pub fn feed_amount(
@@ -100,7 +111,14 @@ pub fn fire_care(config: &ValleyConfig, traits: &Personality) -> PerMille {
 
 /// Runs all standing groups' fires at the start of an hour. At night each burns `campfire_burn`
 /// if stocked and stays lit, or goes out; during daylight all fires are unlit.
-pub fn burn_fires(config: &ValleyConfig, groups: &mut [Group], minute: Minute) -> Vec<FireEvent> {
+///
+/// `drowned` are those that rain has put out.
+pub fn burn_fires(
+    config: &ValleyConfig,
+    groups: &mut [Group],
+    minute: Minute,
+    drowned: &[usize],
+) -> Vec<FireEvent> {
     let night = !is_daylight(config, minute);
     let mut events = Vec::new();
     for group in groups.iter_mut() {
@@ -112,7 +130,7 @@ pub fn burn_fires(config: &ValleyConfig, groups: &mut [Group], minute: Minute) -
             continue;
         }
         let burn = campfire_burn(config);
-        let lit = group.fire_wood.0 >= burn.0;
+        let lit = !drowned.contains(&group.id) && group.fire_wood.0 >= burn.0;
         if lit {
             group.fire_wood = Kg(group.fire_wood.0 - burn.0);
             group.fire_burned += i64::from(burn.0);
@@ -221,14 +239,14 @@ mod tests {
         )];
         groups[0].fire_wood = Kg(12);
         for hour in 18..30 {
-            let ev = burn_fires(&c, &mut groups, Minute(hour * 60));
+            let ev = burn_fires(&c, &mut groups, Minute(hour * 60), &[]);
             assert_eq!(ev.len(), 1);
             assert!(ev[0].lit);
         }
         assert_eq!(groups[0].fire_burned, 12);
         assert_eq!(groups[0].fire_wood, Kg::ZERO);
 
-        let dark = burn_fires(&c, &mut groups, Minute(1_200));
+        let dark = burn_fires(&c, &mut groups, Minute(1_200), &[]);
         assert!(!dark[0].lit);
         assert_eq!(dark[0].burned, Kg::ZERO);
         assert_eq!(groups[0].dark_hours, 1);
@@ -236,7 +254,7 @@ mod tests {
         // Daylight turns fire off without burning.
         groups[0].fire_wood = Kg(3);
         groups[0].fire_lit = true;
-        assert!(burn_fires(&c, &mut groups, Minute(600)).is_empty());
+        assert!(burn_fires(&c, &mut groups, Minute(600), &[]).is_empty());
         assert!(!groups[0].fire_lit);
         assert_eq!(groups[0].fire_wood, Kg(3));
     }

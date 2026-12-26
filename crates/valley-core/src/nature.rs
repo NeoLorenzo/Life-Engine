@@ -130,6 +130,8 @@ pub struct PersonNature {
     pub hungry_below_kcal: Kcal,
     pub fecund_reserve_kcal: Kcal,
     pub walk_cm_per_second: Cm,
+    /// How much of that the snow underfoot leaves them, in per mille.
+    pub pace: PerMille,
     pub water_base_ml_per_day: Ml,
     pub walk_per_mille: PerMille,
     pub work_per_mille: PerMille,
@@ -150,6 +152,12 @@ pub struct PersonNature {
 }
 
 impl PersonNature {
+    /// Their walking speed without a load on the ground as it is now, in cm a second.
+    #[inline]
+    pub fn walks(&self) -> Cm {
+        Cm((self.walk_cm_per_second.0 * self.pace.0 / 1_000).max(1))
+    }
+
     #[inline]
     pub const fn body_draw(&self) -> BodyDraw {
         BodyDraw {
@@ -382,6 +390,7 @@ pub fn derive_nature(c: &ValleyConfig, body: &BodyDraw) -> PersonNature {
         hungry_below_kcal,
         fecund_reserve_kcal: scaled(c.fecund_reserve_kcal),
         walk_cm_per_second,
+        pace: PerMille(1_000),
         water_base_ml_per_day,
         walk_per_mille: age.walk,
         work_per_mille: age.work,
@@ -499,7 +508,7 @@ pub fn person_config(c: &ValleyConfig, p: &PersonNature) -> ValleyConfig {
     out.initial_reserve_kcal = p.initial_reserve_kcal;
     out.hungry_below_kcal = p.hungry_below_kcal;
     out.fecund_reserve_kcal = p.fecund_reserve_kcal;
-    out.walk_cm_per_second = p.walk_cm_per_second;
+    out.walk_cm_per_second = p.walks();
     out.water_base_ml_per_day = p.water_base_ml_per_day;
     out
 }

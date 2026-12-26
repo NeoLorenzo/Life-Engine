@@ -19,6 +19,7 @@ use crate::body::water_thresholds;
 use crate::burial::Duty;
 use crate::calendar::{day_of_year, days_to_window, dusk_minute, is_warm_half, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
+use crate::clothes::Making;
 use crate::config::ValleyConfig;
 use crate::cooking::{
     HomeFire, SPITS_ROUND_A_FIRE, Structure, by_hand_per_hour, cooks_later, on_spit_per_hour,
@@ -64,6 +65,7 @@ use crate::traps::{OwnTrap, TRAP_WOOD_CM, TrapNeed, build_minutes};
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 use crate::view::PlaceKind;
 use crate::wading::wades;
+use crate::warming::{Feel, away_from_the_weather, back_to_bed};
 use crate::water::CellHeap;
 use crate::ways::{WalkFound, find_walk_scratch};
 use crate::wild_foods::{crop_rule, dig_rate, dig_rate_with};
@@ -195,6 +197,7 @@ pub struct ForagerView<'a> {
     traps: Vec<OwnTrap>,
     sets: Vec<crate::nets::OwnSet>,
     skin_work: Option<SkinWork>,
+    clothes_work: Option<Making>,
     household_day_kcal: i64,
     wood_target: Kg,
     /// Whether somebody they live with is building at the store, and at a rack.
@@ -205,6 +208,7 @@ pub struct ForagerView<'a> {
     duty: Option<Duty>,
     mourns: bool,
     hunt: Option<HuntSeen>,
+    feel: Feel,
     evening: Evening,
     hearsay: Hearsay,
     help_near: Vec<HelpNear>,
@@ -250,6 +254,7 @@ impl<'a> ForagerView<'a> {
             traps: Vec::new(),
             sets: Vec::new(),
             skin_work: None,
+            clothes_work: None,
             household_day_kcal: day_kcal(config, person.nature.weight_kg) + family_day_kcal,
             wood_target: person.nature.wood_stock_target,
             others_build: [false; 2],
@@ -259,6 +264,7 @@ impl<'a> ForagerView<'a> {
             duty: None,
             mourns: false,
             hunt: None,
+            feel: Feel::default(),
             evening: Evening::default(),
             hearsay: Hearsay::default(),
             help_near: Vec::new(),
@@ -339,6 +345,11 @@ impl<'a> ForagerView<'a> {
     }
 
     /// What they could do with a skin at home now.
+    pub fn with_clothes_work(mut self, work: Option<Making>) -> Self {
+        self.clothes_work = work;
+        self
+    }
+
     pub fn with_skin_work(mut self, work: Option<SkinWork>) -> Self {
         self.skin_work = work;
         self
@@ -348,6 +359,13 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_roof(mut self, roof: Roof) -> Self {
         self.roof = roof;
+        self
+    }
+
+    /// What they feel of the weather.
+    #[inline]
+    pub fn with_feel(mut self, feel: Feel) -> Self {
+        self.feel = feel;
         self
     }
 
@@ -460,7 +478,7 @@ pub fn walk_speed(config: &ValleyConfig, forager: &Forager) -> i32 {
     loaded_speed(
         config,
         nature.weight_kg,
-        nature.walk_cm_per_second,
+        nature.walks(),
         forager_load_kg(config, forager),
     )
     .0
@@ -1665,6 +1683,11 @@ impl BushSearch<'_, '_> {
         if rate <= self.pick_cost || !picks_here(self.view.places, self.view.person, id) {
             return;
         }
+        if let Some(water) = self.view.places.reed_water(id)
+            && self.view.person.thinks_frozen(water, self.view.minute)
+        {
+            return;
+        }
         let bar = self.floor.max(best.score);
         if Score::whole(i64::from(rate)).lt(bar) {
             return;
@@ -1952,6 +1975,9 @@ fn fish_the_near_side(
 /// The hourly catch, raw, that a person expects from a water.
 fn catch_rate(view: &ForagerView<'_>, body_id: i32) -> i32 {
     let person = view.person;
+    if person.thinks_frozen(body_id, view.minute) {
+        return 0;
+    }
     let own = match person.fish_memory.get(&body_id) {
         Some(mem) if mem.capacity > 0 => {
             (i64::from(person.skills.fish_rate) * i64::from(mem.stock))
@@ -2285,6 +2311,7 @@ fn wants_stick(view: &ForagerView<'_>) -> bool {
     let (config, person) = (view.config, view.person);
     person.knows(Skill::DiggingStick)
         && person.digging_stick.is_none()
+        && !person.ground_frozen
         && person.memory.known_places[PlaceKind::Burdock as usize] > 0
         && dig_rate_with(config, person, PlaceKind::Burdock, true)
             > food_per_hour(config, &person.skills, view.minute)
@@ -2572,7 +2599,8 @@ fn food_goal_body(
         0
     };
     let dug = |kind: PlaceKind| {
-        if can_carry && !for_store && !to_pay {
+        let shut = kind == PlaceKind::Burdock && person.ground_frozen;
+        if can_carry && !for_store && !to_pay && !shut {
             dig_rate(view.config, person, kind)
         } else {
             0
@@ -2590,7 +2618,7 @@ fn food_goal_body(
         person.fish_memory.contains_key(&body_id) || view.hearsay.tells_of_water(body_id)
     };
     let fish_rate_at = |body_id: i32| -> i32 {
-        if heard_or_fished(body_id) {
+        if heard_or_fished(body_id) || person.thinks_frozen(body_id, view.minute) {
             cooked(catch_rate(view, body_id))
         } else if is_puddle(view.nav, view.config, body_id) {
             0
@@ -2675,7 +2703,7 @@ fn food_goal_body(
     }
 
     let full_berries = person.skills.forage_rate;
-    let full_nuts = unshelled_per_hour(view.config, person.skills.nut_rate);
+    let full_nuts = person.finds_fallen(unshelled_per_hour(view.config, person.skills.nut_rate));
     // Acorns are work for the winter.
     let full_acorns = if for_store {
         acorn_rate(view.config, person)
@@ -3280,7 +3308,8 @@ fn leaf_work(
     let load = leaf_load(config, &person.nature);
     let skills = &person.skills;
     let food_rate = food_per_hour(config, skills, view.minute);
-    let rate = config.leaf_kg_per_hour.0 * skills.wood_rate / config.wood_per_hour.0.max(1);
+    let rate = person.finds_fallen(config.leaf_kg_per_hour.0) * skills.wood_rate
+        / config.wood_per_hour.0.max(1);
     let home = TaskChoice::walk_to(person.hearth, ActionReason::TakingLeavesHome);
     let carrying = person.leaves.0 > 0;
     if person.leaves >= load {
@@ -3851,7 +3880,7 @@ fn axe_step(
                 id,
                 TaskKind::Gather,
                 ActionReason::PickingUpAStone,
-                60,
+                person.finds_fallen(60).max(1),
                 1,
             )
         });
@@ -3878,6 +3907,7 @@ fn wood_goal(
         ActionReason::Gathering
     };
     let rate = person.skills.wood_rate;
+    let on_the_ground = person.finds_sticks(rate);
     let stand = nearest_stand(view, trees, speed, expected, kcache, shared, first_tri);
     // The good poles of a shelter nobody uses, when that is no farther.
     if let Some((at, poles)) = view.old_poles
@@ -3899,7 +3929,22 @@ fn wood_goal(
             });
         }
     }
-    stand.map(|(id, _)| work_at(view, id, TaskKind::Gather, reason, rate, expected(id)))
+    stand.map(|(id, _)| {
+        work_at(
+            view,
+            id,
+            TaskKind::Gather,
+            reason,
+            on_the_ground,
+            expected(id),
+        )
+    })
+}
+
+/// Whether they would drop off now. Nobody who is chilled through does, however tired: they sit up and
+/// see to getting warm.
+fn drops_off(view: &ForagerView<'_>) -> bool {
+    !view.feel.chilled && sleepy(view.config, view.person, view.minute)
 }
 
 fn non_walker_task(view: &ForagerView<'_>, severe: bool) -> TaskChoice {
@@ -3944,8 +3989,8 @@ fn meal_at_home(view: &ForagerView<'_>) -> Option<TaskChoice> {
     })
 }
 
-/// What someone does who is down with what they ate: go home, lie by the fire, and get up only to
-/// drink or eat.
+/// What someone does who is down with what they ate: go home, lie by the fire, or in their bed if
+/// they shiver, and get up only to drink or eat.
 fn ill_task(
     view: &ForagerView<'_>,
     speed: i32,
@@ -3960,21 +4005,30 @@ fn ill_task(
     if light && person.thirsty {
         return water_goal(view, false, speed, kcache, shared);
     }
-    if sleepy(view.config, person, view.minute) {
+    if drops_off(view) {
         return TaskChoice::sleep();
     }
-    meal_at_home(view).unwrap_or(TaskChoice::rest(ActionReason::BeingIll))
+    let warm_up = || back_to_bed(&view.feel).or_else(|| away_from_the_weather(person, &view.feel));
+    meal_at_home(view)
+        .or_else(|| warm_up().filter(|_| at_hearth(person)))
+        .unwrap_or(TaskChoice::rest(ActionReason::BeingIll))
 }
 
 /// What someone does at home in the dark: sleep if their body wants it, else eat, work on an axe
 /// or twist cord where a fire gives light, or sit up.
 fn night_task(view: &ForagerView<'_>) -> TaskChoice {
     let person = view.person;
-    if sleepy(view.config, person, view.minute) {
+    if drops_off(view) {
         return TaskChoice::sleep();
     }
     if let Some(meal) = meal_at_home(view) {
         return meal;
+    }
+    if let Some(cape) = cape_by_the_fire(view) {
+        return cape;
+    }
+    if let Some(bed) = back_to_bed(&view.feel) {
+        return bed;
     }
     if view.firelight
         && at_hearth(person)
@@ -4017,20 +4071,38 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
         return work;
     }
     match view.evening.go {
-        Some(fire) if at_hearth(person) => TaskChoice::walk_to(fire, ActionReason::GoingToTheFire),
+        // Nobody leaves a fire of their own in bitter cold.
+        Some(fire) if at_hearth(person) && !(view.feel.bitter && view.fire.ready) => {
+            TaskChoice::walk_to(fire, ActionReason::GoingToTheFire)
+        }
         _ => TaskChoice::rest(ActionReason::ByTheFire),
     }
 }
 
-/// Working on a skin the household has a use for, with nothing better to do.
+/// The next step towards a cape, for whoever would freeze in the night.
+fn cape_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    view.feel.cape.map(|step| TaskChoice {
+        kind: TaskKind::Skins,
+        ..TaskChoice::rest(ActionReason::MakingClothes(step))
+    })
+}
+
+/// The same instead of lying down, if the fire is warm enough to sit up by.
+fn cape_by_the_fire(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    cape_choice(view).filter(|_| view.feel.warm_by_the_fire)
+}
+
+/// Working on clothes, or on a skin the household has a use for, with nothing better to do.
 fn work_on_skins(view: &ForagerView<'_>) -> Option<TaskChoice> {
-    if !view.person.knows(Skill::SoftSkins) {
-        return None;
-    }
-    let reason = match view.skin_work? {
+    let known = view.person.knows(Skill::SoftSkins);
+    let skin = view.skin_work.filter(|_| known).map(|work| match work {
         SkinWork::Scraping => ActionReason::ScrapingASkin,
         SkinWork::Softening => ActionReason::SofteningASkin,
-    };
+    });
+    let reason = view
+        .clothes_work
+        .map(ActionReason::MakingClothes)
+        .or(skin)?;
     Some(TaskChoice {
         kind: TaskKind::Skins,
         ..TaskChoice::rest(reason)
@@ -4171,9 +4243,10 @@ pub fn decide_task_with_workspace(
     if severe {
         return water_goal(view, true, speed, kcache, shared);
     }
-    // Hunger with food at home and sleep take people from the fire before they tire of the company.
+    // Hunger with food at home, sleep, and a bed to shiver in take people from the fire before they tire of the company.
     if view.evening.stay
-        && !sleepy(view.config, person, view.minute)
+        && back_to_bed(&view.feel).is_none()
+        && !drops_off(view)
         && !(person.hungry && view.home_store_kcal() > 0)
     {
         return TaskChoice::rest(ActionReason::ByTheFire);
@@ -4209,16 +4282,33 @@ pub fn decide_task_with_workspace(
         return night_task(view);
     }
     // Hunger and thirst keep a tired person going by day; nothing else does.
-    if !person.hungry && !person.thirsty && sleepy(view.config, person, view.minute) {
+    if !person.hungry && !person.thirsty && drops_off(view) {
         return if at_hearth(person) {
             TaskChoice::sleep()
         } else {
             TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToRest)
         };
     }
-    if minute_of_day(view.minute)
-        >= dusk_minute(view.config, view.minute) - person.dusk_margin(view.config).0
+    let too_late = minute_of_day(view.minute)
+        >= dusk_minute(view.config, view.minute) - person.dusk_margin(view.config).0;
+    // A bed warms the chilled less than work and a fire do, so with nothing to burn they go for wood.
+    if view.feel.chilled
+        && view.feel.wood_first
+        && !too_late
+        && person.leaves.0 == 0
+        && let Some(wood) = wood_goal(view, speed, kcache, shared, &mut first_tri)
     {
+        return wood;
+    }
+    if let Some(shelter) = away_from_the_weather(person, &view.feel) {
+        if shelter.reason == ActionReason::WarmingUp
+            && let Some(cape) = cape_by_the_fire(view)
+        {
+            return cape;
+        }
+        return shelter;
+    }
+    if too_late {
         return tidy_choice(view)
             .filter(|tidy| tidy.kind == TaskKind::Tidy)
             .or_else(|| hunt::by_the_camp(view, speed, shared))
@@ -4312,9 +4402,12 @@ pub fn decide_task_with_workspace(
     {
         return wood;
     }
+    let cold = view.feel.freezing_nights;
+    let runs_low = view.home_store_kcal() <= FAMILY_STORE_DAYS * view.family_day_kcal;
+    // Whoever is only hungry themselves sees to their nights first if those would kill them.
     if !raw
-        && (person.hungry || view.children_first || view.family_day_kcal > 0)
-        && view.home_store_kcal() <= FAMILY_STORE_DAYS * view.family_day_kcal
+        && ((person.hungry && !cold) || view.children_first || view.family_day_kcal > 0)
+        && runs_low
         && let Some(fetch) = food_left_behind(view, speed, kcache, shared, &mut first_tri)
     {
         return fetch;
@@ -4372,6 +4465,29 @@ pub fn decide_task_with_workspace(
     {
         return tidy;
     }
+    // Whoever would freeze in the night sees to their fire and their bed before they eat, or bury anybody.
+    if cold && view.feel.fire_dies && family == 0 && !raw && person.leaves.0 == 0 {
+        if carrying_full_load(view.config, person) && !at_hearth(person) {
+            return TaskChoice::walk_to(person.hearth, ActionReason::GoingHome);
+        }
+        if let Some(wood) = wood_goal(view, speed, kcache, shared, &mut first_tri) {
+            return wood;
+        }
+    }
+    if cold
+        && family == 0
+        && !raw
+        && let Some(leaves) = leaf_work(view, speed, kcache, shared, &mut first_tri)
+    {
+        return leaves;
+    }
+    // A cape takes hours where a roof takes days.
+    if family == 0
+        && !raw
+        && let Some(cape) = cape_choice(view)
+    {
+        return cape;
+    }
     if !person.hungry
         && !person.short_of_wood
         && family == 0
@@ -4388,7 +4504,7 @@ pub fn decide_task_with_workspace(
     {
         return leaves;
     }
-    if !person.hungry
+    if (cold || !person.hungry)
         && !person.short_of_wood
         && family == 0
         && !raw
@@ -4396,8 +4512,7 @@ pub fn decide_task_with_workspace(
     {
         return roof;
     }
-    if !person.hungry
-        && !person.short_of_wood
+    if ((person.hungry && cold && runs_low) || (!person.hungry && !person.short_of_wood))
         && family == 0
         && !raw
         && let Some(fetch) = food_left_behind(view, speed, kcache, shared, &mut first_tri)
@@ -4826,9 +4941,10 @@ fn known_way_towards(view: &ForagerView<'_>, at: PointCm) -> Option<PointCm> {
 }
 
 /// Someone on the way to ask for help goes on, and waits there for the people to come home.
+/// Thirst and the cold turn them round.
 fn plea_goes_on(view: &ForagerView<'_>) -> Option<TaskChoice> {
     let plea = view.person.plea?;
-    if view.person.thirsty {
+    if view.person.thirsty || away_from_the_weather(view.person, &view.feel).is_some() {
         return None;
     }
     if view.person.position == plea.at {

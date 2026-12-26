@@ -527,10 +527,14 @@ pub fn hunt_seen(state: &ValleyState, id: usize, minute: Minute) -> Option<HuntS
             at: c.at,
             kcal: i64::from(c.left.0),
         });
+    // What fell into the water, or where they know no way, is left there.
+    let knowledge = Some(p.memory.knowledge.as_ref());
+    let reached = |q: PointCm| walkable_triangle(&state.nav.mesh, knowledge, q).is_some();
     let nearest = |points: &mut dyn Iterator<Item = PointCm>| {
         points
             .filter(|q| !p.hunting.gave_up.contains(q))
             .filter(|&q| distance_sq(q, here) <= (FETCH_CM * FETCH_CM) as u64)
+            .filter(|&q| reached(q))
             .min_by_key(|&q| (distance_sq(q, here), q.x, q.y))
     };
     let arms = &state.arms;
@@ -861,8 +865,9 @@ pub(crate) fn read_trail(state: &mut ValleyState, id: usize, minute: Minute) -> 
         forager_id: id as u32,
     };
     let mut rng = RngStream::for_substream(state.config.seed, kind);
+    let tracks_show = state.foragers[id].tracks_show();
     let trail = state.foragers[id].hunting.trail.as_mut()?;
-    trail.lost = rng.int(100) >= by_blood;
+    trail.lost = rng.int(100) >= by_blood && !tracks_show;
     trail.misses += i32::from(trail.lost);
     if gone || trail.misses > MOST_MISSES {
         state.foragers[id].hunting.trail = None;

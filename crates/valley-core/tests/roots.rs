@@ -12,6 +12,7 @@ use valley_core::food::{
     FoodKind, FoodLot, carried_by_food, carried_kcal, count_eaten, keeps_hours, raw_kcal,
 };
 use valley_core::forager::load_of_forager;
+use valley_core::geometry::distance;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::layout::generate_layout;
 use valley_core::lore::{Skill, SkillSet};
@@ -243,10 +244,10 @@ pub(crate) fn hours(
     s
 }
 
-/// With nothing else to be had in the depth of winter, the hungry dig roots and roast them.
+/// With nothing else to be had late in winter, the hungry dig roots and roast them.
 #[test]
 fn the_hungry_dig_roots_in_winter_and_roast_them() {
-    let start = digger(800, &[]);
+    let start = digger(950, &[]);
     let before: i64 = start.stocks.food_stock.iter().map(|&v| i64::from(v)).sum();
     let (mut digging, mut cooking) = (0, 0);
     let end = hours(start, 14, |s| {
@@ -276,7 +277,7 @@ fn the_hungry_dig_roots_in_winter_and_roast_them() {
 /// the next, as with berries and nuts, and does not walk from place to place all day.
 #[test]
 fn whoever_finds_place_after_place_dug_out_stops_looking_for_roots() {
-    let mut start = digger(800, &[]);
+    let mut start = digger(950, &[]);
     let places = std::sync::Arc::clone(&start.layout.places);
     for id in 0..places.count {
         if ROOTS.contains(&places.kind[id]) {
@@ -302,7 +303,7 @@ fn whoever_finds_place_after_place_dug_out_stops_looking_for_roots() {
 /// share of a full one.
 #[test]
 fn the_hungry_dig_thin_clumps_that_still_pay() {
-    let mut start = digger(800, &[Skill::DiggingStick]);
+    let mut start = digger(950, &[Skill::DiggingStick]);
     let stick = DiggingStick {
         made: start.minute,
         used: 0,
@@ -359,9 +360,93 @@ fn the_hungry_dig_thin_clumps_that_still_pay() {
     );
 }
 
+/// Whether somebody hungry digs at place `id` in a morning of early spring, the only one with roots left
+/// as far as they know, while ice lies on the lakes for which `iced` says so.
+fn digs_at(mut s: ValleyState, id: usize, iced: impl Fn(i32) -> bool) -> bool {
+    for lake in &mut s.sky.lakes {
+        if iced(lake.body_id) {
+            lake.ice_squared = 1_000 * 1_000;
+        }
+    }
+    let places = std::sync::Arc::clone(&s.layout.places);
+    for other in 0..places.count {
+        if ROOTS.contains(&places.kind[other]) {
+            let stock = if other == id {
+                places.capacity(&s.config, id)
+            } else {
+                0
+            };
+            s.stocks.set_food(&places, other, stock);
+            let seen = Checked {
+                minute: s.minute.0,
+                stock,
+                logs: 0,
+                leaves_gone: 0,
+                fibre_gone: 0,
+            };
+            s.foragers[0].memory.checked[places.kind[other] as usize].insert(other as u32, seen);
+        }
+    }
+    balance(&mut s);
+    let whole = s.stocks.food_stock[id];
+    let mut dug = false;
+    hours(s, 8, |s| dug |= s.stocks.food_stock[id] < whole);
+    dug
+}
+
+/// The nearest place of `kind` to their home with a clump or more for which `fits` says so.
+fn near_home(s: &ValleyState, kind: PlaceKind, fits: impl Fn(PointCm) -> bool) -> usize {
+    let places = &s.layout.places;
+    let at = |id: usize| PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
+    (0..places.count)
+        .filter(|&id| places.kind[id] == kind && places.plant_count(id) >= 2 && fits(at(id)))
+        .min_by_key(|&id| distance(at(id), s.foragers[0].hearth))
+        .expect("one grows here")
+}
+
+#[test]
+fn nobody_digs_roots_out_of_frozen_ground() {
+    let s = digger(10, &[Skill::DiggingStick]);
+    let id = near_home(&s, PlaceKind::Burdock, |_| true);
+    assert!(digs_at(s.clone(), id, |_| false), "soft ground");
+    assert!(!digs_at(s, id, |_| true), "ground frozen hard");
+}
+
+#[test]
+fn nobody_pulls_reedmace_from_under_the_ice() {
+    let mut s = digger(10, &[]);
+    // Quick hands, for whom reedmace is worth the trouble, and lakes that they have fished empty.
+    let person = &mut s.foragers[0];
+    person.experience[0] = 500_000_000;
+    person.refresh_rates(&s.config);
+    for fish in &s.fish {
+        let bare = FishMemory {
+            stock: 0,
+            capacity: fish.capacity as i32,
+            minute: s.minute,
+        };
+        person.fish_memory.insert(fish.body_id, bare);
+    }
+    let water = |p: PointCm| {
+        let banks = s.nav.access_banks.iter();
+        let bank = banks.min_by_key(|b| distance(b.point, p)).expect("a bank");
+        (bank.body_id, distance(bank.point, p).0)
+    };
+    let lakes: Vec<i32> = s.sky.lakes.iter().map(|lake| lake.body_id).collect();
+    let id = near_home(&s, PlaceKind::Reedmace, |p| {
+        let (body, far) = water(p);
+        far < 600 && lakes.contains(&body)
+    });
+    let places = &s.layout.places;
+    let (body, _) = water(PointCm::new(Cm(places.x[id]), Cm(places.y[id])));
+    assert!(digs_at(s.clone(), id, |_| false), "open water");
+    assert!(digs_at(s.clone(), id, |lake| lake != body), "ice elsewhere");
+    assert!(!digs_at(s.clone(), id, |lake| lake == body), "under ice");
+}
+
 #[test]
 fn a_stick_digs_burdock_four_times_as_fast_as_the_hands_until_it_is_worn_out() {
-    let mut s = digger(800, &[Skill::DiggingStick]);
+    let mut s = digger(950, &[Skill::DiggingStick]);
     let config = s.config.clone();
     let rate = |s: &ValleyState, kind| dig_rate(&config, &s.foragers[0], kind);
     s.foragers[0].digging_stick = None;
@@ -380,7 +465,7 @@ fn a_stick_digs_burdock_four_times_as_fast_as_the_hands_until_it_is_worn_out() {
 fn nobody_is_born_with_the_digging_stick_and_who_digs_by_hand_may_think_of_it() {
     assert!(!SkillSet::of(&[Skill::Fire]).has(Skill::DiggingStick));
     assert_eq!(Skill::DiggingStick.needs(), [Skill::Fire]);
-    let mut start = digger(800, &[]);
+    let mut start = digger(950, &[]);
     start.config.skill_rules[Skill::DiggingStick as usize].idea_per_million = 1_000_000;
     let end = hours(start, 14, |_| {});
     assert!(end.foragers[0].knows(Skill::DiggingStick));
@@ -389,7 +474,7 @@ fn nobody_is_born_with_the_digging_stick_and_who_digs_by_hand_may_think_of_it() 
 /// Whoever knows of it and lives on roots makes one, and digs with it until it is gone.
 #[test]
 fn someone_who_digs_makes_a_stick_for_it() {
-    let start = digger(800, &[Skill::DiggingStick]);
+    let start = digger(950, &[Skill::DiggingStick]);
     let made = start.totals.digging_sticks.made;
     let mut start = start;
     if start.foragers[0].digging_stick.take().is_some() {
@@ -438,7 +523,7 @@ fn all_that_is_put_by_takes_up_room_in_the_store() {
 /// A kilogram of burdock weighs a kilogram.
 #[test]
 fn roots_weigh_what_they_weigh() {
-    let mut s = digger(800, &[]);
+    let mut s = digger(950, &[]);
     let p = &mut s.foragers[0];
     p.trip_wood = Kg(0);
     p.carried = vec![FoodLot::new(
