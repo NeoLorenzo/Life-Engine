@@ -25,9 +25,12 @@ pub struct Tie {
     pub familiarity: i64,
     pub credit: i64,
     pub grievance: i64,
+    /// Food in kcal that they have seen the other bring home.
+    pub seen: i64,
     pub familiarity_remainder: i64,
     pub credit_remainder: i64,
     pub grievance_remainder: i64,
+    pub seen_remainder: i64,
     pub counted_minute: Option<Minute>,
     pub asked_day: Option<i64>,
 }
@@ -37,9 +40,11 @@ pub const NO_TIE: Tie = Tie {
     familiarity: 0,
     credit: 0,
     grievance: 0,
+    seen: 0,
     familiarity_remainder: 0,
     credit_remainder: 0,
     grievance_remainder: 0,
+    seen_remainder: 0,
     counted_minute: None,
     asked_day: None,
 };
@@ -777,14 +782,15 @@ pub fn fade_value(value: i64, remainder: i64, per_million: i64) -> (i64, i64) {
     (value - value.signum() * whole, rem)
 }
 
-/// Fades all ties in `ties` by one day; removes entries whose familiarity, credit, and grievance reach 0.
+/// Fades all ties in `ties` by one day; removes entries in which nothing is left.
 pub fn fade_map(ties: &mut TieMap, per_million: i64) {
     let mut dropped = Vec::new();
     for (&id, tie) in ties.iter_mut() {
         let (fam, fam_r) = fade_value(tie.familiarity, tie.familiarity_remainder, per_million);
         let (cred, cred_r) = fade_value(tie.credit, tie.credit_remainder, per_million);
         let (griev, griev_r) = fade_value(tie.grievance, tie.grievance_remainder, per_million);
-        if fam == 0 && cred == 0 && griev == 0 {
+        let (seen, seen_r) = fade_value(tie.seen, tie.seen_remainder, per_million);
+        if fam == 0 && cred == 0 && griev == 0 && seen == 0 {
             dropped.push(id);
         } else {
             tie.familiarity = fam;
@@ -793,6 +799,8 @@ pub fn fade_map(ties: &mut TieMap, per_million: i64) {
             tie.credit_remainder = cred_r;
             tie.grievance = griev;
             tie.grievance_remainder = griev_r;
+            tie.seen = seen;
+            tie.seen_remainder = seen_r;
         }
     }
     for id in dropped {

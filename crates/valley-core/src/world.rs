@@ -26,6 +26,7 @@ use crate::hides::age_skins;
 use crate::household::{settle, take_up};
 use crate::hunting::hunters_at_midnight;
 use crate::huts::weather_huts;
+use crate::influence::fade_own;
 use crate::kin::fire_warms;
 use crate::leaves::{crush_beds_and_covers, night_rate};
 use crate::left_food::rot;
@@ -131,6 +132,7 @@ pub(crate) fn world_wake_with_workspace(
             let mut tie_people = state.tie_people();
             fade_ties(&state.config, &mut tie_people);
             state.apply_tie_people(tie_people);
+            fade_own(state);
         }
 
         weather_huts(state, minute, &mut events);

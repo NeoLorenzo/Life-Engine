@@ -677,7 +677,8 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     }
 
     let tie_people = state.tie_people();
-    for err in tie_violations(config, &tie_people, state.minute) {
+    let counts = crate::influence::faults(state);
+    for err in (tie_violations(config, &tie_people, state.minute).into_iter()).chain(counts) {
         violations.push(InvariantViolation::new(
             InvariantKind::StructuralBounds,
             err,

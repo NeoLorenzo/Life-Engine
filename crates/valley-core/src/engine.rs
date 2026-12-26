@@ -266,6 +266,7 @@ pub enum ValleyEvent {
     GroupFounded(FoundEvent),
     GroupJoined(JoinEvent),
     GroupDissolved(DissolveEvent),
+    Proposed(crate::influence::ProposedEvent),
     Moved(crate::homes::MovedEvent),
     Plea(crate::asking::PleaEvent),
     TookIn(crate::orphans::TookInEvent),
@@ -339,6 +340,7 @@ impl ValleyEvent {
             Self::Death(e) => Some(e.forager_id),
             Self::RateChange(e) => Some(e.forager_id),
             Self::GroupJoined(e) => Some(e.forager_id),
+            Self::Proposed(e) => Some(e.proposer),
             Self::Moved(e) => Some(e.proposer),
             Self::Plea(e) => Some(e.forager_id),
             Self::TookIn(e) => Some(e.child),
@@ -722,6 +724,11 @@ pub struct Forager {
     pub group_id: Option<usize>,
     pub joined_minute: Option<Minute>,
     pub ties: TieMap,
+    /// Food in kcal that they remember bringing home themselves. It fades like a tie.
+    pub brought: i64,
+    pub brought_remainder: i64,
+    /// Food in kcal that they gathered and have yet to come home with.
+    pub catch: i64,
     pub talents: Talents,
     pub learn: Talents,
     pub experience: Vec<i64>,
@@ -3063,6 +3070,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     state.arms.digest(&mut |v| combined_h.write_i64(v));
     state.carcasses.digest(&mut |v| combined_h.write_i64(v));
     crate::burial::digest(state, &mut |v| combined_h.write_i64(v));
+    crate::influence::digest(state, &mut |v| combined_h.write_i64(v));
     for person in &state.foragers {
         person.skins.digest(&mut |v| combined_h.write_i64(v));
         person.clothes.digest(&mut |v| combined_h.write_i64(v));

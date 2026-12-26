@@ -26,6 +26,7 @@ mod hides;
 mod homes;
 mod household;
 mod hunting;
+mod influence;
 mod leaves;
 mod mushrooms;
 mod nearest_water;
