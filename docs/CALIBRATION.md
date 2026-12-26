@@ -1726,3 +1726,22 @@ and deals.
 Each wake-up is quicker too (4,700 to 4,800 a second before, 5,600 to 6,200 after), as an evening's estimates are now kept. The histories differ.
 At the end of that run 273,000 kcal were stored against 535,000 before, with the same 42 alive; why was not looked at.
 
+
+## The ground of a camp, 2026-12-26
+
+Sources are in [DELTA_SPEC_CAMP_CARE.md](DELTA_SPEC_CAMP_CARE.md). They say what people did, but give no speeds or weights, so every number
+here is an estimate.
+
+| What | Value | Why |
+|---|---|---|
+| Ground looked after | 4 m round the fire, 50 m² | Room for the ring of sitters and to walk behind them |
+| Low plants on it | 0.5 kg a m² | A thin woodland floor |
+| Clearing | 1 m² a minute | Pulling and kicking away loose growth by hand, about 60 m² an hour |
+| Picking up rubbish | 0.5 kg a minute | A handful at a time |
+| Treading | 1% of the plants left a day for each who lives there | Ten people wear it half bare in a week |
+| Growing over | All of it in half a year, in the season of leaves | Weeds on bare soil |
+| Shells and bones | 550 g of a kilogram of nuts, 150 of fish and hare, 200 of duck, 100 of roots and eggs | Shells are over half the weight of a hazelnut. Only what is eaten out of the store at home |
+| Rotting of rubbish | The part that would be all of it in a year | |
+| Settling in | People put up with 14 times as much on day 1, twice as much on day 7, and the usual from day 14 | Rubbish is left lying in stays up to a week or two |
+| A log | 12 kg, 2 m, two people, 5 minutes, 3 years | 11 cm thick at 600 kg a m³ |
+| Bare ground under a sitter | Half of what it costs a sleeper | About half as much of them touches it |
