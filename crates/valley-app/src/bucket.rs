@@ -55,9 +55,9 @@ pub fn place(store: &Plot) -> Vec2 {
     store.at(-0.34, store.half.y + 0.05)
 }
 
-/// The spot of someone who drinks from it, and the way they face.
+/// The spot of someone who drinks from it, their front foot beside it, and the way they face.
 pub fn seat(store: &Plot) -> (Vec2, Vec2) {
-    (store.at(-0.34, store.half.y + 0.50), -store.way)
+    (store.at(-0.23, store.half.y + 0.50), -store.way)
 }
 
 /// The bucket on the ground with its cord hanging over the side, or `in_hand` by it with the hand

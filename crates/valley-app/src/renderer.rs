@@ -4699,7 +4699,9 @@ mod tests {
                 Some((None, metres(s, p.hearth), (0.4, 5.0, 0.45, 0.8)))
             }),
             ("bucket-drink", 0, |s, n| {
-                busy(s, n, |r| r == R::DrinkingFromABucket)
+                // From the side, clear of the shelter they sit by.
+                let (who, at, _) = busy(s, n, |r| r == R::DrinkingFromABucket)?;
+                Some((who, at, (0.3, 2.6, 0.45, 5.6)))
             }),
             ("bucket-fetch", 0, |s, n| {
                 goes(s, n, |r| r == R::FetchingWater)

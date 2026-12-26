@@ -1488,7 +1488,7 @@ fn dipping(c: f32) -> Pose {
         head_pitch: 0.20,
         ..KNEELING
     };
-    p.reach(0, (0.11, 0.52, low)).reach(1, (-0.11, 0.52, low))
+    p.reach(0, (0.21, 0.52, low)).reach(1, (0.02, 0.52, low))
 }
 
 /// On the knees at the water, stirring what lies in a hollow of the wet sand with both hands.
@@ -1976,7 +1976,7 @@ fn props(task: Option<TaskKind>, m: Motion, with: &Carrying) -> Vec<Held> {
         let grip = at(0.0, crate::bucket::GRIP, 0.0);
         let hold = |part, on: Mat4| match task {
             _ if m.moving => Held::Turned(0, part, on),
-            Some(TaskKind::Fill) => Held::Ground(part, at(0.0, 0.06, 0.52) * grip * on),
+            Some(TaskKind::Fill) => Held::Ground(part, at(0.11, 0.06, 0.52) * grip * on),
             _ => Held::Ground(part, at(0.45, 0.0, 0.20) * grip * on),
         };
         out.push(hold(Part::Bucket, Mat4::IDENTITY));
