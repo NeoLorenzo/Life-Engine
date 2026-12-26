@@ -5,7 +5,7 @@ use valley_video::{RenderConfig, VideoConfig, render_smoke_mp4, render_valley_mp
 #[derive(Parser)]
 #[command(
     name = "valley-video",
-    about = "Headless MP4 video renderer for Econ-Engine (Life 19)"
+    about = "Headless MP4 video renderer for Life-Engine (Life 19)"
 )]
 struct Cli {
     #[command(subcommand)]

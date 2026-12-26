@@ -1,4 +1,4 @@
-// Unified WGSL shader for Econ-Engine 3D valley rendering (wgpu 30).
+// Unified WGSL shader for Life-Engine 3D valley rendering (wgpu 30).
 
 struct SceneUniforms {
     view_proj: mat4x4<f32>,

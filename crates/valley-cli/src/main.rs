@@ -17,7 +17,7 @@ use valley_core::units::{Cm, MINUTES_PER_DAY, Minute};
 use valley_core::weapons::Tally;
 
 #[derive(Parser)]
-#[command(name = "valley-cli", about = "Native CLI for Econ-Engine (Life 19)")]
+#[command(name = "valley-cli", about = "Native CLI for Life-Engine (Life 19)")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

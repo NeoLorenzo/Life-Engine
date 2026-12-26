@@ -1,4 +1,4 @@
-//! Native Windows 3D desktop viewer for Econ-Engine (Life 19).
+//! Native Windows 3D desktop viewer for Life-Engine (Life 19).
 #![forbid(unsafe_code)]
 // No console window beside the valley when it is opened from the desktop.
 #![cfg_attr(feature = "desktop", windows_subsystem = "windows")]
@@ -62,7 +62,7 @@ use crate::ui::{AnalyticsTab, DEFAULT_PANEL_HEIGHT, InitialPanel, ScreenshotConf
 #[derive(Debug, Parser)]
 #[command(
     name = "valley-app",
-    about = "Econ-Engine (Life 19) native 3D desktop viewer"
+    about = "Life-Engine (Life 19) native 3D desktop viewer"
 )]
 struct Cli {
     #[arg(long)]
@@ -217,14 +217,14 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([800.0, 560.0])
             .with_active(screenshot.is_none())
             .with_icon(icon)
-            .with_title("Life Sim"),
+            .with_title("Life Engine"),
         wgpu_options: wgpu_cfg,
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
 
     eframe::run_native(
-        "Econ-Engine Valley",
+        "Life Engine",
         options,
         Box::new(move |cc| Ok(Box::new(ValleyApp::new(cc, settings, screenshot)))),
     )
