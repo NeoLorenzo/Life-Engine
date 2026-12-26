@@ -258,6 +258,19 @@ pub fn energy_at_map(
     energy_at_with(task, minute, |id| routes.and_then(|map| map.get(&id)))
 }
 
+/// Water someone at `task` has drunk after `elapsed` minutes, in which they lost `loss`. From a
+/// bucket they get no more than they dipped out of it.
+#[inline]
+fn drunk_by(task: &TaskRecord, elapsed: i64, loss: i32) -> i32 {
+    if task.kind != TaskKind::Drink {
+        return 0;
+    }
+    let cap = i128::from(task.start_water_ml.0) + i128::from(loss);
+    let rate_total = i128::from(elapsed) * i128::from(task.drink_ml_per_minute.0);
+    let dipped = task.dipped.map_or(i32::MAX, |d| d.ml.0);
+    cap.min(rate_total).min(i128::from(dipped)) as i32
+}
+
 #[inline]
 fn water_at_with<'a>(
     task: &TaskRecord,
@@ -274,13 +287,7 @@ fn water_at_with<'a>(
         + i128::from(task.start_water_time_remainder)
         + raw_activity;
     let loss = (base.div_euclid(i128::from(MINUTES_PER_DAY)) + activity.div_euclid(unit)) as i32;
-    let drink = if task.kind == TaskKind::Drink {
-        let cap = i128::from(task.start_water_ml.0) + i128::from(loss);
-        let rate_total = i128::from(elapsed) * i128::from(task.drink_ml_per_minute.0);
-        cap.min(rate_total) as i32
-    } else {
-        0
-    };
+    let drink = drunk_by(task, elapsed, loss);
     WaterState {
         ml: Ml(task.start_water_ml.0 + loss - drink),
         remainder: base.rem_euclid(i128::from(MINUTES_PER_DAY)) as i64,
@@ -326,13 +333,7 @@ fn water_ml_from(task: &TaskRecord, minute: Minute, raw_activity: i128) -> Ml {
         + i128::from(task.start_water_time_remainder)
         + raw_activity;
     let loss = (base.div_euclid(i128::from(MINUTES_PER_DAY)) + activity.div_euclid(unit)) as i32;
-    let drink = if task.kind == TaskKind::Drink {
-        let cap = i128::from(task.start_water_ml.0) + i128::from(loss);
-        let rate_total = i128::from(elapsed) * i128::from(task.drink_ml_per_minute.0);
-        cap.min(rate_total) as i32
-    } else {
-        0
-    };
+    let drink = drunk_by(task, elapsed, loss);
     Ml(task.start_water_ml.0 + loss - drink)
 }
 
@@ -499,6 +500,7 @@ mod tests {
             log: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,
+            water: Ml(0),
             child_kg: Kg(0),
         }
     }

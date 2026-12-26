@@ -46,6 +46,7 @@ mod tidy;
 mod timings;
 mod traps;
 mod trunks;
+mod vessels;
 mod wading;
 mod wear;
 mod weather;

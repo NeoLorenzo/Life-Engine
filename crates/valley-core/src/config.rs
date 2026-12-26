@@ -699,12 +699,16 @@ pub struct ValleyConfig {
     pub nettle_minutes: Minute,
     /// Time to fold a sheet of bark into a tray and tie its corners.
     pub tray_build_minutes: Minute,
+    /// Time to fold a sheet of birch bark into a bucket, close its corners and tie on a handle.
+    pub bucket_build_minutes: Minute,
     /// Time to knot cord into a strap for carrying.
     pub strap_build_minutes: Minute,
     /// Days until strips of bark are too dry to tie.
     pub strip_days: i32,
     /// Days a bark tray lasts.
     pub tray_days: i32,
+    /// Days a bucket of birch bark holds water.
+    pub bucket_days: i32,
     /// Days twisted cord lasts in use, as in a strap.
     pub strap_days: i32,
     /// Strip cut and peeled off a tree in a minute.
@@ -730,6 +734,11 @@ pub struct ValleyConfig {
     pub tray_cord_cm: Cm,
     /// Bark in the sheet of a tray, as the strip it would have made.
     pub tray_bark_cm: Cm,
+    /// Birch bark in a bucket, as the length of strip it would have made.
+    pub bucket_bark_cm: Cm,
+    pub bucket_cord_cm: Cm,
+    /// Water a bucket holds.
+    pub bucket_ml: Ml,
     /// Cord in a carrying strap.
     pub strap_cord_cm: Cm,
     /// Food someone carries with nothing to put it in.
@@ -1313,9 +1322,11 @@ impl Default for ValleyConfig {
             flake_cut_minutes: Minute(60),
             nettle_minutes: Minute(4),
             tray_build_minutes: Minute(30),
+            bucket_build_minutes: Minute(60),
             strap_build_minutes: Minute(30),
             strip_days: 20,
             tray_days: 60,
+            bucket_days: 60,
             strap_days: 90,
             strip_cm_per_minute: Cm(200),
             cord_cm_per_hour: Cm(300),
@@ -1329,6 +1340,9 @@ impl Default for ValleyConfig {
             axe_cord_cm: Cm(200),
             tray_cord_cm: Cm(100),
             tray_bark_cm: Cm(400),
+            bucket_bark_cm: Cm(400),
+            bucket_cord_cm: Cm(100),
+            bucket_ml: Ml(4_000),
             strap_cord_cm: Cm(400),
             hands_food_kg: Kg(2),
             tray_kg: Kg(8),
@@ -2287,6 +2301,15 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| c.nettle_minutes.0,
     },
     TimingSpec {
+        name: "bucket_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 10,
+        max: 600,
+        default: 60,
+        get: |c| c.bucket_build_minutes.0,
+    },
+    TimingSpec {
         name: "tray_build_minutes",
         anchor: Anchor::Day,
         scale: TimingScale::FixedMinutes,
@@ -2339,6 +2362,15 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 365,
         default: 20,
         get: |c| i64::from(c.strip_days),
+    },
+    TimingSpec {
+        name: "bucket_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 1_000,
+        default: 60,
+        get: |c| i64::from(c.bucket_days),
     },
     TimingSpec {
         name: "tray_days",
@@ -3237,6 +3269,9 @@ impl ValleyConfig {
             || self.axe_cord_cm <= Cm(0)
             || self.tray_cord_cm <= Cm(0)
             || self.tray_bark_cm <= Cm(0)
+            || self.bucket_bark_cm <= Cm(0)
+            || self.bucket_cord_cm <= Cm(0)
+            || self.bucket_ml <= Ml(0)
             || self.strap_cord_cm <= Cm(0)
             || self.hands_food_kg <= Kg(0)
             || self.tray_kg <= Kg(0)

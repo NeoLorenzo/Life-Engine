@@ -224,6 +224,9 @@ pub fn new_person(
         skills: p.skills.skills,
         log: 0,
         bark: Cm(0),
+        bucket: None,
+        in_hand: None,
+        water_walks: Default::default(),
         leaves: Kg::ZERO,
         bed: crate::leaves::Bed {
             at: p.hearth,

@@ -232,6 +232,7 @@ pub fn days(s: &mut ValleyState, days: i64) -> Vec<ValleyEvent> {
             );
             s.totals.initial_kcal += i64::from(food);
             p.water_drunk_ml += i64::from(water);
+            *s.water_withdrawals.entry(0).or_insert(0) += i64::from(water);
             p.energy_kcal.0 += food;
             p.water_deficit_ml.0 = 0;
             // What they are doing counts on from what they had when they began.

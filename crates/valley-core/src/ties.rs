@@ -905,6 +905,7 @@ mod tests {
             log: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,
+            water: crate::units::Ml(0),
             child_kg: Kg::ZERO,
         };
         start_task(

@@ -48,6 +48,8 @@ pub struct Gear {
     /// Nettle fibre, as the length of cord it makes.
     pub fibre: Cm,
     pub cord: Cm,
+    /// Birch bark in sheets, as the length of strip it would have made.
+    pub birch: Cm,
     /// When they made the bark tray they carry food in.
     pub tray: Option<Minute>,
     /// When they made the strap they carry sticks with.
@@ -65,12 +67,14 @@ pub struct Needs {
     pub cord: Cm,
     /// Bark in one sheet, as the length of strip it would have made.
     pub sheet: Cm,
+    /// The same of birch, which holds water.
+    pub birch: Cm,
 }
 
 impl Needs {
     /// All the bark and cord that goes into it.
     pub const fn tied(self) -> Cm {
-        Cm(self.ties.0 + self.cord.0 + self.sheet.0)
+        Cm(self.ties.0 + self.cord.0 + self.sheet.0 + self.birch.0)
     }
 }
 
@@ -118,6 +122,7 @@ impl Job {
             ties: Cm(0),
             cord: Cm(0),
             sheet: Cm(0),
+            birch: Cm(0),
         };
         match self {
             // Charred wood scrapes to a point on any rough stone.
@@ -151,6 +156,11 @@ impl Job {
             Self::Build(Structure::Tray) => Needs {
                 cord: config.tray_cord_cm,
                 sheet: config.tray_bark_cm,
+                ..none
+            },
+            Self::Build(Structure::Bucket) => Needs {
+                cord: config.bucket_cord_cm,
+                birch: config.bucket_bark_cm,
                 ..none
             },
             Self::Build(Structure::Strap) => Needs {
@@ -191,6 +201,8 @@ pub struct Lacks {
     pub edge: bool,
     /// Bark for a sheet.
     pub sheet: Cm,
+    /// Bark of birch for one.
+    pub birch: Cm,
     /// Strips that would do for all of it.
     pub strips: Cm,
     /// Cord to twist, whether from what they have or not.
@@ -201,7 +213,7 @@ pub struct Lacks {
 
 impl Lacks {
     pub fn nothing(self) -> bool {
-        !self.edge && self.sheet.0 == 0 && self.cord.0 == 0
+        !self.edge && self.sheet.0 == 0 && self.birch.0 == 0 && self.cord.0 == 0
     }
 }
 
@@ -220,6 +232,7 @@ impl Gear {
         Lacks {
             edge: needs.edge && self.flakes == 0,
             sheet: Cm((needs.sheet.0 - strips).max(0)),
+            birch: Cm((needs.birch.0 - self.birch.0).max(0)),
             strips: Cm((needs.sheet.0 + needs.ties.0 + PLIES * to_twist - strips).max(0)),
             cord: Cm(cord),
             twistable: Cm(self.fibre.0 + (spare - needs.ties.0).max(0) / PLIES),
@@ -265,9 +278,10 @@ impl Gear {
             return None;
         }
         let strips = self.take_strips(Cm(needs.sheet.0 + needs.ties.0));
-        let cord = Cm(needs.tied().0 - strips.0);
+        let cord = Cm(needs.tied().0 - needs.birch.0 - strips.0);
         self.cord.0 -= cord.0;
-        Some((strips, cord))
+        self.birch.0 -= needs.birch.0;
+        Some((Cm(strips.0 + needs.birch.0), cord))
     }
 
     fn put_strips(&mut self, length: Cm, peeled: Minute) {
@@ -396,34 +410,37 @@ impl PlaceStocks {
         }
     }
 
-    /// Leaves missing and bark lost for a wood stand in a single range pass over `self.trees`.
+    /// Leaves missing and bark lost, of broad-leaved trees and of birches, for a wood stand in a single range pass over `self.trees`.
     pub(crate) fn wood_stand_gone(
         &self,
         config: &ValleyConfig,
         places: &PlaceTable,
         id: usize,
         per_tree: Kg,
-    ) -> (i32, i32) {
+    ) -> (i32, i32, i32) {
         if self.trees.is_empty() {
-            return (0, 0);
+            return (0, 0, 0);
         }
         let plants = places.plants(id);
         let range = plants.start as u32..plants.end as u32;
         let full_bark = config.bark_cm_per_tree.0;
         let mut leaves_gone = 0i32;
-        let mut fibre_gone = 0i32;
+        let (mut fibre_gone, mut birch_gone) = (0i32, 0i32);
         for (&tree, state) in self.trees.range(range) {
             leaves_gone += per_tree.0 - state.leaves_left(per_tree);
-            if places.tree_kind(tree as usize) == TreeKind::Broadleaf {
-                let left = if state.felled.is_some() {
-                    0
-                } else {
-                    (full_bark - state.bark_taken).max(0)
-                };
-                fibre_gone += full_bark - left;
-            }
+            let gone = match places.tree_kind(tree as usize) {
+                TreeKind::Broadleaf => &mut fibre_gone,
+                TreeKind::Birch => &mut birch_gone,
+                TreeKind::Pine => continue,
+            };
+            let left = if state.felled.is_some() {
+                0
+            } else {
+                (full_bark - state.bark_taken).max(0)
+            };
+            *gone += full_bark - left;
         }
-        (leaves_gone, fibre_gone)
+        (leaves_gone, fibre_gone, birch_gone)
     }
 
     /// What has been cut at a place and has not grown back, or is lost with its felled trees.
@@ -511,9 +528,10 @@ pub fn gear_minutes(config: &ValleyConfig, gear: &Gear, job: Job, minute: Minute
     let edge = i64::from(lacks.edge) * config.flake_minutes.0;
     if bark_peels(config, minute) {
         let cord = (needs.cord.0 - gear.cord.0).max(0);
-        return edge + i64::from(lacks.strips.0 / config.strip_cm_per_minute.0) + twist(cord);
+        let bark = lacks.strips.0 + lacks.birch.0;
+        return edge + i64::from(bark / config.strip_cm_per_minute.0) + twist(cord);
     }
-    if lacks.sheet.0 > 0 {
+    if lacks.sheet.0 > 0 || lacks.birch.0 > 0 {
         return i64::from(config.days_per_year) * MINUTES_PER_DAY;
     }
     let to_cut = (lacks.cord.0 - lacks.twistable.0).max(0);
@@ -776,7 +794,7 @@ pub(crate) fn pass_on_gear(state: &mut ValleyState, id: usize, heir: Option<usiz
     let Some(heir) = heir else {
         let totals = &mut state.totals.cord;
         totals.flakes_lost += i64::from(old.flakes + old.core);
-        totals.strips_lost += i64::from(old.strips_cm().0);
+        totals.strips_lost += i64::from(old.strips_cm().0 + old.birch.0);
         totals.fibre_lost += i64::from(old.fibre.0);
         totals.cord_lost += i64::from(old.cord.0);
         if old.tray.is_some() {
@@ -795,6 +813,7 @@ pub(crate) fn pass_on_gear(state: &mut ValleyState, id: usize, heir: Option<usiz
     }
     gear.fibre.0 += old.fibre.0;
     gear.cord.0 += old.cord.0;
+    gear.birch.0 += old.birch.0;
     let (two_trays, two_straps) = (
         gear.tray.is_some() && old.tray.is_some(),
         gear.strap.is_some() && old.strap.is_some(),
@@ -937,7 +956,7 @@ pub fn tied_cm(state: &ValleyState) -> i64 {
         })
         .sum();
     let huts: i64 = state.huts.iter().map(|h| i64::from(h.ties.0)).sum();
-    people + huts + crate::nets::tied_in_sets(state)
+    people + huts + crate::nets::tied_in_sets(state) + crate::vessels::tied_in_buckets(state)
 }
 
 /// What does not add up in all that was ever cut, twisted and tied, as text for the invariants.
@@ -975,7 +994,11 @@ pub fn gear_faults(state: &ValleyState) -> Vec<String> {
         (
             "strips",
             t.bark_cut,
-            sum(&|g| g.strips_cm().0) + sheets + t.strips_twisted + t.strips_tied + t.strips_lost,
+            sum(&|g| g.strips_cm().0 + g.birch.0)
+                + sheets
+                + t.strips_twisted
+                + t.strips_tied
+                + t.strips_lost,
         ),
         ("nettles", t.nettles_cut, t.nettles_regrown + nettles),
         (
@@ -1006,7 +1029,8 @@ pub fn gear_faults(state: &ValleyState) -> Vec<String> {
         .collect();
     for p in &state.foragers {
         let g = &p.gear;
-        if g.flakes < 0 || g.core < 0 || g.fibre.0 < 0 || g.cord.0 < 0 || g.cut_minutes < 0 {
+        let held = [g.flakes, g.core, g.fibre.0, g.cord.0, g.birch.0];
+        if held.iter().any(|&n| n < 0) || g.cut_minutes < 0 {
             faults.push(format!("person {} holds less than nothing: {g:?}", p.id));
         }
     }

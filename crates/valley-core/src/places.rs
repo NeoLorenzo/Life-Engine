@@ -117,6 +117,8 @@ pub struct PlaceTable {
     reed_waters: BTreeMap<u32, i32>,
     /// Broad-leaved trees in each place.
     broadleaves: Vec<i32>,
+    /// Birches in each place.
+    birches: Vec<i32>,
     /// The most plants any one place of each kind has.
     pub(crate) most_plants: [i32; PlaceKind::COUNT],
 }
@@ -184,21 +186,33 @@ impl PlaceTable {
         self.broadleaves[id]
     }
 
+    /// Birches in one place.
+    #[inline]
+    pub fn birches(&self, id: usize) -> i32 {
+        self.birches[id]
+    }
+
     /// Makes each tree the sort that `kind_at` gives for where it stands.
     pub(crate) fn set_tree_kinds(&mut self, kind_at: impl Fn(PointCm) -> TreeKind) {
         for i in 0..self.tree_kinds.len() {
             self.tree_kinds[i] = kind_at(self.plant_point(self.first_tree + i));
         }
-        self.broadleaves = (0..self.count)
+        self.broadleaves = self.count_trees(TreeKind::Broadleaf);
+        self.birches = self.count_trees(TreeKind::Birch);
+    }
+
+    /// Trees of one sort in each place.
+    fn count_trees(&self, kind: TreeKind) -> Vec<i32> {
+        (0..self.count)
             .map(|id| {
                 if self.kind[id] != PlaceKind::WoodStand {
                     return 0;
                 }
                 self.plants(id)
-                    .filter(|&tree| self.tree_kind(tree) == TreeKind::Broadleaf)
+                    .filter(|&tree| self.tree_kind(tree) == kind)
                     .count() as i32
             })
-            .collect();
+            .collect()
     }
 
     /// Every tree in a patch, those nobody can walk to among them.
@@ -719,6 +733,7 @@ pub(crate) fn group_places(
         harmful: BTreeSet::new(),
         reed_waters: BTreeMap::new(),
         broadleaves: Vec::new(),
+        birches: Vec::new(),
         most_plants: [0; PlaceKind::COUNT],
     };
     let mut in_patch: Vec<Vec<u32>> = vec![Vec::new(); patches * patches];

@@ -48,6 +48,8 @@ pub enum Structure {
     Spear,
     /// A stout stick treated the same way, to dig with.
     DiggingStick,
+    /// A sheet of birch bark folded and tied into a bucket for water: see `vessels.rs`.
+    Bucket,
 }
 
 impl Structure {
@@ -61,7 +63,7 @@ impl Structure {
             Self::Crib => config.crib_wood,
             Self::Spear => config.spear_wood,
             Self::DiggingStick => config.wild.stick_wood,
-            Self::Hut | Self::Tray | Self::Strap => Kg::ZERO,
+            Self::Hut | Self::Tray | Self::Strap | Self::Bucket => Kg::ZERO,
         }
     }
 
@@ -78,6 +80,7 @@ impl Structure {
             Self::Strap => config.strap_build_minutes.0,
             Self::Spear => config.spear_make_minutes.0,
             Self::DiggingStick => config.wild.stick_make_minutes.0,
+            Self::Bucket => config.bucket_build_minutes.0,
         }
     }
 
@@ -579,6 +582,10 @@ pub(crate) fn work_on_building(
         }
         (Structure::Spear, _) => crate::spear::finish(state, id, minute),
         (Structure::DiggingStick, _) => crate::digging::finish(state, id, minute),
+        (Structure::Bucket, _) => {
+            let bucket = crate::vessels::Bucket::new(minute, building.at);
+            crate::vessels::join(state, id, bucket);
+        }
     }
     Some(BuiltEvent {
         minute,

@@ -543,6 +543,10 @@ The audit left two faults standing: people carried up to 30 kg of berries, nuts 
 | `tray_bark_cm` | 4 m of strip | One sheet of bark | Estimate |
 | `hands_food_kg`, `tray_kg` | 2 kg; 8 kg | Two cupped hands and the crook of an arm; a tray 42 by 28 by 10 cm heaped | Estimate |
 | `tray_build_minutes`, `strap_build_minutes` | 30 each | | Estimate |
+| `bucket_bark_cm`, `bucket_cord_cm` | 4 m of birch bark; 1 m of cord | A sheet of 40 by 40 cm in one piece, off a birch and only while bark peels; ties at four corners and something to hold it by | Estimate; [Kephart](https://bookdome.com/outdoors/Camping-Woodcraft/Bark-Utensils.html) folds one of a single sheet without seams |
+| `bucket_ml` | 4,000 | That sheet with its sides turned up is 20 by 20 by 10 cm inside | Reckoned |
+| `bucket_build_minutes`, `bucket_days` | 60; 60 | Warmed over the fire, folded and tied; bark cracks at its folds | Estimates: neither was found |
+| Hours of frost until the water is ice | 24 with no fire by it | A fire or a thaw melts it | Estimate |
 
 What this makes of a job, with bark in season:
 
@@ -717,6 +721,7 @@ From birth people do what a bare body can: gather and crack nuts, pick berries, 
 | Cord | 2,000 | A load of sticks; each peeling | 200 | 100 |
 | Bark tray | 10,000 | Each time their hands were full of food | 200 | 100 |
 | Carrying strap | 10,000 | Each time their arms were full of wood | 300 | 200 |
+| Bark bucket | 10,000 | Each time they come home from a walk for nothing but water; founders know it | 200 | 100 |
 | Drying rack | 20,000 | Each time fish of theirs went bad; ten hours at a spit | 300 | 200 |
 | Store floor | 20,000 | Each time their stored food went bad | 600 | 300 |
 | Flaked axe | 1,000 | A load of sticks, then attempts | 100 | 50 |

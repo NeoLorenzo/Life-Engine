@@ -20,6 +20,8 @@ pub enum TaskKind {
     Nuts,
     Fish,
     Drink,
+    /// Filling a bucket at the shore.
+    Fill,
     Gather,
     Cut,
     Make,
@@ -77,7 +79,13 @@ pub enum Warmth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ActionReason {
     Drinking,
+    /// At home, or at a neighbour's fire.
+    DrinkingFromABucket,
     SeekingWater,
+    /// Going to the water with the bucket of the household.
+    FetchingWater,
+    FillingABucket,
+    TakingWaterHome,
     NoKnownRoute,
     GoingHome,
     Sleepy,
@@ -130,6 +138,8 @@ pub enum ActionReason {
     GoingHomeToMakeAnAxe,
     CuttingALog,
     SeekingATree,
+    /// Taking the bark off a birch in a sheet, to fold a bucket from.
+    PeelingBirch,
     WaitingForAnAxeBeingMade,
     GoingHomeToWaitForAnAxe,
     PickingFoodToBuyAnAxe,
@@ -281,6 +291,8 @@ pub struct Load {
     /// Sheets of bark, as the length of strip they would have made.
     pub bark: Cm,
     pub leaves: Kg,
+    /// Water in a bucket.
+    pub water: Ml,
     pub child_kg: Kg,
 }
 
@@ -343,6 +355,8 @@ pub struct TaskRecord {
     pub family_kcal: Option<Kcal>,
     pub store_kcal: Option<Kcal>,
     pub room_kcal: Option<Kcal>,
+    /// What they drink, if it comes out of a bucket.
+    pub dipped: Option<crate::vessels::Dipped>,
 }
 
 impl TaskRecord {
@@ -372,6 +386,7 @@ pub struct TaskActor<'a> {
     pub log: i32,
     pub bark: Cm,
     pub leaves: Kg,
+    pub water: Ml,
     pub child_kg: Kg,
 }
 
@@ -434,6 +449,7 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
         log: actor.log,
         bark: actor.bark,
         leaves: actor.leaves,
+        water: actor.water,
         child_kg: actor.child_kg,
     }
 }
@@ -467,6 +483,7 @@ pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
         + load.log * config.log_kg.0
         + (load.bark.0 + config.bark_cm_per_kg.0 - 1) / config.bark_cm_per_kg.0
         + load.leaves.0
+        + (load.water.0 + 999) / 1_000
         + load.child_kg.0)
 }
 
@@ -559,6 +576,7 @@ pub fn task_rates(
         TaskKind::Rest
         | TaskKind::Wait
         | TaskKind::Drink
+        | TaskKind::Fill
         | TaskKind::EatStore
         | TaskKind::Carried => rates.rest_kcal_per_hour,
     };
@@ -626,6 +644,7 @@ pub fn start_task(
         family_kcal: None,
         store_kcal: None,
         room_kcal: None,
+        dipped: None,
     })
 }
 
@@ -731,6 +750,7 @@ mod tests {
             log: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,
+            water: Ml(0),
             child_kg: Kg(0),
         }
     }

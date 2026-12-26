@@ -4,6 +4,7 @@
 //! Enforces Principle #2 by accepting only a read-only [`ForagerView`] holding the single
 //! agent's body, memory, family, and same-minute local observations — never `&ValleyState`.
 
+mod fetching;
 pub(crate) mod hunt;
 mod shore;
 
@@ -62,7 +63,8 @@ use crate::tasks::{ActionReason, Load, TaskKind, food_kg, load_kg, loaded_speed}
 use crate::tidy::{Mess, mess_bearable};
 use crate::trade::{buying_pays, known_terms, selling_pays, spare_wood, wanted_wood};
 use crate::traps::{OwnTrap, TRAP_WOOD_CM, TrapNeed, build_minutes};
-use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
+use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PerMille, PointCm};
+use crate::vessels::{HomeWater, bucket_pays, drink_at_home};
 use crate::view::PlaceKind;
 use crate::wading::wades;
 use crate::warming::{Feel, away_from_the_weather, back_to_bed};
@@ -70,6 +72,7 @@ use crate::water::CellHeap;
 use crate::ways::{WalkFound, find_walk_scratch};
 use crate::wild_foods::{crop_rule, dig_rate, dig_rate_with};
 use crate::year::{MILLION, REAL_DAYS, loss_over};
+pub(crate) use fetching::water_from_home;
 
 /// Precomputes every place's terrain height once for a layout.
 pub fn build_place_heights(nav: &NavMap, places: &PlaceTable) -> Vec<i32> {
@@ -212,6 +215,7 @@ pub struct ForagerView<'a> {
     evening: Evening,
     hearsay: Hearsay,
     help_near: Vec<HelpNear>,
+    water: HomeWater,
 }
 
 impl<'a> ForagerView<'a> {
@@ -268,6 +272,7 @@ impl<'a> ForagerView<'a> {
             evening: Evening::default(),
             hearsay: Hearsay::default(),
             help_near: Vec::new(),
+            water: HomeWater::default(),
             fire: HomeFire {
                 ready: true,
                 ..HomeFire::default()
@@ -279,6 +284,13 @@ impl<'a> ForagerView<'a> {
     #[inline]
     pub fn with_help_near(mut self, help: Vec<HelpNear>) -> Self {
         self.help_near = help;
+        self
+    }
+
+    /// What they know of the water in the bucket at home.
+    #[inline]
+    pub(crate) fn with_water(mut self, water: HomeWater) -> Self {
+        self.water = water;
         self
     }
 
@@ -460,6 +472,7 @@ pub fn load_of_forager(forager: &Forager) -> Load {
         log: forager.log,
         bark: forager.bark,
         leaves: forager.leaves,
+        water: forager.in_hand.map_or(Ml::ZERO, |b| b.water),
         child_kg: forager.child_kg,
     }
 }
@@ -1045,7 +1058,8 @@ fn work_at(
     rate: i32,
     stock: i32,
 ) -> TaskChoice {
-    let target = if matches!(kind, TaskKind::Drink | TaskKind::Fish) {
+    let by_the_water = matches!(kind, TaskKind::Drink | TaskKind::Fill | TaskKind::Fish);
+    let target = if by_the_water {
         view.person
             .memory
             .known_banks
@@ -1056,7 +1070,7 @@ fn work_at(
         PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]))
     };
     let position = view.person.position;
-    let here = if matches!(kind, TaskKind::Drink | TaskKind::Fish) {
+    let here = if by_the_water {
         let reach = i64::from(view.config.reach_cm.0);
         distance_sq(position, target) <= (reach * reach) as u64
     } else {
@@ -1161,7 +1175,8 @@ fn water_goal(
     kcache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
 ) -> TaskChoice {
-    water_goal_inner(view, severe, speed_cm_per_min, kcache, shared)
+    let goal = water_goal_inner(view, severe, speed_cm_per_min, kcache, shared);
+    fetching::with_the_bucket(view, goal)
 }
 
 fn water_goal_inner(
@@ -2189,7 +2204,7 @@ fn gear_step(
         })),
         None => GearStep::Cannot,
     };
-    let to_cut = lacks.sheet.0 > 0 || lacks.cord > lacks.twistable;
+    let to_cut = lacks.sheet.0 > 0 || lacks.birch.0 > 0 || lacks.cord > lacks.twistable;
     if lacks.edge || (to_cut && person.gear.flakes == 0) {
         if !person.knows(Skill::Flakes) {
             return GearStep::Cannot;
@@ -2211,6 +2226,14 @@ fn gear_step(
         } else {
             TaskChoice::walk_to(person.hearth, ActionReason::GoingHomeToTwistCord)
         }));
+    }
+    if lacks.birch.0 > 0 {
+        let peels = bark_peels(config, view.minute);
+        return step(
+            peels
+                .then(|| fetching::cut_birch(view, lacks.birch.0, speed, kcache, shared, first_tri))
+                .flatten(),
+        );
     }
     if bark_peels(config, view.minute)
         && let Some(bark) = cut_fibre(
@@ -2327,8 +2350,8 @@ fn comes_sooner(lacks: i64, light: i64, slow: i64, fast: i64, first: i64) -> boo
     first + caught * 60 / fast < caught * 60 / slow
 }
 
-/// Making a fishing spear, a digging stick, or a tray to carry food in or a strap to carry sticks with, once that
-/// saves more time than it takes.
+/// Making a fishing spear, a digging stick, a tray to carry food in, a strap to carry sticks with or
+/// a bucket for water, once that saves more time than it takes.
 fn carrying_gear(
     view: &ForagerView<'_>,
     speed: i32,
@@ -2349,6 +2372,7 @@ fn carrying_gear(
         Structure::DiggingStick,
         Structure::Tray,
         Structure::Strap,
+        Structure::Bucket,
     ];
     if begun.is_some_and(|what| !gear.contains(&what)) {
         return None;
@@ -2368,10 +2392,12 @@ fn carrying_gear(
             view.minute,
         );
     let strap = person.gear.strap.is_none() && strap_pays(config, places, person, view.minute);
+    let bucket = !view.water.has_one && bucket_pays(config, person, view.minute);
     wanted(Structure::Spear, wants_spear(view))
         .or_else(|| wanted(Structure::DiggingStick, wants_stick(view)))
         .or_else(|| wanted(Structure::Tray, tray))
         .or_else(|| wanted(Structure::Strap, strap))
+        .or_else(|| wanted(Structure::Bucket, bucket))
 }
 
 /// Putting up `what` at home, first getting what ties it together and then the wood for it, if there
@@ -2767,6 +2793,7 @@ fn food_goal_body(
                     logs: 0,
                     leaves_gone: 0,
                     fibre_gone: 0,
+                    birch_gone: 0,
                 };
                 expect.expected(places.plant_count(id), Some(&seen), share)
             })
@@ -3949,6 +3976,9 @@ fn drops_off(view: &ForagerView<'_>) -> bool {
 
 fn non_walker_task(view: &ForagerView<'_>, severe: bool) -> TaskChoice {
     let reach_sq = (i64::from(view.config.reach_cm.0) * i64::from(view.config.reach_cm.0)) as u64;
+    if let Some(drink) = drink_at_home(&view.water) {
+        return drink;
+    }
     if (severe || view.person.thirsty) && !view.milk_only {
         let mut found_id: Option<usize> = None;
         view.person
@@ -4240,8 +4270,14 @@ pub fn decide_task_with_workspace(
     let speed = walk_speed(view.config, person) * 60;
     let mut first_tri = None;
 
+    if let Some(drink) = drink_at_home(&view.water) {
+        return drink;
+    }
     if severe {
         return water_goal(view, true, speed, kcache, shared);
+    }
+    if let Some(fill) = fetching::fill_here(view) {
+        return fill;
     }
     // Hunger with food at home, sleep, and a bed to shiver in take people from the fire before they tire of the company.
     if view.evening.stay
@@ -4314,8 +4350,11 @@ pub fn decide_task_with_workspace(
             .or_else(|| hunt::by_the_camp(view, speed, shared))
             .unwrap_or(TaskChoice::rest(ActionReason::TooLateToSetOut));
     }
-    if person.thirsty {
+    if person.thirsty || view.water.child_thirsts {
         return water_goal(view, false, speed, kcache, shared);
+    }
+    if let Some(fetch) = fetching::goes_on(view, speed, kcache, shared) {
+        return fetch;
     }
     if let Some((at, near)) = view.child_errand {
         return if near {
@@ -5235,6 +5274,7 @@ mod tests {
                                 logs: 0,
                                 leaves_gone: 0,
                                 fibre_gone: 0,
+                                birch_gone: 0,
                             };
                             let left = i64::from(expect.expected_checked(1, &seen));
                             assert_eq!(left >= least, stock >= then, "{kind:?} {day} {minute}");
@@ -5345,6 +5385,7 @@ mod tests {
                     logs: 0,
                     leaves_gone: 0,
                     fibre_gone: 0,
+                    birch_gone: 0,
                 }),
                 FULL,
                 now,
@@ -5374,6 +5415,7 @@ mod tests {
             logs: 0,
             leaves_gone: 0,
             fibre_gone: 0,
+            birch_gone: 0,
         };
         for days in [1, 4, 12] {
             let (unseen, seen) = (expected(days, None), expected(days, Some(&looked)));

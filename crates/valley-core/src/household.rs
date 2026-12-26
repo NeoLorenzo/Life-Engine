@@ -18,6 +18,7 @@ use crate::store_tiers::StoreTier;
 use crate::stores::{DependentChild, day_kcal, family_day_kcal, store_kcal, store_target};
 use crate::tasks::ActionReason;
 use crate::units::{Kcal, Kg, Minute, PerMille, PointCm};
+use crate::vessels::{Bucket, join};
 use crate::warming::more_wood_for_the_cold;
 
 /// What a household keeps at its hearth.
@@ -28,6 +29,7 @@ struct Stock {
     left_food: Vec<LeftFood>,
     wood: Kg,
     stacked: Kg,
+    bucket: Option<Bucket>,
 }
 
 impl Stock {
@@ -36,6 +38,7 @@ impl Stock {
             && self.larder.is_bare()
             && self.left_food.is_empty()
             && self.wood.0 == 0
+            && self.bucket.is_none()
     }
 }
 
@@ -50,6 +53,7 @@ pub(crate) fn holds_stock(person: &Forager) -> bool {
         || !person.larder.is_bare()
         || !person.left_food.is_empty()
         || home_wood(person).0 > 0
+        || person.bucket.is_some()
 }
 
 fn lift(person: &mut Forager) -> Stock {
@@ -62,6 +66,7 @@ fn lift(person: &mut Forager) -> Stock {
         left_food: std::mem::take(&mut person.left_food),
         wood,
         stacked: std::mem::replace(&mut person.stacked, Kg::ZERO).min(wood),
+        bucket: person.bucket.take(),
     }
 }
 
@@ -96,6 +101,9 @@ fn add_stock(state: &mut ValleyState, id: usize, mut stock: Stock, minute: Minut
         person.store.sort_by_key(|lot| lot.harvest_tick);
     }
     add_larder(state, id, stock.larder, minute);
+    if let Some(bucket) = stock.bucket {
+        join(state, id, bucket);
+    }
 }
 
 /// Everybody of the household of `id`, in ID order.
@@ -250,7 +258,7 @@ pub(crate) fn settle(state: &mut ValleyState, minute: Minute) {
     }
 }
 
-/// Shares `stock` out by what each side eats in a day. Racks and floor go with the side that lives
+/// Shares `stock` out by what each side eats in a day. Racks, floor and bucket go with the side that lives
 /// where they stand, or with the eldest. That side comes last.
 fn divide(
     state: &ValleyState,
@@ -313,6 +321,7 @@ fn divide(
                 },
                 wood,
                 stacked: Kg(part(stock.stacked.0)).min(wood),
+                bucket: stock.bucket.take_if(|_| Some(side) == stays),
             },
         ));
         before = upto;
