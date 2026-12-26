@@ -163,8 +163,10 @@ pub struct Hares {
     /// Those that came into the valley from outside, and those that left it.
     pub came: i64,
     pub left: i64,
-    /// Those that live outside. They are always as many, whatever happens in here.
-    outside: Arc<Vec<Hare>>,
+    /// Those that live outside, by the same rules. One that comes in here is not taken from them, so
+    /// that land stays full, whatever happens in here.
+    outside: Vec<Hare>,
+    next_outside: u32,
     spot_hares: Vec<Vec<u16>>,
     grid_cells: Vec<Vec<u16>>,
     grid_across: i32,
@@ -831,10 +833,12 @@ impl Hare {
             );
         } else {
             let there = (gone - out - along) * 100 / FLIGHT_CM_PER_SECOND;
-            if there >= STOP_SECONDS * 100 {
+            // Its round may have taken it further than it could stop in.
+            let rest = seconds_for(flight.to, plan.point, FLIGHT_CM_PER_SECOND).max(STOP_SECONDS);
+            if there >= rest * 100 {
                 return (plan, step);
             }
-            between(flight.to, plan.point, there, STOP_SECONDS * 100)
+            between(flight.to, plan.point, there, rest * 100)
         };
         let doing = Doing::Running;
         (Pose { point, doing }, None)
@@ -942,7 +946,8 @@ impl Hares {
             died: 0,
             came: 0,
             left: 0,
-            outside: Arc::new(outside),
+            next_outside: outside.len() as u32,
+            outside,
             spot_hares: Vec::new(),
             grid_cells: Vec::new(),
             grid_across,
@@ -963,7 +968,8 @@ impl Hares {
             died: 0,
             came: 0,
             left: 0,
-            outside: Arc::default(),
+            outside: Vec::new(),
+            next_outside: 0,
             spot_hares: Vec::new(),
             grid_cells: Vec::new(),
             grid_across: self.grid_across,
@@ -1240,7 +1246,8 @@ impl Hares {
         for v in [self.born, self.died, self.came, self.left] {
             write(v);
         }
-        for h in &self.list {
+        write(i64::from(self.next_outside));
+        for h in self.list.iter().chain(&self.outside) {
             write(i64::from(h.id));
             write(h.death.0);
             write(i64::from(h.phase));
@@ -1274,9 +1281,9 @@ impl Hares {
         }
     }
 
-    /// Young hares from outside that have found emptier land in the valley come in over the edge.
-    /// They look as those here do, and `users` are the hares here at each spot.
-    fn come_in(
+    /// The night of the hares outside, by the rules of those in here. Young ones that have found
+    /// emptier land in the valley come in over the edge. `users` are the hares here at each spot.
+    fn night_outside(
         &mut self,
         config: &ValleyConfig,
         minute: Minute,
@@ -1285,62 +1292,50 @@ impl Hares {
         users: &mut [i32],
     ) {
         let land = Arc::clone(&self.land);
-        let outside = Arc::clone(&self.outside);
-        let theirs = self.users(&outside);
-        let time = time_at(config, minute.0 * 60);
-        // Out of so many hares of every age, how many are of each day of the age at which they look
-        // for room: the longer ago, the fewer are left, and none were born in the cold half.
-        let life = i64::from(config.hare_life_days);
-        let ages: Vec<(i64, u64)> = (0..i64::from(config.hare_grown_days).min(life))
-            .filter(|&age| is_warm_half(config, Minute(minute.0 - minutes_by_year(config, age))))
-            .map(|age| (age, 4 * (life - age) as u64))
-            .collect();
-        let young: u64 = ages.iter().map(|a| a.1).sum();
-        for hare in outside.iter() {
-            let mut rng = outside::one(rng);
-            if !rng.chance_in(young, (life * life) as u64)
-                || !natural_days(config, minute).any(|_| rng.int(YOUNG_LOOK_ROUND_DAYS) == 0)
-            {
+        let night = Night {
+            land: &land,
+            config,
+            minute,
+            time: time_at(config, minute.0 * 60),
+        };
+        let all = |_: u16| true;
+        let mut going = outside::one(rng);
+        let mut rng = outside::one(rng);
+        self.outside.retain(|h| h.death > minute);
+        let mut theirs = self.users(&self.outside);
+        let over = Over {
+            rng: &mut going,
+            open,
+            users,
+            stays: true,
+        };
+        let crossed = night.look_round(&mut self.outside, &mut rng, &all, &mut theirs, over);
+        let next = &mut self.next_outside;
+        night.breed(
+            &mut self.outside,
+            &mut rng,
+            &all,
+            &mut theirs,
+            land.outside,
+            next,
+        );
+        for Crossed {
+            hare: i,
+            edge,
+            round,
+            crowd: own,
+        } in crossed
+        {
+            // Another may have come to the same land before it.
+            if crowd(users, &round) + ROUND as i32 > own {
                 continue;
             }
-            let (_, Some(step)) = hare.pose_at(&land, time, minute.0 * 6_000) else {
-                continue;
-            };
-            let here = usize::from(hare.spot(hare.phase, step));
-            let (runs, over) = (&land.runs[here], &land.over[here]);
-            let over: Vec<(u16, PointCm)> = over.iter().copied().filter(|o| open(o.0)).collect();
-            let way = rng.int((runs.len() + over.len()).max(1) as u32) as usize;
-            let Some(&(to, edge)) = way.checked_sub(runs.len()).and_then(|i| over.get(i)) else {
-                continue;
-            };
-            let Some(round) = land.emptiest_round(&mut rng, to, open, users) else {
-                continue;
-            };
-            let itself: usize = hare
-                .round
-                .iter()
-                .map(|s| hare.round.iter().filter(|o| *o == s).count())
-                .sum();
-            if crowd(users, &round) + ROUND as i32 > crowd(&theirs, &hare.round) - itself as i32 {
-                continue;
-            }
-            let mut draw = u64::from(rng.int(young as u32));
-            let age = ages.iter().find(|a| {
-                let found = draw < a.1;
-                draw = draw.saturating_sub(a.1);
-                found
-            });
-            let age = minutes_by_year(config, age.map_or(0, |a| a.0)) + 1;
-            let rest = (i64::from(hare_life_minutes(config)) - age).max(1);
             for s in round {
                 users[usize::from(s)] += 1;
             }
-            let phase = (-time.step()).rem_euclid(ROUND as i64) as u8;
+            let phase = (-night.time.step()).rem_euclid(ROUND as i64) as u8;
             self.list.push(Hare {
                 id: self.next_id,
-                female: rng.int(2) == 0,
-                birth: Minute(minute.0 - age),
-                death: Minute(minute.0 + 1 + i64::from(rng.int(rest as u32))),
                 round,
                 phase,
                 flight: Some(Flight {
@@ -1351,7 +1346,7 @@ impl Hares {
                     old_phase: phase,
                     out: false,
                 }),
-                snare: None,
+                ..self.outside[i].clone()
             });
             self.next_id += 1;
             self.came += 1;
@@ -1491,6 +1486,183 @@ fn away_from_line_with_whole(p: PointCm, a: PointCm, b: PointCm, whole: i64) -> 
     )
 }
 
+/// What young hares find that look over the edge.
+struct Over<'a> {
+    rng: &'a mut RngStream,
+    open: &'a dyn Fn(u16) -> bool,
+    users: &'a [i32],
+    /// Whether another takes the place of one that goes.
+    stays: bool,
+}
+
+/// A hare that goes over the edge, by its place in the list.
+struct Crossed {
+    hare: usize,
+    edge: PointCm,
+    /// Its round on the other side.
+    round: [u16; ROUND],
+    /// Visits a night by others where it was.
+    crowd: i32,
+}
+
+/// Midnight on one side of the edge.
+struct Night<'a> {
+    land: &'a HareLand,
+    config: &'a ValleyConfig,
+    minute: Minute,
+    time: Time,
+}
+
+impl Night<'_> {
+    /// Young hares move on to emptier land, some of them over the edge.
+    fn look_round(
+        &self,
+        list: &mut [Hare],
+        rng: &mut RngStream,
+        open: &dyn Fn(u16) -> bool,
+        users: &mut [i32],
+        over: Over<'_>,
+    ) -> Vec<Crossed> {
+        let Self {
+            land,
+            config,
+            minute,
+            time,
+        } = *self;
+        let nature = natural_days(config, minute);
+        let mut crossed = Vec::new();
+        for (i, hare) in list.iter_mut().enumerate() {
+            if hare.is_grown(config, minute)
+                || !nature.clone().any(|_| rng.int(YOUNG_LOOK_ROUND_DAYS) == 0)
+            {
+                continue;
+            }
+            let (pose, Some(step)) = hare.pose_at(land, time, minute.0 * 6_000) else {
+                continue;
+            };
+            let here = usize::from(hare.spot(hare.phase, step));
+            let runs = land.runs[here].iter().filter(|&&s| open(s));
+            let ways_over = land.over[here].iter().map(|&(s, edge)| (s, Some(edge)));
+            let ways: Vec<(u16, Option<PointCm>)> =
+                runs.map(|&s| (s, None)).chain(ways_over).collect();
+            if ways.is_empty() {
+                continue;
+            }
+            let (to, edge) = ways[rng.int(ways.len() as u32) as usize];
+            for s in hare.round {
+                users[usize::from(s)] -= 1;
+            }
+            // Worth it only where there is food for one more hare than here.
+            let own = crowd(users, &hare.round);
+            let better =
+                |users: &[i32], round: &[u16; ROUND]| crowd(users, round) + ROUND as i32 <= own;
+            if let Some(edge) = edge {
+                let round = if (over.open)(to) {
+                    land.emptiest_round(over.rng, to, over.open, over.users)
+                } else {
+                    None
+                };
+                if let Some(round) = round.filter(|r| better(over.users, r)) {
+                    hare.leave(land, minute, (pose, step), edge);
+                    crossed.push(Crossed {
+                        hare: i,
+                        edge,
+                        round,
+                        crowd: own,
+                    });
+                    if !over.stays {
+                        continue;
+                    }
+                }
+            } else {
+                let round = land.emptiest_round(rng, to, open, users);
+                if let Some(round) = round.filter(|r| better(users, r)) {
+                    hare.move_to(land, minute, (pose, step), round);
+                }
+            }
+            for s in hare.round {
+                users[usize::from(s)] += 1;
+            }
+        }
+        crossed
+    }
+
+    /// In the warm half of the year females have young, where there is food for them: on this land
+    /// there is some for `room` hares. Gives how many were born, and how many of them died.
+    fn breed(
+        &self,
+        list: &mut Vec<Hare>,
+        rng: &mut RngStream,
+        open: &dyn Fn(u16) -> bool,
+        users: &mut [i32],
+        room: usize,
+        next_id: &mut u32,
+    ) -> (i64, i64) {
+        let Self {
+            land,
+            config,
+            minute,
+            time,
+        } = *self;
+        let (mut born, mut died) = (0, 0);
+        if !is_warm_half(config, minute) {
+            return (born, died);
+        }
+        let mut males = vec![false; land.spots.len()];
+        for hare in list.iter() {
+            if !hare.female && hare.is_grown(config, minute) {
+                for s in hare.round {
+                    males[usize::from(s)] = true;
+                }
+            }
+        }
+        // Food for as many hares as an even spread of them would leave at one round.
+        let room = (room * ROUND * ROUND / land.spots.len().max(1)) as i32;
+        let life = hare_life_minutes(config);
+        for i in 0..list.len() {
+            let mother = &list[i];
+            if !mother.female
+                || !mother.is_grown(config, minute)
+                || !mother.round.iter().any(|&s| males[usize::from(s)])
+            {
+                continue;
+            }
+            // A year's young all come in its warm half.
+            let young = 2 * config.hare_young_per_year.max(0) as u64;
+            let step = time.step();
+            let here = mother.spot(mother.phase, step);
+            for _ in natural_days(config, minute) {
+                if !rng.chance_in(young, REAL_DAYS as u64) {
+                    continue;
+                }
+                let round = land.emptiest_round(rng, here, open, users);
+                let draw = (rng.int(2) == 0, rng.int(life));
+                born += 1;
+                let Some(round) = round.filter(|r| crowd(users, r) + (ROUND as i32) <= room) else {
+                    died += 1;
+                    continue;
+                };
+                for s in round {
+                    users[usize::from(s)] += 1;
+                }
+                let id = *next_id;
+                *next_id += 1;
+                list.push(Hare {
+                    id,
+                    female: draw.0,
+                    birth: minute,
+                    death: Minute(minute.0 + i64::from(draw.1) + 1),
+                    round,
+                    phase: (-step).rem_euclid(ROUND as i64) as u8,
+                    flight: None,
+                    snare: None,
+                });
+            }
+        }
+        (born, died)
+    }
+}
+
 /// Midnight: old hares die, those with people at their spots move off, young ones move on to emptier
 /// land, and females have young where there is food for them.
 pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
@@ -1545,114 +1717,36 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
     }
 
     let config = &state.config;
-    let nature = natural_days(config, minute);
+    let night = Night {
+        land: &land,
+        config,
+        minute,
+        time,
+    };
     let mut users = state.hares.users(&state.hares.list);
     let outside_users = state.hares.users(&state.hares.outside);
     let mut crossings = outside::draws(config, minute, Crossing::Hares);
-    let (mut going, mut coming) = (outside::one(&mut crossings), outside::one(&mut crossings));
-    for hare in &mut state.hares.list {
-        if hare.is_grown(config, minute)
-            || !nature.clone().any(|_| rng.int(YOUNG_LOOK_ROUND_DAYS) == 0)
-        {
-            continue;
-        }
-        let (pose, Some(step)) = hare.pose_at(&land, time, second * 100) else {
-            continue;
-        };
-        let here = usize::from(hare.spot(hare.phase, step));
-        let runs = land.runs[here].iter().filter(|&&s| open(s));
-        let over = land.over[here].iter().map(|&(s, edge)| (s, Some(edge)));
-        let ways: Vec<(u16, Option<PointCm>)> = runs.map(|&s| (s, None)).chain(over).collect();
-        if ways.is_empty() {
-            continue;
-        }
-        let (to, edge) = ways[rng.int(ways.len() as u32) as usize];
-        for s in hare.round {
-            users[usize::from(s)] -= 1;
-        }
-        if let Some(edge) = edge {
-            let round = land.emptiest_round(&mut going, to, &|_| true, &outside_users);
-            let crowded = crowd(&users, &hare.round);
-            if round.is_some_and(|r| crowd(&outside_users, &r) + ROUND as i32 <= crowded) {
-                hare.leave(&land, minute, (pose, step), edge);
-            } else {
-                for s in hare.round {
-                    users[usize::from(s)] += 1;
-                }
-            }
-            continue;
-        }
-        let round = land.emptiest_round(&mut rng, to, &open, &users);
-        let round = round.unwrap_or(hare.round);
-        // Worth it only where there is food for one more hare than here.
-        if crowd(&users, &round) + ROUND as i32 <= crowd(&users, &hare.round) {
-            hare.move_to(&land, minute, (pose, step), round);
-        }
-        for s in hare.round {
-            users[usize::from(s)] += 1;
-        }
-    }
-
-    state
-        .hares
-        .come_in(config, minute, &mut coming, &open, &mut users);
-
-    if !is_warm_half(config, minute) {
-        state.hares.reindex();
-        return;
-    }
-    let mut males = vec![false; land.spots.len()];
-    for hare in &state.hares.list {
-        if !hare.female && hare.is_grown(config, minute) {
-            for s in hare.round {
-                males[usize::from(s)] = true;
-            }
-        }
-    }
-    // Food for as many hares as an even spread of them would leave at one round.
-    let room = (land.room * ROUND * ROUND / land.spots.len().max(1)) as i32;
-    let life = hare_life_minutes(config);
-    for i in 0..state.hares.list.len() {
-        let mother = &state.hares.list[i];
-        if !mother.female
-            || !mother.is_grown(config, minute)
-            || !mother.round.iter().any(|&s| males[usize::from(s)])
-        {
-            continue;
-        }
-        // A year's young all come in its warm half.
-        let young = 2 * config.hare_young_per_year.max(0) as u64;
-        let step = time.step();
-        let here = mother.spot(mother.phase, step);
-        for _ in nature.clone() {
-            if !rng.chance_in(young, REAL_DAYS as u64) {
-                continue;
-            }
-            let round = land.emptiest_round(&mut rng, here, &open, &users);
-            let draw = (rng.int(2) == 0, rng.int(life));
-            state.hares.born += 1;
-            let Some(round) = round.filter(|r| crowd(&users, r) + (ROUND as i32) <= room) else {
-                state.hares.died += 1;
-                continue;
-            };
-            for s in round {
-                users[usize::from(s)] += 1;
-            }
-            let id = state.hares.next_id;
-            state.hares.next_id += 1;
-            state.hares.list.push(Hare {
-                id,
-                female: draw.0,
-                birth: minute,
-                death: Minute(minute.0 + i64::from(draw.1) + 1),
-                round,
-                phase: (-step).rem_euclid(ROUND as i64) as u8,
-                flight: None,
-                snare: None,
-            });
-        }
-    }
-    state.hares.reindex();
+    let over = Over {
+        rng: &mut outside::one(&mut crossings),
+        open: &|_| true,
+        users: &outside_users,
+        stays: false,
+    };
+    let hares = &mut state.hares;
+    night.look_round(&mut hares.list, &mut rng, &open, &mut users, over);
+    hares.night_outside(config, minute, &mut crossings, &open, &mut users);
+    let next = &mut hares.next_id;
+    let (born, died) = night.breed(
+        &mut hares.list,
+        &mut rng,
+        &open,
+        &mut users,
+        land.room,
+        next,
+    );
+    hares.born += born;
+    hares.died += died;
+    hares.reindex();
 }
 
 #[cfg(test)]

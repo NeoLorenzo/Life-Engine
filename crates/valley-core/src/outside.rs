@@ -27,13 +27,13 @@ pub struct OutsideRules {
     pub hinds_go_cm: Cm,
     pub roe_go_cm: Cm,
     /// Young that reach the age of leaving in a year, for every 1,000 deer of their kind, counted
-    /// once in valleys without people. NOT COUNTED YET: while these are 0, no deer come in.
+    /// once in valleys without people.
     pub young_stags: i32,
     pub young_hinds: i32,
     pub young_bucks: i32,
     pub young_does: i32,
     /// Ducks that look for a place here each spring, for every 1,000 stretches of shore: as many as
-    /// a full valley without people sends away. NOT COUNTED YET: while this is 0, none come in.
+    /// a full valley without people sends away, counted once.
     pub ducks: i32,
 }
 
@@ -49,11 +49,11 @@ impl Default for OutsideRules {
             stags_go_cm: Cm(480_000),
             hinds_go_cm: Cm(180_000),
             roe_go_cm: Cm(1_230_000),
-            young_stags: 0,
-            young_hinds: 0,
-            young_bucks: 0,
-            young_does: 0,
-            ducks: 0,
+            young_stags: 52,
+            young_hinds: 53,
+            young_bucks: 85,
+            young_does: 85,
+            ducks: 2_435,
         }
     }
 }

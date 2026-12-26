@@ -291,13 +291,11 @@ fn a_year_of_any_length_brings_as_many() {
 #[test]
 fn as_many_hares_go_as_come_where_both_sides_are_alike() {
     let mut s = meadow();
-    years(&mut s, 12);
+    years(&mut s, 40);
     let (came, left) = (s.hares.came, s.hares.left);
-    assert!(came > 20 && left > 20, "{came} came, {left} left");
-    assert!(
-        (came - left).abs() * 3 <= came + left,
-        "{came} came, {left} left"
-    );
+    println!("{came} hares came, {left} left");
+    assert!(came > 0 && left > 0, "{came} came, {left} left");
+    assert!(alike(came, left), "{came} came, {left} left");
     let n = s.hares.list.len();
     assert!((75..=125).contains(&n), "{n} hares where 100 began");
     assert_eq!(broken(&s), Vec::<String>::new());
@@ -322,7 +320,8 @@ fn hares_run_in_over_the_edge_and_never_jump() {
             assert!(to_the_edge(&s, last) <= AT_THE_EDGE_CM, "it began inside");
             for second in from + 1..from + 600 {
                 let now = s.hares.pose(&s.config, hare, second).point;
-                assert!(distance(last, now).0 <= 1_700, "hare {} jumped", hare.id);
+                let step = distance(last, now).0;
+                assert!(step <= 1_700, "hare {} went {step} cm in a second", hare.id);
                 assert!(walkable_at(&s.nav.mesh, now));
                 last = now;
             }

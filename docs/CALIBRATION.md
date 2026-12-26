@@ -1028,18 +1028,25 @@ Sources added for step 19.14:
 
 ## Animals from outside, 2026-12-25
 
-[Specification](DELTA_SPEC_ANIMALS_FROM_OUTSIDE.md), with the sources of every setting that comes from life. **The counts below have not been made yet, and nothing here has been run.** Until they are filled in, no deer and no ducks come in.
+[Specification](DELTA_SPEC_ANIMALS_FROM_OUTSIDE.md), with the sources of every setting that comes from life.
 
 Two things are counted once in valleys without people and then fixed in `OutsideRules`:
 
 | Setting | Value | How it is counted |
 |---|---|---|
-| `young_stags`, `young_hinds`, `young_bucks`, `young_does` | Not counted | Deer that reach the age of leaving (red 2 years, roe 0.9 years) in a year, for every 1,000 deer of their kind, both sexes and all ages together |
-| `ducks` | Not counted | Ducks that find no stretch of shore in spring, for every 1,000 stretches |
+| `young_stags`, `young_hinds`, `young_bucks`, `young_does` | 52, 53, 85, 85 | Deer that reach the age of leaving (red 2 years, roe 0.9 years) in a year, for every 1,000 deer of their kind, both sexes and all ages together |
+| `ducks` | 2,435 | Ducks that find no stretch of shore in spring, for every 1,000 stretches |
 
 - **Method:** `cargo run --release -p valley-cli --example crossings -- count <seed> 14`, for seeds 20260813, 3 and 1. No deer cross the edges and no ducks come in. The first four years are left out, because the animals a valley starts with are of ages drawn up for them. The value is the mean of the three valleys.
+
+| For 1,000 deer or stretches | Seed 20260813 | Seed 3 | Seed 1 |
+|---|---|---|---|
+| Stags / hinds a year | 47 / 69 | 51 / 52 | 57 / 37 |
+| Bucks / does a year | 91 / 90 | 81 / 75 | 82 / 90 |
+| Ducks each spring | 2,582 | 2,413 | 2,311 |
+
 - **Pattern check:** the same example with `empty` and with `people`, for ten years. It gives density, arrivals and departures by kind and sex, kills by kind, and the days on which each animal was missing.
-- **Taken from our own rules, not from a source:** young hinds draw at the age at which stags leave, since hinds had no such age. The share of young among the hares outside follows from how long hares live and when they are born.
+- **Taken from our own rules, not from a source:** young hinds draw at the age at which stags leave, since hinds had no such age. The hares outside live by the same rules as those in the valley, on as much land, and one that comes in is not taken from them.
 
 ## Step 19.15: hunting with spears and bows, 2026-12-23
 
