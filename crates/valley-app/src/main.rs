@@ -7,6 +7,7 @@ mod badges;
 mod bucket;
 mod camera;
 mod camp;
+mod camp_care;
 mod cape;
 mod charts;
 mod deer;

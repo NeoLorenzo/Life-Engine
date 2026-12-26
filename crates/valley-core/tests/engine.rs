@@ -87,7 +87,8 @@ fn sits_up_after_dark_until_tired_then_sleeps_once_until_rested() {
         valley_core::sleep::pressure_after(30_000, rested, 13 * 60, false);
     let up = step_valley(&s, Minute(1_081));
     let task = up.foragers[0].task.as_ref().expect("an evening");
-    assert_eq!(task.reason, ActionReason::ByTheFire);
+    // They have no wood for a fire.
+    assert_eq!(task.reason, ActionReason::RestingAtHome);
     let drops_off = task.end_minute;
     assert!(drops_off.0 > 1_080 + 60, "{drops_off:?}");
 
@@ -118,7 +119,7 @@ fn someone_woken_in_the_night_goes_back_to_sleep() {
     let rested = step_valley(&s, Minute(1_441));
     assert_eq!(
         rested.foragers[0].task.as_ref().unwrap().reason,
-        ActionReason::ByTheFire
+        ActionReason::RestingAtHome
     );
 }
 

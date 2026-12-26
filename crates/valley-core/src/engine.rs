@@ -328,6 +328,7 @@ pub enum ValleyEvent {
     Carried(CarriedEvent),
     Told(crate::evenings::ToldEvent),
     Vessel(crate::vessels::VesselEvent),
+    Care(crate::camp_care::CareEvent),
 }
 
 impl ValleyEvent {
@@ -1131,6 +1132,8 @@ pub struct ValleyState {
     pub clothes_used: crate::clothes::Used,
     /// What is being told at the fires.
     pub talks: Vec<crate::evenings::Talk>,
+    /// The ground round each fire that people live by, or lived by.
+    pub grounds: Vec<crate::camp_care::CampGround>,
     pub stocks: PlaceStocks,
     pub foragers: Vec<Forager>,
     pub groups: Vec<Group>,
@@ -1509,6 +1512,7 @@ impl ValleyState {
         let shared_store = self.shared_store_kcal(id);
         let (family_kcal, children_first) = self.family_need_with_shared(id, minute, shared_store);
         let firelight = crate::kin::fire_warms(&self.foragers, &self.groups, person);
+        let mess = mess_seen(self, id);
         let known_flags: Vec<(usize, PointCm)> = person
             .memory
             .known_flags
@@ -1576,7 +1580,8 @@ impl ValleyState {
         .with_child_errand(self.child_errand(id, minute))
         .with_home_fire(home_fire(self, id, minute))
         .with_bedding(bedding_of(self, id))
-        .with_mess(mess_seen(self, id))
+        .with_mess(mess)
+        .with_care(crate::camp_care::care_seen(self, id, &mess, minute))
         .with_company_coming(company_comes)
         .with_water(crate::vessels::water_at_home(self, id, minute))
         .with_traps(own_traps(self, id, minute))
@@ -2215,6 +2220,7 @@ fn settle_valley(
         arms: crate::weapons::Arms::default(),
         clothes_used: crate::clothes::Used::default(),
         talks: Vec::new(),
+        grounds: Vec::new(),
         stocks,
         foragers,
         groups,
@@ -3097,6 +3103,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     state.carcasses.digest(&mut |v| combined_h.write_i64(v));
     crate::burial::digest(state, &mut |v| combined_h.write_i64(v));
     crate::influence::digest(state, &mut |v| combined_h.write_i64(v));
+    crate::camp_care::digest(state, &mut |v| combined_h.write_i64(v));
     for person in &state.foragers {
         person.skins.digest(&mut |v| combined_h.write_i64(v));
         person.clothes.digest(&mut |v| combined_h.write_i64(v));

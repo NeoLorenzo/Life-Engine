@@ -1192,7 +1192,7 @@ fn in_the_way_of(home: &Home, plot: &Plot) -> bool {
     home.house().overlaps(plot, 0.05) || home.yard().overlaps(plot, 0.0)
 }
 
-fn dry(world: &StaticWorld, p: Vec2) -> bool {
+pub fn dry(world: &StaticWorld, p: Vec2) -> bool {
     let cm = |v: f32| (v * 100.0 + world.half_cm).round() as i32;
     let mesh = &world.nav.mesh;
     triangle_at(mesh, cm(p.x), cm(p.y)).is_some_and(|t| mesh.area[t] == GROUND_AREA)

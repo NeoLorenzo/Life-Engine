@@ -613,7 +613,7 @@ pub fn built_wood(state: &ValleyState) -> i64 {
     let spears = crate::spear::spear_wood(&state.config, &state.foragers);
     let huts: i64 = state.huts.iter().map(|h| i64::from(h.wood.0)).sum();
     let sticks = crate::digging::stick_wood(&state.config, &state.foragers);
-    camps + people + traps + spears + sticks + huts
+    camps + people + traps + spears + sticks + huts + crate::camp_care::log_wood(state)
 }
 
 #[cfg(test)]

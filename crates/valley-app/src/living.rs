@@ -1,6 +1,7 @@
 //! What there is to say of the living: people, hares and deer, whole camps, and what is found in
 //! the wild.
 
+use glam::Vec2;
 use valley_core::carcass::Carcass;
 use valley_core::deer::{self, Species};
 use valley_core::hares;
@@ -161,6 +162,13 @@ impl Scene<'_> {
                 let fire = if group.fire_lit { "burning" } else { "out" };
                 line("Fire", fire.to_string());
                 line("Wood by the fire", kilos(group.fire_wood_kg.max(0) as f32));
+                let at = Vec2::new(group.flag_pos[0], group.flag_pos[2]);
+                if let Some(ground) = self.snap.grounds.iter().find(|g| g.at == at) {
+                    line("Logs to sit on", ground.logs.len().to_string());
+                    line("Ground cleared", format!("{:.0}%", ground.bare * 100.0));
+                    line("Rubbish lying about", kilos(ground.rubbish_kg));
+                    line("Rubbish heap", kilos(ground.heap_kg));
+                }
                 (format!("Camp of group {}", id + 1), people)
             }
             Found::Plant(i) => {

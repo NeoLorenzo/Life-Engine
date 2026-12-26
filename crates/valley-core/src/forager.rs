@@ -20,6 +20,7 @@ use crate::body::water_thresholds;
 use crate::burial::Duty;
 use crate::calendar::{day_of_year, days_to_window, dusk_minute, is_warm_half, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
+use crate::camp_care::Care;
 use crate::clothes::Making;
 use crate::config::ValleyConfig;
 use crate::cooking::{
@@ -198,6 +199,7 @@ pub struct ForagerView<'a> {
     fire: HomeFire,
     bedding: Bedding,
     mess: Mess,
+    care: Option<Care>,
     traps: Vec<OwnTrap>,
     sets: Vec<crate::nets::OwnSet>,
     skin_work: Option<SkinWork>,
@@ -256,6 +258,7 @@ impl<'a> ForagerView<'a> {
             firelight: false,
             bedding: Bedding::default(),
             mess: Mess::default(),
+            care: None,
             traps: Vec::new(),
             sets: Vec::new(),
             skin_work: None,
@@ -333,6 +336,11 @@ impl<'a> ForagerView<'a> {
 
     /// The sticks lying about in the camp they stand in.
     #[inline]
+    pub(crate) fn with_care(mut self, care: Option<Care>) -> Self {
+        self.care = care;
+        self
+    }
+
     pub fn with_mess(mut self, mess: Mess) -> Self {
         self.mess = mess;
         self
@@ -3304,6 +3312,23 @@ pub(crate) fn food_per_hour(config: &ValleyConfig, skills: &DerivedSkills, minut
     best
 }
 
+/// Looking after the camp: the sticks that lie about first, then the ground round the fire.
+fn camp_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    tidy_choice(view).or_else(|| {
+        let care = view.care.filter(|_| !view.person.hungry)?;
+        Some(if view.person.position == care.at {
+            TaskChoice {
+                kind: TaskKind::Tidy,
+                production_per_hour: 60,
+                expected_stock: care.minutes,
+                ..TaskChoice::rest(care.reason)
+            }
+        } else {
+            TaskChoice::walk_to(care.at, ActionReason::GoingToCare)
+        })
+    })
+}
+
 /// Stacking the sticks that lie about in camp, once there are more than this person can stand.
 fn tidy_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     let person = view.person;
@@ -4038,8 +4063,20 @@ fn non_walker_task(view: &ForagerView<'_>, severe: bool) -> TaskChoice {
     TaskChoice::rest(if is_daylight(view.config, view.minute) {
         ActionReason::WaitingToBeCarried
     } else {
-        ActionReason::ByTheFire
+        sitting_up(view)
     })
+}
+
+/// What someone does who stays awake where they are: sit by the fire if one burns there, or could.
+/// That of a camp is some way from the beds.
+fn sitting_up(view: &ForagerView<'_>) -> ActionReason {
+    let person = view.person;
+    let burns = view.firelight || view.fire.ready && at_hearth(person);
+    if burns && !(at_hearth(person) && person.group_id.is_some()) {
+        ActionReason::ByTheFire
+    } else {
+        ActionReason::RestingAtHome
+    }
 }
 
 /// A hungry person at home eats from the store.
@@ -4139,7 +4176,7 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
         Some(fire) if at_hearth(person) && !(view.feel.bitter && view.fire.ready) => {
             TaskChoice::walk_to(fire, ActionReason::GoingToTheFire)
         }
-        _ => TaskChoice::rest(ActionReason::ByTheFire),
+        _ => TaskChoice::rest(sitting_up(view)),
     }
 }
 
@@ -4379,7 +4416,7 @@ pub fn decide_task_with_workspace(
         return shelter;
     }
     if too_late {
-        return tidy_choice(view)
+        return camp_choice(view)
             .filter(|tidy| tidy.kind == TaskKind::Tidy)
             .or_else(|| hunt::by_the_camp(view, speed, shared))
             .unwrap_or(TaskChoice::rest(ActionReason::TooLateToSetOut));
@@ -4548,7 +4585,7 @@ pub fn decide_task_with_workspace(
 
     if family == 0
         && !raw
-        && let Some(tidy) = tidy_choice(view)
+        && let Some(tidy) = camp_choice(view)
     {
         return tidy;
     }

@@ -140,6 +140,7 @@ pub(crate) fn world_wake_with_workspace(
         weather_huts(state, minute, &mut events);
         crush_beds_and_covers(state, minute);
         lose_damp_wood(state);
+        crate::camp_care::age_grounds(state, minute);
         wear_gear(state, minute);
         wear_buckets(state, minute);
 
@@ -233,7 +234,7 @@ pub(crate) fn world_wake_with_workspace(
             // Whoever sits up sees that there is a fire to go to.
             for id in 0..state.foragers.len() {
                 let p = &state.foragers[id];
-                let up = (p.task.as_ref()).is_some_and(|t| t.reason == ActionReason::ByTheFire);
+                let up = (p.task.as_ref()).is_some_and(|t| t.reason.sits_up());
                 if p.group_id == Some(fire.group_id) && up {
                     address(state, id, minute);
                 }
@@ -302,8 +303,15 @@ pub(crate) fn world_wake_with_workspace(
         if state.foragers[id].nature_minute == minute {
             continue;
         }
-        let fire = fire_warms(&state.foragers, &state.groups, &state.foragers[id]);
+        let burns = fire_warms(&state.foragers, &state.groups, &state.foragers[id]);
         let sheltered = state.sheltered_at(id);
+        let task = state.foragers[id].task.as_ref().unwrap();
+        let fire = burns && task.reason != ActionReason::RestingAtHome;
+        let apart = state.foragers[id].group_id.is_some() && at_hearth(&state.foragers[id]);
+        if task.reason.sits_up() && burns != (task.reason == ActionReason::ByTheFire) && !apart {
+            // The fire went out, or somebody lit one.
+            address(state, id, minute);
+        }
         let task = state.foragers[id].task.as_ref().unwrap();
         let rate = night_rate(state, id, task.kind, daylight, fire);
         let previous = task

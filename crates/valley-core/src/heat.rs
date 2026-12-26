@@ -210,12 +210,15 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
     let home = still && at_hearth(person);
     let roof = home.then_some(id).and_then(|id| hut_over(state, id));
     let guest = || fire_away_burns(&state.foragers, &state.groups, person).is_some();
-    let mut fire =
-        if still && (home || guest()) && fire_warms(&state.foragers, &state.groups, person) {
-            FIRE
-        } else {
-            0
-        };
+    let sits_up = task.is_some_and(|task| task.reason.sits_up()) && !place.held;
+    // The fire of a camp does not reach whoever sits by their bed.
+    let apart = sits_up && home && person.group_id.is_some();
+    let burns = || fire_warms(&state.foragers, &state.groups, person);
+    let mut fire = if still && !apart && (home || guest()) && burns() {
+        FIRE
+    } else {
+        0
+    };
     if let Some(hut) = roof {
         let hut = &state.huts[hut];
         let cover = i64::from(cover_of(config, hut).0);
@@ -245,6 +248,13 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
     let lying = |bed| (BED_CLO + BARE_CLO) * bed / 1_000 - BARE_CLO;
     if task.is_some_and(|task| task.kind == TaskKind::Sleep) {
         place.cover += lying(bed());
+    } else if sits_up {
+        // Half as much of them touches the ground as when they lie. At home they sit on their bed.
+        let off = match task.is_some_and(|task| task.reason == ActionReason::RestingAtHome) {
+            true => bed().min(1_000),
+            false => 1_000 * i64::from(crate::camp_care::on_a_log(state, id)),
+        };
+        place.cover -= BARE_CLO * (1_000 - off) / 2_000;
     } else if task.is_some_and(|task| task.reason == ActionReason::WarmingUp) {
         // Awake, nobody lies down where sitting up is warmer.
         place.cover += lying(bed()).max(0);

@@ -89,8 +89,10 @@ pub enum ActionReason {
     NoKnownRoute,
     GoingHome,
     Sleepy,
-    /// Awake in the dark, at home or at a fire where others sit.
+    /// Awake in the dark at a fire that burns, their own or one where others sit.
     ByTheFire,
+    /// Awake in the dark by their bed, away from any fire.
+    RestingAtHome,
     /// Awake in their bed at home, or at the fire if they have none, because of the cold.
     WarmingUp,
     GoingHomeToWarmUp,
@@ -181,6 +183,11 @@ pub enum ActionReason {
     CoveringTheHut,
     StackingWood,
     GoingToStackWood,
+    /// Clearing plants and rubbish from the ground round the fire they live by.
+    ClearingTheCamp,
+    /// Laying a log by it to sit on.
+    LayingALog,
+    GoingToCare,
     GoingToBuildATrap,
     BuildingATrap,
     CheckingTraps,
@@ -244,6 +251,11 @@ pub enum ActionReason {
 }
 
 impl ActionReason {
+    /// Whether somebody is awake in the dark with nothing to do.
+    pub const fn sits_up(self) -> bool {
+        matches!(self, Self::ByTheFire | Self::RestingAtHome)
+    }
+
     /// Whether somebody does this to get at animals with a weapon.
     pub const fn is_burial(self) -> bool {
         matches!(
@@ -366,7 +378,7 @@ impl TaskRecord {
     /// Whether the task is spent at the mercy of the night's cold: asleep, or sitting up.
     #[inline]
     pub fn feels_the_cold(&self) -> bool {
-        self.kind == TaskKind::Sleep || self.reason == ActionReason::ByTheFire
+        self.kind == TaskKind::Sleep || self.reason.sits_up()
     }
 }
 
@@ -603,7 +615,7 @@ pub fn start_task(
         return Err("A task must end at a later safe integer minute");
     }
     let mut rates = task_rates(config, actor.nature, params.kind, params.warmth);
-    if params.reason == ActionReason::ByTheFire {
+    if params.reason.sits_up() {
         rates.energy_per_hour =
             night_cost_of_rates(&actor.nature.rates, params.kind, params.warmth);
     }

@@ -20,10 +20,11 @@ use valley_core::terrain::{Terrain, height_at};
 
 use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
+use crate::camp_care::{GROUND_M, LOG_R, at_the_ground, draw_grounds};
 use crate::cape::{self, CAPE_VERTS};
 use crate::deer::{DeerView, draw_deer};
 use crate::ducks::{beside_the_nest, draw_ducks};
-use crate::evening::{LAP_M, look, on_lap, seat};
+use crate::evening::{LAP_M, RING_M, look, on_lap, seat};
 use crate::fibre::{draw_fibre, draw_wound};
 use crate::flora;
 use crate::geometry::{
@@ -284,7 +285,10 @@ impl FrameScratch {
         for person in &snap.persons {
             let pos = self.animator.get(person.id).map_or(Vec3::ZERO, |f| f.pos);
             let height = person.height_cm as f32 * 0.01;
-            let y = Shallows::of(world).foot_height_m(pos.x, pos.z, height);
+            let mut y = Shallows::of(world).foot_height_m(pos.x, pos.z, height);
+            if person.route.is_none() && self.on_a_log(person, pos) {
+                y += 2.0 * LOG_R;
+            }
             self.person_pos.push(Vec3::new(pos.x, y, pos.z));
         }
     }
@@ -459,10 +463,10 @@ impl FrameScratch {
                 goal.pos = flat(bed.unwrap_or_else(|| home.bed(k)).mid);
                 let roof = if own { self.camps.roof(person) } else { None };
                 goal.hut = roof.map(|(mid, open)| (flat(mid), flat(open) - Vec3::Y * base.y));
-            } else if goal.with.sitting.is_some_and(|s| s.company)
-                && (self.camps.fires.iter()).any(|f| f.at == home.fire && f.camp.is_none())
-            {
-                self.sit_down(&mut goal, flat(home.fire), k, person.id);
+            } else if let Some(sitting) = goal.with.sitting {
+                self.sit_down(&mut goal, flat(home.fire), sitting.place, person.id);
+            } else if person.cares {
+                (goal.pos, goal.facing) = at_the_ground(flat(home.fire), person.id, cycle);
             } else if let Some((at, face)) = self.camps.work_place(person, home) {
                 goal.pos = flat(at);
                 goal.facing = flat(face) - Vec3::Y * base.y;
@@ -500,9 +504,13 @@ impl FrameScratch {
             .map(|g| Vec3::from_array(g.flag_pos))
             .find(|f| f.distance_squared(base) < 1.5 * 1.5);
         if let Some(fire) = hearth
-            && goal.with.sitting.is_some()
+            && let Some(sitting) = goal.with.sitting
         {
-            self.sit_down(&mut goal, fire, k, person.id);
+            self.sit_down(&mut goal, fire, sitting.place, person.id);
+            return goal;
+        }
+        if let Some(fire) = hearth.filter(|_| person.cares) {
+            (goal.pos, goal.facing) = at_the_ground(fire, person.id, cycle);
             return goal;
         }
         if let Some(fire) = hearth {
@@ -518,6 +526,15 @@ impl FrameScratch {
 }
 
 impl FrameScratch {
+    /// Whether `person` has come to the log they sit on.
+    fn on_a_log(&self, person: &PersonSnap, pos: Vec3) -> bool {
+        let sits = person.carrying.sitting.filter(|s| s.on_a_log);
+        sits.is_some_and(|_| {
+            let mut fires = self.camps.fires.iter();
+            fires.any(|f| f.at.distance(plan(pos)) < RING_M + 0.25)
+        })
+    }
+
     /// Gives someone place `k` round `fire`, looking at whoever talks.
     fn sit_down(&self, goal: &mut Goal, fire: Vec3, k: usize, id: usize) {
         (goal.pos, goal.facing) = seat(fire, k, id);
@@ -1919,17 +1936,23 @@ pub fn build_frame_data(
     uniforms[108..112].copy_from_slice(&[look.x, look.y, look.z, camera.distance]);
     let leaf = atmo.birch;
     uniforms[112..116].copy_from_slice(&[leaf.color[0], leaf.color[1], leaf.color[2], leaf.cover]);
-    let camps = snap.groups.len().min(MAX_CAMPS);
+    // The nearest, should there be too many.
+    let mut grounds: Vec<_> = snap.grounds.iter().filter(|g| g.bare > 0.02).collect();
+    grounds.sort_by(|a, b| {
+        plan(eye)
+            .distance(a.at)
+            .total_cmp(&plan(eye).distance(b.at))
+    });
+    let camps = grounds.len().min(MAX_CAMPS);
     uniforms[116..120].copy_from_slice(&[
         camps as f32,
         light.strength,
         light.texel_m,
         world.valley_size_m * 0.5,
     ]);
-    for (i, g) in snap.groups.iter().take(MAX_CAMPS).enumerate() {
-        let [x, y, z] = g.flag_pos;
+    for (i, g) in grounds.iter().take(MAX_CAMPS).enumerate() {
         let base = 120 + i * 4;
-        uniforms[base..base + 4].copy_from_slice(&[x, y, z, camp_ring_radius_m(g, snap)]);
+        uniforms[base..base + 4].copy_from_slice(&[g.at.x, g.bare, g.at.y, GROUND_M]);
     }
 
     for (base, leaf, ripe) in [
@@ -2484,6 +2507,9 @@ impl FrameScratch {
             }
         };
         draw_camps(&self.camps, snap, &self.works.goods, ground, eye, camp);
+        draw_grounds(world, &self.camps, snap, ground, eye, |thing, m, c| {
+            push_thing(goods, thing, m, c);
+        });
         let lit = || self.camps.fires.iter().filter(|f| f.lit).map(|f| f.at);
         for (i, hut) in snap.huts.iter().enumerate() {
             if !hut.seen() {
@@ -2529,20 +2555,23 @@ impl FrameScratch {
             (target.x / 10.0).round() as i32,
             (target.z / 10.0).round() as i32,
             (leaf * 16.0) as i32,
-            self.camps.homes.len() + self.camps.places().count(),
+            self.camps.homes.len()
+                + self.camps.places().count()
+                + (snap.grounds.iter())
+                    .map(|g| (g.bare * 16.0) as usize * 1_000)
+                    .sum::<usize>(),
         );
         if self.cover_key == key {
             return;
         }
         self.cover_key = key;
         let flat = |p: [f32; 3]| Vec2::new(p[0], p[2]);
-        let clear: Vec<Vec2> = snap
-            .groups
-            .iter()
-            .map(|g| flat(g.flag_pos))
-            .chain(self.camps.homes.iter().map(|h| h.at))
-            .chain(self.camps.places().map(|(_, plot)| plot.mid))
+        let fires = snap.groups.iter().map(|g| flat(g.flag_pos));
+        let clear: Vec<(Vec2, f32)> = (fires.map(|at| (at, 1.0)))
+            .chain(self.camps.homes.iter().map(|h| (h.at, 2.5)))
+            .chain(self.camps.places().map(|(_, plot)| (plot.mid, 1.2)))
             .collect();
+        let bare: Vec<(Vec2, f32)> = snap.grounds.iter().map(|g| (g.at, g.bare)).collect();
         let mix = |a: Vec3, b: Vec3, t: f32| a + (b - a) * t;
         let tint = Vec3::from_array(atmo.grass_tint);
         // The same greens and browns as the ground in `valley.wgsl`.
@@ -2550,7 +2579,7 @@ impl FrameScratch {
         let (lush, dry) = (Vec3::new(0.36, 0.47, 0.20), Vec3::new(0.55, 0.53, 0.29));
         let mut sets = [(MeshSlot::Grass, Vec::new()), (MeshSlot::Fern, Vec::new())];
         let around = Vec2::new(key.1 as f32, key.2 as f32) * 10.0;
-        for plant in ground_cover(&world.nav, world.half_cm, around, &clear) {
+        for plant in ground_cover(&world.nav, world.half_cm, around, &clear, &bare) {
             let vary = (plant.yaw * 7.0).fract();
             let (set, color, size) = match plant.kind {
                 Cover::Grass => (0, mix(lush, dry, vary), plant.scale),

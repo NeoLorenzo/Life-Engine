@@ -11,6 +11,7 @@ pub mod banks;
 pub mod body;
 pub mod burial;
 pub mod calendar;
+pub mod camp_care;
 pub mod carcass;
 pub mod clock;
 pub mod clothes;
