@@ -1,0 +1,9 @@
+# Movements that look like the work
+
+- **Mechanism & Why:** Somebody who cuts, scrapes, digs, drinks, builds or carries should be seen doing just that: tool and material in their hands, the body moving with the work. Today a pole is cut without a pole, a stave is scraped with a flake too small to see, the digging stick goes through the body, a half-built shelter begins with one pole that leans on nothing, and a spit under construction is not drawn at all. For each kind of work one function says where wood, tool and ground are at a moment of the movement; the pose reaches for those points and the things are drawn at the same points, so they cannot come apart.
+- **Agent Boundary (`LocalView`):** Nothing. Only `valley-app` changes.
+- **Config & Anchoring:** No parameters. How far a pole is cut through is the share of its task that is done.
+- **Clock & Streams:** None. Movements keep the pace of life up to where the eye would lose them; from there they get faster only slowly.
+- **Conservation & Invariants:** Things are drawn only when the simulation has them. The pole being cut is the one the task makes. The poles of a half-built shelter, rack or spit are as many as the work done so far has put up.
+- **Pattern Checks:** Through every movement the hands are within a few centimetres of what they hold, nothing held passes through the trunk of the body, and knees, feet and hands stay above the ground. Every movement is looked at from near by and from two sides before and after (`movements_from_near`).
+- **Explicitly Left Out:** Where people sit round the fire and what lies in camp, trees, the interface, and how long work takes: others are at those. Fingers.

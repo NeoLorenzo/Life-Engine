@@ -1,6 +1,8 @@
 //! Films of single movements and of peeled trunks, put there for the picture. They need no days of
 //! simulation, so a movement can be looked at in seconds.
 
+mod movements;
+
 use super::*;
 use crate::people::{Act, Carrying};
 use crate::snapshot::RouteMotion;
