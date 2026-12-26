@@ -78,6 +78,7 @@ pub mod traps;
 pub mod trunks;
 pub mod underfoot;
 pub mod units;
+pub mod vessels;
 pub mod view;
 pub mod wading;
 pub mod wake;

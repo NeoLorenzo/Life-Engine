@@ -1,6 +1,8 @@
 //! Films of single movements and of peeled trunks, put there for the picture. They need no days of
 //! simulation, so a movement can be looked at in seconds.
 
+mod movements;
+
 use super::*;
 use crate::people::{Act, Carrying};
 use crate::snapshot::RouteMotion;
@@ -171,6 +173,9 @@ fn films_of_movements() {
     use TaskKind as T;
     type Scene = (T, fn(&mut Carrying), f32);
     let plain: fn(&mut Carrying) = |_| {};
+    fn full(litres: f32) -> crate::bucket::Held {
+        crate::bucket::Held { litres, ice: false }
+    }
     let sheets: Vec<(&str, Vec<Scene>)> = vec![
         (
             "walk",
@@ -217,7 +222,7 @@ fn films_of_movements() {
             vec![
                 (T::Cook, plain, 1.5),
                 (T::EatStore, plain, 0.5),
-                (T::Build, |c| c.high = true, 0.4),
+                (T::Build, movements::overhead, 0.4),
                 (T::Build, |c| c.low = true, 0.4),
             ],
         ),
@@ -228,6 +233,14 @@ fn films_of_movements() {
                 (T::Skins, plain, 0.15),
                 (T::Butcher, plain, 0.15),
                 (T::Lay, |c| c.leaves_kg = 3.0, 0.3),
+            ],
+        ),
+        (
+            "bucket",
+            vec![
+                (T::Walk, |c| c.bucket = Some(full(4.0)), 0.18),
+                (T::Fill, |c| c.bucket = Some(full(2.0)), 0.5),
+                (T::Drink, |c| c.act = Act::AtABucket, 0.5),
             ],
         ),
         (

@@ -468,8 +468,9 @@ fn a_spear_that_nobody_can_reach_is_left_and_the_others_are_fetched() {
 
 #[test]
 fn hunters_practise_throwing_at_home_when_they_have_nothing_better_to_do() {
-    // In autumn, before the cold takes up their days.
-    let mut s = hunters(5, 25);
+    // In autumn, before the cold takes up their days, and where no animal happens to come within a
+    // throw of somebody at work.
+    let mut s = hunters(1, 25);
     for p in &mut s.foragers {
         p.weapons.thrown = 0;
         p.hunting.ledgers = [Ledger {

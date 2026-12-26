@@ -327,6 +327,7 @@ pub enum ValleyEvent {
     Fed(FedEvent),
     Carried(CarriedEvent),
     Told(crate::evenings::ToldEvent),
+    Vessel(crate::vessels::VesselEvent),
 }
 
 impl ValleyEvent {
@@ -387,6 +388,7 @@ impl ValleyEvent {
             Self::Fed(e) => Some(e.forager_id),
             Self::Carried(e) => Some(e.forager_id),
             Self::Told(e) => Some(e.forager_id),
+            Self::Vessel(e) => Some(e.forager_id),
             _ => None,
         }
     }
@@ -454,6 +456,7 @@ pub struct ValleyTotals {
     pub rotted_leaves: i64,
     /// Flakes, bark, strips, nettles and cord.
     pub cord: crate::cord::CordTotals,
+    pub water: crate::vessels::WaterTotals,
     pub spears: crate::spear::SpearTotals,
     pub digging_sticks: StickTotals,
 }
@@ -779,6 +782,11 @@ pub struct Forager {
     pub building: Option<Building>,
     /// What they have for cutting and tying, and to carry things in.
     pub gear: crate::cord::Gear,
+    /// The bucket of their household, while its stock is in their hands.
+    pub bucket: Option<crate::vessels::Bucket>,
+    /// The same, on the way to the water and back.
+    pub in_hand: Option<crate::vessels::Bucket>,
+    pub water_walks: crate::vessels::WaterWalks,
     /// The work they were last short of a flake, strips or cord for today.
     pub job: Option<Job>,
     /// Their racks, and the floor under their store.
@@ -883,6 +891,7 @@ impl Forager {
             log: self.log,
             bark: self.bark,
             leaves: self.leaves,
+            water: self.in_hand.map_or(Ml::ZERO, |b| b.water),
             child_kg: self.child_kg,
         }
     }
@@ -1297,7 +1306,8 @@ impl ValleyState {
             .find_map(|c| {
                 let near = distance_sq(c.position, person.position) <= (talk * talk) as u64;
                 // Water is no use to a baby that lives on milk.
-                let thirsty = c.thirsty && !milk_only(&self.config, c, minute);
+                let drinks = c.task.as_ref().is_some_and(|t| t.dipped.is_some());
+                let thirsty = c.thirsty && !drinks && !milk_only(&self.config, c, minute);
                 let wanted = thirsty || (!near && c.position != person.hearth);
                 let kg = person.child_kg.0 + c.nature.weight_kg.0;
                 let full = !near && kg > person.nature.load_capacity_kg.0;
@@ -1568,6 +1578,7 @@ impl ValleyState {
         .with_bedding(bedding_of(self, id))
         .with_mess(mess_seen(self, id))
         .with_company_coming(company_comes)
+        .with_water(crate::vessels::water_at_home(self, id, minute))
         .with_traps(own_traps(self, id, minute))
         .with_sets(crate::nets::own_sets(self, id, minute))
         .with_skin_work(skin_work(self, id, firelight))
@@ -1860,6 +1871,7 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
         | TaskKind::Tidy
         | TaskKind::Trap
         | TaskKind::Tend
+        | TaskKind::Fill
         | TaskKind::Skins
         | TaskKind::Knap
         | TaskKind::Strip
@@ -1881,7 +1893,10 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
     if task.whole_hut == Some(true) {
         state.today.hut_whole_minutes += minutes;
     }
-    if task.reason == crate::tasks::ActionReason::SeekingWater {
+    if matches!(
+        task.reason,
+        ActionReason::SeekingWater | ActionReason::FetchingWater
+    ) {
         state.today.seeking_water_seconds_by_id[id] += seconds;
     }
     if task.kind == TaskKind::Drink {
@@ -2317,6 +2332,9 @@ pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
             TaskKind::Gather if stone => i32::from(!stocks.taken_stones.contains(&(plant as u32))),
             TaskKind::Gather => stocks.tree(config, plant).wood,
             TaskKind::Leaves => stocks.tree(config, plant).leaves_left(per_tree),
+            _ if task.reason == ActionReason::PeelingBirch => {
+                crate::vessels::birch_left(state, plant)
+            }
             _ => stocks.fibre_left(config, places, plant),
         };
         let takes = left.min(i64::from(holds)) as i32;
@@ -2985,6 +3003,9 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     for n in t.cord.all() {
         h.write_i64(n);
     }
+    for n in [t.water.poured, t.water.drunk, t.water.spilled] {
+        h.write_i64(n);
+    }
 }
 
 /// Computes deterministic FNV-1a digests for `state.days`, `state.totals`, and the combined end state.
@@ -3046,6 +3067,8 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(gear.cord.0);
         combined_h.write_opt_i64(gear.tray.map(|m| m.0));
         combined_h.write_opt_i64(gear.strap.map(|m| m.0));
+        combined_h.write_i32(gear.birch.0);
+        crate::vessels::digest(p, &mut |v| combined_h.write_i64(v));
     }
     for hut in &state.huts {
         combined_h.write_i32(hut.leaves.0);

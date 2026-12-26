@@ -7,10 +7,12 @@ use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Quat, Vec2, Vec3};
+use valley_core::cooking::Structure;
 use valley_core::engine::ValleyState;
 use valley_core::food::{FoodKind, kcal_per_kg_of};
 use valley_core::store_tiers::StoreTier;
 
+use crate::bucket::{ICE, WATER, bucket_mesh, water_mesh};
 use crate::camp::{
     Camps, Fire, Goods, Hung, Item, Piece, Plot, SkinPiles, household_goods, right_of, spit_line,
 };
@@ -18,6 +20,7 @@ use crate::deer::{DEER_PARTS, DeerPart, deer_meshes};
 use crate::ducks::{DUCK_PARTS, DuckPart, duck_body, duck_meshes};
 use crate::fibre::{BUNCHES, nettles_mesh};
 use crate::geometry::ModelMeshData;
+use crate::grip::{Grip, grips, with_the_next};
 use crate::ground::Ground;
 use crate::hares::hare_meshes;
 use crate::hunt::{HUNT_PARTS, HuntPart, draw_kept, hunt_meshes, strip_mesh};
@@ -140,6 +143,9 @@ pub enum Thing {
     Coil,
     Flake,
     Tray,
+    /// A bucket of birch bark, and the top of what is in it.
+    Bucket,
+    Water,
     /// Where a strip of bark came off a trunk.
     Scar,
     /// One nettle more than this, with leaves or dry.
@@ -161,7 +167,7 @@ const SET: usize = DUCK + DUCK_PARTS;
 const DUCK: usize = HUNT + HUNT_PARTS;
 const HUNT: usize = DEER + DEER_PARTS;
 const DEER: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + NUT_FILL_KG.len();
-const NETTLES: usize = 24;
+const NETTLES: usize = 26;
 
 impl Thing {
     pub fn slot(self) -> usize {
@@ -190,6 +196,8 @@ impl Thing {
             Self::Sheet => 21,
             Self::Roots => 22,
             Self::DiggingStick => 23,
+            Self::Bucket => 24,
+            Self::Water => 25,
             Self::Nettles(more, dry) => NETTLES + more + if dry { BUNCHES } else { 0 },
             Self::Nuts(size) => NETTLES + 2 * BUNCHES + size,
             Self::NutFill(size) => NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + size,
@@ -221,6 +229,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
     out.extend(hare_meshes());
     out.extend([meat_mesh(), skin_mesh(false), skin_mesh(true), sheet_mesh()]);
     out.extend([root_bunch(TINTED), digging_stick()]);
+    out.extend([bucket_mesh(false), water_mesh(true)]);
     for dry in [false, true] {
         out.extend((0..BUNCHES).map(|more| nettles_mesh(more, dry)));
     }
@@ -1024,6 +1033,22 @@ fn rack_sticks(plot: &Plot, mut ground: impl FnMut(Vec2) -> f32) -> Vec<Pole> {
     out
 }
 
+/// How many of the sticks of a rack are up. Its legs go up in crossed pairs, which stand.
+fn rack_up(all: usize, share: f32) -> usize {
+    let n = with_the_next(all, share);
+    if n < 4 { n.next_multiple_of(2) } else { n }
+}
+
+/// Where somebody stands who builds a rack, with `share` of it done, and does not go where they
+/// `may` not.
+pub fn at_a_rack(plot: &Plot, share: f32, may: impl Fn(Vec2) -> bool) -> Option<Grip> {
+    let sticks: Vec<(Vec3, Vec3)> = (rack_sticks(plot, |_| 0.0).into_iter())
+        .map(|(a, b, _)| (a, b))
+        .collect();
+    let up = &sticks[..rack_up(sticks.len(), share)];
+    grips(up, &sticks, 1, may).pop()
+}
+
 /// A tie round every place where two of the sticks of a rack that are up lie against each other.
 fn rack_ties(up: &[Pole]) -> Vec<Pole> {
     let mut out = Vec::new();
@@ -1040,7 +1065,7 @@ fn rack_ties(up: &[Pole]) -> Vec<Pole> {
 }
 
 /// The point of `a` to `b` nearest to the line from `c` to `d`, and how far off that is.
-fn nearest(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> (Vec3, f32) {
+pub fn nearest(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> (Vec3, f32) {
     let (u, v, w) = (b - a, d - c, a - c);
     let (uu, uv, vv) = (u.dot(u), u.dot(v), v.dot(v));
     let flat = (uu * vv - uv * uv).max(1e-9);
@@ -1258,6 +1283,19 @@ pub fn draw_camps(
             draw_loose(ground, plot, goods.loose_kg, p.id, &mut put);
         }
         draw_racks(camps, ground, goods, p.id, &mut put);
+        if let Some((Structure::Spit, share)) = goods.building
+            && let Some((fire, k)) = camps.next_spit(home)
+        {
+            let foot = ground.height(fire.x, fire.y);
+            // The forked sticks, the far one first, and then the one across.
+            let mut sticks = spit_sticks(fire, k, foot);
+            sticks.rotate_left(1);
+            let n = [3, 6, 7][spit_stage(share)];
+            for (i, &(a, b, r)) in sticks[..n].iter().enumerate() {
+                let c = shade(BARK, 0.80 + 0.35 * hash(p.id * 7 + i, 72));
+                put(Thing::Pole, pole(a, b, r), c);
+            }
+        }
     }
 }
 
@@ -1545,6 +1583,15 @@ fn draw_store(
     close: bool,
     put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
+    if let Some(held) = goods.bucket {
+        let at = lie(ground, crate::bucket::place(plot), plot.way, 0.12);
+        put(Thing::Bucket, at, WHITE);
+        if held.litres > 0.0 {
+            let top = Mat4::from_translation(Vec3::Y * held.level());
+            let colour = if held.ice { ICE } else { WATER };
+            put(Thing::Water, at * top, colour);
+        }
+    }
     // Each lies on the ground under it.
     let mut seat = |z: f32, reach: f32| {
         let p = plot.at(0.0, z);
@@ -1767,7 +1814,7 @@ fn draw_racks(
             None => break,
         };
         let sticks = rack_sticks(plot, |p| ground.height(p.x, p.y));
-        let n = part_of(sticks.len(), share);
+        let n = rack_up(sticks.len(), share);
         for (i, &(a, b, r)) in sticks[..n].iter().enumerate() {
             let c = shade(PEELED, 0.72 + 0.36 * hash(id * 41 + i, 68));
             put(Thing::Pole, pole(a, b, r), c);
@@ -1815,6 +1862,11 @@ fn draw_spits(
             put(Thing::Pole, pole(a, b, r), c);
         }
     }
+}
+
+/// Whether the far fork of a spit is being set, the near one, or the stick laid across.
+pub fn spit_stage(share: f32) -> usize {
+    ((share * 3.0) as usize).min(2)
 }
 
 fn spit_sticks(fire: Vec2, k: usize, foot: f32) -> Vec<Pole> {

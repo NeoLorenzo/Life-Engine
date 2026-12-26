@@ -16,6 +16,7 @@ use glam::{Vec2 as GVec2, Vec3};
 use valley_core::units::MINUTES_PER_DAY;
 
 use crate::badges::{GOLD, MARK_S, Mark, draw_inventions_tab, draw_mark, person_badges};
+use crate::bucket::Held;
 use crate::camera::Camera;
 use crate::charts::{
     draw_demographics_tab, draw_food_tab, draw_macro_tab, draw_skills_relations_tab, draw_work_tab,
@@ -1288,6 +1289,13 @@ impl ValleyApp {
                 (false, false) => "Only their arms",
             };
             kv_row(ui, "To carry with", carries);
+            let water = match d.bucket {
+                None => "No bucket".to_string(),
+                Some(Held { litres, .. }) if litres < 0.05 => "The bucket is empty".to_string(),
+                Some(Held { litres, ice: false }) => format!("{litres:.1} l"),
+                Some(Held { litres, ice: true }) => format!("{litres:.1} l, frozen"),
+            };
+            kv_row(ui, "Water at home", &water);
             for (bit, name) in [(0, "Flaked"), (1, "Tranchet"), (2, "Ground")] {
                 let status = if (d.axe_known_mask & (1 << bit)) != 0 {
                     format!("Known ({})", d.axe_proficiency[bit])

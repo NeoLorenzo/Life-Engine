@@ -4,6 +4,7 @@
 #![cfg_attr(feature = "desktop", windows_subsystem = "windows")]
 
 mod badges;
+mod bucket;
 mod camera;
 mod camp;
 mod cape;
@@ -19,6 +20,7 @@ mod following;
 mod geometry;
 mod goods;
 mod graves;
+mod grip;
 mod ground;
 mod hares;
 mod hunt;

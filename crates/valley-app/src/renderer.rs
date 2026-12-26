@@ -364,6 +364,8 @@ impl FrameScratch {
                 .map(|t| Vec3::new(t.x, 0.0, t.y))
                 .collect(),
         };
+        let on_them = |c: &PersonSnap| c.carried_by == Some(person.id);
+        goal.with.child = snap.persons.iter().any(on_them);
         if person.carried_by.is_some() {
             return goal;
         }
@@ -445,7 +447,7 @@ impl FrameScratch {
         let side = (k.div_ceil(2) as f32) * if k % 2 == 1 { 1.0 } else { -1.0 };
         let across = |way: Vec3| Vec3::Y.cross(way).normalize_or(Vec3::X);
         let asleep = goal.task == Some(TaskKind::Sleep);
-        let at_water = by_the_water(person.task);
+        let at_water = by_the_water(person);
         let home = self.camps.home_at(plan(base)).filter(|_| !at_water);
         if let Some(home) = home {
             let flat = |p: Vec2| Vec3::new(p.x, base.y, p.y);
@@ -4701,6 +4703,28 @@ mod tests {
             ("basket", 0, |s, n| in_water(s, n, SetKind::Basket)),
             ("net", 0, |s, n| in_water(s, n, SetKind::Net)),
             ("duck-noosed", 0, |s, n| in_water(s, n, SetKind::Nooses)),
+            ("bucket-peel", 0, |s, n| {
+                busy(s, n, |r| r == R::PeelingBirch)
+            }),
+            ("bucket", 0, |s, _| {
+                let full = |p: &&Forager| p.bucket.is_some_and(|b| b.water.0 > 0);
+                let p = s.foragers.iter().find(full)?;
+                Some((None, metres(s, p.hearth), (0.4, 5.0, 0.45, 0.8)))
+            }),
+            ("bucket-drink", 0, |s, n| {
+                // From the side, clear of the shelter they sit by.
+                let (who, at, _) = busy(s, n, |r| r == R::DrinkingFromABucket)?;
+                Some((who, at, (0.3, 2.6, 0.45, 5.6)))
+            }),
+            ("bucket-fetch", 0, |s, n| {
+                goes(s, n, |r| r == R::FetchingWater)
+            }),
+            ("bucket-fill", 0, |s, n| {
+                busy(s, n, |r| r == R::FillingABucket)
+            }),
+            ("bucket-carry", 0, |s, n| {
+                goes(s, n, |r| r == R::TakingWaterHome)
+            }),
             ("duck-roast", 0, |s, n| {
                 cooks(s, n, |l| {
                     l.food == FoodKind::Duck || l.food == FoodKind::CookedDuck

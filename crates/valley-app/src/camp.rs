@@ -20,7 +20,9 @@ use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::tidy::loose_wood;
 use valley_core::weapons::Craft;
 
-use crate::goods::{Flesh, RAW_AT};
+use crate::bucket::{Held, seat};
+use crate::goods::{Flesh, RAW_AT, at_a_rack, spit_stage};
+use crate::grip::Grip;
 use crate::plants::{PlantKind, PlantState, log_points};
 use crate::season::visual_hash01;
 use crate::shelter::{PLACE_M, Shape};
@@ -168,6 +170,10 @@ pub struct Goods {
     pub flakes: i32,
     pub tied_m: f32,
     pub trays: i32,
+    /// The bucket of their household at the hearth, by who keeps its stock.
+    pub bucket: Option<Held>,
+    /// Whose bucket they are drinking from.
+    pub drinks_from: Option<usize>,
     /// Baskets, square metres of net and rows of nooses that are not in the water yet.
     pub sets: [i32; 3],
     /// Spears and poles for them, while their owner is there, and what they keep of deer.
@@ -284,6 +290,8 @@ impl Goods {
             flakes: if here { p.gear.flakes } else { 0 },
             tied_m: if here { tied_m(p) } else { 0.0 },
             trays: i32::from(here && p.gear.tray.is_some()),
+            bucket: Held::at_home(p),
+            drinks_from: p.task.as_ref().and_then(|t| t.dipped).map(|d| d.owner),
             sets: if here { p.setting.ready } else { [0; 3] },
             spears: arms(p.weapons.spears, None),
             poles: arms(p.weapons.poles, Some(Craft::Spear)),
@@ -330,6 +338,7 @@ impl Goods {
                 > 0
             || self.sets != [0; 3]
             || self.tied_m > 0.0
+            || self.bucket.is_some()
             || self.store_begun.is_some()
             || self.spears + self.poles + self.bows + self.staves + self.arrows + self.shafts > 0
             || self.kept != Remains::default()
@@ -635,6 +644,17 @@ impl Shelter {
         let turn = |v: Vec2| right_of(self.way) * v.x + self.way * v.y;
         (self.mid + turn(at), turn(face))
     }
+
+    fn out_of(&self, grip: Grip) -> Grip {
+        let (stand, face) = self.out(grip.stand, grip.face);
+        let (at, along) = self.out(plan(grip.at), plan(grip.along));
+        Grip {
+            stand,
+            face,
+            at: Vec3::new(at.x, grip.at.y, at.y),
+            along: Vec3::new(along.x, grip.along.y, along.y),
+        }
+    }
 }
 
 /// Which way a hearth faces, and where its fire is: the campfire, or else one of its own.
@@ -679,6 +699,33 @@ fn spit_seat(fire: Vec2, k: usize) -> (Vec2, Vec2) {
     let ([far, near], _) = spit_line(fire, k);
     let out = (near - far).normalize();
     (near + out * 0.42 + right_of(-out) * 0.16, -out)
+}
+
+/// Where someone building spit `k` works, at each stage of it: beside the forked stick they set, and
+/// beside the near one when they lay the other across.
+fn spit_grip(fire: Vec2, k: usize, stage: usize) -> Grip {
+    let ([far, near], up) = spit_line(fire, k);
+    let along = (near - far).normalize();
+    let mid = far + along * 0.86;
+    let post = mid + along * if stage == 0 { -0.70 } else { 0.70 };
+    // From the side away from the fire.
+    let side = right_of(along);
+    let side = if side.dot(mid - fire) < 0.0 {
+        -side
+    } else {
+        side
+    };
+    let (y, along) = if stage < 2 {
+        (0.56, Vec3::Y)
+    } else {
+        (up, Vec3::new(along.x, 0.0, along.y))
+    };
+    Grip {
+        stand: post + side * 0.42,
+        face: -side,
+        at: Vec3::new(post.x, y, post.y),
+        along,
+    }
 }
 
 /// Where someone cooking in the hand squats.
@@ -1033,13 +1080,33 @@ impl Camps {
         Some((shelter.mid, shelter.way))
     }
 
-    /// Where someone building a shelter stands, the way they face, and whether they reach up.
-    pub fn frame_spot(&self, p: &PersonSnap) -> Option<(Vec2, Vec2, bool)> {
-        let s = self.shelters.get(&p.frame?)?;
-        let hand = self.hands.get(&p.id).copied().unwrap_or(0);
-        let (at, face, high) = s.will.work_spot(s.now, s.up, hand);
-        let (at, face) = s.out(at, face);
-        Some((at, face, high))
+    /// Where someone building a shelter, a rack or a spit stands, and the pole they have in hand.
+    pub fn builds_at(&self, p: &PersonSnap) -> Option<Grip> {
+        let home = self.home(p.id);
+        match p.goods.building {
+            Some((Structure::Floor | Structure::Crib, _)) => None,
+            Some((Structure::Rack, share)) => {
+                // The new one is the last.
+                let racks = (0..).map_while(|i| self.place(Item::Rack(p.household, i)));
+                let fire = home?.fire;
+                at_a_rack(racks.last()?, share, |at| at.distance(fire) > 0.9)
+            }
+            Some((Structure::Spit, share)) => {
+                let (fire, k) = self.next_spit(home?)?;
+                Some(spit_grip(fire, k, spit_stage(share)))
+            }
+            _ => {
+                let s = self.shelters.get(&p.frame?)?;
+                let hand = self.hands.get(&p.id).copied().unwrap_or(0);
+                Some(s.out_of(s.will.work_spot(s.now, s.up, hand)))
+            }
+        }
+    }
+
+    /// The fire of a hearth, and which of its spits is built next.
+    pub fn next_spit(&self, home: &Home) -> Option<(Vec2, usize)> {
+        let fire = self.fires.iter().find(|f| f.at == home.fire);
+        Some((home.fire, fire.map_or(0, |f| f.spits)))
     }
 
     /// Where someone laying leaves on a shelter stands, and the way they face.
@@ -1087,7 +1154,6 @@ impl Camps {
             };
             Some((plot.at(0.12, out * 0.62), -plot.way * out))
         };
-        let racks = (0..).map_while(|i| self.place(Item::Rack(p.household, i)));
         match (p.task?, p.goods.building) {
             (TaskKind::Cook, _) => self.cook_seat(p.id),
             (TaskKind::Skins, _) if p.carrying.rubbing => self.cook_seat(p.id),
@@ -1097,17 +1163,10 @@ impl Camps {
                 Some((plot.at(RAW_AT.x, plot.half.y + SCRAPING_FROM), -plot.way))
             }
             (TaskKind::EatStore, _) => store(p.household),
+            (TaskKind::Drink, _) => self.place(Item::Store(p.goods.drinks_from?)).map(seat),
             (TaskKind::Hang, _) => rack(self.place(Item::Rack(p.household, 0))),
             (TaskKind::Build, Some((Structure::Floor | Structure::Crib, _))) => store(p.household),
-            // The new one is the last.
-            (TaskKind::Build, Some((Structure::Rack, _))) => rack(racks.last()),
-            (TaskKind::Build, Some((Structure::Spit, _))) => {
-                let fire = self.fires.iter().find(|f| f.at == home.fire);
-                Some(spit_seat(home.fire, fire.map_or(0, |f| f.spits)))
-            }
-            (TaskKind::Build, _) if p.frame.is_some() => {
-                self.frame_spot(p).map(|(at, face, _)| (at, face))
-            }
+            (TaskKind::Build, _) => self.builds_at(p).map(|g| (g.stand, g.face)),
             (TaskKind::Lay, _) => {
                 let bed = self.bed(p)?;
                 Some((bed.at(0.0, bed.half.y + 0.30), -bed.way))

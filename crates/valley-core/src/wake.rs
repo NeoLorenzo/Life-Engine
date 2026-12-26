@@ -39,7 +39,7 @@ use crate::food::{
 };
 use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, forager_load_kg, next_hungry,
-    nut_room_kcal, route_for_scratch, walk_speed,
+    nut_room_kcal, route_for_scratch, walk_speed, water_from_home,
 };
 use crate::gathering::{from_water, landings, settle_on_fruit, settle_picked};
 use crate::geometry::distance_sq;
@@ -103,6 +103,9 @@ use crate::traps::{look_at_traps, notice_signs, show_catch, work_left, work_on_t
 use crate::trunks::{beside_tree, round_trunks};
 use crate::underfoot::see_the_ice;
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
+use crate::vessels::{
+    dip, drank, fill, fills_first, note_errand, pass_on_bucket, peel_birch, set_down, take_along,
+};
 use crate::view::PlaceKind;
 use crate::wading::{in_water, nearest_shore, wades};
 use crate::warming::fire_drowns;
@@ -355,10 +358,23 @@ fn schedule_task(
         let view = state.local_view_of(id, minute);
         decide_task_with_workspace(&view, &mut workspace.persons[id], &mut workspace.nav)
     };
+    if fills_first(state, id, minute, &choice, children) {
+        let view = state.local_view_of(id, minute);
+        let workspace = (&mut workspace.persons[id], &mut workspace.nav);
+        if let Some(fetch) = water_from_home(&view, workspace.0, workspace.1) {
+            choice = fetch;
+        }
+    }
     if choice.kind != TaskKind::Walk
         && let Some(out) = ashore(state, id)
     {
         choice = out;
+    }
+    if choice.reason == ActionReason::FetchingWater && take_along(state, id) && !children.is_empty()
+    {
+        // Without the children, who stay by the fire, they walk faster.
+        children.clear();
+        choice.walk = None;
     }
     if choice.reason == ActionReason::FetchingAChild && at_hearth(&state.foragers[id]) {
         stay_home(state, id, choice.target, children);
@@ -626,6 +642,16 @@ fn schedule_task(
             - i128::from(state.foragers[id].nature.water_base_ml_per_day.0);
         end = minute.0 + ceil_div(num, den.max(1)).max(1);
     }
+    let dipped = (choice.reason == ActionReason::DrinkingFromABucket)
+        .then(|| dip(state, id, minute))
+        .flatten();
+    if let Some((_, minutes)) = dipped {
+        end = minute.0 + minutes;
+    }
+    if choice.kind == TaskKind::Fill {
+        end = minute.0 + 1;
+    }
+    note_errand(&mut state.foragers[id], &choice);
     if matches!(
         choice.kind,
         TaskKind::Pick
@@ -1010,6 +1036,7 @@ fn schedule_task(
     task.group_id = state.foragers[id].group_id;
     task.whole_hut = Some(sheltered);
     task.hut = frame;
+    task.dipped = dipped.map(|(dipped, _)| dipped);
     task.production_per_hour = choice.production_per_hour;
     if choice.kind == TaskKind::Store {
         let fam = children_day_kcal(state, id, minute);
@@ -1387,7 +1414,11 @@ fn credit_task(
     {
         let wanted = (i64::from(task.production_per_hour) * elapsed).div_euclid(60) as i32;
         let sheets = task.reason == ActionReason::PeelingSheets;
-        worked_at = strip(state, id, pid, wanted, sheets, elapsed, minute);
+        worked_at = if task.reason == ActionReason::PeelingBirch {
+            peel_birch(state, id, pid, wanted, elapsed, minute)
+        } else {
+            strip(state, id, pid, wanted, sheets, elapsed, minute)
+        };
         if state.layout.places.kind[pid] == PlaceKind::WoodStand {
             work_gives_an_idea(state, id, Tier::BarkHut, minute, events);
         }
@@ -1873,6 +1904,7 @@ fn leave_home_to_family(
         minute,
     );
     pass_on_gear(state, id, heir);
+    pass_on_bucket(state, id, heir);
     pass_on_sets(state, id, heir);
     pass_on_spear(state, id, heir);
     crate::digging::pass_on(state, id, heir);
@@ -1949,7 +1981,9 @@ fn wake_up(
         // Put task back briefly so `body_wake`, `measure_task`, and `credit_task` see exact state.
         state.foragers[id].task = Some(task.clone());
         let charge = body_wake(state, id, minute);
-        if task.kind == TaskKind::Drink && charge.drink > 0 {
+        if let Some(dipped) = task.dipped {
+            drank(state, id, dipped, charge.drink, minute, &mut events);
+        } else if task.kind == TaskKind::Drink && charge.drink > 0 {
             let pid = task.place_id.expect("drink requires bank id");
             let bank = state.foragers[id]
                 .memory
@@ -1970,6 +2004,12 @@ fn wake_up(
                     loss_ml: Ml(charge.loss as i32),
                 }));
             }
+        }
+        if task.kind == TaskKind::Fill
+            && minute >= task.end_minute
+            && let Some(bank) = task.place_id
+        {
+            fill(state, id, bank, minute, &mut events);
         }
         let produced = credit_task(state, id, task, minute, &mut events);
         state.foragers[id].catch += produced.kcal;
@@ -2240,6 +2280,7 @@ fn wake_up(
         hunting.kept = hunting.kept.plus(std::mem::take(&mut hunting.bag));
         take_back(&mut state.foragers[id]);
         put_by(state, id, minute, &mut events);
+        set_down(state, id, minute);
         if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
             drop_leaves(state, id);
         }

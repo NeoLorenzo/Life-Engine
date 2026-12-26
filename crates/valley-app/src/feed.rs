@@ -19,6 +19,7 @@ use valley_core::tasks::ActionReason;
 use valley_core::ties::GiftGood;
 use valley_core::traps::TrapNews;
 use valley_core::units::{MINUTES_PER_DAY, Minute, PointCm};
+use valley_core::vessels::VesselNews;
 use valley_core::weather::SkyNews;
 
 use crate::badges::skill_icon;
@@ -491,6 +492,7 @@ const fn structure_icon(what: Structure) -> Icon {
         Structure::Floor | Structure::Crib => Icon::Store,
         Structure::Hut => Icon::Hut,
         Structure::Tray => Icon::Tray,
+        Structure::Bucket => Icon::Bucket,
         Structure::Strap => Icon::Strap,
         Structure::Spear => Icon::FishSpear,
         Structure::DiggingStick => Icon::DiggingStick,
@@ -508,7 +510,8 @@ const fn set_icon(kind: SetKind) -> Icon {
 const fn task_icon(reason: ActionReason) -> Icon {
     use ActionReason as R;
     match reason {
-        R::Drinking | R::SeekingWater => Icon::Water,
+        R::Drinking | R::SeekingWater | R::DrinkingFromABucket => Icon::Water,
+        R::FetchingWater | R::FillingABucket | R::TakingWaterHome => Icon::Bucket,
         R::GoingHome => Icon::Hut,
         R::Sleepy | R::GoingHomeToRest => Icon::Moon,
         R::ByTheFire | R::GoingToTheFire | R::WarmingUp | R::GoingHomeToWarmUp => Icon::Fire,
@@ -563,6 +566,7 @@ const fn task_icon(reason: ActionReason) -> Icon {
         | R::FetchingAStoneForFlakes
         | R::StrikingAFlake => Icon::Stone,
         R::PeelingBark
+        | R::PeelingBirch
         | R::PeelingSheets
         | R::TakingBarkHome
         | R::FetchingPolesToImprove(_)
@@ -720,6 +724,7 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
                         _ => " finished the frame of a shelter for four",
                     },
                     Structure::Tray => " folded a bark tray to carry food in",
+                    Structure::Bucket => " folded a bucket of birch bark",
                     Structure::Strap => " knotted a strap to carry sticks with",
                     Structure::Spear => " made a fishing spear",
                     Structure::DiggingStick => " made a digging stick",
@@ -804,6 +809,32 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             }
             told(Icon::People, &[e.forager_id], text)
         }
+        ValleyEvent::Vessel(e) => match e.news {
+            VesselNews::Filled { ml, .. } => told(
+                Icon::Bucket,
+                &[e.forager_id],
+                vec![
+                    who(e.forager_id),
+                    say(" filled a bucket with "),
+                    Part::Name(format!("{:.1} litres", ml.0 as f32 * 1e-3)),
+                    say(" of water"),
+                ],
+            ),
+            VesselNews::Drank {
+                giver: Some(giver), ..
+            } => told(
+                Icon::Water,
+                &[giver, e.forager_id],
+                vec![
+                    who(giver),
+                    say(" gave "),
+                    who(e.forager_id),
+                    say(" water from the bucket"),
+                ],
+            ),
+            // What someone sets about is told already.
+            VesselNews::Drank { .. } => return None,
+        },
         ValleyEvent::FellIll(e) => told(
             Icon::Mushroom,
             &[e.forager_id],
@@ -1112,6 +1143,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Told(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::FellIll(e) => e.minute,
+        ValleyEvent::Vessel(e) => e.minute,
         ValleyEvent::Skin(e) => e.minute,
         ValleyEvent::Clothes(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,

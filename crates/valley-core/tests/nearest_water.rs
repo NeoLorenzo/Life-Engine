@@ -10,8 +10,7 @@ use valley_core::routes::cached_height;
 use valley_core::tasks::ActionReason;
 use valley_core::units::{Cm, Minute, PointCm};
 
-/// The share of its fish that `person` thinks is left in a water, per mille. They count on less in
-/// a water they have not tried.
+/// The share of its fish that `person` thinks is left in a water, per mille. They doubt untried water.
 fn fish_left(config: &ValleyConfig, person: &Forager, body: i32) -> i64 {
     let untried = i64::from(person.expected_share(config).0);
     person.fish_memory.get(&body).map_or(untried, |m| {

@@ -336,6 +336,7 @@ fn the_hungry_dig_thin_clumps_that_still_pay() {
             logs: 0,
             leaves_gone: 0,
             fibre_gone: 0,
+            birch_gone: 0,
         };
         start.foragers[0].memory.checked[kind as usize].insert(id as u32, seen);
     }
@@ -383,6 +384,7 @@ fn digs_at(mut s: ValleyState, id: usize, iced: impl Fn(i32) -> bool) -> bool {
                 logs: 0,
                 leaves_gone: 0,
                 fibre_gone: 0,
+                birch_gone: 0,
             };
             s.foragers[0].memory.checked[places.kind[other] as usize].insert(other as u32, seen);
         }

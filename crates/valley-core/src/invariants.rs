@@ -370,6 +370,12 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             format!("valley water conservation discrepancy: {water_diff} ml"),
         ));
     }
+    for fault in crate::vessels::water_faults(state) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::WaterConservation,
+            fault,
+        ));
+    }
 
     let place_wood: i64 = state.stocks.wood_stock.iter().map(|&v| i64::from(v)).sum();
     let person_wood: i64 = state.foragers.iter().map(|p| i64::from(p.wood.0)).sum();

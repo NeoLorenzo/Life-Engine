@@ -89,13 +89,15 @@ pub enum Skill {
     /// A finer point with an eye.
     Needle,
     Tunic,
+    /// A sheet of birch bark folded and tied so that it holds water.
+    Bucket,
 }
 
 /// The skill of making an axe by each technique, in the order of `config.axe_techniques`.
 pub const AXES: [Skill; 3] = [Skill::FlakedAxe, Skill::TranchetAxe, Skill::GroundAxe];
 
 impl Skill {
-    pub const COUNT: usize = 37;
+    pub const COUNT: usize = 38;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Fire,
         Self::FishSpear,
@@ -134,6 +136,7 @@ impl Skill {
         Self::Shoes,
         Self::Needle,
         Self::Tunic,
+        Self::Bucket,
     ];
 
     /// What someone has to know before this can occur to them, or be shown to them.
@@ -161,7 +164,7 @@ impl Skill {
             ],
             Self::Cord | Self::Rack | Self::Floor => &[Self::Flakes, Self::Bark],
             Self::Crib => &[Self::Flakes, Self::Bark, Self::Floor],
-            Self::Tray | Self::Strap | Self::Nets | Self::Nooses => {
+            Self::Tray | Self::Strap | Self::Nets | Self::Nooses | Self::Bucket => {
                 &[Self::Flakes, Self::Bark, Self::Cord]
             }
             Self::FlakedAxe | Self::TranchetAxe | Self::GroundAxe => {
@@ -215,6 +218,7 @@ impl Skill {
             Self::Bark => "peeling bark",
             Self::Cord => "twisting cord",
             Self::Tray => "making a bark tray",
+            Self::Bucket => "making a bark bucket",
             Self::Strap => "making a carrying strap",
             Self::Rack => "drying food on a rack",
             Self::Floor => "storing food off the ground",
@@ -257,6 +261,7 @@ impl Skill {
             Structure::Crib => Self::Crib,
             Structure::Hut => Self::LeanTo,
             Structure::Tray => Self::Tray,
+            Structure::Bucket => Self::Bucket,
             Structure::Strap => Self::Strap,
             Structure::Spear => Self::FishSpear,
             Structure::DiggingStick => Self::DiggingStick,
@@ -286,6 +291,7 @@ pub const BROUGHT: SkillSet = SkillSet::of(&[
     Skill::LeanTo,
     Skill::SoftSkins,
     Skill::Cape,
+    Skill::Bucket,
 ]);
 
 /// A set of skills.
@@ -382,6 +388,7 @@ pub const SKILL_RULES: [SkillRule; Skill::COUNT] = [
     rule(5_000, 200, 100),  // Shoes: for each hour of walking in the cold
     rule(10_000, 200, 100), // Needle: for each hour of sewing
     rule(2_000, 200, 100),  // Tunic: for each cold hour of work out of doors
+    rule(10_000, 200, 100), // Bucket: for each time they went out for nothing but water
 ];
 
 /// How someone came by a skill.
@@ -754,6 +761,9 @@ pub(crate) fn after_task(
     // Whoever knows how fish push through reeds may see what cord crossed over cord would do.
     if task.kind == TaskKind::Twist && !state.foragers[id].fish_memory.is_empty() {
         wonder(state, id, Skill::Nets, hours, minute, events);
+    }
+    if task.kind == TaskKind::Walk && crate::vessels::count_walk(state, id, elapsed) {
+        wonder(state, id, Skill::Bucket, ONE, minute, events);
     }
     let person = &state.foragers[id];
     match task.kind {

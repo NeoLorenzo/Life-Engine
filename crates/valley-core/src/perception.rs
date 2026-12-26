@@ -92,6 +92,8 @@ pub struct Checked {
     pub leaves_gone: i32,
     /// Bark missing from its trees, or stems cut from its nettles.
     pub fibre_gone: i32,
+    /// Bark missing from its birches.
+    pub birch_gone: i32,
 }
 
 /// Sorted contiguous map from place ID to [`Checked`], replacing `BTreeMap<u32, Checked>`
@@ -523,14 +525,17 @@ pub fn observe_at_scratch(
             _ => ctx.stocks.hanging(place_id, minute),
         };
         let logs = ctx.stocks.log_stock[place_id];
-        let (leaves_gone, fibre_gone) = match kind {
+        let (leaves_gone, fibre_gone, birch_gone) = match kind {
             PlaceKind::WoodStand => {
                 let per_tree = leaves_of_a_tree(ctx.config, minute);
                 ctx.stocks
                     .wood_stand_gone(ctx.config, ctx.places, place_id, per_tree)
             }
-            PlaceKind::BerryThicket => (0, ctx.stocks.fibre_gone(ctx.config, ctx.places, place_id)),
-            _ => (0, 0),
+            PlaceKind::BerryThicket => {
+                let cut = ctx.stocks.fibre_gone(ctx.config, ctx.places, place_id);
+                (0, cut, 0)
+            }
+            _ => (0, 0, 0),
         };
         let checked = &mut memory.checked[kind as usize];
         let entry = Checked {
@@ -539,6 +544,7 @@ pub fn observe_at_scratch(
             logs,
             leaves_gone,
             fibre_gone,
+            birch_gone,
         };
         let rule = crop_rule(ctx.config, kind);
         if rule.is_some() || kind.is_root() {
@@ -1173,6 +1179,7 @@ mod tests {
             log: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,
+            water: Ml(0),
             child_kg: Kg(0),
         };
         start_task(

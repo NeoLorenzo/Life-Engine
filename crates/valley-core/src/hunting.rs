@@ -899,7 +899,13 @@ pub(crate) fn set_out(
             ActionReason::LookingForDeer | ActionReason::GoingToWaitForDeer
         );
         return sets_out && joins && join_a_hunter(state, id);
-    } else if !matches!(reason, ActionReason::SeekingWater | ActionReason::Drinking) {
+    } else if !matches!(
+        reason,
+        ActionReason::SeekingWater
+            | ActionReason::FetchingWater
+            | ActionReason::Drinking
+            | ActionReason::DrinkingFromABucket
+    ) {
         hunting.out = None;
         hunting.with = None;
         hunting.waited = 0;

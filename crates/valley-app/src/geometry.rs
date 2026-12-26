@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn bark_has_a_side_of_each_colour() {
         use crate::people::Part;
-        for part in [Part::Ribbon, Part::BarkRoll, Part::Tray] {
+        for part in [Part::Ribbon, Part::BarkRoll, Part::Tray, Part::Bucket] {
             let mesh = crate::people::part_mesh(part);
             let mut faces: Vec<(Vec<[i32; 3]>, [i32; 3])> = mesh
                 .floats

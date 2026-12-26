@@ -29,6 +29,8 @@ const ON_A_HARE: f32 = 0.15;
 const HARE_X: f32 = 0.30;
 const SKINNING_X: f32 = 0.80;
 const WORK_X: f32 = 1.22;
+/// Where somebody kneels who ties the logs together as they lie.
+const BUILD_X: f32 = 0.97;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrapSnap {
@@ -72,7 +74,8 @@ pub fn traps_of(state: &ValleyState, half_cm: f32) -> Vec<TrapSnap> {
 pub fn work_place(traps: &[TrapSnap], at: Vec2) -> Option<(Vec2, Vec2)> {
     let trap = traps.iter().find(|t| t.at.distance(at) < 0.1)?;
     let out = right_of(trap.way);
-    Some((trap.at + out * WORK_X, -out))
+    let far = if trap.id.is_none() { BUILD_X } else { WORK_X };
+    Some((trap.at + out * far, -out))
 }
 
 /// The logs, leaning by `lean`, and the two sticks that hold them together.

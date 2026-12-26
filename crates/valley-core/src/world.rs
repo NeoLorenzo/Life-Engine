@@ -41,6 +41,7 @@ use crate::tidy::lose_damp_wood;
 use crate::ties::fade_ties;
 use crate::traps::{age_traps, catch_ahead};
 use crate::units::Minute;
+use crate::vessels::{stand_in_the_cold, wear_buckets};
 use crate::wake::{address, person_wake_with_workspace};
 use crate::warming::{driven_in, drowned_groups, fire_drowns, wakes_from_cold, wants_a_day_fire};
 use crate::weapons::age_arms;
@@ -93,6 +94,7 @@ pub(crate) fn world_wake_with_workspace(
     age_carcasses(state, minute);
     wear(state, minute, &mut events);
     age_skins(state, minute);
+    stand_in_the_cold(state);
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
         for id in 0..state.foragers.len() {
@@ -139,6 +141,7 @@ pub(crate) fn world_wake_with_workspace(
         crush_beds_and_covers(state, minute);
         lose_damp_wood(state);
         wear_gear(state, minute);
+        wear_buckets(state, minute);
 
         // New year's harvest draw.
         if day_of_year(&state.config, minute) == 0 {
