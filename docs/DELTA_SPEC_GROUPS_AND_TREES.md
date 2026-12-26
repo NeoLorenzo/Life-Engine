@@ -1,4 +1,4 @@
-# Groups panel and better trees (approved by the owner in chat, 2026-12-26)
+# Groups panel and better trees (asked for by the owner, 2026-12-26)
 
 Two changes to what the viewer shows. Nothing in `valley-core` changes for them.
 
@@ -43,4 +43,25 @@ Looked at last. Built only if it is simple in the present way of places and leav
 
 ## As built
 
-To be filled in.
+**Groups panel** as planned, in `groups.rs`. People have no names in the valley, so the label over a head is their number. In windows narrower than 1,200 points only one side panel is open at a time.
+
+**Trees** as planned, with these differences:
+
+- Pines have the low boughs too, since people pick from them as well.
+- The distant shapes (beyond 900 m) are unchanged.
+- Every tree of a kind has the same shape, so trees standing close together do not have higher crowns. That would need a second shape per kind, and the number of neighbours of each tree.
+
+Frame time of the million tree test, mean of four runs each, old and new trees in turn on a computer in use by others:
+
+| View from | Old | New |
+| --- | --- | --- |
+| 22 m | 7.6 ms | 8.3 ms |
+| 120 m | 6.6 ms | 7.2 ms |
+| 300 m | 5.6 ms | 5.9 ms |
+| 900 m | 3.8 ms | 3.9 ms |
+| 4,000 m | 6.5 ms | 6.8 ms |
+| 9,000 m | 7.5 ms | 8.0 ms |
+
+Single runs differ by up to 1.6 ms near by and about 0.7 ms further off. Near by the new trees do cost more, some 0.6 ms.
+
+**Bracken** was not started, as it is not small. The drawn ferns are scattered round the camera by the viewer, and the engine knows nothing of them. It would take a new kind of place with a stock that is cut and grows back, people who notice, know and choose it, beds of bracken as well as tree leaves, yields with sources, and patches drawn from that state in place of the present ferns. It changes every history, so it deserves a step of its own.
