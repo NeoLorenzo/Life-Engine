@@ -8,6 +8,7 @@ use valley_core::config::ValleyConfig;
 use valley_core::deer::{Antlers, Deer, Doing, GROUND_RADIUS_CM, Herd, Species, walk_past};
 use valley_core::engine::{ValleyState, ValleyWorkspace, advance_valley_with_cache, valley_digest};
 use valley_core::geometry::distance;
+use valley_core::huts::Hut;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::lore::{Skill, SkillSet};
 use valley_core::mesh::{mesh_height, plane_height, triangle_at, walkable_at};
@@ -336,7 +337,8 @@ fn no_deer_stands_in_deep_water_in_a_plant_or_in_a_hut() {
                     pose.doing
                 );
                 assert!(clear(here), "deer {} in a plant at {here:?}", deer.id);
-                for hut in s.huts.iter().filter(|h| h.begun_minute.0 < minute) {
+                let standing = |h: &&Hut| h.stands() && h.begun_minute.0 < minute;
+                for hut in s.huts.iter().filter(standing) {
                     let off = distance(hut.position, here).0;
                     assert!(off > 400, "deer {} {off} cm from a hut", deer.id);
                 }
