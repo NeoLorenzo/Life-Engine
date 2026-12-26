@@ -24,7 +24,7 @@ const PART: f32 = 7.0;
 pub const FELLED_LOGS: usize = 3;
 /// Sticks under a tree when nobody has gathered any: a kilogram each, as in the engine.
 pub const STICKS: usize = 16;
-/// Leafy shoots within reach round a standing tree, and the bunches of leaves on each.
+/// Leafy twigs hanging within reach round a standing tree, and the bunches of leaves on each.
 pub const SHOOTS: usize = 8;
 const BUNCHES: usize = 9;
 
@@ -229,7 +229,7 @@ pub fn pine_near() -> ModelMeshData {
             },
         );
     }
-    push_shoots(&mut m, 0.24, PINE_BARK_LOW, PINE_GREEN, NEEDLE);
+    push_low_boughs(&mut m, 0.85, PINE_BARK_LOW, PINE_GREEN, NEEDLE);
     m
 }
 
@@ -297,6 +297,9 @@ pub fn birch_near() -> ModelMeshData {
         );
     }
     for (i, (from, tip, r)) in [
+        (2.5, v(0.9, 3.7, -1.0), 0.75),
+        (2.9, v(-1.15, 4.1, -0.6), 0.8),
+        (3.2, v(-0.2, 4.4, 1.25), 0.85),
         (3.6, v(1.35, 5.4, 0.5), 1.0),
         (4.2, v(-1.25, 5.9, 0.7), 1.05),
         (4.9, v(0.2, 6.4, -1.35), 1.05),
@@ -335,7 +338,7 @@ pub fn birch_near() -> ModelMeshData {
             },
         );
     }
-    push_shoots(&mut m, 0.16, twig, WHITE, LEAF);
+    push_low_boughs(&mut m, 1.0, twig, WHITE, LEAF);
     m
 }
 
@@ -354,8 +357,8 @@ pub fn birch_far() -> ModelMeshData {
     push_crown(
         &mut m,
         Crown {
-            center: v(0.0, 7.4, 0.0),
-            radii: v(1.9, 3.4, 1.9),
+            center: v(0.0, 6.8, 0.0),
+            radii: v(1.9, 4.0, 1.9),
             grid: (5, 3),
             lumps: 0.4,
             color: WHITE,
@@ -366,11 +369,13 @@ pub fn birch_far() -> ModelMeshData {
     m
 }
 
-/// A spreading broadleaf, about 12 m.
+/// A spreading broadleaf, about 12 m: the trunk forks at a quarter of the height, and boughs go out
+/// from there to the top.
 pub fn broadleaf_near() -> ModelMeshData {
     let mut m = ModelMeshData::default();
     let v = Vec3::new;
     let bark = [0.34, 0.29, 0.24];
+    // As `wound.rs` and the shader know it, to lay bare wood on.
     m.push_pole(
         v(0.0, -0.5, 0.0),
         v(0.0, 3.2, 0.0),
@@ -380,46 +385,63 @@ pub fn broadleaf_near() -> ModelMeshData {
         bark,
         0.0,
     );
-    for (i, (tip, r)) in [
-        (v(2.5, 5.8, 0.6), 1.9),
-        (v(-2.3, 6.1, 1.0), 1.9),
-        (v(0.2, 6.2, -2.4), 1.9),
-        (v(0.5, 6.3, 2.5), 1.8),
-        (v(1.2, 8.6, -0.5), 2.1),
-        (v(-1.0, 9.0, 0.4), 2.1),
-        (v(0.1, 10.3, 0.2), 1.6),
+    let leaders = [
+        [
+            (v(0.03, 3.0, 0.0), 0.23),
+            (v(0.7, 5.2, 0.3), 0.15),
+            (v(0.9, 7.6, 0.1), 0.09),
+            (v(0.5, 10.4, 0.3), 0.02),
+        ],
+        [
+            (v(-0.05, 2.9, 0.0), 0.21),
+            (v(-0.8, 4.9, -0.4), 0.14),
+            (v(-1.2, 7.2, -0.2), 0.08),
+            (v(-0.9, 9.5, -0.5), 0.02),
+        ],
+    ];
+    for leader in &leaders {
+        push_limb(&mut m, leader, 6, bark);
+    }
+    for (i, (from, tip, r)) in [
+        (v(0.0, 2.6, 0.0), v(2.5, 4.5, 1.2), 1.35),
+        (v(0.0, 2.8, 0.0), v(-2.4, 4.7, 1.5), 1.45),
+        (v(-0.4, 3.9, -0.2), v(-0.9, 5.2, -2.6), 1.5),
+        (v(0.5, 4.5, 0.2), v(0.8, 5.7, 2.6), 1.55),
+        (v(0.75, 5.5, 0.3), v(2.9, 7.0, -0.7), 1.6),
+        (v(-0.9, 5.5, -0.4), v(-3.0, 7.2, -0.3), 1.5),
+        (v(0.85, 6.7, 0.2), v(1.0, 8.0, -2.0), 1.55),
+        (v(-1.2, 7.0, -0.2), v(-1.5, 8.6, 1.5), 1.5),
+        (v(0.9, 7.2, 0.1), v(1.1, 8.9, 1.5), 1.4),
+        (v(-0.2, 4.4, 0.0), v(-0.1, 7.0, 0.1), 1.8),
+        (v(0.7, 8.6, 0.2), v(0.4, 10.4, 0.2), 1.45),
+        (v(-1.1, 8.0, -0.3), v(-1.0, 9.6, -0.6), 1.35),
     ]
     .into_iter()
     .enumerate()
     {
-        m.push_pole(v(0.0, 2.9, 0.0), tip, 0.16, 0.04, 5, bark, 0.0);
+        // Out first, and then up to the light.
+        let knee = from.lerp(tip, 0.55) - Vec3::Y * 0.12 * (tip - from).length();
+        push_limb(&mut m, &[(from, 0.09), (knee, 0.055), (tip, 0.02)], 5, bark);
         for k in 0..3 {
             let a = (i * 3 + k) as f32 * 2.1;
-            let end = tip + v(a.cos() * r * 0.85, 0.5, a.sin() * r * 0.85);
-            m.push_pole(
-                tip * 0.85 + v(0.0, 0.5, 0.0),
-                end,
-                0.035,
-                0.008,
-                3,
-                bark,
-                0.0,
-            );
+            let end = tip + v(a.cos() * r * 0.85, 0.2 + 0.2 * k as f32, a.sin() * r * 0.85);
+            let foot = knee.lerp(tip, 0.3 * k as f32);
+            m.push_pole(foot, end, 0.026, 0.006, 3, bark, 0.0);
         }
         push_crown(
             &mut m,
             Crown {
                 center: tip,
-                radii: v(r, r * 0.8, r),
-                grid: (10, 7),
-                lumps: 0.42,
+                radii: v(r, r * 0.78, r),
+                grid: (8, 5),
+                lumps: 0.46,
                 color: scaled(WHITE, 0.80 + 0.03 * (i % 4) as f32),
                 kind: LEAF,
                 seed: 80 + i as u32,
             },
         );
     }
-    push_shoots(&mut m, 0.34, bark, WHITE, LEAF);
+    push_low_boughs(&mut m, 1.25, bark, WHITE, LEAF);
     m
 }
 
@@ -438,13 +460,26 @@ pub fn broadleaf_far() -> ModelMeshData {
     push_crown(
         &mut m,
         Crown {
-            center: v(0.0, 7.6, 0.0),
-            radii: v(3.6, 3.7, 3.6),
+            center: v(0.0, 7.7, 0.0),
+            radii: v(3.5, 4.4, 3.5),
             grid: (6, 3),
             lumps: 0.4,
             color: scaled(WHITE, 0.86),
             kind: LEAF,
             seed: 9,
+        },
+    );
+    // The lower boughs, more to one side.
+    push_crown(
+        &mut m,
+        Crown {
+            center: v(0.7, 4.4, 0.5),
+            radii: v(2.9, 1.8, 2.9),
+            grid: (5, 2),
+            lumps: 0.5,
+            color: scaled(WHITE, 0.80),
+            kind: LEAF,
+            seed: 10,
         },
     );
     m
@@ -615,7 +650,7 @@ pub fn sticks() -> [Lying; STICKS] {
     })
 }
 
-/// Where shoot `i` ends, on the plan and how high.
+/// Where hanging twig `i` ends, on the plan and how high.
 pub fn shoot(i: usize) -> (Vec2, f32) {
     let h = |k: u32| visual_hash01(i as u32 * 517 + k);
     let turn = (i as f32 + 0.4 * h(1)) / SHOOTS as f32 * TAU;
@@ -623,29 +658,86 @@ pub fn shoot(i: usize) -> (Vec2, f32) {
     (out, 1.10 + 0.35 * h(3))
 }
 
-/// The leaves people can reach: shoots from the lower trunk. Bunch after bunch is gone as they are
-/// picked, which the shader tells from the kind. See `part_shown` in `valley.wgsl`.
-fn push_shoots(m: &mut ModelMeshData, trunk: f32, bark: [f32; 3], leaf: [f32; 3], kind: f32) {
-    for i in 0..SHOOTS {
-        let (out, up) = shoot(i);
-        let tip = Vec3::new(out.x, up, out.y);
-        let root = Vec3::new(out.x, 0.0, out.y).normalize() * trunk * 0.8 + Vec3::Y * (up - 0.32);
-        m.push_pole(root, tip, 0.016, 0.005, 4, bark, 0.0);
-        for k in 0..BUNCHES {
-            let h = |n: u32| visual_hash01((i * BUNCHES + k) as u32 * 211 + n);
-            // From the tip inwards, on either side.
-            let along = 1.0 - 0.72 * k as f32 / BUNCHES as f32;
-            let foot = root.lerp(tip, along);
-            let ahead = (tip - root).normalize();
-            let side = ahead.cross(Vec3::Y).normalize() * if k % 2 == 0 { 1.0 } else { -1.0 };
-            let way =
-                (ahead * (0.35 + 0.5 * h(1)) + side + Vec3::Y * (0.5 * h(2) - 0.35)).normalize();
+/// A limb through these points, as thick at each as is said there.
+fn push_limb(m: &mut ModelMeshData, points: &[(Vec3, f32)], sides: usize, bark: [f32; 3]) {
+    for ends in points.windows(2) {
+        let [(a, thick), (b, thin)] = [ends[0], ends[1]];
+        m.push_pole(a, b, thick, thin, sides, bark, 0.0);
+    }
+}
+
+/// The leaves people can reach: low boughs go out over their heads, and two twigs hang down from
+/// each. Bunch after bunch is gone from the twigs as they are picked, which the shader tells from the
+/// kind. See `part_shown` in `valley.wgsl`. `full` is how thick the leaves over them are.
+fn push_low_boughs(m: &mut ModelMeshData, full: f32, bark: [f32; 3], leaf: [f32; 3], kind: f32) {
+    for b in 0..SHOOTS / 2 {
+        let h = |n: u32| visual_hash01(b as u32 * 389 + n);
+        let ends = [2 * b, 2 * b + 1].map(shoot);
+        let way = (ends[0].0 + ends[1].0).normalize();
+        let on = |out: f32, up: f32| Vec3::new(way.x * out, up, way.y * out);
+        let (high, long) = (1.95 + 0.6 * h(1), 1.9 + 0.8 * h(2));
+        let bough = [
+            (on(0.05, high), 0.060),
+            (on(0.85, high + 0.40), 0.042),
+            (on(long, high + 0.50), 0.020),
+            (on(long + 0.6, high + 0.30), 0.006),
+        ];
+        push_limb(m, &bough, 4, bark);
+        // Leaves along it, one bunch behind and over the other, thinner towards its end.
+        let side = Vec3::new(-way.y, 0.0, way.x) * (h(4) - 0.5);
+        for (k, (center, r)) in [
+            (
+                on(long * 0.72, high + 0.32 + 0.48 * full) + side,
+                0.72 * full,
+            ),
+            (
+                on(long + 0.35, high + 0.10 + 0.38 * full) - side,
+                0.60 * full,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            push_crown(
+                m,
+                Crown {
+                    center,
+                    radii: Vec3::new(r, r * 0.68, r),
+                    grid: (7, 4),
+                    lumps: 0.7,
+                    color: scaled(leaf, 0.78 + 0.10 * h(5 + k as u32)),
+                    kind,
+                    seed: 60 + (2 * b + k) as u32,
+                },
+            );
+        }
+        for (side, (out, up)) in ends.into_iter().enumerate() {
+            let i = 2 * b + side;
+            let tip = Vec3::new(out.x, up, out.y);
+            let fork = bough[0].0.lerp(bough[1].0, 0.8);
+            // Out over the bend and down under its own weight.
+            let bend = Vec3::new(out.x * 0.76, up + (fork.y - up) * 0.75, out.y * 0.76);
+            push_limb(m, &[(fork, 0.014), (bend, 0.010), (tip, 0.004)], 4, bark);
+            push_bunches(m, i, bend, tip, leaf, kind);
+        }
+    }
+}
+
+/// The leaves of hanging twig `i`, from its tip upwards on every side.
+fn push_bunches(m: &mut ModelMeshData, i: usize, root: Vec3, tip: Vec3, leaf: [f32; 3], kind: f32) {
+    for k in 0..BUNCHES {
+        let nth = i * BUNCHES + k;
+        let kind = kind + 0.4 * nth as f32 / (SHOOTS * BUNCHES) as f32 + 0.005;
+        for j in 0..2 {
+            let h = |n: u32| visual_hash01((2 * nth + j) as u32 * 211 + n);
+            let foot = tip.lerp(root, (k as f32 + 0.5 * j as f32) / BUNCHES as f32);
+            let turn = Vec2::from_angle(nth as f32 * 2.4 + j as f32 * PI + h(1));
+            let way = Vec3::new(turn.x, 0.1 - 0.6 * h(2), turn.y).normalize();
             let wide = way.cross(Vec3::Y).normalize() * (0.07 + 0.03 * h(3));
             let long = way * (0.24 + 0.10 * h(4));
-            let (mid, end) = (foot + long * 0.5, foot + long - Vec3::Y * 0.05);
+            let (mid, end) = (foot + long * 0.5, foot + long - Vec3::Y * 0.04);
             let n = wide.cross(long).normalize();
             let n = if n.y < 0.0 { -n } else { n };
-            let kind = kind + 0.4 * (i * BUNCHES + k) as f32 / (SHOOTS * BUNCHES) as f32 + 0.005;
             let c = scaled(leaf, 0.75 + 0.35 * h(5));
             for p in [foot, mid - wide, mid + wide, mid + wide, mid - wide, end] {
                 push_vertex(m, p, n, c, kind);
@@ -831,6 +923,47 @@ pub fn hazel() -> ModelMeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn corners(m: &ModelMeshData) -> impl Iterator<Item = (Vec3, f32)> {
+        let all = m.floats.as_chunks::<MODEL_FLOATS_PER_VERT>().0.iter();
+        all.map(|v| (Vec3::new(v[0], v[1], v[2]), v[MODEL_FLOATS_PER_VERT - 1]))
+    }
+
+    /// The lowest leaves that nobody can pick, and the top of the tree.
+    fn crown(m: &ModelMeshData, kind: f32) -> (f32, f32) {
+        let leaves = corners(m).filter(|(_, k)| *k == kind).map(|(p, _)| p.y);
+        leaves.fold((f32::MAX, 0.0), |(low, high), y| (low.min(y), high.max(y)))
+    }
+
+    #[test]
+    fn crowns_reach_down_to_where_leaves_are_picked() {
+        for (near, kind) in [
+            (pine_near(), NEEDLE),
+            (birch_near(), LEAF),
+            (broadleaf_near(), LEAF),
+        ] {
+            let (low, high) = crown(&near, kind);
+            assert!(low > 1.6, "leaves in the faces of people: {low} m");
+            assert!(low < high * 0.25, "a bare pole up to {low} m of {high} m");
+            // Every twig hangs from above: none sticks out of the foot of the trunk.
+            let wood = corners(&near).filter(|(_, k)| *k == 0.0);
+            for (p, _) in wood.filter(|(p, _)| p.y < 1.0) {
+                assert!(Vec2::new(p.x, p.z).length() < 0.5, "a stick at {p}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tree_keeps_its_outline_as_one_comes_near() {
+        for (near, far) in [
+            (birch_near(), birch_far()),
+            (broadleaf_near(), broadleaf_far()),
+        ] {
+            let ((_, high), (low, top)) = (crown(&near, LEAF), crown(&far, LEAF));
+            assert!((high - top).abs() < 1.0, "{high} m near and {top} m far");
+            assert!(low < top * 0.33, "a bare pole up to {low} m of {top} m");
+        }
+    }
 
     /// Leaves would hide it from people, and nobody picks what is too high for them.
     #[test]

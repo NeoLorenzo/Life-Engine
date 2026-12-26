@@ -13,9 +13,9 @@ use valley_core::engine::{
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
 use crate::feed::{News, Reporter};
+use crate::groups::{GroupTold, tell};
 use crate::plants::PlantsSeen;
 use crate::settings::RunSettings;
-use crate::groups::{GroupTold, tell};
 use crate::snapshot::{
     HistoryCache, LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world, take_bed,
 };

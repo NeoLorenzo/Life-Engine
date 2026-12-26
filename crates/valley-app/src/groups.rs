@@ -3,8 +3,8 @@
 
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, RichText, ScrollArea,
-    Sense, Stroke, Ui, Vec2,
+    self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, RichText, ScrollArea, Sense,
+    Stroke, Ui, Vec2,
 };
 use valley_core::engine::{Forager, ValleyState};
 use valley_core::growth::{age_milli, age_years};
@@ -20,7 +20,9 @@ use crate::following::Say;
 use crate::inspect::count;
 use crate::snapshot::{age_label, reason_label, task_label};
 use crate::story::Stories;
-use crate::ui::{ACCENT_MOSS, ACCENT_RUST, CARD_INNER, INK_MAIN, INK_MUTED, camp_name, group_colour};
+use crate::ui::{
+    ACCENT_MOSS, ACCENT_RUST, CARD_INNER, INK_MAIN, INK_MUTED, camp_name, group_colour,
+};
 
 /// A group by its number, or those who live in none.
 pub type Camp = Option<usize>;
@@ -380,7 +382,11 @@ fn group_row(ui: &mut Ui, t: &GroupTold, chosen: bool, days_per_year: i32) -> eg
     if let Some(days) = t.days {
         who += &format!(" · camp for {}", long(days, days_per_year));
     }
-    let food = format!("Food for {}.{} days", t.food_tenths / 10, t.food_tenths % 10);
+    let food = format!(
+        "Food for {}.{} days",
+        t.food_tenths / 10,
+        t.food_tenths % 10
+    );
     let mut roofs = count(t.places, "shelter place", "shelter places");
     if t.roofed < all {
         roofs += &format!(", {} without", all - t.roofed);
@@ -411,7 +417,13 @@ fn group_row(ui: &mut Ui, t: &GroupTold, chosen: bool, days_per_year: i32) -> eg
     };
     lines.push(words(&[(t.how(), how)], 11.5, wide));
     let people = count(all, "person", "people");
-    let row = block(ui, Some(group_colour(t.camp)), chosen, lines, (people, INK_MAIN));
+    let row = block(
+        ui,
+        Some(group_colour(t.camp)),
+        chosen,
+        lines,
+        (people, INK_MAIN),
+    );
     row.on_hover_ui(|ui| {
         ui.label("Food: what is stored at home, by what they eat in a day.");
         ui.label("Hungry: less than 60% of their full body reserves left. Cold: their body has cooled below its normal warmth.");
@@ -430,7 +442,10 @@ fn member_row(ui: &mut Ui, m: &Member, followed: bool) -> egui::Response {
     let wide = ui.available_width() - 20.0;
     let name = format!("Forager {}", m.id + 1);
     let years = age_years(m.age_milli);
-    let who = format!("  {}, {years}", age_label(m.sex, m.age_milli).to_lowercase());
+    let who = format!(
+        "  {}, {years}",
+        age_label(m.sex, m.age_milli).to_lowercase()
+    );
     let lines = vec![
         words(&[(name, INK_MAIN), (who, INK_MUTED)], 12.5, wide),
         words(&[(m.doing(), INK_MUTED)], 11.5, wide),
@@ -496,7 +511,10 @@ mod tests {
         all.sort_unstable();
         let alive = state.foragers.iter().filter(|p| p.alive).map(|p| p.id);
         assert_eq!(all, alive.collect::<Vec<_>>());
-        assert!(told.iter().any(|t| t.camp.is_some()), "no group in six days");
+        assert!(
+            told.iter().any(|t| t.camp.is_some()),
+            "no group in six days"
+        );
         for t in &told {
             for m in &t.members {
                 let p = &state.foragers[m.id];
@@ -593,7 +611,10 @@ mod tests {
             let head = Pos2::new(100.0 + (i % 5) as f32 * 7.0, 300.0 - (i / 5) as f32 * 4.0);
             let place = free_place(head, size, &taken);
             assert!(place.bottom() <= head.y);
-            assert!(taken.iter().all(|t| !t.shrink(0.6).intersects(place)), "{i}");
+            assert!(
+                taken.iter().all(|t| !t.shrink(0.6).intersects(place)),
+                "{i}"
+            );
             taken.push(place);
         }
     }
