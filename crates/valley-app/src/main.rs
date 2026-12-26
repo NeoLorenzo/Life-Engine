@@ -6,6 +6,7 @@
 mod badges;
 mod camera;
 mod camp;
+mod cape;
 mod charts;
 mod deer;
 mod ducks;
@@ -37,6 +38,7 @@ mod shelter;
 mod sim_thread;
 mod sky_look;
 mod snapshot;
+mod snow;
 mod sound;
 mod story;
 mod story_ui;

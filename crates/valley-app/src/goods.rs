@@ -151,9 +151,12 @@ pub enum Thing {
     Hunt(HuntPart),
     Duck(DuckPart),
     Set(SetPart),
+    /// Snow on a piece of a roof.
+    Snow,
 }
 
-pub const THINGS: usize = SET + SET_PARTS;
+pub const THINGS: usize = SNOW + 1;
+const SNOW: usize = SET + SET_PARTS;
 const SET: usize = DUCK + DUCK_PARTS;
 const DUCK: usize = HUNT + HUNT_PARTS;
 const HUNT: usize = DEER + DEER_PARTS;
@@ -194,6 +197,7 @@ impl Thing {
             Self::Hunt(part) => HUNT + part as usize,
             Self::Duck(part) => DUCK + part as usize,
             Self::Set(part) => SET + part as usize,
+            Self::Snow => SNOW,
         }
     }
 }
@@ -226,6 +230,7 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
     out.extend(hunt_meshes());
     out.extend(duck_meshes());
     out.extend(set_meshes());
+    out.push(crate::snow::mesh());
     out
 }
 

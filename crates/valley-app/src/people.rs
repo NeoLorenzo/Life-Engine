@@ -42,13 +42,13 @@ use valley_core::weapons::Craft;
 
 /// Wood hardened in the fire.
 const CHARRED: [f32; 3] = [0.10, 0.085, 0.075];
-const THIGH: f32 = 0.43;
-const SHIN: f32 = 0.45;
+pub const THIGH: f32 = 0.43;
+pub const SHIN: f32 = 0.45;
 /// The ankle above the sole.
 const ANKLE: f32 = 0.065;
-const UPPER_ARM: f32 = 0.29;
-const FOREARM: f32 = 0.28;
-const SPINE: f32 = 0.50;
+pub const UPPER_ARM: f32 = 0.29;
+pub const FOREARM: f32 = 0.28;
+pub const SPINE: f32 = 0.50;
 const HIP_HALF: f32 = 0.09;
 const SHOULDER_HALF: f32 = 0.20;
 
@@ -2480,6 +2480,12 @@ pub fn place_parts(
     );
 }
 
+/// The parts of someone who just stands there.
+pub fn stand(put: impl FnMut(Part, Mat4)) {
+    let (still, bare) = (Motion::default(), Carrying::default());
+    place_parts(&STANDING, Mat4::IDENTITY, None, still, &bare, 1.0, put);
+}
+
 /// Turns an arm about the line from the shoulder to the hand until its elbow is out of the body. All
 /// from the hips, along the spine.
 fn elbow_out(side: f32, [shoulder, elbow, hand]: [Vec3; 3]) -> Mat4 {
@@ -2632,6 +2638,28 @@ impl Figure {
 
     pub fn facing(&self) -> Vec3 {
         heading(self.yaw)
+    }
+
+    /// Someone in the middle of something, for a picture.
+    #[cfg(test)]
+    pub fn staged(task: Option<TaskKind>, motion: Motion, id: usize, with: Carrying) -> Self {
+        let goal = Goal {
+            pos: Vec3::ZERO,
+            facing: Vec3::Z,
+            walking: motion.moving,
+            task,
+            with,
+            carried_by: None,
+            height: 1.0,
+            ease: 1.0,
+            hut: None,
+            beat: None,
+            trunks: Vec::new(),
+        };
+        let mut f = Self::at(id, &goal);
+        f.motion = motion;
+        f.pose = pose_for(task, motion, id, &f.with);
+        f
     }
 
     fn take(&mut self, to: &Goal) {
@@ -2866,6 +2894,11 @@ impl Animator {
         self.people.get(&id)
     }
 
+    #[cfg(test)]
+    pub fn stage(&mut self, id: usize, figure: Figure) {
+        self.people.insert(id, figure);
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (usize, &Figure)> {
         self.people.iter().map(|(&id, f)| (id, f))
     }
@@ -3052,8 +3085,8 @@ fn round_the(limb: Part, [wide, high]: [f32; 2], middle: f32, color: [f32; 3]) -
 }
 
 /// Smoked hide, and the fur of hares.
-const WORN_HIDE: [f32; 3] = [0.43, 0.29, 0.16];
-const WORN_FUR: [f32; 3] = [0.55, 0.49, 0.40];
+pub const WORN_HIDE: [f32; 3] = [0.43, 0.29, 0.16];
+pub const WORN_FUR: [f32; 3] = [0.55, 0.49, 0.40];
 
 pub fn part_mesh(part: Part) -> ModelMeshData {
     let mut m = ModelMeshData::default();
@@ -3100,26 +3133,8 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
             let color = if of_hare { WORN_FUR } else { WORN_HIDE };
             m.push_tube(&TUNIC.map(ring), 14, color);
         }
-        Part::Cape | Part::CapeOfHare => {
-            const CAPE: [[f32; 3]; 9] = [
-                [0.090, 0.120, 0.080],
-                [0.070, 0.245, 0.176],
-                [0.160, 0.238, 0.170],
-                [0.260, 0.236, 0.160],
-                [0.360, 0.240, 0.152],
-                [0.430, 0.234, 0.136],
-                [0.480, 0.190, 0.108],
-                [0.520, 0.110, 0.080],
-                [0.540, 0.072, 0.066],
-            ];
-            let of_hare = part == Part::CapeOfHare;
-            let color = if of_hare {
-                WORN_FUR
-            } else {
-                shade(WORN_HIDE, 0.85)
-            };
-            m.push_tube(&CAPE.map(ring), 14, color);
-        }
+        Part::Cape => return crate::cape::standing(false),
+        Part::CapeOfHare => return crate::cape::standing(true),
         Part::Sleeve => return round_the(Part::UpperArm, [1.20, 1.0], 0.0, WORN_HIDE),
         Part::SleeveOfHare => return round_the(Part::UpperArm, [1.24, 1.0], 0.0, WORN_FUR),
         Part::Trouser => return round_the(Part::Thigh, [1.13, 1.0], 0.0, WORN_HIDE),
@@ -3741,6 +3756,31 @@ mod tests {
                 let off = (at.x.abs(), (at.z - middle).abs());
                 assert!(off.0 < 0.17 && off.1 < 0.14, "{at} from {middle}");
                 assert!((0.02..0.17).contains(&at.y), "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cape_stays_whole_and_above_the_ground_in_every_pose() {
+        let with = Carrying::default();
+        for (task, moving) in TASKS.into_iter().map(|t| (t, false)).chain([(None, true)]) {
+            for t in [0.0, 0.3, 0.55, 0.8] {
+                let motion = motion(task, moving, t);
+                let pose = pose_for(task, motion, 1, &with);
+                let mut limbs = crate::cape::Limbs::default();
+                let note = |part, m| limbs.note(part, m);
+                place_parts(&pose, Mat4::IDENTITY, task, motion, &with, 1.0, note);
+                let mut out = Vec::new();
+                let flat = (Vec3::ZERO, Vec3::Y);
+                let gait = (moving, motion.strides);
+                crate::cape::drape(Mat4::IDENTITY, &limbs, flat, gait, false, &mut out);
+                assert_eq!(out.len(), crate::cape::CAPE_VERTS * 10);
+                let at: Vec<Vec3> = out.chunks(10).map(Vec3::from_slice).collect();
+                assert!(at.iter().all(|p| p.y > -0.001), "{task:?} at {t}");
+                for tri in crate::cape::corners().chunks(3) {
+                    let [a, b] = [tri[0], tri[1]].map(|i| at[i as usize]);
+                    assert!(a.distance(b) < 0.30, "{task:?} at {t}: {a} to {b}");
+                }
             }
         }
     }

@@ -620,6 +620,12 @@ fn vs_instanced(in: ModelIn, inst: InstanceIn) -> ModelOut {
     out.mat_kind = in.mat_kind;
     // Between -1.5 and -1 it lies under the open sky.
     out.snowy = select(0.0, 1.0, inst.inst_color.w < -1.1);
+    if (out.snowy > 0.0 && snow_at(world_pos.y) > 0.001) {
+        // Which way a stretched stick faces, or snow would miss the top of it.
+        let c = model * vec4<f32>(in.normal / max(vec3<f32>(dot(inst.col0, inst.col0),
+            dot(inst.col1, inst.col1), dot(inst.col2, inst.col2)), vec3<f32>(1e-9)), 0.0);
+        out.normal = normalize(c.xyz);
+    }
     out.foliage = select(0.0, 1.0, (in.mat_kind > 2.5 && in.mat_kind < 3.5 && inst.inst_color.w >= 0.0)
         || (in.mat_kind > 4.5 && in.mat_kind < 5.5));
     return out;
@@ -699,9 +705,21 @@ fn fs_instanced(in: ModelOut) -> @location(0) vec4<f32> {
             // A thin leaf has two sides: the one that is seen counts.
             let seen = normalize(in.normal);
             let side = select(-1.0, 1.0, dot(seen, u.eye_pos.xyz - in.world_pos) > 0.0);
-            let up = smoothstep(0.15, 0.62, seen.y * side + lump * 0.7);
+            let rough = select(0.25, 0.7, in.foliage > 0.5);
+            let up = smoothstep(0.15, 0.62, seen.y * side + lump * rough);
+            // A fire keeps it off what is beside it, as off the ground.
+            var lies = up;
+            let fires = i32(u.grass_tint.w + 0.5);
+            for (var i = 0; i < fires; i = i + 1) {
+                let off = in.world_pos - u.fire_lights[i].xyz;
+                lies = lies * max(smoothstep(0.9, 2.2, length(off.xz)), step(3.0, off.y));
+            }
             let deep = smoothstep(0.004, 0.06, depth);
-            albedo = mix(albedo, snow_albedo(in.world_pos.xz), up * deep * in.snowy * 0.92);
+            let white = lies * deep * in.snowy;
+            albedo = mix(albedo, snow_albedo(in.world_pos.xz), white * 0.92);
+            if (in.foliage < 0.5) {
+                n = normalize(mix(n, seen * side, white) + vec3<f32>(0.0, 0.001, 0.0));
+            }
         }
     }
     return vec4<f32>(finish_color(lit_model(albedo, n, in), in.world_pos), 1.0);
