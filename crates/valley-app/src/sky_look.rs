@@ -97,6 +97,13 @@ impl SkyLook {
         }
     }
 
+    /// Metres of snow on open ground at a height, the same as in the shader.
+    pub fn snow_at(&self, y: f32) -> f32 {
+        let [foot, top] = self.heights_m;
+        let up = ((y - foot) / (top - foot).max(1.0)).clamp(0.0, 1.0);
+        lerp(self.snow_m[0], self.snow_m[1], up)
+    }
+
     /// Snow lying in the valley bottom and the ice, for the line at the top of the window.
     pub fn on_the_ground(&self) -> Option<String> {
         let cm = (self.snow_m[0] * 100.0).round();

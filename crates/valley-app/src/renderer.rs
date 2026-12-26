@@ -13,12 +13,14 @@ use eframe::egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use eframe::wgpu;
 use eframe::wgpu::util::DeviceExt;
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
+use valley_core::clothes::Garment;
 use valley_core::mesh::{GROUND_AREA, GroundMesh, mesh_height, plane_height, triangle_at};
 use valley_core::tasks::TaskKind;
 use valley_core::terrain::{Terrain, height_at};
 
 use crate::camera::Camera;
 use crate::camp::{Camps, YARD_M, plan, right_of};
+use crate::cape::{self, CAPE_VERTS};
 use crate::deer::{DeerView, draw_deer};
 use crate::ducks::{beside_the_nest, draw_ducks};
 use crate::evening::{LAP_M, look, on_lap, seat};
@@ -50,6 +52,7 @@ use crate::sets::{self, SetSnap, draw_sets};
 use crate::shelter::draw_hut;
 use crate::sky_look::{SKY_FLOATS, SkyLook};
 use crate::snapshot::{HutSnap, LiveSnapshot, PersonSnap, StaticWorld, by_the_water};
+use crate::snow;
 use crate::traps::{self, draw_traps};
 use crate::work::{Doing, Works};
 
@@ -156,6 +159,10 @@ pub struct ValleyGpuState {
     loaded_run_id: u64,
     instance_vb: wgpu::Buffer,
     instance_cap_bytes: u64,
+    cape_vb: wgpu::Buffer,
+    cape_cap_bytes: u64,
+    cape_corners: wgpu::Buffer,
+    cape_corner_count: u32,
     line_vb: wgpu::Buffer,
     line_cap_bytes: u64,
     overlay_vb: wgpu::Buffer,
@@ -167,6 +174,7 @@ pub struct ValleyGpuState {
 pub struct FrameScratch {
     buckets: [Vec<f32>; MESH_COUNT],
     instances: Vec<f32>,
+    capes: Vec<f32>,
     line_verts: Vec<f32>,
     overlay_verts: Vec<f32>,
     cached_ring_run_id: u64,
@@ -624,6 +632,7 @@ impl Default for FrameScratch {
         Self {
             buckets: std::array::from_fn(|_| Vec::new()),
             instances: Vec::with_capacity(8192 * INSTANCE_FLOATS),
+            capes: Vec::new(),
             line_verts: Vec::with_capacity(2048 * LINE_FLOATS_PER_VERT),
             overlay_verts: Vec::with_capacity(4096 * LINE_FLOATS_PER_VERT),
             cached_ring_run_id: 0,
@@ -661,6 +670,10 @@ pub struct FrameDrawData {
     pub clear_color: [f64; 3],
     pub instances: Vec<f32>,
     pub mesh_ranges: [(u32, u32); MESH_COUNT], // (first_instance, count)
+    /// Capes as they hang on those near the eye, one after the other, and the instance that leaves
+    /// them where they are.
+    capes: Vec<f32>,
+    capes_at: u32,
     pub line_verts: Vec<f32>,
     pub line_vert_count: u32,
     pub overlay_verts: Vec<f32>,
@@ -1273,6 +1286,20 @@ impl ValleyGpuState {
             mapped_at_creation: false,
         });
 
+        let init_cape_bytes = 64 * 1024;
+        let cape_vb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("valley-capes"),
+            size: init_cape_bytes,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let corners = cape::corners();
+        let cape_corners = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("valley-cape-corners"),
+            contents: cast_slice(&corners),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
         let init_line_bytes = 64 * 1024;
         let line_vb = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("valley-lines"),
@@ -1316,6 +1343,10 @@ impl ValleyGpuState {
             loaded_run_id: 0,
             instance_vb,
             instance_cap_bytes: init_inst_bytes,
+            cape_vb,
+            cape_cap_bytes: init_cape_bytes,
+            cape_corners,
+            cape_corner_count: corners.len() as u32,
             line_vb,
             line_cap_bytes: init_line_bytes,
             overlay_vb,
@@ -1472,6 +1503,19 @@ impl SizedValleyCallback {
                 rpass.draw_indexed(0..mesh.corner_count, 0, first..first + count);
             }
         }
+        let capes = self.data.capes.len() / (CAPE_VERTS * MODEL_FLOATS_PER_VERT);
+        if capes > 0 {
+            rpass.set_vertex_buffer(0, gpu.cape_vb.slice(..));
+            rpass.set_index_buffer(gpu.cape_corners.slice(..), wgpu::IndexFormat::Uint32);
+            let at = self.data.capes_at;
+            for i in 0..capes {
+                rpass.draw_indexed(
+                    0..gpu.cape_corner_count,
+                    (i * CAPE_VERTS) as i32,
+                    at..at + 1,
+                );
+            }
+        }
     }
 }
 
@@ -1562,6 +1606,21 @@ impl CallbackTrait for SizedValleyCallback {
                 gpu.instance_cap_bytes = new_cap;
             }
             queue.write_buffer(&gpu.instance_vb, 0, inst_bytes);
+        }
+
+        let cape_bytes: &[u8] = cast_slice(&self.data.capes);
+        if !cape_bytes.is_empty() {
+            if cape_bytes.len() as u64 > gpu.cape_cap_bytes {
+                let new_cap = (cape_bytes.len() as u64).next_power_of_two();
+                gpu.cape_vb = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("valley-capes"),
+                    size: new_cap,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                gpu.cape_cap_bytes = new_cap;
+            }
+            queue.write_buffer(&gpu.cape_vb, 0, cape_bytes);
         }
 
         let line_bytes: &[u8] = cast_slice(&self.data.line_verts);
@@ -1893,6 +1952,7 @@ pub fn build_frame_data(
     }
     scratch.drawn.clear();
     scratch.instances.clear();
+    scratch.capes.clear();
     scratch.line_verts.clear();
     scratch.overlay_verts.clear();
 
@@ -2115,7 +2175,16 @@ pub fn build_frame_data(
         }
         // Children have larger heads for their height.
         let head = 1.0 + 0.55 * (1.0 - person.height_cm as f32 / 160.0).clamp(0.0, 0.6);
-        let FrameScratch { buckets, drawn, .. } = scratch;
+        let FrameScratch {
+            buckets,
+            drawn,
+            capes,
+            ..
+        } = scratch;
+        // Close up it hangs as they hold themselves.
+        let cape = with.worn[Garment::Cape as usize];
+        let hangs = cape.filter(|_| draw_pos.distance(eye) < cape::NEAR_M);
+        let mut limbs = cape::Limbs::default();
         let standing = figure.lying == 0.0 && figure.riding == 0.0;
         let breathes = sky.air < BREATH_SHOWS
             && (breaths as usize) < MAX_BREATHS
@@ -2145,11 +2214,27 @@ pub fn build_frame_data(
                     uniforms[base..base + 4].copy_from_slice(&[mouth.x, mouth.y, mouth.z, turn]);
                     breaths += 1;
                 }
+                drawn.put_part(person.id, part, m);
+                if hangs.is_some() {
+                    limbs.note(part, m);
+                    if matches!(part, Part::Cape | Part::CapeOfHare) {
+                        return;
+                    }
+                }
                 let slot = MeshSlot::Person as usize + part as usize;
                 push_instance(&mut buckets[slot], m, col, -1.0);
-                drawn.put_part(person.id, part, m);
             },
         );
+        if let Some(of_hare) = hangs {
+            let foot = figure.riding < 0.5;
+            let flat = if foot {
+                (draw_pos, ground.normal(draw_pos.x, draw_pos.z, 0.8))
+            } else {
+                (draw_pos - Vec3::Y * 5.0, Vec3::Y)
+            };
+            let gait = (moving, figure.motion.strides);
+            cape::drape(root, &limbs, flat, gait, of_hare, capes);
+        }
     }
 
     // The dead lie still, or over the shoulders of whoever carries them.
@@ -2228,6 +2313,8 @@ pub fn build_frame_data(
         mesh_ranges[slot] = (first, count);
         scratch.instances.extend_from_slice(bucket);
     }
+    let capes_at = (scratch.instances.len() / INSTANCE_FLOATS) as u32;
+    push_instance(&mut scratch.instances, Mat4::IDENTITY, [1.0; 3], -1.0);
 
     // 3D Line Overlays: ground-draped active walking trails + followed person overlays.
     let trail_alpha = if fast_mode { 0.38 } else { 0.22 };
@@ -2308,6 +2395,8 @@ pub fn build_frame_data(
         clear_color,
         instances: scratch.instances.clone(),
         mesh_ranges,
+        capes: scratch.capes.clone(),
+        capes_at,
         line_verts: scratch.line_verts.clone(),
         line_vert_count,
         overlay_verts: scratch.overlay_verts.clone(),
@@ -2363,8 +2452,7 @@ fn push_thing(lists: &mut [Vec<f32>], thing: Thing, at: Mat4, color: [f32; 3]) {
     // Not foliage, however it is tinted. Below -1.5 it is left out of the picture with its tree.
     let flags = match thing {
         Thing::Scar => -2.0,
-        // What roofs and wood piles are made of.
-        Thing::Firewood | Thing::Tuft | Thing::Sheet => OPEN_SKY,
+        _ if snow::whitens(thing, at) => OPEN_SKY,
         _ => -1.0,
     };
     push_instance(&mut lists[thing.slot()], at, color, flags);
@@ -2386,16 +2474,33 @@ impl FrameScratch {
         self.goods_at = Some(cell.into());
         let goods = &mut self.goods;
         goods.iter_mut().for_each(Vec::clear);
-        let mut put = |thing: Thing, m: Mat4, c: [f32; 3]| push_thing(goods, thing, m, c);
-        draw_camps(&self.camps, snap, &self.works.goods, ground, eye, &mut put);
+        let camp = |thing: Thing, m: Mat4, c: [f32; 3]| {
+            if snow::whitens_in_camp(thing, m) {
+                push_instance(&mut goods[thing.slot()], m, c, OPEN_SKY);
+            } else {
+                push_thing(goods, thing, m, c);
+            }
+        };
+        draw_camps(&self.camps, snap, &self.works.goods, ground, eye, camp);
+        let lit = || self.camps.fires.iter().filter(|f| f.lit).map(|f| f.at);
         for (i, hut) in snap.huts.iter().enumerate() {
             if hut.wood_kg <= 0 {
                 continue;
             }
             let covered = self.works.covers.get(&i).copied().unwrap_or(hut.covered);
             let hut = HutSnap { covered, ..*hut };
-            draw_hut(ground, &hut, &mut put);
+            let depth = snap.sky.snow_at(hut.world_pos[1]);
+            let mut layers = Vec::new();
+            draw_hut(ground, &hut, |thing, m, c| {
+                push_thing(goods, thing, m, c);
+                layers.extend(snow::layer(thing, m, depth, lit()));
+            });
+            snow::level(&mut layers);
+            for at in layers {
+                push_thing(goods, Thing::Snow, at, snow::WHITE);
+            }
         }
+        let mut put = |thing: Thing, m: Mat4, c: [f32; 3]| push_thing(goods, thing, m, c);
         draw_fibre(
             world,
             &snap.fibre,
@@ -2794,6 +2899,8 @@ mod tests {
         scratch: FrameScratch,
         /// Seconds since everyone was put in place.
         passed: f64,
+        /// How people are shown whatever they do in the valley.
+        staged: Vec<(usize, Figure)>,
     }
 
     impl Studio {
@@ -2815,6 +2922,7 @@ mod tests {
                 }),
                 scratch: FrameScratch::default(),
                 passed: 0.0,
+                staged: Vec::new(),
             }
         }
 
@@ -2838,6 +2946,9 @@ mod tests {
             };
             let minute = snap.minute as f64 + self.passed / 60.0;
             self.scratch.move_people(world, snap, minute, true, tick);
+            for (id, figure) in &self.staged {
+                self.scratch.animator.stage(*id, figure.clone());
+            }
             world.plants.show_midway(&self.scratch.works.plants);
             let writes = world.plants.take_writes();
             let data = build_frame_data(
@@ -4158,6 +4269,174 @@ mod tests {
         assert_eq!(shown.len(), WORN.len(), "all of them seen walking");
     }
 
+    /// Pictures of capes in the poses people have, saved as `target/pictures/cape-*.png`. The people
+    /// are put there for the picture only.
+    ///
+    /// `cargo test --release -p valley-app cape_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn cape_pictures() {
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        advance_valley_with_cache(&mut state, Minute(1_440 + 5 * 60), &mut workspace);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        snap.huts.clear();
+        // By a fire with few trees round it.
+        let trees = |at: [f32; 3]| world.plants.near(plan(Vec3::from_array(at)), 7.0).count();
+        let fire = snap.groups.iter().map(|g| g.flag_pos);
+        let fire = fire.min_by_key(|&at| trees(at)).expect("a camp");
+        let mut grown = snap.persons.clone();
+        grown.retain(|p| p.age_years > 16.0);
+        grown.truncate(4);
+        assert_eq!(grown.len(), 4);
+        snap.persons = grown;
+
+        let worn = |of_hare: bool, all: bool| {
+            let rest = all.then_some(false);
+            let mut worn = [rest; Garment::COUNT];
+            worn[Garment::Cape as usize] = Some(of_hare);
+            worn
+        };
+        let with = |change: fn(&mut Carrying)| {
+            let mut with = Carrying::default();
+            change(&mut with);
+            with
+        };
+        let bare = || with(|_| {});
+        let thrown = |t: f32| {
+            let mut with = with(|w| w.spears = 1);
+            with.throwing = Some(t);
+            with
+        };
+        type Shown = (Option<TaskKind>, bool, f32, Carrying);
+        let rows: [(&str, [Shown; 4]); 5] = [
+            (
+                "stand",
+                [
+                    (None, false, 0.0, bare()),
+                    (Some(TaskKind::Walk), true, 0.0, bare()),
+                    (Some(TaskKind::Walk), true, 0.25, bare()),
+                    (Some(TaskKind::Wait), false, 0.3, with(|w| w.spears = 2)),
+                ],
+            ),
+            (
+                "sit",
+                [
+                    (Some(TaskKind::Rest), false, 0.2, bare()),
+                    (Some(TaskKind::Rest), false, 12.2, bare()),
+                    (Some(TaskKind::Rest), false, 24.2, bare()),
+                    (Some(TaskKind::Rest), false, 0.3, with(|w| w.huddled = true)),
+                ],
+            ),
+            (
+                "carry",
+                [
+                    (Some(TaskKind::Walk), true, 0.1, with(|w| w.sticks = 9)),
+                    (Some(TaskKind::Walk), true, 0.4, with(|w| w.log = true)),
+                    (
+                        Some(TaskKind::Walk),
+                        true,
+                        0.6,
+                        with(|w| w.venison_kg = 14.0),
+                    ),
+                    (
+                        Some(TaskKind::Walk),
+                        true,
+                        0.9,
+                        with(|w| (w.nuts_kg, w.tray) = (2.0, true)),
+                    ),
+                ],
+            ),
+            (
+                "throw",
+                [
+                    (Some(TaskKind::Throw), false, 0.0, thrown(-0.5)),
+                    (Some(TaskKind::Throw), false, 0.0, thrown(-0.1)),
+                    (Some(TaskKind::Throw), false, 0.0, thrown(0.1)),
+                    (Some(TaskKind::Throw), false, 0.0, thrown(0.5)),
+                ],
+            ),
+            (
+                "work",
+                [
+                    (Some(TaskKind::Sleep), false, 0.2, bare()),
+                    (Some(TaskKind::Gather), false, 0.3, bare()),
+                    (Some(TaskKind::Cut), false, 0.2, with(|w| w.axe = true)),
+                    (Some(TaskKind::Cook), false, 0.3, bare()),
+                ],
+            ),
+        ];
+        let ground = |x: f32, z: f32| Ground::new(&world.nav.mesh, half_cm).height(x, z);
+        let middle = Vec2::new(fire[0], fire[2]) + Vec2::new(0.0, 2.4);
+        for (i, p) in snap.persons.iter_mut().enumerate() {
+            let at = middle + Vec2::X * (1.25 * (1.5 - i as f32));
+            p.world_pos = [at.x, ground(at.x, at.y), at.y];
+            p.facing_xz = [0.0, 1.0];
+            (p.route, p.plant, p.work, p.on_lap_of) = (None, None, None, None);
+            (p.carried_by, p.walking, p.task) = (None, false, None);
+        }
+        let target = Vec3::new(middle.x, ground(middle.x, middle.y) + 0.75, middle.y);
+        for (name, row) in &rows {
+            for (look, of_hare, all) in [
+                ("hide", false, false),
+                ("all", false, true),
+                ("hare", true, true),
+            ] {
+                if look != "hide" && !matches!(*name, "stand" | "sit") {
+                    continue;
+                }
+                studio.staged.clear();
+                for (p, (task, moving, cycle, with)) in snap.persons.iter().zip(row) {
+                    let mut with = with.clone();
+                    with.worn = worn(of_hare, all);
+                    let motion = Motion {
+                        moving: *moving,
+                        cycle: *cycle,
+                        strides: *cycle,
+                        stride: 1.35,
+                        ..Motion::default()
+                    };
+                    studio
+                        .staged
+                        .push((p.id, Figure::staged(*task, motion, 3, with)));
+                }
+                for (view, minute, turn, pitch) in [
+                    ("front", 11 * 60, 0.25_f32, 0.12),
+                    ("side", 11 * 60, 1.15, 0.12),
+                    ("back", 11 * 60, 2.8, 0.20),
+                    ("night", 0, 0.45, 0.15),
+                ] {
+                    if look != "hide" && view == "night" {
+                        continue;
+                    }
+                    snap.minute = 1_440 + minute;
+                    let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                    (camera.target, camera.pitch, camera.distance) = (target, pitch, 4.6);
+                    camera.yaw = turn;
+                    studio.frame(&mut world, &snap, &camera, 0.0);
+                    let path = dir.join(format!("cape-{name}-{look}-{view}.png"));
+                    image::save_buffer(
+                        &path,
+                        &studio.picture(),
+                        WIDTH,
+                        HEIGHT,
+                        image::ColorType::Rgba8,
+                    )
+                    .expect("saved");
+                }
+            }
+        }
+    }
+
     /// Pictures of hares, saved as `target/pictures/hare-*.png`: every way they hold themselves in a
     /// row, in summer and in winter coat, and real ones by day, at dusk and running from somebody.
     /// `cargo test --release -p valley-app hare_pictures -- --ignored --nocapture`
@@ -4994,6 +5273,13 @@ mod tests {
             ("house-frame", (BarkHut, 2), (PostHouse, 2), 0.15, 1.0),
         ];
         let hearth = snap.persons[grown[0]].hearth_pos;
+        // `SNOW_MM=60` lays that much snow, for pictures named `snowy-*`.
+        let snow = std::env::var("SNOW_MM").ok();
+        let kind = if snow.is_some() { "snowy" } else { "shelter" };
+        if let Some(mm) = snow {
+            snap.sky.snow_m = [mm.parse::<f32>().expect("a number") / 1e3; 2];
+            snap.sky.air = -4.0;
+        }
         let mut studio = Studio::new(&mut world);
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
         std::fs::create_dir_all(&dir).expect("folder");
@@ -5044,7 +5330,7 @@ mod tests {
                 camera.yaw = from.x.atan2(from.y);
                 studio.frame(&mut world, &snap, &camera, 0.0);
                 let all = studio.picture();
-                let path = dir.join(format!("shelter-{name}-{side}.png"));
+                let path = dir.join(format!("{kind}-{name}-{side}.png"));
                 image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8)
                     .expect("saved");
             }
@@ -5665,6 +5951,10 @@ mod tests {
             Above,
             Valley,
             Lake,
+            /// Close to its biggest shelter, from its door, from behind and from one end.
+            Door,
+            Behind,
+            End,
         }
         fn noon(m: i64) -> bool {
             (10 * 60..15 * 60).contains(&m)
@@ -5698,6 +5988,21 @@ mod tests {
             }),
             ("snow-camp", From::Camp, |s, m| {
                 noon(m) && s.snow_m[0] > 0.045 && s.snowfall == 0.0
+            }),
+            ("snow-roof-door", From::Door, |s, m| {
+                noon(m) && s.snow_m[0] > 0.045 && s.snowfall == 0.0
+            }),
+            ("snow-roof-behind", From::Behind, |s, m| {
+                noon(m) && s.snow_m[0] > 0.045 && s.snowfall == 0.0
+            }),
+            ("snow-roof-end", From::End, |s, m| {
+                noon(m) && s.snow_m[0] > 0.045 && s.snowfall == 0.0
+            }),
+            ("snow-roof-night", From::End, |s, m| {
+                night(m) && s.snow_m[0] > 0.045
+            }),
+            ("thin-snow-roof", From::Behind, |s, m| {
+                noon(m) && (0.008..0.03).contains(&s.snow_m[0]) && s.snowfall == 0.0
             }),
             ("snow-above", From::Above, |s, m| {
                 noon(m) && s.snow_m[0] > 0.045 && s.snowfall == 0.0
@@ -5777,7 +6082,17 @@ mod tests {
                 };
                 let camp = snap.groups.iter().max_by_key(|g| crowd(g)).expect("a camp");
                 let camp = plan(Vec3::from_array(camp.flag_pos));
+                let hut = (snap.huts.iter().filter(|h| h.ruin.is_none()))
+                    .max_by(|a, b| {
+                        (a.sleeps as f32 * a.covered).total_cmp(&(b.sleeps as f32 * b.covered))
+                    })
+                    .expect("a shelter");
+                let hut_at = plan(Vec3::from_array(hut.world_pos));
+                let door = plan(Vec3::from_array(hut.door_dir)).normalize();
                 let (at, way, distance, pitch) = match from {
+                    From::Door => (hut_at, door + right_of(door) * 0.4, 5.5, 0.35),
+                    From::Behind => (hut_at, right_of(door) * 0.4 - door, 5.5, 0.35),
+                    From::End => (hut_at, right_of(door) - door * 0.15, 5.0, 0.25),
                     From::Camp => (camp, Vec2::new(0.5, 1.0), 11.0, 0.24),
                     From::Above => (camp, Vec2::new(0.5, 1.0), 38.0, 0.75),
                     From::Valley => (camp, Vec2::new(0.3, 1.0), 900.0, 0.42),
