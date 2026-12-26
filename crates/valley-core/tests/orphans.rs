@@ -748,7 +748,6 @@ fn a_small_child_whose_parents_die_in_camp_is_alive_five_days_later() {
             p.water_deficit_ml = Ml(1_000_000);
             wake(&mut s, parent);
         }
-        let died = s.minute;
         let mut news = Vec::new();
         let mut driest = 0;
         for hour in 0..5 * 24 {
