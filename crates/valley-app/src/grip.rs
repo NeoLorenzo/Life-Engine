@@ -22,6 +22,8 @@ const BODY_M: f32 = 0.20;
 const APART_M: f32 = 0.65;
 /// How low and how high somebody can well work.
 const LOW_M: f32 = 0.45;
+/// Work lower than this is done on the knees.
+pub const LOW_WORK_M: f32 = 0.62;
 const HIGH_M: f32 = 1.42;
 /// More than so many poles back is not what they are at.
 const LATEST: usize = 40;
@@ -65,6 +67,7 @@ pub fn grips(
                     || !may(stand)
                     || out.iter().any(|o| o.stand.distance(stand) < APART_M)
                     || !clear(stand, all)
+                    || at.y < LOW_WORK_M && !feet_clear(stand, face, all)
                 {
                     continue;
                 }
@@ -87,6 +90,13 @@ fn clear(stand: Vec2, all: &[(Vec3, Vec3)]) -> bool {
     let body = |y: f32| Vec3::new(stand.x, y, stand.y);
     all.iter()
         .all(|&(a, b)| nearest(a, b, body(0.15), body(1.55)).1 > BODY_M)
+}
+
+/// Whether nothing passes through the shins and feet of somebody on their knees there.
+fn feet_clear(stand: Vec2, face: Vec2, all: &[(Vec3, Vec3)]) -> bool {
+    let foot = stand - face * 0.50;
+    let [knee, foot] = [stand, foot].map(|at| Vec3::new(at.x, 0.06, at.y));
+    all.iter().all(|&(a, b)| nearest(a, b, knee, foot).1 > 0.16)
 }
 
 #[cfg(test)]

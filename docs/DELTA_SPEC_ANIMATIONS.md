@@ -16,4 +16,7 @@
 - A pole is cut from a stem that bends further as the cut deepens, and from 60 % of the task on it is trimmed over the knee. How it is cut through is drawn from the share of the task done; the simulation knows only the share.
 - The digging stick was drawn as a bow because the list of meshes was not in the order of the parts. A test now compares the two.
 - Cutting nettles is slowed down more than other work when time runs fast, since each turn of it is a whole stoop and rise.
+- `Pose::looking_at` turns the head to the point the hands work on, for all handwork, as far as a neck goes. While walking people look ahead.
+- Somebody building stands clear of the piles of material as well as of the finished parts.
+- The wood on the back lies against it in two loops of cord. What hangs at the hip hangs from a belt, which is drawn only when something does.
 - To look at them: `cargo test --release -p valley-app from_near -- --ignored`, with `FILMS=dig,wood` for only some. The sheets are in `target/films/near-*.png`.

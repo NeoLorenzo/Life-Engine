@@ -48,6 +48,8 @@ const POST_SUNK_M: f32 = 0.35;
 /// Half the thickness of a pole, near enough to lay them on each other, and of a log.
 const POLE_R: f32 = 0.018;
 const LOG_R: f32 = 0.07;
+/// From what lies in a pile to the middle of somebody beside it.
+const PILE_ROOM_M: f32 = 0.25;
 const CORD_R: f32 = 0.007;
 /// How far up the roof the poles across it are.
 const BATTENS: [f32; 3] = [0.25, 0.50, 0.75];
@@ -861,7 +863,7 @@ impl Shape {
             .chain(self.new_logs(from)[..logs].iter().map(|&(a, b, _)| (a, b)))
             .chain(new[..poles].iter().copied())
             .collect();
-        let mut found = grips(&there, &all, hand + 1, |_| true);
+        let mut found = grips(&there, &all, hand + 1, |at| !self.in_a_pile(at, from));
         if found.len() > hand {
             return found.swap_remove(hand);
         }
@@ -873,7 +875,7 @@ impl Shape {
         } else {
             (lo - out, Vec2::X)
         };
-        let stand = Vec2::new(x, 0.10);
+        let stand = Vec2::new(x, 0.75);
         let to = stand + face * 0.42;
         Grip {
             stand,
@@ -881,6 +883,23 @@ impl Shape {
             at: Vec3::new(to.x, 0.95, to.y),
             along: Vec3::Z,
         }
+    }
+
+    /// Whether somebody at `at` would stand in what was brought for it: poles and logs behind it, and
+    /// bark at its right end.
+    fn in_a_pile(self, at: Vec2, from: Option<Self>) -> bool {
+        let [lo, hi] = self.span();
+        let (half, far) = if self.house() {
+            (1.2, 1.35)
+        } else {
+            (0.75, 0.65)
+        };
+        let behind = (at.x - (lo + hi) * 0.5).abs() < half + PILE_ROOM_M
+            && (-self.deep() - far - PILE_ROOM_M..-self.deep() + 0.05).contains(&at.y);
+        let bark = self.barked(from)
+            && (hi..hi + 0.85 + PILE_ROOM_M).contains(&at.x)
+            && (-1.90 - PILE_ROOM_M..0.22 + PILE_ROOM_M).contains(&at.y);
+        behind || bark
     }
 
     /// How many of the new logs and of the new poles of a frame stand with `up` of the work done,
@@ -1387,6 +1406,18 @@ mod tests {
                         );
                     }
                 });
+            }
+        }
+    }
+
+    #[test]
+    fn those_who_work_on_it_stand_beside_the_piles() {
+        for (shape, _) in sizes() {
+            for up in 1..20 {
+                for hand in 0..3 {
+                    let at = shape.work_spot(None, up as f32 / 20.0, hand).stand;
+                    assert!(!shape.in_a_pile(at, None), "{shape:?} {up} {hand}: {at}");
+                }
             }
         }
     }
