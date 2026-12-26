@@ -76,6 +76,9 @@ pub enum TreeKind {
     Broadleaf,
 }
 
+// `PlaceTable::patch_kinds` has a bit for each kind.
+const _: () = assert!(PlaceKind::COUNT <= u8::BITS as usize);
+
 /// Every plant and loose stone, grouped by place. Places and plants are both in the order of
 /// [`KINDS`], so those that bear food are the first plants.
 #[derive(Debug, Clone, PartialEq, Eq)]
