@@ -272,6 +272,7 @@ const TIME_WORDS: &[&str] = &[
 const CONSTANTS: &[(&str, &str, Clock)] = &[
     ("acorns.rs", "LEAST_MINUTES", Day),
     ("asking.rs", "SETS_OUT_FROM", Day),
+    ("damp.rs", "SKIN_LOSES_MINUTES", Day),
     ("ducks.rs", "STAY_SECONDS", Day),
     ("ducks.rs", "SWIM_CM_PER_SECOND", Day),
     ("ducks.rs", "FLY_CM_PER_SECOND", Day),

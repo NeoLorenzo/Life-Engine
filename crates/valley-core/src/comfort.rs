@@ -102,7 +102,10 @@ impl Forager {
 }
 
 /// People who sleep in a shelter on a place of their own.
-fn sleepers_in<'a>(state: &'a ValleyState, hut: &'a Hut) -> impl Iterator<Item = &'a Forager> {
+pub(crate) fn sleepers_in<'a>(
+    state: &'a ValleyState,
+    hut: &'a Hut,
+) -> impl Iterator<Item = &'a Forager> {
     state.foragers.iter().filter(|p| {
         p.alive && p.hearth == hut.hearth && p.hut_id == Some(hut.id) && can_walk(&state.config, p)
     })

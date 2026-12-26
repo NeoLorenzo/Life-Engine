@@ -1726,3 +1726,26 @@ and deals.
 Each wake-up is quicker too (4,700 to 4,800 a second before, 5,600 to 6,200 after), as an evening's estimates are now kept. The histories differ.
 At the end of that run 273,000 kcal were stored against 535,000 before, with the same 42 alive; why was not looked at.
 
+
+## Staying dry, 2026-12-26
+
+Constants in `staying_dry.rs` and `damp.rs`. Only two of them lean on something published; the rest are marked as estimates.
+
+| What | Number | From |
+| --- | --- | --- |
+| Rain that soaks a bed through | 17 mm | Litter of spruce, beech and oak holds about 2 l a kg of dry leaves (abstracts on forest litter in the Alps, seen as search results and not read in full; another study gives 1.4 to 4.2). 10 kg on 1.2 m² |
+| Drying of soaked firewood | 6 mm of water at 0.04 mm an hour at 0 degrees, 0.12 at 16: two to six days | "A couple of days to a week" for seasoned wood that was rained on, on firewood sellers' pages. The mm are an estimate |
+| Drying beside a lit fire | twice as fast | Estimate |
+| Rain that soaks a pile of sticks | 6 mm | Estimate |
+| Rain that wets a heap of nuts | 5 mm | Estimate |
+| Warmth a soaked bed keeps | half | Estimate |
+| Wet wood that goes into boiling off its own water | half | Estimate. By the heat of evaporation alone it would be about 15% at equal weights of wood and water; the rest is smoke and wood that will not catch |
+| Drying that an hour of rain costs a skin | 2 hours | Estimate: that hour, and the one that dries it again |
+| Rain below which things dry | 0.1 mm an hour | Estimate |
+| Room under a roof | the floor beside the beds, 0.5 m high; 3 l a kg of sticks, 5 l a skin in its hoop | Estimate |
+| People who sit where one sleeps | 2 | Estimate |
+| Water that bothers as much as the best company pleases | 150 ml an hour more than dries | What skin holds, in Step 19.16's weather; the comparison is an estimate |
+
+Measured on seeds 1 to 4 for eight days, person-minutes sat by the fire in rain of 0.5 mm an hour or more: 0 / 0 / 0 / 3,290 before and
+0 / 0 / 0 / 50 after. In rain of 0.1 to 0.5 mm: 0 / 11,740 / 0 / 0 before and 0 / 12,540 / 0 / 0 after, as the fire dries people as fast as
+that wets them. One wet spell in one valley is little to go by.

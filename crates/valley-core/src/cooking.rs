@@ -406,6 +406,7 @@ pub(crate) fn light_fire(
             lit: true,
             fire_wood_after: group.fire_wood,
         }));
+        crate::damp::burn_wet(state, id, own, Some(gid));
         return true;
     }
     let keepers = fire_keepers(state, id);
@@ -440,6 +441,7 @@ pub(crate) fn light_fire(
         burned,
         lit: true,
     }));
+    crate::damp::burn_wet(state, keeper, burned, None);
     true
 }
 

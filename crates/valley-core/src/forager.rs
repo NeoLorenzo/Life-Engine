@@ -55,6 +55,7 @@ use crate::routes::{
 use crate::shots::Mark;
 use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
+use crate::staying_dry::Refuge;
 use crate::store_tiers::{StoreTier, is_full, next_known};
 use crate::stores::{cracked_per_hour, day_kcal, store_kcal, unshelled_per_hour};
 use crate::tales::Hearsay;
@@ -210,6 +211,10 @@ pub struct ForagerView<'a> {
     hunt: Option<HuntSeen>,
     feel: Feel,
     evening: Evening,
+    /// Where they would go out of the rain in the dark.
+    refuge: Option<Refuge>,
+    /// What they would carry under their roof.
+    bring_in: Option<Kg>,
     hearsay: Hearsay,
     help_near: Vec<HelpNear>,
 }
@@ -266,6 +271,8 @@ impl<'a> ForagerView<'a> {
             hunt: None,
             feel: Feel::default(),
             evening: Evening::default(),
+            refuge: None,
+            bring_in: None,
             hearsay: Hearsay::default(),
             help_near: Vec::new(),
             fire: HomeFire {
@@ -414,6 +421,11 @@ impl<'a> ForagerView<'a> {
 
     pub(crate) fn with_evening(mut self, evening: Evening) -> Self {
         self.evening = evening;
+        self
+    }
+
+    pub(crate) fn with_rain(mut self, refuge: Option<Refuge>, bring_in: Option<Kg>) -> Self {
+        (self.refuge, self.bring_in) = (refuge, bring_in);
         self
     }
 
@@ -3295,6 +3307,17 @@ fn tidy_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     })
 }
 
+/// Carrying what lies outside under their roof.
+fn bring_in(view: &ForagerView<'_>) -> Option<TaskChoice> {
+    let kg = view.bring_in.filter(|_| !view.feel.chilled)?;
+    Some(TaskChoice {
+        kind: TaskKind::Tidy,
+        production_per_hour: view.config.stack_kg_per_hour.0,
+        expected_stock: kg.0,
+        ..TaskChoice::rest(ActionReason::BringingThingsIn)
+    })
+}
+
 /// Fetching leaves for the beds and the hut, once the food that saves in warmer nights and the
 /// comfort of it are worth more than what they would find in the time.
 fn leaf_work(
@@ -3973,6 +3996,8 @@ fn non_walker_task(view: &ForagerView<'_>, severe: bool) -> TaskChoice {
     }
     TaskChoice::rest(if is_daylight(view.config, view.minute) {
         ActionReason::WaitingToBeCarried
+    } else if view.refuge.is_some() {
+        ActionReason::OutOfTheRain
     } else {
         ActionReason::ByTheFire
     })
@@ -4018,11 +4043,18 @@ fn ill_task(
 /// or twist cord where a fire gives light, or sit up.
 fn night_task(view: &ForagerView<'_>) -> TaskChoice {
     let person = view.person;
-    if drops_off(view) {
+    let away = view.refuge.filter(|refuge| refuge.at != person.position);
+    if drops_off(view) && away.is_none() {
         return TaskChoice::sleep();
     }
     if let Some(meal) = meal_at_home(view) {
         return meal;
+    }
+    if let Some(refuge) = away {
+        return TaskChoice::walk_to(refuge.at, ActionReason::OutOfTheRain);
+    }
+    if let Some(things) = bring_in(view) {
+        return things;
     }
     if let Some(cape) = cape_by_the_fire(view) {
         return cape;
@@ -4069,6 +4101,9 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
             .or_else(|| shore::by_the_fire(view, walk_speed(view.config, person) * 60))
     {
         return work;
+    }
+    if view.refuge.is_some() {
+        return TaskChoice::rest(ActionReason::OutOfTheRain);
     }
     match view.evening.go {
         // Nobody leaves a fire of their own in bitter cold.
@@ -4243,8 +4278,22 @@ pub fn decide_task_with_workspace(
     if severe {
         return water_goal(view, true, speed, kcache, shared);
     }
+    // In out of the rain at somebody's, they sleep there too.
+    if !at_hearth(person)
+        && view
+            .refuge
+            .is_some_and(|refuge| refuge.at == person.position)
+        && !(person.hungry && view.home_store_kcal() > 0)
+    {
+        return if drops_off(view) {
+            TaskChoice::sleep()
+        } else {
+            TaskChoice::rest(ActionReason::OutOfTheRain)
+        };
+    }
     // Hunger with food at home, sleep, and a bed to shiver in take people from the fire before they tire of the company.
     if view.evening.stay
+        && view.refuge.is_none()
         && back_to_bed(&view.feel).is_none()
         && !drops_off(view)
         && !(person.hungry && view.home_store_kcal() > 0)
@@ -4299,6 +4348,12 @@ pub fn decide_task_with_workspace(
         && let Some(wood) = wood_goal(view, speed, kcache, shared, &mut first_tri)
     {
         return wood;
+    }
+    if !person.hungry
+        && !person.thirsty
+        && let Some(things) = bring_in(view)
+    {
+        return things;
     }
     if let Some(shelter) = away_from_the_weather(person, &view.feel) {
         if shelter.reason == ActionReason::WarmingUp

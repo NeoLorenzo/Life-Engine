@@ -170,6 +170,8 @@ pub enum ActionReason {
     MakingABed,
     CoveringTheHut,
     StackingWood,
+    /// Carrying what lies outside under their roof before the rain gets at it.
+    BringingThingsIn,
     GoingToStackWood,
     GoingToBuildATrap,
     BuildingATrap,

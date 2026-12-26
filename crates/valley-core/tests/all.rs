@@ -40,6 +40,7 @@ mod same_time;
 mod shared_land;
 mod shelters;
 mod shots;
+mod staying_dry;
 mod store_tiers;
 mod task_takes;
 mod tidy;

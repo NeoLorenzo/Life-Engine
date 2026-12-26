@@ -10,13 +10,24 @@ use crate::kin::{can_walk, children_at_home};
 use crate::tasks::ActionReason;
 use crate::units::{Kg, MINUTES_PER_DAY, Minute};
 
+/// A skin stretched out to dry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drying {
+    /// When it will be dry, if no more rain falls on it.
+    pub dry: Minute,
+    /// Minutes it has been wet with rain.
+    pub wet: i64,
+}
+
 /// The skins somebody keeps. They weigh next to nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Skins {
     /// Raw ones, by when they were taken.
     pub fresh: Vec<Minute>,
-    /// Scraped ones stretched out, by when they will be dry.
-    pub drying: Vec<Minute>,
+    /// Scraped ones stretched out.
+    pub drying: Vec<Drying>,
+    /// How many of those hang under a roof, the first ones.
+    pub inside: usize,
     pub stiff: i32,
     /// Soft ones, in their bed.
     pub soft: i32,
@@ -63,8 +74,10 @@ impl Skins {
         ] {
             write(v);
         }
-        for dry in &self.drying {
-            write(dry.0);
+        write(self.inside as i64);
+        for skin in &self.drying {
+            write(skin.dry.0);
+            write(skin.wet);
         }
     }
 
@@ -158,7 +171,7 @@ pub(crate) fn work_on_skin(
         SkinWork::Scraping if skins.fresh.is_empty() => return false,
         SkinWork::Scraping => {
             skins.fresh.remove(0);
-            skins.drying.push(dry);
+            skins.drying.push(Drying { dry, wet: 0 });
         }
         SkinWork::Softening => {
             skins.stiff -= 1;
@@ -172,7 +185,7 @@ pub(crate) fn work_on_skin(
     true
 }
 
-/// Every hour: raw skins rot and scraped ones get dry.
+/// Every hour: raw skins rot, and scraped ones get dry, or rot if they stay wet as long.
 pub(crate) fn age_skins(state: &mut ValleyState, minute: Minute) {
     let config = &state.config;
     let keeps = 60
@@ -185,9 +198,13 @@ pub(crate) fn age_skins(state: &mut ValleyState, minute: Minute) {
         let skins = &mut person.skins;
         let before = skins.fresh.len();
         skins.fresh.retain(|taken| minute.0 - taken.0 < keeps);
-        state.traps.skins_rotted += (before - skins.fresh.len()) as i64;
+        let stretched = skins.drying.len();
+        skins.drying.retain(|skin| skin.wet < keeps);
+        let gone = before - skins.fresh.len() + stretched - skins.drying.len();
+        state.traps.skins_rotted += gone as i64;
         let wet = skins.drying.len();
-        skins.drying.retain(|dry| dry.0 > minute.0);
+        skins.drying.retain(|skin| skin.dry.0 > minute.0);
         skins.stiff += (wet - skins.drying.len()) as i32;
+        skins.inside = skins.inside.min(skins.drying.len());
     }
 }

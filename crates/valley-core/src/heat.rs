@@ -9,6 +9,7 @@ use crate::body::first_threshold_minute_for_nature_map;
 use crate::calendar::{is_daylight, window_day_index};
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::config::ValleyConfig;
+use crate::cooking::burns_for;
 use crate::engine::{Forager, ValleyState};
 use crate::evenings::fire_away_burns;
 use crate::forager::at_hearth;
@@ -16,6 +17,7 @@ use crate::huts::{Tier, hut_over};
 use crate::kin::{can_walk, fire_warms};
 use crate::leaves::{bed_share, cover_of};
 use crate::nature::PersonNature;
+use crate::staying_dry::guest_in;
 use crate::tasks::{ActionReason, Demand, TaskKind, TaskRecord, position_at_map};
 use crate::underfoot::pace_in_snow;
 use crate::units::{Kcal, Minute, Ml, PointCm};
@@ -40,7 +42,7 @@ const HOLDING: i64 = 10;
 /// Heat to dry one ml of water off the body, in thousandths of a kcal.
 const DRYING: i64 = 580;
 /// Water that stays on naked skin, in ml, for a body of 60 kg.
-const SKIN_ML: i64 = 150;
+pub(crate) const SKIN_ML: i64 = 150;
 /// Rain caught by an upright body, in thousandths of a square metre.
 const CATCHES_M2: i64 = 500;
 /// The most a body of 60 kg can make by shivering for hours, and with its reserve nearly gone.
@@ -209,6 +211,9 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
     let still = task.is_none_or(|task| !matches!(task.kind, TaskKind::Walk | TaskKind::Carried));
     let home = still && at_hearth(person);
     let roof = home.then_some(id).and_then(|id| hut_over(state, id));
+    let roof = roof.or_else(|| guest_in(state, id).filter(|_| still));
+    // The fire is outside.
+    let out = task.is_some_and(|task| task.reason == ActionReason::ByTheFire);
     let guest = || fire_away_burns(&state.foragers, &state.groups, person).is_some();
     let mut fire =
         if still && (home || guest()) && fire_warms(&state.foragers, &state.groups, person) {
@@ -225,7 +230,9 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
             Tier::PostHouse => (0, 500, 500),
         };
         place.wind = place.wind * (1_000 - (1_000 - lets_in) * cover / 1_000) / 1_000;
-        place.rain = place.rain * (1_000 - cover) / 1_000;
+        if !out {
+            place.rain = place.rain * (1_000 - cover) / 1_000;
+        }
         place.air += warmer * cover / 1_000;
         if fire > 0 {
             fire += holds;
@@ -233,7 +240,7 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
     } else {
         if leaf_shelter(state, at, minute) {
             // Close to a trunk little comes through; between the trees, most of it.
-            let close = task.is_some_and(|task| task.reason == ActionReason::OutOfTheRain);
+            let close = still && task.is_some_and(|task| task.reason == ActionReason::OutOfTheRain);
             place.rain = place.rain * if close { 1 } else { 2 } / 3;
         }
         let sun = i64::from(sun_height(config, minute).max(0));
@@ -261,6 +268,39 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
         place.beside = state.foragers.iter().filter(|other| close(other)).count() as i64;
     }
     place
+}
+
+/// Water that would stay on `id` in an hour of sitting by the fire at `at`, where they are or live, in
+/// ml for a body of 60 kg: what falls on them there, less what dries.
+pub(crate) fn wetting_by_the_fire(
+    state: &ValleyState,
+    id: usize,
+    at: PointCm,
+    minute: Minute,
+) -> i64 {
+    let (person, sky) = (&state.foragers[id], &state.sky);
+    let places = &state.layout.places;
+    let falls = i64::from(sky.now.rain(sky.now.air));
+    let rain = if leaf_shelter(state, at, minute) {
+        falls * 2 / 3
+    } else {
+        falls
+    };
+    let among = wind_among_trees(state, places.patch_at(at.x.0, at.y.0));
+    let wind = i64::from(sky.now.wind) * among / 1_000;
+    let lit = if at == person.position {
+        fire_warms(&state.foragers, &state.groups, person)
+    } else {
+        burns_for(state, id, minute)
+    };
+    let glow = if lit { FIRE * 600 / (600 + wind) } else { 0 };
+    let place = Place {
+        air: i64::from(sky.now.air),
+        glow,
+        wind,
+        ..Place::default()
+    };
+    rain * CATCHES_M2 / 1_000 - dries(&place)
 }
 
 impl Forager {

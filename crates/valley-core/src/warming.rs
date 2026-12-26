@@ -57,7 +57,7 @@ pub struct Feel {
 }
 
 /// Part of a whole bed, in per mille, that covers someone who creeps into it.
-const COVERS: i64 = 500;
+pub(crate) const COVERS: i64 = 500;
 
 /// Whether it rains too hard for a fire in the open.
 fn pours(state: &ValleyState) -> bool {
@@ -204,7 +204,7 @@ pub fn away_from_the_weather(person: &Forager, feel: &Feel) -> Option<TaskChoice
             return Some(TaskChoice::rest(ActionReason::OutOfTheRain));
         }
         // Sitting still under a tree is no way to get warm.
-        if !home && feel.tree && !feel.shivering {
+        if feel.tree && !feel.shivering {
             return Some(TaskChoice::rest(ActionReason::OutOfTheRain));
         }
     }
