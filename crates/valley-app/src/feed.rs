@@ -541,6 +541,7 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::SkinningAHare => Icon::Hare,
         R::ScrapingASkin | R::SofteningASkin | R::MakingClothes(_) => Icon::Skin,
         R::StackingWood | R::GoingToStackWood => Icon::Wood,
+        R::BringingThingsIn => Icon::Rain,
         R::GatheringLeaves | R::TakingLeavesHome | R::MakingABed | R::CoveringTheHut => Icon::Leaf,
         R::Building(what) | R::GoingHomeToBuild(what) | R::FetchingWoodToBuild(what) => {
             structure_icon(what)

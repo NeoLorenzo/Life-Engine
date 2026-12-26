@@ -23,6 +23,7 @@ mod ground;
 mod hares;
 mod hunt;
 mod icons;
+mod indoors;
 mod inspect;
 mod landscape;
 mod living;

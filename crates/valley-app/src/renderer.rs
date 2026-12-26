@@ -451,7 +451,11 @@ impl FrameScratch {
             let flat = |p: Vec2| Vec3::new(p.x, base.y, p.y);
             let way = flat(home.way) - Vec3::Y * base.y;
             goal.facing = way;
-            if asleep {
+            if let Some([(at, face), (mid, open)]) = self.camps.sheltering(person) {
+                goal.pos = flat(at);
+                goal.facing = flat(face) - Vec3::Y * base.y;
+                goal.hut = Some((flat(mid), flat(open) - Vec3::Y * base.y));
+            } else if asleep {
                 let own = self.camps.home(person.id) == Some(home);
                 let bed = if own { self.camps.bed(person) } else { None };
                 goal.pos = flat(bed.unwrap_or_else(|| home.bed(k)).mid);
@@ -3166,7 +3170,7 @@ mod tests {
             }),
             ("skins", 5, |c, s| {
                 let mut people = s.persons.iter();
-                let p = people.find(|p| by_day(s) && p.goods.skins.drying > 1)?;
+                let p = people.find(|p| by_day(s) && p.goods.outside().skins.drying > 1)?;
                 let plot = c.place(Item::Skins(p.id))?;
                 view(plot.mid, 0.0, plot.way, 3.2, 0.75)
             }),
@@ -5955,6 +5959,8 @@ mod tests {
             Door,
             Behind,
             End,
+            /// Into the open one with most in it.
+            Indoors,
         }
         fn noon(m: i64) -> bool {
             (10 * 60..15 * 60).contains(&m)
@@ -5977,6 +5983,15 @@ mod tests {
             ("rain-lake", From::Lake, |s, m| noon(m) && s.rain > 1.5),
             ("rain-valley", From::Valley, |s, m| noon(m) && s.rain > 1.5),
             ("rain-night", From::Camp, |s, m| night(m) && s.rain > 1.0),
+            ("rain-indoors", From::Indoors, |s, m| {
+                noon(m) && s.rain > 0.3
+            }),
+            ("after-rain-indoors", From::Indoors, |s, m| {
+                noon(m) && m % 1440 > 12 * 60 && s.rain == 0.0 && s.cloud > 0.5
+            }),
+            ("rain-evening-indoors", From::Indoors, |s, m| {
+                (21 * 60..23 * 60).contains(&m) && s.rain > 0.3
+            }),
             ("snowfall-camp", From::Camp, |s, m| {
                 noon(m) && s.snowfall > 0.4 && s.snow_m[0] > 0.01
             }),
@@ -6087,12 +6102,26 @@ mod tests {
                         (a.sleeps as f32 * a.covered).total_cmp(&(b.sleeps as f32 * b.covered))
                     })
                     .expect("a shelter");
+                let lies_in = |i: &usize| {
+                    let all = crate::indoors::Inside::of(&snap, &BTreeMap::new(), *i);
+                    // One without a front can be looked into.
+                    let open = snap.huts[*i].tier == valley_core::huts::Tier::LeanTo;
+                    let most = all.wood_kg + all.food_kg() as i32 + all.skins as i32 * 10;
+                    (open && most > 0, most)
+                };
+                let hut = match from {
+                    From::Indoors => (0..snap.huts.len())
+                        .max_by_key(lies_in)
+                        .map_or(hut, |i| &snap.huts[i]),
+                    _ => hut,
+                };
                 let hut_at = plan(Vec3::from_array(hut.world_pos));
                 let door = plan(Vec3::from_array(hut.door_dir)).normalize();
                 let (at, way, distance, pitch) = match from {
                     From::Door => (hut_at, door + right_of(door) * 0.4, 5.5, 0.35),
                     From::Behind => (hut_at, right_of(door) * 0.4 - door, 5.5, 0.35),
                     From::End => (hut_at, right_of(door) - door * 0.15, 5.0, 0.25),
+                    From::Indoors => (hut_at, door + right_of(door) * 0.25, 3.6, 0.22),
                     From::Camp => (camp, Vec2::new(0.5, 1.0), 11.0, 0.24),
                     From::Above => (camp, Vec2::new(0.5, 1.0), 38.0, 0.75),
                     From::Valley => (camp, Vec2::new(0.3, 1.0), 900.0, 0.42),

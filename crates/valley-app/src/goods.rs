@@ -21,6 +21,7 @@ use crate::geometry::ModelMeshData;
 use crate::ground::Ground;
 use crate::hares::hare_meshes;
 use crate::hunt::{HUNT_PARTS, HuntPart, draw_kept, hunt_meshes, strip_mesh};
+use crate::indoors::{draw_hoop, draw_inside};
 use crate::people::{Part, part_mesh};
 use crate::season::{ROCK_GREY, visual_hash01};
 use crate::sets::{NET_BUNCH_M2, SET_PARTS, SetPart, set_meshes};
@@ -34,13 +35,13 @@ const HALF_A_CRIB: f32 = 100.0;
 const FISH_M: f32 = 0.40;
 /// A stick of firewood weighs a kilogram: 80 cm long and 5 cm thick.
 const FIREWOOD_M: f32 = 0.80;
-const FIREWOOD_R: f32 = 0.025;
+pub const FIREWOOD_R: f32 = 0.025;
 /// What makes such a stick weigh a kilogram.
 pub const FIREWOOD_KG_M3: f32 = 1.0 / (PI * FIREWOOD_R * FIREWOOD_R * FIREWOOD_M);
 /// Sticks this far off are too thin to see.
-const DRAW_M: f32 = 260.0;
+pub const DRAW_M: f32 = 260.0;
 /// Single nuts can be told apart up to here.
-const NUTS_M: f32 = 45.0;
+pub const NUTS_M: f32 = 45.0;
 
 /// Weights of the heaps of nuts there is a mesh for. One in between is one of these made a little
 /// larger or smaller, so the nuts themselves stay nut-sized.
@@ -74,7 +75,7 @@ impl Flesh {
         }
     }
 
-    const fn thing(self) -> Thing {
+    pub const fn thing(self) -> Thing {
         match self {
             Self::Fish => Thing::Fish,
             Self::Hare => Thing::Meat,
@@ -260,7 +261,7 @@ const FRESH: [[f32; 3]; 5] = [
     [0.56, 0.44, 0.30],
     [0.42, 0.34, 0.25],
 ];
-const DRY: [[f32; 3]; 5] = [
+pub const DRY: [[f32; 3]; 5] = [
     DRY_FISH,
     [0.36, 0.15, 0.09],
     [0.25, 0.09, 0.07],
@@ -275,8 +276,8 @@ const ROAST: [[f32; 3]; 5] = [
     [0.52, 0.30, 0.13],
 ];
 /// The inside of a skin, raw and dry, and its fur once it has been smoked.
-const RAW_SKIN: [f32; 3] = [0.76, 0.52, 0.46];
-const DRY_SKIN: [f32; 3] = [0.78, 0.69, 0.54];
+pub const RAW_SKIN: [f32; 3] = [0.76, 0.52, 0.46];
+pub const DRY_SKIN: [f32; 3] = [0.78, 0.69, 0.54];
 pub const FUR: [f32; 3] = [0.44, 0.35, 0.25];
 pub const LEAVES: [f32; 3] = [0.43, 0.41, 0.20];
 /// Ties of bark.
@@ -284,6 +285,11 @@ pub const TIE: [f32; 3] = [0.74, 0.58, 0.36];
 
 pub fn shade(c: [f32; 3], k: f32) -> [f32; 3] {
     c.map(|v| v * k)
+}
+
+/// What it looks like when `wet` of it, from 0 to 1, has soaked up water.
+pub fn damp(c: [f32; 3], wet: f32) -> [f32; 3] {
+    shade(c, 1.0 - 0.45 * wet)
 }
 
 pub fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -451,7 +457,7 @@ pub fn meat_mesh() -> ModelMeshData {
 }
 
 /// Half the outline of a hare's skin from the neck to the tail, legs spread.
-const SKIN_EDGE: [(f32, f32); 10] = [
+pub const SKIN_EDGE: [(f32, f32); 10] = [
     (0.230, 0.030),
     (0.170, 0.055),
     (0.155, 0.130),
@@ -714,7 +720,7 @@ fn stone_mesh() -> ModelMeshData {
 
 /// Half widths and height of a heap of nuts, and how full its sides are. It spreads as it grows until
 /// it reaches the edge of its part of the floor, and then gets higher.
-fn nut_heap_shape(kg: f32) -> (Vec3, f32) {
+pub fn nut_heap_shape(kg: f32) -> (Vec3, f32) {
     let full = 1.7 + 1.5 * ((kg - 8.0) / 25.0).clamp(0.0, 1.0);
     let filled = PI * (1.0 - 2.0 / (full + 2.0));
     let volume = kg / NUTS_KG_M3;
@@ -1115,7 +1121,7 @@ pub fn food_hanging(goods: &Goods) -> Vec<(Hung, Spot)> {
 
 /// Where the sticks of a stack lie: how far to the side and how high, row on row. Rows get shorter
 /// upwards until the stack is `widest` wide, and then it goes straight up.
-fn stack(kg: i32, widest: usize) -> Vec<Vec2> {
+pub fn stack(kg: i32, widest: usize) -> Vec<Vec2> {
     let n = kg.max(0) as usize;
     let base = ((1.5 * (n as f32).sqrt()).ceil() as usize).clamp(3, widest);
     let mut out = Vec::with_capacity(n);
@@ -1151,7 +1157,7 @@ fn lying_fish(at: Vec3, way: Vec3, size: f32) -> Mat4 {
 
 /// Dried fish of these sizes on the floor: laid side by side over the width of it, row on row, heads
 /// to the front and to the back by turns.
-fn fish_stack(sizes: &[f32]) -> Vec<Mat4> {
+pub fn fish_stack(sizes: &[f32]) -> Vec<Mat4> {
     const WIDE: f32 = 0.080;
     // A few make a row of their own; many fill the floor.
     let all: f32 = sizes.iter().map(|s| s * WIDE).sum();
@@ -1209,7 +1215,7 @@ pub fn draw_camps(
             && near(fire.at) < DRAW_M
         {
             let seat = lie(ground, plot.mid, plot.way, 0.5) * Mat4::from_rotation_y(PI * 0.5);
-            draw_stack(seat, fire.wood_kg, 27, i, &mut put);
+            draw_stack(seat, fire.wood_kg, 27, i, 0.0, &mut put);
         }
     }
     for left in &snap.left_food {
@@ -1220,9 +1226,10 @@ pub fn draw_camps(
         let plot = left.plot();
         for (at, kg) in heaps_beside(left.kg) {
             let seat = lie(ground, plot.at(at.x, at.y), plot.way, 0.4);
-            draw_nut_heap(seat, kg, true, away < NUTS_M, &mut put);
+            draw_nut_heap(seat, kg, true, away < NUTS_M, 0.0, &mut put);
         }
     }
+    draw_inside(camps, snap, midway, ground, eye, &mut put);
     for p in &snap.persons {
         let Some(home) = camps.home(p.id) else {
             continue;
@@ -1231,11 +1238,12 @@ pub fn draw_camps(
         if away > DRAW_M {
             continue;
         }
-        let goods = &household_goods(snap, midway, p);
+        let goods = &household_goods(snap, midway, p).outside();
         if goods.bed_kg > 0
             && let Some(bed) = camps.bed(p)
         {
-            put(Thing::Bed, bed_at(ground, &bed, goods.bed_share), WHITE);
+            let at = bed_at(ground, &bed, goods.bed_share);
+            put(Thing::Bed, at, damp(WHITE, goods.wet_bed));
         }
         if goods.skins.soft > 0
             && let Some(bed) = camps.bed(p)
@@ -1243,7 +1251,7 @@ pub fn draw_camps(
             draw_bed_skins(ground, &bed, goods, p.id, &mut put);
         }
         if let Some(plot) = camps.place(Item::Skins(p.id)) {
-            draw_skins(ground, plot, &goods.skins, p.id, &mut put);
+            draw_skins(ground, plot, &goods.skins, p.id, goods.skins_wet, &mut put);
         }
         if let Some(plot) = camps.place(Item::Store(p.id)) {
             draw_store(ground, plot, goods, p.id, away < NUTS_M, &mut put);
@@ -1251,11 +1259,11 @@ pub fn draw_camps(
         if let Some(plot) = camps.place(Item::Heaps(p.id)) {
             for (at, kg) in heaps_beside(goods.beside_kg) {
                 let seat = lie(ground, plot.at(at.x, at.y), plot.way, 0.4);
-                draw_nut_heap(seat, kg, true, away < NUTS_M, &mut put);
+                draw_nut_heap(seat, kg, true, away < NUTS_M, goods.wet_food, &mut put);
             }
         }
         if let Some(plot) = camps.place(Item::Loose(p.id)) {
-            draw_loose(ground, plot, goods.loose_kg, p.id, &mut put);
+            draw_loose(ground, plot, goods.loose_kg, p.id, goods.wet_wood, &mut put);
         }
         draw_racks(camps, ground, goods, p.id, &mut put);
     }
@@ -1333,15 +1341,17 @@ fn skins_on_a_bed(wide: bool) -> Vec<Vec2> {
 pub const RAW_AT: Vec2 = Vec2::new(0.72, 0.20);
 const STIFF_AT: Vec2 = Vec2::new(0.72, -0.20);
 
-/// Skins pegged out to dry with the inside up, and beside them those still raw and those that wait
+/// Skins laced into hoops of withy to dry, two leaning on each other, and beside them those still raw and those that wait
 /// to be rubbed soft.
 fn draw_skins(
     ground: &mut Ground<'_>,
     plot: &Plot,
     skins: &SkinPiles,
     id: usize,
+    wet: bool,
     put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
+    let wet = f32::from(u8::from(wet));
     let mut spread = |at: Vec2, up: f32, turn: f32| {
         lie(ground, plot.at(at.x, at.y), plot.way, 0.25)
             * Mat4::from_translation(Vec3::Y * up)
@@ -1349,21 +1359,12 @@ fn draw_skins(
     };
     for i in 0..skins.drying {
         let h = |k: usize| hash(id * 71 + i, k);
-        let (layer, k) = (i / 6, i % 6);
-        let at = Vec2::new(-0.66 + 0.47 * (k % 3) as f32, 0.21 - 0.42 * (k / 3) as f32);
-        let m = spread(at, 0.010 * layer as f32, 0.12 * (h(103) - 0.5));
-        put(Thing::Skin, m, shade(DRY_SKIN, 0.90 + 0.18 * h(104)));
-        for (j, &(x, z)) in SKIN_EDGE.iter().enumerate() {
-            // At the neck, the feet and the tail.
-            if ![0, 2, 7, 9].contains(&j) {
-                continue;
-            }
-            for side in [-1.0, 1.0] {
-                let foot = Vec3::new(x, 0.0, z * side) * 0.97;
-                let peg = pole(foot - Vec3::Y * 0.05, foot + Vec3::Y * 0.045, 0.006);
-                put(Thing::Pole, m * peg, PEELED);
-            }
-        }
+        let pair = i / 2;
+        let (layer, k) = (pair / 6, pair % 6);
+        let at = Vec2::new(-0.74 + 0.42 * (k % 3) as f32, 0.22 - 0.44 * (k / 3) as f32);
+        let m = spread(at, 0.0, 0.0);
+        let color = damp(shade(DRY_SKIN, 0.90 + 0.18 * h(104)), wet);
+        draw_hoop(m, i % 2 == 1, layer, 0.32, color, put);
     }
     for (at, n, color) in [
         (RAW_AT, skins.fresh, RAW_SKIN),
@@ -1372,7 +1373,11 @@ fn draw_skins(
         for i in 0..n {
             let h = |k: usize| hash(id * 73 + i, k);
             let m = spread(at, 0.012 * i as f32, 0.5 * (h(105) - 0.5));
-            put(Thing::Skin, m, shade(color, 0.88 + 0.20 * h(106)));
+            put(
+                Thing::Skin,
+                m,
+                damp(shade(color, 0.88 + 0.20 * h(106)), wet),
+            );
         }
     }
 }
@@ -1382,11 +1387,12 @@ pub fn bed_lift(share: f32) -> f32 {
     BED_M.y * bed_scale(share).y * 0.62
 }
 
-fn draw_stack(
+pub fn draw_stack(
     seat: Mat4,
     kg: i32,
     widest: usize,
     seed: usize,
+    wet: f32,
     put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
     for (i, p) in stack(kg, widest).into_iter().enumerate() {
@@ -1398,7 +1404,11 @@ fn draw_stack(
             * Mat4::from_translation(at)
             * Mat4::from_rotation_y(turn + (h(53) - 0.5) * 0.03)
             * Mat4::from_rotation_x(h(54) * TAU);
-        put(Thing::Firewood, m, shade(BARK, 0.75 + 0.55 * h(55)));
+        put(
+            Thing::Firewood,
+            m,
+            damp(shade(BARK, 0.75 + 0.55 * h(55)), wet),
+        );
     }
 }
 
@@ -1417,6 +1427,7 @@ fn draw_loose(
     plot: &Plot,
     kg: i32,
     seed: usize,
+    wet: f32,
     put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
     for i in 0..kg.max(0) as usize {
@@ -1434,7 +1445,11 @@ fn draw_loose(
         let turn = Quat::from_rotation_arc(Vec3::X, (b - a).normalize_or(Vec3::X));
         let m = Mat4::from_rotation_translation(turn, (a + b) * 0.5)
             * Mat4::from_rotation_x(h(60) * TAU);
-        put(Thing::Firewood, m, shade(BARK, 0.75 + 0.55 * h(61)));
+        put(
+            Thing::Firewood,
+            m,
+            damp(shade(BARK, 0.75 + 0.55 * h(61)), wet),
+        );
     }
 }
 
@@ -1516,11 +1531,12 @@ fn heaps_beside(kg: f32) -> Vec<(Vec2, f32)> {
         .collect()
 }
 
-fn draw_nut_heap(
+pub fn draw_nut_heap(
     at: Mat4,
     kg: f32,
     on_the_ground: bool,
     close: bool,
+    wet: f32,
     put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
     let size = nearest_size(&NUT_HEAP_KG, kg);
@@ -1530,10 +1546,14 @@ fn draw_nut_heap(
         s *= Vec3::new(1.12, 0.80, 1.12);
     }
     if close {
-        put(Thing::Nuts(size), at * Mat4::from_scale(s), WHITE);
+        put(
+            Thing::Nuts(size),
+            at * Mat4::from_scale(s),
+            damp(WHITE, wet),
+        );
     } else {
         let half = nut_heap_shape(NUT_HEAP_KG[size]).0;
-        put(Thing::Dome, at * Mat4::from_scale(half * s), NUT);
+        put(Thing::Dome, at * Mat4::from_scale(half * s), damp(NUT, wet));
     }
 }
 
@@ -1607,10 +1627,14 @@ fn draw_store(
         let size = nearest_size(&NUT_FILL_KG, nuts);
         let at = floor * Mat4::from_translation(Vec3::new(0.0, FLOOR_TOP, FILL_Z));
         let deep = Vec3::new(1.0, nuts / NUT_FILL_KG[size], 1.0);
-        put(Thing::NutFill(size), at * Mat4::from_scale(deep), WHITE);
+        put(
+            Thing::NutFill(size),
+            at * Mat4::from_scale(deep),
+            damp(WHITE, goods.wet_food),
+        );
     } else if nuts > 0.0 {
         let at = floor * Mat4::from_translation(Vec3::new(0.0, top(12.0), NUTS_Z));
-        draw_nut_heap(at, nuts, !raised, close, put);
+        draw_nut_heap(at, nuts, !raised, close, goods.wet_food, put);
     }
     if !goods.dried.is_empty() {
         // Dried food lies on top of nuts that cover the whole crib, and over all of it once there is
@@ -1643,11 +1667,11 @@ fn draw_store(
             };
             let flesh = goods.dried[i].flesh;
             let c = shade(DRY[flesh as usize], 0.80 + 0.38 * h(67));
-            put(flesh.thing(), at * m, c);
+            put(flesh.thing(), at * m, damp(c, goods.wet_food));
         }
     }
 
-    draw_stack(wood, goods.stacked_kg, 14, id, put);
+    draw_stack(wood, goods.stacked_kg, 14, id, goods.wet_wood, put);
     let height = stack(goods.stacked_kg, 14)
         .last()
         .map_or(0.0, |p| p.y + FIREWOOD_R);
