@@ -22,14 +22,14 @@ What slows the valley down is work done again and again. It grows with the numbe
 
 | Step | What | Expected gain | Rests on |
 |---|---|---|---|
-| 1 | Three small savings in the new foods (appendix 3) | At most 12% in the first winter and 8% in the first 25 days. More in later winters is likely, but not measured | Profile. Built: seed 1 has the same fingerprint at 25 and 55 days and at each half-year of four years. The gain is **not reliably measured** yet |
-| 2 | Go through fewer remembered places at each decision: keep them by neighbourhood and skip those that cannot win | Up to half of a late winter (estimate) | Decisions took 36.5 of 71 s there. A first part is written, but **not fully tested** |
-| 3 | Keep the ways people worked out when they learn of new ground elsewhere | At most 16 to 17% | Share of that search in the profile |
+| 1 | Three small savings in the new foods (appendix 3) | 13 to 18% of the fourth winter | **Built and measured** (part 5b) |
+| 2 | Go through fewer remembered places at each decision | 37 to 40% of the fourth winter together with step 1 | **Built and measured** (part 5b) |
+| 3 | Keep the ways people worked out when they learn of new ground elsewhere | Almost nothing in the fourth winter: **not worth building** | Only 2 in 100 of those searches had been made before (part 5b) |
 | 4 | Work out what a person sees only when a decision asks for it, and copy fewer lists of people | About 5% with 40 people, more with 200 (estimate) | That part is 11 to 13% of the time |
 | 5 | Let several processor cores plan for people who wake in the same minute | At most 1.35 times as fast | Timing of every wake-up |
 | 6 | Ask again about the card if the land gets a fine grid of its own, such as soil, snow or spreading fire | None now | Card test |
 
-Steps 1 to 4 help every run and stay simple. Step 5 is a large change for a small gain. To run many valleys, one on each core already uses the processor well.
+Steps 1, 2 and 4 help every run and stay simple. Step 5 is a large change for a small gain. To run many valleys, one on each core already uses the processor well.
 
 ## How we know that nothing changed
 
@@ -175,8 +175,18 @@ In the fourth winter people are hungry. They look for food about nine times as o
 
 Expected in all: about 87 us, or 27% of the fourth winter. The searches for a way (69 us) are left alone: they are new each time, and a quicker method could give another way.
 
+**Result.** Measured the fair way: one program holds each version, brings it to day 325 once, and then times the same 15 days from a copy of that state, each version in turn, six times, on one fast core.
+
+| Version | Billions of processor cycles, least / middle / most |
+|---|---|
+| Before | 75.9 / 86.6 / 89.4 |
+| Step 1 | 66.1 / 71.5 / 74.7 |
+| Steps 1 and 2 | 48.0 / 51.5 / 53.5 |
+
+**What is left.** Every wake is cheaper, but one in the fourth winter still costs about three times one in the first half-year (224 and 70 us, with the counters running). In the fourth winter, the ways take 61 us of the 224, the outward search for food 29 and the bends round trunks 28. No one change that keeps every choice the same is known to save another quarter.
+
 ## 6. What was not measured
 
-- The gain of steps 1 and 2: the computer was too busy for a fair before and after.
+- The gain of steps 1 and 2 outside the fourth winter, by the fair way of part 5b.
 - More than one seed, more than 200 people, and more than 45 days with other numbers of people.
 - Three long runs at once.
