@@ -206,6 +206,11 @@ pub struct HutSnap {
 }
 
 impl HutSnap {
+    /// Whether anything of it is there to see. A heap can be bark alone.
+    pub fn seen(&self) -> bool {
+        self.wood_kg > 0 || self.ruin.is_some()
+    }
+
     /// What stands, once the first frame is up.
     pub fn now(&self) -> Option<Shape> {
         (self.sleeps > 0).then(|| Shape::new(self.tier, self.sleeps))
@@ -1027,7 +1032,14 @@ pub fn extract_live_snapshot(
                 .task
                 .as_ref()
                 .filter(|t| t.kind == TaskKind::Build)
-                .and_then(|t| t.hut),
+                .and_then(|t| match t.reason {
+                    // They stand at the one they take apart.
+                    ActionReason::TakingApartAShelter => {
+                        let here = |h: &Hut| h.stands() && h.position == p.position;
+                        state.huts.iter().position(here)
+                    }
+                    _ => t.hut,
+                }),
             sex: p.nature.sex,
             age_years: am as f32 / 1_000.0,
         });
@@ -1572,6 +1584,8 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::MendingAShelter(_)) => "Mending their shelter",
         Some(ActionReason::GoingHomeToMend(_)) => "Going home to mend their shelter",
         Some(ActionReason::FetchingPolesToMend(_)) => "Fetching poles to mend their shelter",
+        Some(ActionReason::TakingApartAShelter) => "Taking an old shelter apart",
+        Some(ActionReason::GoingToAnOldShelter) => "Going to take an old shelter apart",
         Some(ActionReason::GoingToBuryTheDead) => "Going to bury someone",
         Some(ActionReason::CarryingTheDead) => "Carrying someone to their grave",
         Some(ActionReason::DiggingAGrave) => "Digging a grave",

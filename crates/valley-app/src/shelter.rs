@@ -931,9 +931,9 @@ pub fn draw_hut(
         shade(c, 0.72 + 0.46 * hash(id + i, 84))
     };
 
-    if hut.ruin.is_some() {
+    if let Some(ruin) = hut.ruin {
         let kg = hut.frame_kg[0] as f32;
-        draw_heap(seat, hut.will(), kg, &hut.wear, id, &mut put);
+        draw_heap(seat, hut.will(), kg, &hut.wear, ruin.days, id, &mut put);
         return;
     }
     let wear = hut.wear;

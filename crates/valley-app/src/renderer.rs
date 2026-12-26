@@ -2484,7 +2484,7 @@ impl FrameScratch {
         draw_camps(&self.camps, snap, &self.works.goods, ground, eye, camp);
         let lit = || self.camps.fires.iter().filter(|f| f.lit).map(|f| f.at);
         for (i, hut) in snap.huts.iter().enumerate() {
-            if hut.wood_kg <= 0 {
+            if !hut.seen() {
                 continue;
             }
             let covered = self.works.covers.get(&i).copied().unwrap_or(hut.covered);
@@ -4687,6 +4687,17 @@ mod tests {
             ("empty", 0, |s, n| {
                 busy(s, n, |r| matches!(r, R::Emptying(_)))
             }),
+            ("apart", 0, |s, n| {
+                let (who, at, _) = busy(s, n, |r| r == R::TakingApartAShelter)?;
+                Some((who, at, (0.8, 6.0, 0.35, 0.9)))
+            }),
+            ("laid-bark", 0, |s, _| {
+                let laid = |h: &&valley_core::huts::Hut| {
+                    h.ruined() && h.fallen.is_some_and(|f| f.sleeps == 0)
+                };
+                let heap = s.huts.iter().find(laid)?;
+                Some((None, metres(s, heap.position), (0.3, 6.0, 0.45, 0.8)))
+            }),
             ("basket", 0, |s, n| in_water(s, n, SetKind::Basket)),
             ("net", 0, |s, n| in_water(s, n, SetKind::Net)),
             ("duck-noosed", 0, |s, n| in_water(s, n, SetKind::Nooses)),
@@ -5419,6 +5430,7 @@ mod tests {
                     ruin: rotted.map(|r| Ruin {
                         places: 2,
                         days: r * 100.0,
+                        laid: false,
                     }),
                     sleeps: if rotted.is_some() { 0 } else { 2 },
                     wood_kg: (hut.wood_kg as f32 * left) as i32,

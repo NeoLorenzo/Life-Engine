@@ -42,6 +42,8 @@ pub struct Ruin {
     /// Sleepers it covered.
     pub places: usize,
     pub days: f32,
+    /// Whether it is bark that somebody laid there, and never stood.
+    pub laid: bool,
 }
 
 /// One pole, tie, sheet of bark or log.
@@ -58,7 +60,7 @@ pub enum Part {
 impl Wear {
     /// `h` as it is, with `up` of the work on it done.
     pub fn of(state: &ValleyState, h: &Hut, up: f32) -> Self {
-        let places = h.fallen.map_or(h.sleeps, |f| f.sleeps);
+        let places = h.fallen.map_or(h.sleeps, |f| f.sleeps.max(1));
         if places <= 0 {
             return Self::default();
         }
@@ -150,13 +152,15 @@ pub fn draw_heap(
     shape: Shape,
     kg: f32,
     wear: &Wear,
+    days: f32,
     id: usize,
     put: &mut impl FnMut(Thing, Mat4, [f32; 3]),
 ) {
     let left = 1.0 - wear.gone[if shape.house() { LOGS } else { POLES }].clamp(0.0, 1.0);
     // It stays propped up on itself for a while.
     let high = left * left;
-    let rot = 1.0 - left;
+    // What is gone within a year was taken, and did not rot.
+    let rot = (1.0 - left) * (days / 365.0).min(1.0);
     let old = |c: [f32; 3], seed: usize| {
         let c = mix(c, GREY, 0.45 + 0.4 * rot);
         shade(mix(c, MOSS, 0.75 * rot * hash(seed, 91)), 0.88)
@@ -238,6 +242,7 @@ impl Ruin {
         Some(Self {
             places: fallen.sleeps.max(1) as usize,
             days: (state.minute.0 - fallen.minute.0) as f32 / MINUTES_PER_DAY as f32,
+            laid: fallen.sleeps <= 0,
         })
     }
 }

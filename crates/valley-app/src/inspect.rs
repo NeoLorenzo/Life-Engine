@@ -253,7 +253,7 @@ impl Scene<'_> {
             }
             Found::Hut(i) => {
                 let hut = self.snap.huts.get(i)?;
-                (hut.wood_kg > 0).then_some(())?;
+                hut.seen().then_some(())?;
                 let way = plan(Vec3::from_array(hut.door_dir)).normalize_or(Vec2::Y);
                 let mid = plan(Vec3::from_array(hut.world_pos));
                 (hut.will().floor(mid, way), hut.will().high())
@@ -685,7 +685,14 @@ impl Scene<'_> {
                     line("Covered", format!("{:.0}%", share * 100.0));
                 }
                 if let Some(ruin) = hut.ruin {
-                    line("Came down", days_ago(ruin.days));
+                    // Sheets laid ready for a shelter are no ruin.
+                    let title = if ruin.laid {
+                        line("Laid here", days_ago(ruin.days));
+                        "Bark for a shelter".to_string()
+                    } else {
+                        line("Came down", days_ago(ruin.days));
+                        format!("Fallen {}", kind_name(hut.tier).to_lowercase())
+                    };
                     line("Poles left", kilos(hut.wood_kg as f32));
                     if hut.whole[0] > 0.0 {
                         line("Bark left", format!("{:.0} m²", hut.bark_m2));
@@ -695,7 +702,7 @@ impl Scene<'_> {
                     }
                     line("Built by", of(hut.builder_id));
                     return Some(Facts {
-                        title: format!("Fallen {}", kind_name(hut.tier).to_lowercase()),
+                        title,
                         short: days_ago(ruin.days),
                         lines,
                     });

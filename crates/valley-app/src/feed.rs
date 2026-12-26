@@ -570,7 +570,9 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::ImprovingAShelter(_)
         | R::GoingHomeToImprove(_)
         | R::MendingAShelter(_)
-        | R::GoingHomeToMend(_) => Icon::Hut,
+        | R::GoingHomeToMend(_)
+        | R::TakingApartAShelter
+        | R::GoingToAnOldShelter => Icon::Hut,
         R::GoingToBuryTheDead
         | R::CarryingTheDead
         | R::DiggingAGrave
@@ -890,6 +892,21 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
                 vec![who(e.forager_id), say(" mended their shelter")],
             )
         },
+        ValleyEvent::TookApart(e) => {
+            let text = match (e.wood.0 > 0, e.bark.0 > 0) {
+                (true, true) => " took poles and bark out of an old shelter",
+                (false, true) => " took the bark off an old shelter",
+                _ => " took poles out of an old shelter",
+            };
+            Told {
+                at: state.huts.get(e.hut_id).map(|h| h.position),
+                ..told(
+                    Icon::Hut,
+                    &[e.forager_id],
+                    vec![who(e.forager_id), say(text)],
+                )
+            }
+        }
         ValleyEvent::Hunt(e) => {
             let (icon, text) = match e.news {
                 // Told when they find it.
@@ -1099,6 +1116,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Clothes(e) => e.minute,
         ValleyEvent::Better(e) => e.minute,
         ValleyEvent::Mended(e) => e.minute,
+        ValleyEvent::TookApart(e) => e.minute,
         ValleyEvent::Buried(e) => e.minute,
         ValleyEvent::Hunt(e) => e.minute,
         ValleyEvent::Eggs(e) => e.minute,

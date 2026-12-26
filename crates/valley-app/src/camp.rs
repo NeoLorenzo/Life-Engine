@@ -752,7 +752,7 @@ impl Camps {
             self.home_of.insert(p.id, home);
         }
         self.shelters.clear();
-        for (i, h) in snap.huts.iter().enumerate().filter(|(_, h)| h.wood_kg > 0) {
+        for (i, h) in snap.huts.iter().enumerate().filter(|(_, h)| h.seen()) {
             let mid = plan(Vec3::from_array(h.world_pos));
             let way = plan(Vec3::from_array(h.door_dir)).normalize_or(Vec2::Y);
             let will = h.will();
