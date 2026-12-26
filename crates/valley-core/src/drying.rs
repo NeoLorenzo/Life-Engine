@@ -3,6 +3,7 @@
 use crate::config::ValleyConfig;
 use crate::cooking::{Structure, burns_for};
 use crate::cord::lose_ties;
+use crate::damp::wet_food;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::food::{FoodKind, FoodLot, add_lots, raw_kcal, take_oldest};
 use crate::forager::at_hearth;
@@ -180,7 +181,7 @@ pub(crate) fn dry_racks(state: &mut ValleyState, minute: Minute) {
     }
 }
 
-/// Stored food lost in a night to damp and mice, the oldest first.
+/// Stored food lost in a night to damp, rain and mice, the oldest first.
 pub(crate) fn lose_to_the_ground(state: &mut ValleyState, id: usize, minute: Minute) -> i64 {
     let person = &mut state.foragers[id];
     if person.store.is_empty() {
@@ -191,7 +192,7 @@ pub(crate) fn lose_to_the_ground(state: &mut ValleyState, id: usize, minute: Min
     let kcal = store_kcal(&person.store);
     let beside = kcal * ground_per_mille(&state.config, tier, &person.store) / 1_000;
     let lost = (kcal - beside) * share(tier.loss(&state.config)) / MILLION
-        + beside * share(state.config.ground_loss_per_mille) / MILLION;
+        + (beside + wet_food(person)) * share(state.config.ground_loss_per_mille) / MILLION;
     if lost > 0 {
         person.store = take_oldest(&person.store, lost).rest;
     }

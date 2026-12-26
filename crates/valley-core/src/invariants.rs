@@ -569,6 +569,15 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
                 format!("person {} negative carried material", person.id),
             ));
         }
+        if !(0..=1_000).contains(&person.bed_wet)
+            || person.kept.amounts().iter().any(|&amount| amount < 0)
+            || person.skins.inside > person.skins.drying.len()
+        {
+            violations.push(InvariantViolation::new(
+                InvariantKind::StructuralBounds,
+                format!("person {} has a wrong count of what is wet", person.id),
+            ));
+        }
         let home = &state.foragers[person.household];
         if person.alive
             && home.id != person.id

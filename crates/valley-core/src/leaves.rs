@@ -115,10 +115,13 @@ fn bed_of(state: &ValleyState, id: usize) -> Kg {
     leaves_in(owner, state.foragers[id].hearth) + owner.skins.as_leaves(&state.config)
 }
 
-/// The bed `id` has at home, against a whole one, in per mille.
+/// The bed `id` has at home, against a whole one, in per mille. A soaked one keeps in half the
+/// warmth.
 pub(crate) fn bed_share(state: &ValleyState, id: usize) -> i64 {
     let whole = i64::from(state.config.bed_leaves.0).max(1);
-    (i64::from(bed_of(state, id).0) * 1_000 / whole).min(1_000)
+    let dry = (i64::from(bed_of(state, id).0) * 1_000 / whole).min(1_000);
+    let wet = i64::from(state.foragers[bed_owner(state, id)].bed_wet);
+    dry * (2_000 - wet) / 2_000
 }
 
 fn leaves_in(owner: &Forager, hearth: PointCm) -> Kg {
@@ -378,6 +381,9 @@ pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
         let pile = match place {
             LeafPlace::Bed(who) => {
                 let hearth = state.foragers[who].hearth;
+                if state.foragers[who].bed.at != hearth {
+                    state.foragers[who].bed_wet = 0;
+                }
                 let bed = &mut state.foragers[who].bed;
                 if bed.at != hearth {
                     state.totals.rotted_leaves += i64::from(bed.leaves.0);
