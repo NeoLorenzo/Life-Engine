@@ -201,3 +201,17 @@ Opened and read, unless it says otherwise.
 11. McGrosky and others, water turnover among Daasanach herders. https://par.nsf.gov/servlets/purl/10552752
 
 **Looked for and not found:** hours to make a bark bucket or a burnt-out bowl; litres and lifetime of a bark bucket; litres a forager camp fetched and how often; leaking and freezing of bark vessels; how often foragers used dishes. That Hadza camps are normally within a mile of water, and seldom more than three or four, I saw only in a search result and could not open; nothing here rests on it.
+
+## As built, 2026-12-26
+
+The owner took all three recommendations. Where the plan left something open, the simplest reading was taken:
+
+- **What counts as walked for water.** Every minute of a walk made only for water, there and back, by day or night, ill or well, with a child or without. Being ill or lying thirsty has no price of its own, because nobody in the valley weighs hardship against minutes. Someone else who goes for the same household counts their own walks, not those of the others.
+- **How much a bucket saves.** Of its four litres, what the carrier would have drunk anyway saves no walk, so only the rest counts.
+- **Most households make one.** The task expected few, because homes stand so near the water. But the work is an hour in 60 days, so a little more than a minute saved a day is enough.
+- **A grown-up who gives a small child water** is written down as the giver, but it takes none of their time, and they are not drawn holding it out.
+- **Others in camp drink all they want or nothing.** If the owners cannot spare that much, they go to the shore.
+- **Water left behind** when a camp moves is counted as spilled in the next hour.
+- **Ice** is looked at every hour with the rest of the camp, not at midnight.
+
+What it did in a year is in [CALIBRATION.md](CALIBRATION.md). By this plan's own list it works: people walk less for water than before, and nearly all they carry home is drunk. Whether anybody went hungry to fill a bucket was not looked at.

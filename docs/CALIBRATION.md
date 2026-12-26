@@ -1731,3 +1731,22 @@ and deals.
 Each wake-up is quicker too (4,700 to 4,800 a second before, 5,600 to 6,200 after), as an evening's estimates are now kept. The histories differ.
 At the end of that run 273,000 kcal were stored against 535,000 before, with the same 42 alive; why was not looked at.
 
+## The bark bucket
+
+One year of 90 days on seeds 1 to 4 (`crates/valley-cli/examples/to_water.rs`), before this step and after it. Nothing was tuned to these.
+
+| | Seed 1 | Seed 2 | Seed 3 | Seed 4 |
+| --- | --- | --- | --- | --- |
+| Buckets made | 65 | 64 | 62 | 58 |
+| Days a household had one | 86% | 83% | 83% | 87% |
+| Times one was filled | 1,147 | 1,144 | 1,141 | 1,119 |
+| Litres poured in, drunk from, spilled | 4,588, 4,425, 145 | 4,576, 4,393, 145 | 4,564, 4,412, 131 | 4,472, 4,313, 137 |
+| Drinks at a shore, before and after | 13,989, 10,470 | 14,601, 9,761 | 14,447, 9,404 | 14,965, 10,072 |
+| Minutes a grown-up walks to water a day, before and after | 6, 3 | 7, 2 | 6, 3 | 6, 2 |
+| Litres drunk in all, before and after | 10,480, 10,868 | 10,603, 10,385 | 10,404, 10,117 | 10,757, 10,329 |
+
+The walk to the water counts with the bucket or without it. The way home with a full one is not in these minutes. The lives go differently once there are buckets, so the last row is not the same people doing the same things.
+
+**Most households have one, more than was expected.** An hour of work over 60 days is paid back by a little more than a minute saved a day, and people walked more than that. Nobody gets a bonus for it.
+
+Speed over 90 days (`valley-cli bench --days 90`), taken by turns: 327 and 328 ms a simulated day before, 303 and 296 after. It was not worked out where the gain comes from; the people also lived differently.
