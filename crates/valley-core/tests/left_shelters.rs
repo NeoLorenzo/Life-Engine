@@ -45,7 +45,7 @@ fn took_apart(events: &[ValleyEvent]) -> Vec<TookApartEvent> {
 
 #[test]
 fn a_camp_is_founded_at_a_shelter_that_is_nearly_done() {
-    let mut s = met_away_from_a_frame(3_000, 38);
+    let mut s = met_away_from_a_frame(3_000, 22);
     let frame = s.huts[0].position;
     let events = run(&mut s, 5);
     assert_eq!(founded(&events), 1);
@@ -61,7 +61,7 @@ fn a_camp_is_founded_at_a_shelter_that_is_nearly_done() {
 
 #[test]
 fn a_frame_kept_as_home_is_finished() {
-    let mut s = met_away_from_a_frame(3_000, 38);
+    let mut s = met_away_from_a_frame(3_000, 22);
     days(&mut s, 2);
     assert_eq!(hut_over(&s, 0), Some(0), "{:?}", s.huts);
     assert!(s.huts[0].sleeps > 0);

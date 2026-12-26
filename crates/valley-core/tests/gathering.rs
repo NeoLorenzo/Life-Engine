@@ -157,8 +157,10 @@ fn a_fisher_called_away_keeps_what_they_had_landed_by_then() {
                 continue;
             }
             let (start, end) = (task.start_minute, task.end_minute);
+            // No more than there is in the water.
+            let fish = catches(state, p.id);
             let landed = |by: Minute| {
-                landings(&state.config, p.id, task.production_per_hour, start, by)
+                (fish.iter().filter(|fish| fish.minute <= by))
                     .map(|fish| i64::from(fish.kcal.0))
                     .sum::<i64>()
             };
