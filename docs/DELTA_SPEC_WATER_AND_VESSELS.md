@@ -160,7 +160,7 @@ First count on today's code, then again after: seeds 1 to 12 for ten years, as f
 | --- | --- |
 | Deaths by thirst, and whether the child lay at home or away | Fewer at home; away unchanged |
 | Minutes walked for water a person a day | Fewer |
-| How far camps lie from water | Not known today. Count this first: if nearly all stand at the shore, the bucket will matter little |
+| How far camps lie from water | Counted on 2026-12-26 with `examples/to_water.rs`, seeds 1 to 4 for two years: half the homes lie within 9 to 21 m of the nearest shore their people know, nine in ten within 35 to 85 m, the furthest 146 m, in a straight line. Grown people spend about 5 minutes a day walking to a drink, the way back not counted. Nobody died of thirst in those runs. So the bucket will save little walking while camps lie where they do now |
 | Trips with the bucket, and litres a person a day | No figure for foragers found. Herders in northern Kenya turned over about 7.5 litres each a day, all uses of the body included (measured) [11] |
 | Who fetches | Mostly those with small children, by itself |
 | Households without a bucket in winter | Some |
