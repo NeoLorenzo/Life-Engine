@@ -1106,10 +1106,16 @@ mod tests {
                     }
                     TaskKind::Tidy => {
                         assert_eq!(shown.sticks, p.carrying.sticks, "{what}");
-                        let of = |s: &LiveSnapshot| {
+                        let goods = |s: &LiveSnapshot| {
                             let keeper = s.persons.iter().find(|o| o.id == p.household);
-                            keeper.expect("the keeper").goods.stacked_kg
+                            let goods = &keeper.expect("the keeper").goods;
+                            (goods.stacked_kg, goods.stacked_kg + goods.loose_kg)
                         };
+                        // Stacking keeps all the wood. Otherwise a fire took some that minute too.
+                        if goods(after).1 < goods(before).1 {
+                            continue;
+                        }
+                        let of = |s: &LiveSnapshot| goods(s).0;
                         let now = works.goods.get(&p.household).map(|g| g.stacked_kg);
                         assert_eq!(now.unwrap_or(of(before)), of(after), "{what}");
                     }
