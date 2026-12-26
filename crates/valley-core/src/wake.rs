@@ -333,6 +333,7 @@ fn schedule_task(
     state: &mut ValleyState,
     id: usize,
     minute: Minute,
+    children: &mut Vec<usize>,
     workspace: &mut ValleyWorkspace,
 ) -> Vec<ValleyEvent> {
     let record = state.record_events;
@@ -351,6 +352,9 @@ fn schedule_task(
         && let Some(out) = ashore(state, id)
     {
         choice = out;
+    }
+    if choice.reason == ActionReason::FetchingAChild && at_hearth(&state.foragers[id]) {
+        stay_home(state, id, choice.target, children);
     }
     if choice.promote_spare_axe
         && state.foragers[id].axe.is_none()
@@ -2947,19 +2951,16 @@ fn carry_and_schedule(
     minute: Minute,
     workspace: &mut ValleyWorkspace,
 ) -> Vec<ValleyEvent> {
-    let children = carried_by(state, id, minute);
-    let total_child_kg: i32 = children
-        .iter()
-        .map(|&cid| state.foragers[cid].nature.weight_kg.0)
-        .sum();
-    state.foragers[id].child_kg = Kg(total_child_kg);
-    let mut started = schedule_task(state, id, minute, workspace);
+    let mut children = carried_by(state, id, minute);
+    state.foragers[id].child_kg = weight_of(state, &children);
+    let mut started = schedule_task(state, id, minute, &mut children, workspace);
+    let child_kg = state.foragers[id].child_kg;
     if !children.is_empty()
         && let Some(task) = state.foragers[id].task.as_mut()
         && task.kind == TaskKind::Walk
     {
         task.carried_ids = children.clone();
-        task.child_kg = Some(Kg(total_child_kg));
+        task.child_kg = Some(child_kg);
         let carried_ids = task.carried_ids.clone();
         for ev in &mut started {
             if let ValleyEvent::TaskStart(ts) = ev
@@ -2967,7 +2968,7 @@ fn carry_and_schedule(
                 && ts.minute == minute
             {
                 ts.task.carried_ids = carried_ids.clone();
-                ts.task.child_kg = Some(Kg(total_child_kg));
+                ts.task.child_kg = Some(child_kg);
             }
         }
         for child_id in children {
@@ -2977,6 +2978,31 @@ fn carry_and_schedule(
     started
 }
 
+fn weight_of(state: &ValleyState, children: &[usize]) -> Kg {
+    let kg = |&c: &usize| state.foragers[c].nature.weight_kg.0;
+    Kg(children.iter().map(kg).sum())
+}
+
+/// Of `children`, whom `id` has with them at home, those stay there who would leave no arms free for
+/// the one lying at `target`.
+fn stay_home(
+    state: &mut ValleyState,
+    id: usize,
+    target: Option<PointCm>,
+    children: &mut Vec<usize>,
+) {
+    let lies_there = |c: &&Forager| {
+        Some(c.position) == target && c.alive && !can_walk(&state.config, c) && c.id != id
+    };
+    let fetched = (state.foragers.iter().filter(lies_there))
+        .map(|c| c.nature.weight_kg.0)
+        .max();
+    let most = state.foragers[id].nature.load_capacity_kg.0 - fetched.unwrap_or(0);
+    while weight_of(state, children).0 > most && children.pop().is_some() {}
+    state.foragers[id].child_kg = weight_of(state, children);
+}
+
+/// The children `id` takes along, as many as they can lift: the thirstiest first.
 fn carried_by(state: &ValleyState, id: usize, minute: Minute) -> Vec<usize> {
     let person = &state.foragers[id];
     if !can_walk(&state.config, person) {
@@ -2988,11 +3014,19 @@ fn carried_by(state: &ValleyState, id: usize, minute: Minute) -> Vec<usize> {
     let mut kg = 0i32;
     // Those who cannot walk at all come before those who could go round by themselves.
     let small = |walks: bool| {
-        let of = move |c: &&Forager| can_walk(&state.config, c) == walks;
-        state.foragers.iter().filter(of)
+        let of = move |c: &&Forager| {
+            c.alive && is_carried(&state.config, c) && can_walk(&state.config, c) == walks
+        };
+        let mut of: Vec<&Forager> = state.foragers.iter().filter(of).collect();
+        of.sort_by_key(|c| -(c.water_deficit_ml.0 / c.nature.weight_kg.0.max(1)));
+        of
     };
-    for child in small(false).chain(small(true).filter(|_| person.on_the_move)) {
-        if !child.alive || child.id == id || !is_carried(&state.config, child) {
+    let mut all = small(false);
+    if person.on_the_move {
+        all.extend(small(true));
+    }
+    for child in all {
+        if child.id == id {
             continue;
         }
         let at = position_at_map(

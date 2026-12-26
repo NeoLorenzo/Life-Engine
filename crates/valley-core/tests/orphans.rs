@@ -769,3 +769,81 @@ fn a_small_child_whose_parents_die_in_camp_is_alive_five_days_later() {
         assert!(driest < 1_000);
     }
 }
+
+#[test]
+fn someone_with_more_small_children_than_they_can_lift_sees_to_all_of_them() {
+    // Whether all of them are out in the field, away from home.
+    for afield in [false, true] {
+        let mut s = camp_on(ValleyConfig::default().skilled(), 3);
+        let children: Vec<usize> = (0..3).map(|_| child_of(&mut s, 0, 2_600)).collect();
+        parents_die(&mut s);
+        for bank in s.nav.access_banks.clone() {
+            let memory = &mut s.foragers[2].memory;
+            memory.known_banks.learn_in(&s.nav, bank);
+        }
+        let out = out_of_sight(&s);
+        let place = if afield { out } else { s.foragers[2].hearth };
+        for &child in &children {
+            let of = &mut s.foragers[child];
+            assert!(!can_walk(&s.config, of));
+            (of.raised_by, of.position) = (Some(2), place);
+        }
+        s.foragers[2].position = place;
+        let kg = |id: usize| s.foragers[id].nature.weight_kg.0;
+        let all: i32 = children.iter().map(|&c| kg(c)).sum();
+        let most = s.foragers[2].nature.load_capacity_kg.0;
+        assert!(all > most && all - kg(children[0]) <= most, "{all} {most}");
+        for id in 2..s.foragers.len() {
+            wake(&mut s, id);
+        }
+        for hour in 0..3 * 24 {
+            minutes(&mut s, 60);
+            for &child in &children {
+                let c = &s.foragers[child];
+                let lacks = c.water_deficit_ml;
+                let case = format!("afield {afield}, hour {hour}, {child} lacks {lacks:?}");
+                assert!(c.alive, "{case}");
+            }
+        }
+        if afield {
+            // Everybody has been brought home.
+            for &child in &children {
+                assert!(
+                    distance(s.foragers[child].position, out).0 > 2_000,
+                    "{child}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_neighbour_notices_a_small_child_who_has_long_been_left_without_water() {
+    // How far the child's thirst has gone, whether anybody is near, and whether they are taken in.
+    for (urgent, near, found) in [
+        (true, true, true),
+        (false, true, false),
+        (true, false, false),
+    ] {
+        let mut s = camp(3);
+        let child = child_of(&mut s, 0, 1_500);
+        let at = out_of_sight(&s);
+        for parent in [0, 1] {
+            dies(&mut s, parent, at, &[]);
+        }
+        s.foragers[2].nature.give_goodwill_per_mille = PerMille(3_000);
+        let limits = s.foragers[child].nature.thirst_thresholds;
+        let lacks = if urgent {
+            limits.urgent
+        } else {
+            limits.thirsty
+        };
+        s.foragers[child].water_deficit_ml = lacks;
+        s.foragers[child].thirsty = true;
+        beside(&mut s, child, if near { &[2] } else { &[] });
+        wake(&mut s, child);
+        minutes(&mut s, 1);
+        let case = format!("urgent {urgent}, near {near}");
+        assert_eq!(s.foragers[child].raised_by.is_some(), found, "{case}");
+    }
+}

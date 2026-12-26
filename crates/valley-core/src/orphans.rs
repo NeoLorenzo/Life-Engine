@@ -36,6 +36,13 @@ fn knows_of_loss(state: &ValleyState, id: usize, child: &Forager) -> bool {
     (parents.into_iter().flatten()).all(|parent| knows_dead(state, id, parent))
 }
 
+/// Whether anybody near `child` can tell that nobody looks after them: too small to walk, they have
+/// cried for water so long that whoever went away and left them is not coming back.
+fn cries(state: &ValleyState, child: &Forager) -> bool {
+    !can_walk(&state.config, child)
+        && child.water_deficit_ml >= child.nature.thirst_thresholds.urgent
+}
+
 /// Whether `a` and `b` are within talking distance now.
 fn within_talk(state: &ValleyState, a: &Forager, b: &Forager, minute: Minute) -> bool {
     let at = |p: &Forager| position_at_map(&state.route_paths, p.position, p.task.as_ref(), minute);
@@ -177,7 +184,8 @@ fn moves_in(
 
 /// A child whom nobody raises asks the grown-ups within talking distance, one by one, with the
 /// brothers and sisters who are there and then for themselves. One too small to walk asks by being
-/// there, and only whoever knows of the death understands. Returns whether somebody said yes.
+/// there, and only whoever knows of the death understands, or hears them cry. Returns whether
+/// somebody said yes.
 pub(crate) fn ask_to_be_raised(
     state: &mut ValleyState,
     id: usize,
@@ -209,8 +217,10 @@ pub(crate) fn ask_to_be_raised(
         })
     };
     let told: Vec<bool> = together.iter().map(|&c| told(c)).collect();
-    let knows =
-        |host: usize, i: usize| told[i] || knows_of_loss(state, host, &state.foragers[together[i]]);
+    let knows = |host: usize, i: usize| {
+        let child = &state.foragers[together[i]];
+        told[i] || cries(state, child) || knows_of_loss(state, host, child)
+    };
     let mut hosts: Vec<usize> = near
         .iter()
         .copied()

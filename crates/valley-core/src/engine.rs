@@ -1269,7 +1269,8 @@ impl ValleyState {
 
     /// A motherless child whom `id` carries, or would take in, and must see to: one left somewhere
     /// out of reach to fetch (`false`), or one within reach who needs water (`true`). A living mother
-    /// keeps her children by her and gives them milk.
+    /// keeps her children by her and gives them milk. Whoever has their arms too full to lift the one
+    /// they fetch brings the others home first.
     fn child_errand(&self, id: usize, minute: Minute) -> Option<(PointCm, bool)> {
         let person = &self.foragers[id];
         let talk = i64::from(self.config.talk_radius_cm.0);
@@ -1288,7 +1289,14 @@ impl ValleyState {
                 // Water is no use to a baby that lives on milk.
                 let thirsty = c.thirsty && !milk_only(&self.config, c, minute);
                 let wanted = thirsty || (!near && c.position != person.hearth);
-                wanted.then_some((c.position, near))
+                let kg = person.child_kg.0 + c.nature.weight_kg.0;
+                let full = !near && kg > person.nature.load_capacity_kg.0;
+                let at = if full && person.position != person.hearth {
+                    person.hearth
+                } else {
+                    c.position
+                };
+                wanted.then_some((at, near))
             })
     }
 
