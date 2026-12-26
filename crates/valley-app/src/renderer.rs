@@ -6214,6 +6214,95 @@ mod tests {
         println!("never seen: {missed:?}");
     }
 
+    /// Each kind of tree from beside its foot, from 12 m, from 30 m and from 160 m, one under another
+    /// on one sheet for each season, saved as `target/pictures/trees-*.png`. The last row is a
+    /// broadleaf of which some leaves are picked.
+    /// `cargo test --release -p valley-app tree_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn tree_pictures() {
+        use crate::plants::PlantKind;
+        use valley_core::places::TreeKind;
+        let settings = RunSettings {
+            world_km: 2,
+            founders: 2,
+            ..RunSettings::default()
+        };
+        let cfg = settings.to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        state.record_events = false;
+        let bed = take_bed(&mut state);
+        let mut workspace = ValleyWorkspace::for_valley(&state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        // Of each kind the one with the most room round it.
+        let trees: Vec<(usize, TreeKind, Vec3)> = (0..state.layout.places.plant_x.len())
+            .filter_map(|i| Some((i, world.plants.get(i)?)))
+            .filter(|(_, p)| p.kind == PlantKind::Tree && p.pos.x.abs().max(p.pos.z.abs()) < 700.0)
+            .map(|(i, p)| (i, p.tree, p.pos))
+            .collect();
+        let room = |tree: &(usize, TreeKind, Vec3)| {
+            let others = trees.iter().filter(|t| t.0 != tree.0);
+            others
+                .map(|t| t.2.distance(tree.2))
+                .fold(f32::MAX, f32::min)
+        };
+        let of = |kind| {
+            let some = trees.iter().filter(|t| t.1 == kind).take(400);
+            let mut some: Vec<_> = some.map(|t| (room(t), *t)).collect();
+            some.sort_by(|a, b| b.0.total_cmp(&a.0));
+            some
+        };
+        let broad = of(TreeKind::Broadleaf);
+        let rows = [
+            (broad[0].1, false),
+            (of(TreeKind::Birch)[0].1, false),
+            (of(TreeKind::Pine)[0].1, false),
+            (broad[1].1, true),
+        ];
+        let mut studio = Studio::new(&mut world);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
+        std::fs::create_dir_all(&dir).expect("folder");
+        for (name, day) in [("summer", 1), ("autumn", 18), ("winter", 40)] {
+            let noon = Minute(day * 1_440 + 12 * 60);
+            advance_valley_with_cache(&mut state, noon, &mut workspace);
+            let snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            let (w, h) = (WIDTH / 2, HEIGHT / 2);
+            let mut sheet = image::RgbaImage::new(4 * w, rows.len() as u32 * h);
+            for (row, &((tree, _, at), picked)) in rows.iter().enumerate() {
+                if picked {
+                    world.plants.set_state(tree, PlantState::Picked(45));
+                }
+                for (column, (distance, up, pitch)) in [
+                    (5.5, 1.9, 0.12),
+                    (13.0, 5.0, 0.05),
+                    (30.0, 5.0, 0.15),
+                    (160.0, 5.0, 0.3),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let mut camera = Camera::for_valley(world.valley_size_m, world.mean_height_m);
+                    camera.target = at + Vec3::Y * up;
+                    (camera.distance, camera.pitch, camera.yaw) = (distance, pitch, 0.6);
+                    studio.frame(&mut world, &snap, &camera, 0.0);
+                    let all = studio.picture();
+                    let all = image::RgbaImage::from_raw(WIDTH, HEIGHT, all).expect("picture");
+                    let small = image::imageops::thumbnail(&all, w, h);
+                    let (x, y) = (column as u32 * w, row as u32 * h);
+                    image::imageops::replace(&mut sheet, &small, x.into(), y.into());
+                }
+            }
+            let path = dir.join(format!("trees-{name}.png"));
+            sheet.save(path).expect("saved");
+        }
+    }
+
     /// The water's edge on a big lake, a small one and a river, near and far, at noon and in low sun,
     /// saved as `target/water/*.png` with strips of the movement, and what each view costs.
     /// `WATER_OUT` names another folder, `WATER_PICTURES=0` only takes the times.

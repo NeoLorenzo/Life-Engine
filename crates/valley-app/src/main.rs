@@ -23,6 +23,7 @@ mod goods;
 mod graves;
 mod grip;
 mod ground;
+mod groups;
 mod hares;
 mod hunt;
 mod icons;
@@ -93,7 +94,7 @@ struct Cli {
     #[arg(long)]
     hour: Option<u32>,
     /// Optional panel to open at startup (`macro`, `food`, `people`, `work`, `skills`, `inventions`,
-    /// `person`, `story` or `dead`).
+    /// `person`, `story`, `dead` or `groups`).
     #[arg(long)]
     open_panel: Option<String>,
     /// Analytics pane height for `--screenshot`.
@@ -112,6 +113,10 @@ struct Cli {
     /// Whose story to open with `--open-panel story`, by the number they are shown with.
     #[arg(long, default_value_t = 1)]
     person: usize,
+    /// The group to choose with `--open-panel groups`, by the number it is shown with, or 0 for
+    /// those who live in none.
+    #[arg(long)]
+    group: Option<usize>,
     /// Camera distance in metres for `--screenshot`.
     #[arg(long)]
     distance: Option<f32>,
@@ -172,6 +177,7 @@ fn main() -> eframe::Result<()> {
         Some("person") => InitialPanel::Person,
         Some("story") => InitialPanel::Story,
         Some("dead") => InitialPanel::Dead,
+        Some("groups") => InitialPanel::Groups,
         _ => InitialPanel::None,
     };
 
@@ -193,6 +199,7 @@ fn main() -> eframe::Result<()> {
         camp_closeup: cli.camp_closeup,
         watch: cli.watch,
         person: cli.person.saturating_sub(1),
+        group: cli.group.map(|n| n.checked_sub(1)),
         distance: cli.distance,
         pitch: cli.pitch,
         play_frames: cli.play_frames,

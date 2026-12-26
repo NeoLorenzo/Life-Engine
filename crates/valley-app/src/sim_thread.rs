@@ -13,6 +13,7 @@ use valley_core::engine::{
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
 use crate::feed::{News, Reporter};
+use crate::groups::{GroupTold, tell};
 use crate::plants::PlantsSeen;
 use crate::settings::RunSettings;
 use crate::snapshot::{
@@ -53,6 +54,7 @@ pub enum SimMessage {
     Snapshot(Box<LiveSnapshot>),
     News(Vec<News>),
     Story(Story),
+    Groups(Vec<GroupTold>),
     FastForwardDone(Box<LiveSnapshot>),
     Error(String),
 }
@@ -128,6 +130,10 @@ impl ActiveSim {
         }
     }
 
+    fn send_groups(&self, msg_tx: &Sender<SimMessage>) {
+        let _ = msg_tx.send(SimMessage::Groups(tell(&self.state, &self.stories)));
+    }
+
     /// Goes on for `minutes`, or as far as it gets in one slice of time, so that pictures and
     /// buttons do not wait for a whole day.
     fn advance_a_slice(&mut self, minutes: i64) {
@@ -186,11 +192,12 @@ fn load_run(
                 &mut active.history,
                 &mut active.plants_seen,
             );
-            *sim_slot = Some(active);
             let _ = msg_tx.send(SimMessage::WorldReady {
                 world: Box::new(world),
                 snapshot: Box::new(snap),
             });
+            active.send_groups(msg_tx);
+            *sim_slot = Some(active);
         }
         Err(err) => {
             let _ = msg_tx.send(SimMessage::Error(err));
@@ -353,6 +360,7 @@ fn sim_worker_loop(
             );
             let _ = msg_tx.send(SimMessage::News(active.reporter.take()));
             active.send_story(asked, &msg_tx);
+            active.send_groups(&msg_tx);
             let _ = msg_tx.send(SimMessage::FastForwardDone(Box::new(snap)));
             last_tick = Instant::now();
             last_emit = Instant::now();
@@ -406,6 +414,7 @@ fn sim_worker_loop(
             // Nobody reads a story again thirty times a second.
             if emit_now || last_story.elapsed() >= Duration::from_millis(250) {
                 active.send_story(asked, &msg_tx);
+                active.send_groups(&msg_tx);
                 last_story = Instant::now();
             }
             let _ = msg_tx.send(SimMessage::Snapshot(Box::new(snap)));

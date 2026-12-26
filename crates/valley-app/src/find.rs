@@ -346,7 +346,7 @@ fn in_the_way(
     // Its height, how wide it is below and from which height on it is wide.
     let (high, stem, crown, wide) = match kind {
         PlantKind::Tree if matches!(state, PlantState::Felled { .. }) => return 0.0,
-        PlantKind::Tree => (13.0, 0.35, 3.6, 3.6),
+        PlantKind::Tree => (13.0, 0.35, 2.2, 3.6),
         PlantKind::Hazel => (3.0, 1.3, 0.0, 1.5),
         PlantKind::Berry => (0.5, 0.7, 0.0, 0.7),
         PlantKind::Burdock => (0.8, 0.5, 0.0, 0.5),
@@ -471,6 +471,19 @@ impl Finder {
         (self.kind, self.from, self.seen) = (Some(kind), from, seen);
         self.seen.push(thing);
         self.rows_at = f64::NEG_INFINITY;
+        self.set_out(shown, kind, (thing, at), camera);
+        Some(thing)
+    }
+
+    /// Goes to this one, if it is still there.
+    pub fn go_to(&mut self, shown: &Shown<'_>, kind: Kind, thing: Found, camera: &Camera) {
+        if let Some(at) = shown.place(thing) {
+            self.set_out(shown, kind, (thing, at), camera);
+        }
+    }
+
+    fn set_out(&mut self, shown: &Shown<'_>, kind: Kind, to: (Found, Vec2), camera: &Camera) {
+        let (thing, at) = to;
         let (distance, _, lift) = kind.view();
         let world = shown.scene.world;
         let floor = Ground::new(&world.nav.mesh, world.half_cm).height(at.x, at.y);
@@ -489,7 +502,6 @@ impl Finder {
             held: None,
             left: *camera,
         });
-        Some(thing)
     }
 
     /// How many of the active kind were visited.
