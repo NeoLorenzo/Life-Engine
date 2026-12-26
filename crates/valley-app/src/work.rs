@@ -19,6 +19,7 @@ use valley_core::units::Cm;
 use valley_core::units::Kcal;
 use valley_core::units::PointCm;
 use valley_core::view::PlaceKind;
+use valley_core::weapons::Craft;
 use valley_core::wild_foods::food_of;
 
 use crate::bucket::Held;
@@ -28,7 +29,7 @@ use crate::fibre::cut_spot;
 use crate::flora;
 use crate::goods::{Flesh, hung_at, loose_at};
 use crate::ground::Ground;
-use crate::people::{Act, BERRY_M, Carrying, NUT_M, PICK_M, Peel, thrust_at};
+use crate::people::{Act, BERRY_M, Carrying, NUT_M, PICK_M, Peel, Reach, thrust_at};
 use crate::plants::{PlantKind, PlantState, most_on, on_plan, picked, stock};
 use crate::snapshot::{LiveSnapshot, PersonSnap, StaticWorld};
 use crate::wild;
@@ -59,6 +60,9 @@ pub struct Work {
     pub kg: f32,
     /// What is hung, one after the other.
     pub hangs: Vec<Piece>,
+    /// What they shape, the share of it done when they began, and what a minute adds.
+    pub craft: Option<Craft>,
+    pub made: [f32; 2],
 }
 
 impl Work {
@@ -108,6 +112,15 @@ impl Work {
                 full_bed: config.bed_leaves.0,
                 ..work
             },
+            TaskKind::Shape => {
+                let craft = Craft::of(task.reason)?;
+                let all = craft.minutes(config).max(1) as f32;
+                Self {
+                    craft: Some(craft),
+                    made: [p.weapons.worked[craft as usize] as f32 / all, 1.0 / all],
+                    ..work
+                }
+            }
             TaskKind::Throw | TaskKind::Butcher => work,
             kind => {
                 let takes = task_takes(state, p.id);
@@ -190,12 +203,15 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         low: matches!(
             goods.building,
             Some((Structure::Floor | Structure::Crib, _))
-        ) || doing(ActionReason::DiggingAGrave)
-            || doing(ActionReason::CoveringTheDead),
+        ),
         body: state.dead.iter().any(|d| d.carrier == Some(p.id)),
         antler: doing(ActionReason::DiggingAGrave)
             && p.hunting.bag.antlers + p.hunting.kept.antlers > 0,
-        high: false,
+        craft: None,
+        made: 0.0,
+        works_at: None,
+        digs: doing(ActionReason::DiggingAGrave) || doing(ActionReason::CoveringTheDead),
+        child: false,
         fallen: false,
         axe: p.axe.is_some(),
         spear: p.spear.is_some(),
@@ -456,10 +472,21 @@ impl Works {
             Some(TaskKind::Butcher) => doing.stand = butchering_at(snap, p),
             Some(TaskKind::Strip) => self.cut_fibre(world, snap, p, share, &mut doing),
             Some(TaskKind::Build) => {
-                if let Some((at, face, high)) = camps.frame_spot(p) {
-                    doing.with.high = high;
-                    doing.stand = Some((at, face));
+                if let Some(grip) = camps.builds_at(p) {
+                    doing.with.works_at = Some(Reach::of(&grip, p.height_cm as f32 / 170.0));
+                    doing.stand = Some((grip.stand, grip.face));
                 }
+            }
+            Some(TaskKind::Shape) => {
+                let [before, a_minute] = work.made;
+                let made = before + a_minute * (minute - work.start as f64) as f32;
+                // One after the other, in a task that makes several.
+                doing.with.craft = work.craft;
+                doing.with.made = if made > 1.0 {
+                    made.fract()
+                } else {
+                    made.max(0.0)
+                };
             }
             Some(TaskKind::Twist) => {
                 doing.with.twisted_m = work.kg * share as f32;
@@ -1111,10 +1138,16 @@ mod tests {
                     }
                     TaskKind::Tidy => {
                         assert_eq!(shown.sticks, p.carrying.sticks, "{what}");
-                        let of = |s: &LiveSnapshot| {
+                        let goods = |s: &LiveSnapshot| {
                             let keeper = s.persons.iter().find(|o| o.id == p.household);
-                            keeper.expect("the keeper").goods.stacked_kg
+                            let goods = &keeper.expect("the keeper").goods;
+                            (goods.stacked_kg, goods.stacked_kg + goods.loose_kg)
                         };
+                        // Stacking keeps all the wood. Otherwise a fire took some that minute too.
+                        if goods(after).1 < goods(before).1 {
+                            continue;
+                        }
+                        let of = |s: &LiveSnapshot| goods(s).0;
                         let now = works.goods.get(&p.household).map(|g| g.stacked_kg);
                         assert_eq!(now.unwrap_or(of(before)), of(after), "{what}");
                     }

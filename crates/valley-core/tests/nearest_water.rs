@@ -10,9 +10,10 @@ use valley_core::routes::cached_height;
 use valley_core::tasks::ActionReason;
 use valley_core::units::{Cm, Minute, PointCm};
 
-/// The share of its fish that `person` thinks is left in a water, per mille. Untried water has all.
-fn fish_left(person: &Forager, body: i32) -> i64 {
-    person.fish_memory.get(&body).map_or(1_000, |m| {
+/// The share of its fish that `person` thinks is left in a water, per mille. They doubt untried water.
+fn fish_left(config: &ValleyConfig, person: &Forager, body: i32) -> i64 {
+    let untried = i64::from(person.expected_share(config).0);
+    person.fish_memory.get(&body).map_or(untried, |m| {
         i64::from(m.stock) * 1_000 / i64::from(m.capacity.max(1))
     })
 }
@@ -58,7 +59,7 @@ fn walks(reasons: &[ActionReason], until: i64) -> Vec<(i32, i32)> {
                 continue;
             };
             let fishing = task.reason != ActionReason::SeekingWater;
-            let least = fish_left(person, chosen);
+            let least = fish_left(&state.config, person, chosen);
             let mut heights = BTreeMap::new();
             let mut height = |at| cached_height(&state.nav.mesh, at, &mut heights);
             let start = height(from);
@@ -68,7 +69,7 @@ fn walks(reasons: &[ActionReason], until: i64) -> Vec<(i32, i32)> {
                 / 100;
             let mut nearest = i32::MAX;
             person.memory.known_banks.for_each_in(&state.nav, |bank| {
-                if !fishing || fish_left(person, bank.body_id) >= least {
+                if !fishing || fish_left(&state.config, person, bank.body_id) >= least {
                     let climb = (height(bank.point) - start).max(0);
                     nearest = nearest.min(distance(from, bank.point).0 + climb * per_metre_up);
                 }

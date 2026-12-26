@@ -634,8 +634,8 @@ mod tests {
     fn a_spit_pays_for_a_big_catch_only() {
         let c = ValleyConfig::flat_land();
         let wood = c.wood_per_hour.0;
-        // A third of a kilogram cooks in ten minutes by hand, as long as the spit takes to build.
-        assert!(!spit_pays(&c, 200, wood));
+        // A tenth of a kilogram cooks in three minutes by hand, as long as the spit takes to build.
+        assert!(!spit_pays(&c, 60, wood));
         assert!(spit_pays(&c, 2_400, wood));
         // Where sticks are hard to find it takes a bigger catch.
         assert!(!spit_pays(&c, 300, 15));

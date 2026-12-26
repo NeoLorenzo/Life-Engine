@@ -364,6 +364,8 @@ impl FrameScratch {
                 .map(|t| Vec3::new(t.x, 0.0, t.y))
                 .collect(),
         };
+        let on_them = |c: &PersonSnap| c.carried_by == Some(person.id);
+        goal.with.child = snap.persons.iter().any(on_them);
         if person.carried_by.is_some() {
             return goal;
         }

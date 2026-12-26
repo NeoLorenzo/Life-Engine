@@ -87,8 +87,8 @@ fn whoever_is_awake_and_near_sees_what_comes_home() {
     let home = s.foragers[0].hearth;
     let side = if home.x.0 > 100_000 { -1 } else { 1 };
     // 1 is beside them, 2 too far off to see, 3 asleep and 4 of another camp.
-    for id in 1..5 {
-        s.foragers[id].position = home;
+    for p in &mut s.foragers[1..5] {
+        p.position = home;
     }
     s.foragers[2].position.x.0 += side * 3_500;
     s.foragers[4].group_id = None;

@@ -442,8 +442,8 @@ Approved in [the specification](DELTA_SPEC_COOKING_DRYING_BEDS_AND_ORDER.md). Fe
 | Setting | Value | Reason | Quality |
 |---|---|---|---|
 | `cook_minutes`, `cook_hand_kg`, `cook_spit_kg` | 30 minutes; 1 kg by hand, 5 kg on a spit | A whole fish of a few hundred grams over embers | Estimate |
-| `spit_wood`, `spit_build_minutes` | 3 kg, 10 minutes (was 20) | Two forked sticks pushed in and a crossbar | Estimate |
-| `rack_wood`, `rack_build_minutes`, `rack_kg` | 15 kg, 1 hour (was 2), holds 20 kg fresh | A row of sticks on two trestles | Estimate |
+| `spit_wood`, `spit_build_minutes` | 3 kg, 3 minutes (was 20, then 10; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | Two forked sticks pushed in and a crossbar | Estimate |
+| `rack_wood`, `rack_build_minutes`, `rack_kg` | 15 kg, 25 minutes (was 2 hours, then 1; see [true times of handwork](#true-times-of-handwork-2026-12-26)), holds 20 kg fresh | A row of sticks on two trestles | Estimate |
 | `hang_kg_per_hour` | 20 kg (was 10) | Gutting, splitting and hanging, 3 minutes for a fish of a kilogram | Estimate |
 | `dry_days_warm`, `dry_days_cold`, `dry_days_fire` | 3, 10 and 1 days | Small fish dry in 2 to 3 days and large in 4 to 5 in hot dry weather, over 7 in wet [68]. The cold half and the smoke of a fire are estimates | Measured in Africa, then estimate |
 | `dried_weight_per_mille` | 250‰ | About 80% of the water goes in stockfish [69] | Tertiary source |
@@ -452,7 +452,7 @@ Approved in [the specification](DELTA_SPEC_COOKING_DRYING_BEDS_AND_ORDER.md). Fe
 | `floor_wood`, `floor_build_minutes` | 15 kg, 20 minutes (was 1 hour) | A platform of sticks about a metre across | Estimate |
 | `ground_loss_per_mille`, `floor_loss_per_mille` | 5‰ and 1‰ each natural day | Damp and mice | Estimate |
 | `leaf_kg_per_year`, `leaf_season` | 5 kg within reach of the ground on one tree; on the tree or freshly fallen from 100‰ to 720‰ of the year, about 25 April to 8 December, then rotting away until spring | Only low branches can be reached. The dates are those the viewer draws | Estimate |
-| `leaf_load`, `leaf_kg_per_hour`, `leaf_lay_kg_per_hour` | 5 kg in the arms; gathers 120 and lays 300 kg an hour (were 10, 20 and 60) | See the audit of task times | Estimate |
+| `leaf_load`, `leaf_kg_per_hour`, `leaf_lay_kg_per_hour` | 5 kg in the arms; gathers 60 and lays 300 kg an hour (gathering was 120; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | See the audit of task times | Estimate |
 | `bed_leaves`, `bed_kg_days` | 10 kg, crushed in 30 days | About 5 cm of pressed leaves under a sleeper | Estimate |
 | `bare_ground_kcal_per_hour` | 10 | Heat flow into soil from a lying body, with and without 5 cm of pressed leaves | Derived |
 | `stack_kg_per_hour` | 900 (was 60) | See the audit of task times | Estimate |
@@ -475,11 +475,11 @@ Sources added for step 19.4:
 | `hare_young_per_year`, `hare_grown_days`, `hare_life_days` | 5 for each female in 365 days, grown in 180 days, at most 5 years | Real days. They live by the year, so a year of any length brings a real year's young | Estimate |
 | `hare_range_hectares` | 20 ha | Good land without foxes | Estimate |
 | Young hares moving on | They look one run further on about once a week and move where there is more room | Without it, land emptied by traps never filled again | Estimate |
-| `trap_wood`, `trap_build_minutes`, `trap_reset_minutes`, `trap_stands_days` | 15 kg, 30 minutes, 5 minutes, 30 days | A bundle that kills a hare, on three sticks | Estimate |
+| `trap_wood`, `trap_build_minutes`, `trap_reset_minutes`, `trap_stands_days` | 15 kg, 6 minutes, 2 minutes, 30 days (work was 30 and 5; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | A bundle that kills a hare, on three sticks | Estimate |
 | `trap_catch_per_mille` | 3% of the hares that come along the run trip the trap | A hare notices a new thing on its path | Estimate |
 | `trap_kill_per_mille`, `trap_idea_per_mille` | 75% killed at once; 2% have the idea when they find a run | | Estimate |
 | `hare_keeps_warm_hours`, `hare_keeps_cold_hours` | 1 day and 4 days | Raw meat | Estimate |
-| `skin_hare_minutes`, `scrape_minutes`, `skin_dry_days`, `soften_minutes` | 15 minutes, 30 minutes, 2 days, 1 hour | A small, thin skin. Skinning uses 15 minutes of a flake's edge (step 19.6) | Estimate |
+| `skin_hare_minutes`, `scrape_minutes`, `skin_dry_days`, `soften_minutes` | 8 minutes, 20 minutes, 2 days, 1 hour (the first two were 15 and 30; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | A small, thin skin. Skinning uses as many minutes of a flake's edge (step 19.6) | Estimate |
 | `skin_keeps_warm_hours`, `skin_keeps_cold_hours` | 2 days and 8 days | A fresh skin that nobody scraped | Estimate |
 | `bed_skins` | 10 soft skins do the work of a leaf bed | | Estimate |
 
@@ -542,7 +542,7 @@ The audit left two faults standing: people carried up to 30 kg of berries, nuts 
 | `axe_cord_cm`, `tray_cord_cm`, `strap_cord_cm` | 2, 1 and 4 m of cord | Binding a head, four corners, twice round a bundle and over the shoulders | Estimate |
 | `tray_bark_cm` | 4 m of strip | One sheet of bark | Estimate |
 | `hands_food_kg`, `tray_kg` | 2 kg; 8 kg | Two cupped hands and the crook of an arm; a tray 42 by 28 by 10 cm heaped | Estimate |
-| `tray_build_minutes`, `strap_build_minutes` | 30 each | | Estimate |
+| `tray_build_minutes`, `strap_build_minutes` | 15 and 10 (were 30 each; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | | Estimate |
 | `bucket_bark_cm`, `bucket_cord_cm` | 4 m of birch bark; 1 m of cord | A sheet of 40 by 40 cm in one piece, off a birch and only while bark peels; ties at four corners and something to hold it by | Estimate; [Kephart](https://bookdome.com/outdoors/Camping-Woodcraft/Bark-Utensils.html) folds one of a single sheet without seams |
 | `bucket_ml` | 4,000 | That sheet with its sides turned up is 20 by 20 by 10 cm inside | Reckoned |
 | `bucket_build_minutes`, `bucket_days` | 60; 60 | Warmed over the fire, folded and tied; bark cracks at its folds | Estimates: neither was found |
@@ -741,7 +741,7 @@ What the sources do support:
 | `raw_yield_per_mille` | 850 | Cooked meat gives mice more energy than raw [98]. In pythons, grinding beef cut the cost of digesting it by about 12% and cooking and grinding together by about 23% [99]. For fish the findings go both ways [100][101]. No figure for people was found, so 15% lost is a judgement. The illness and parasites raw fish can bring are not modelled | Judgement; direction sourced |
 | `fish_kcal_per_hour` | 600 | As before, now with a spear. 1 kg an hour is low against 1.9 to 2.1 kg for hand spears on a Madagascan reef [96] | Partly sourced |
 | `spear_wood` | 2 kg | A pole of about 2 m and what is burned and scraped off it | Judgement |
-| `spear_make_minutes` | 90 | Cut to length, char the end, scrape it to a point. Charring makes the tip slightly harder but takes about a third off its strength; it may mostly have helped shape it [97] | Judgement |
+| `spear_make_minutes` | 60 (was 90; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | Cut to length, char the end, scrape it to a point. Charring makes the tip slightly harder but takes about a third off its strength; it may mostly have helped shape it [97] | Judgement |
 | `spear_lasts_minutes` | 2,400 | 40 hours of fishing before the point is gone | Judgement |
 
 **What work is worth doing.** Food used to be worth getting only if it brought more than the whole 200 kcal an hour that working burns. But someone who sits still burns 90 of those anyway. The right cost is the 110 kcal that working adds to resting (`effort_kcal_per_hour`). Before this was put right, people with nothing else to eat sat beside a stream they knew how to fish and starved, because their catch was below 200. The correction holds for all food, not for fishing alone.
@@ -825,7 +825,7 @@ A lean-to of fallen poles, ties and leaves for one to four sleepers takes the pl
 | `hut_base_dm2`, `hut_place_dm2` | 1.2 m², and 1.2 m² a sleeper | Aka huts are 4.8 m², 1.5 m² a person; Efe 5.1 m², 1.6 m²; Mbuti 2.0 m² in all [102]. Hadza grass shelters are 5 to 7 m² [103]. This gives 2.4 m² a person alone and 1.5 m² for four | Measured, then fitted |
 | `hut_wood_per_10_m2` | 60 kg | About ten poles of 1.4 kg for one sleeper: a ridge, two props and rafters | Estimate |
 | `hut_ties_per_m2` | 2 m | A strip of half a metre for each joint | Estimate |
-| `hut_minutes_per_m2` | 20 minutes | With poles and leaves to fetch, a one-person shelter comes to between one and two hours. A lean-to takes under an hour [104], a one-person leaf hut a couple of hours [105], and Mbuti huts a matter of hours [106] | Derived |
+| `hut_minutes_per_m2` | 12 minutes (was 20; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | With poles and leaves to fetch, a one-person shelter comes to between one and two hours. A lean-to takes under an hour [104], a one-person leaf hut a couple of hours [105], and Mbuti huts a matter of hours [106] | Derived |
 | `hut_leaves_per_m2` | 10 kg | 8 to 10 cm of loose leaves over roof and ends, enough to stop the wind. Survival schools pile up 60 to 90 cm against real frost [105, 107], which this shelter does not claim to do | Estimate |
 | `hut_cover_days` | 200 natural days | The rate the leaves on the log hut rotted at | Estimate |
 | `hut_days` | 180 natural days | **No source gives the life of a tied frame.** Debris shelters are said to last days to several weeks and camps of Mbuti move about every three weeks [106], so nobody waits to see one fall. Half a year is a guess for thin poles on damp ground | Estimate |
@@ -1104,7 +1104,7 @@ Ducks are back at full number in one spring. Hares and deer are still well below
 | Arrow in the air | 35 m/s, let go at 145 cm | 43 m/s for a 30 g arrow from a 42 lb copy of the Meare Heath bow [122], 45 m/s for Hadza bows of 70 lb [123]; less for a hazel bow and a 45 g arrow | Estimate from measurements |
 | Aim with a bow | Fitted: a lifelong archer hits a chest 24 cm across about 60, 20 and 5% of the time at 10, 15 and 20 m | No trial with arrows without feathers was found. An early 20th-century archer called them erratic beyond 10 yards [124]; long front-heavy ones from New Guinea still hit at 20 yards [125] | Estimate |
 | Distance people try for with a bow | 12 m, 18 m at most | As above | Estimate |
-| `pole_minutes`, `spear_minutes` | 30 and 90 min | No timed copy was found. Hardening a point over the fire takes about half an hour [126] | Estimate |
+| `pole_minutes`, `spear_minutes` | 15 and 60 min (were 30 and 90; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | No timed copy was found. Hardening a point over the fire takes about half an hour [126] | Estimate |
 | `stave_minutes`, `bow_minutes` | 45 min and 25 h | 23 h for a bow with stone tools from green wood [127]; an expert needs far less | Measured, one maker |
 | `bow_cord_cm` | 540 cm of cord | Twisted from nettle, the oldest bowstring known [128]. In the trial a string took 7 h [127] | Estimate |
 | `shaft_minutes`, `arrow_minutes` | 4 min and 2.5 h | 10 h for an arrow with feathers and a stone tip [127], 1 to 2 h among the Tsimane [129]; these have neither | Between two sources |
@@ -1264,7 +1264,7 @@ and set in the water, and what it catches, goes by the day.
 | Eggs keep, taking a nest | 3 weeks, 5 min | | Estimate |
 | Ducks fly off | At about 60 m | 92 ± 60 m [167] | Measured, for hunted birds |
 | Basket trap | 8 h, lasts 60 days, 500 g of fish a day in a full lake | Finds at Bergschenhoek of 170 by 70 cm [168] | Size known, work and catch estimated |
-| `net_cord`, `net_knot_minutes` | 48 m of cord and 150 min for each m² | Counted from a mesh of 6 cm, as in the Antrea net [169] | Worked out |
+| `net_cord`, `net_knot_minutes` | 48 m of cord and 60 min for each m² (was 150; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | Counted from a mesh of 6 cm, as in the Antrea net [169] | Worked out |
 | `net_most_m2` | 12 m² | Antrea about 27 to 30 by 1.3 to 1.5 m [169] | A net one person can make |
 | `net_grams_per_m2_day` | 92 g for each m² in a full lake | Gillnets took 123 to 681 g of perch a night in small lakes, and about twice as much roach [170]: 0.4 to 2 kg a net. One of 12 m² takes 1.1 kg | Measured on modern nets, scaled |
 | Net lasts | 120 days in the water for each m² | | Estimate |
@@ -1418,7 +1418,7 @@ What it does is in the [spec](DELTA_SPEC_WEAR_AND_BURIAL.md). The lifetimes them
 | Loss a day | So that an untouched shelter falls on the last day of its lifetime | Untreated stakes in the ground last one to four years ([Springer](https://link.springer.com/article/10.1186/s10086-021-01976-6), [US Forest Service](https://research.fs.usda.gov/treesearch/33204)), so half a year for a lean-to is short and 900 days for a house is inside the range | Derived |
 | Poles, ties, bark and logs go at one pace | | No source separates them for a hut | Judgment |
 | Loss of a ruin | The same pace | A birch log on the forest floor loses about 6.6% of what is left each year (Shorohova 2008), so thick wood lies far longer than this. Thin poles, sticks and bark go faster | Estimate, **too fast for the logs of a house** |
-| `hut_mend_minutes` | 30 minutes | To look it over and get at the bad parts, besides the work on each part | Estimate |
+| `hut_mend_minutes` | 15 minutes (was 30; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | To look it over and get at the bad parts, besides the work on each part | Estimate |
 | `grave_minutes` | 240 minutes | A shallow pit for a grown body of 60 kg, and filling it, with an antler. **No source found** for how deep these graves were dug or how fast people dig with antler | Estimate |
 | `grave_bare_hands_per_mille` | 2,000 | Twice as long without an antler. Red deer antler works as a mattock in replication ([study](https://www.researchgate.net/publication/367617837)) | Estimate |
 | `grave_cover_minutes`, `grave_cover_wood` | 120 minutes, 40 kg | Branches and earth over a grown body | Estimate |
@@ -1750,3 +1750,70 @@ The walk to the water counts with the bucket or without it. The way home with a 
 **Most households have one, more than was expected.** An hour of work over 60 days is paid back by a little more than a minute saved a day, and people walked more than that. Nobody gets a bonus for it.
 
 Speed over 90 days (`valley-cli bench --days 90`), taken by turns: 327 and 328 ms a simulated day before, 303 and 296 after. It was not worked out where the gain comes from; the people also lived differently.
+
+## True times of handwork, 2026-12-26
+
+The owner saw people take ten minutes over three sticks and a quarter of an hour over a trap ([plan](DELTA_SPEC_TIMINGS.md)). Every time of
+handwork was gone through once more against what the viewer draws, for a practised person with flint tools, without the walking and the
+gathering that the engine charges for by themselves. "Measured" means that somebody timed the work; "estimate" is a judgement and no source
+was found. Pages marked with a star were read only as a search summary.
+
+| Thing | Before | After | Why | Basis |
+|---|---|---|---|---|
+| Trap (`trap_build_minutes`, `trap_reset_minutes`) | 30 minutes, set again 5 | 6 to make, 2 to set; 10 with picking up the wood | Five short logs bound by two sticks: 3. Three trigger sticks trimmed: 3. Propped up and set: 2, the first time as well as again. One man builds 8 to 12 deadfalls a day with an axe, with the poles to look for and the round to walk, and a mink trap of chopped logs takes an hour [180]; a small one on sticks takes "minutes", about 70 in half a day [181]* | Estimate between the two |
+| Cooking spit | 10 | 3 | Two forks pointed: 1. Pushed in: 1. The third laid across: 1. Its wood is fetched as work of its own, so looking for it was counted twice | Estimate |
+| Drying rack | 60 | 25 | 9 sticks and about 12 ties are drawn. Four legs pointed and pushed in: 6. The rest at a minute and a half a tie. Peeling the strips is work of its own | Estimate |
+| Lean-to, each m² | 20 | 12 | About 15 poles and a dozen ties for one sleeper: 28 minutes instead of 48. A guide allows 8 minutes for ridge and ribs [182], but does not say who timed it | Estimate |
+| Mending a shelter, before any part of it | 30 | 15 | Lift the cover off the bad place and lay it back | Estimate |
+| Bark tray | 30 | 15 | One sheet cut to size, four corners folded, holed and tied. The bark and the cord are work of their own | Estimate |
+| Carrying strap | 30 | 10 | Four metres of cord that is twisted already, doubled and knotted | Estimate |
+| Skin and gut a hare | 15 | 8 | 10 minutes each in a poor place, 3 to 5 with practice, both with a steel knife [183] | Timed by its writer, slowed for flint |
+| Scrape and stretch a hare skin | 30 | 20 | A deer hide takes 240 here and is some twelve times as large; stretching it out comes on top | Derived |
+| Pole for a throwing spear | 30 | 15 | Cut a sapling 3 cm thick, trim and peel it | Estimate |
+| Throwing spear, from the pole | 90 | 60 | Charring and scraping a point by turns took 45 minutes against 2 hours of carving; browning thin rods took 30 [184] | Measured, with some time for smoothing |
+| Fishing spear | 90 | 60 | The pole, 15, and the point, 45 [184] | Measured in part |
+| Net, each m² | 150 | 60 | A mesh of 6 cm has about 280 knots in a m². A maker of nets ties about 350 an hour [185]* | Measured, slowed for cord twisted by hand |
+| Nooses, a row | 45 | 25 | A dozen loops tied along one line | Estimate |
+| Picking leaves (slower) | 120 kg an hour | 60 | Growers who cut leafy branches get 11 to 30 kg an hour, sorting and transport included [73]. Four times the best of them was too fast; twice allows for what they do besides | Derived |
+
+Looked at and kept:
+
+| Thing | Time | Why |
+|---|---|---|
+| Store floor | 20 minutes | 25 sticks and 36 short ties drawn: 20 seconds each |
+| Crib walls | 40 | 8 stakes to point and drive, 20 sticks to stack, 16 ties |
+| Bow, from the stave | 1,500 | One bow made with stone tools at Kierikki took its maker 23 hours and its string 7 more, by his own estimate [186] |
+| Stave | 45 | Fetching one took 3 hours there with looking for it and carrying it home [186], which are walks here |
+| Arrow | 150, and 4 to cut the shoot | The first one there took 10 hours, 4 of them on the shaft, with a ground slate head and string [186]; ours is a pointed shoot |
+| Cord | 300 cm an hour | About ten feet an hour [77] |
+| Digging stick | 30 | Its point is hardened in the fire, which alone takes most of it [184] |
+| Basket trap | 480 | A section of a lath fish screen took 20 minutes of fetching, 440 of making and 30 of putting up [187]* |
+| Deer hide, cleaned and softened | 240 and 480 | Accounts differ from two hours of softening a hide for a professional* to far longer for beginners with flint* |
+| Bark hut, each m² | 80 | One family's dwelling is about one day's work of eight hours in all [188]*. Four sleepers come close to that |
+| Post house, axes, felling a log, clothes, grave, flakes, nettles, strips, picking up sticks, hanging fish, cooking | As before | Sourced earlier, or nothing better was found |
+
+Four valleys of 40 people over the first five days, looked at every minute, one run each before and after. Minutes a person a day, seeds 1 to 4:
+
+| Work | Before | After | One piece, before and after |
+|---|---|---|---|
+| Building a trap | 30, 41, 40, 49 | 16, 20, 14, 17 | 32 and 10 minutes |
+| Frame of a lean-to | 21, 21, 24, 21 | 15, 14, 13, 13 | 44 and 27 |
+| Making a spear, thrown or for fish | 20, 23, 22, 25 | 15, 21, 17, 16 | 90 and 60 |
+| Cutting a pole | 7, 9, 8, 10 | 4, 5, 5, 5 | 25 and 14 |
+| Cooking spit | 1.9, 2.2, 2.1, 1.9 | 0.6, 0.7, 0.6, 0.5 | 11 and 3 |
+| Gathering leaves | 9, 9, 7, 8 | 16, 17, 11, 16 | 6 and 10 |
+| Checking traps | 8, 15, 11, 14 | 15, 22, 16, 21 | 8 and 8 |
+
+As a trap costs less, people build more: 974 stood after five days before, 1,338 after. The time that is saved went mostly into waiting for
+deer. Building was slow because of the numbers and not because of waiting: a trap was built in 1.2 to 1.3 goes, and a rack begun again by the
+same person went on where it was. A lean-to is broken off two or three times while its poles are fetched. Nothing was tuned in answer.
+
+180. Harding, Deadfalls and Snares, trappers' letters, the first 200,000 characters read. https://gutenberg.org/files/34110/34110-h/34110-h.htm
+181. Paiute deadfall, a trapping site without a source of its own; read as a search summary.
+182. A guide to a shelter in twenty minutes; nobody is named who timed it. https://dev.to/sikhoai/build-emergency-shelter-in-20-minutes-survival-guide-2mpi
+183. Smallholders on how long they take to kill and butcher each animal. https://permies.com/mobile/t/96973/TIME-animal-species-killing-butchering
+184. Ennos and Chan, 2016: fire hardening spear wood does slightly harden it, but makes it much weaker and more brittle. https://pmc.ncbi.nlm.nih.gov/articles/PMC4892246
+185. Traditional Arts Indiana on the net makers Danny Cain and Ervin Garrison; read as a search summary. https://traditionalarts.indiana.edu
+186. Neolithic bow build at Kierikki Stone Age Centre, table 1. https://exarc.net/sites/default/files/2026-02/Neolithic%20Bow%20Build%20at%20Kierikki%20Stone%20Age%20Centre%20%28FI%29%20_%20The%20EXARC%20Journal.pdf
+187. The lath screen of a fish weir made at Kierikki; read as a search summary. https://exarc.net
+188. Morgan et al., 2018, on the work in a family's dwelling; read as a search summary. https://core.tdar.org/document/450970

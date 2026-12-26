@@ -160,9 +160,11 @@ fn those_who_feel_discomfort_more_set_about_it_sooner() {
             .rev()
             .map(|step| step * 50)
             .find(|&comfort| sets_about_it(by_the_camp_fire(comfort, neuroticism)))
-            .expect("somebody that uncomfortable")
     };
-    assert!(least(2_000) > least(-1_500));
+    let soon = least(2_000);
+    assert!(soon.is_some(), "somebody that uncomfortable");
+    // Whoever hardly minds may never think it worth the work, which is later still.
+    assert!(soon > least(-1_500));
 }
 
 #[test]

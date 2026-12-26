@@ -1,6 +1,8 @@
 //! Films of single movements and of peeled trunks, put there for the picture. They need no days of
 //! simulation, so a movement can be looked at in seconds.
 
+mod movements;
+
 use super::*;
 use crate::people::{Act, Carrying};
 use crate::snapshot::RouteMotion;
@@ -220,7 +222,7 @@ fn films_of_movements() {
             vec![
                 (T::Cook, plain, 1.5),
                 (T::EatStore, plain, 0.5),
-                (T::Build, |c| c.high = true, 0.4),
+                (T::Build, movements::overhead, 0.4),
                 (T::Build, |c| c.low = true, 0.4),
             ],
         ),

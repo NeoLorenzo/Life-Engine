@@ -50,4 +50,5 @@ mod vessels;
 mod wading;
 mod wear;
 mod weather;
+mod work_times;
 mod wounds;

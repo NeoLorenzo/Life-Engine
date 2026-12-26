@@ -356,7 +356,7 @@ mod tests {
         assert!(!rack_pays(&c, 600, 500, 10, 0));
         assert!(rack_pays(&c, 6_000, 500, 10, 0));
         // Nor does it when the ties for it take a winter's day to make.
-        assert!(!rack_pays(&c, 6_000, 500, 10, 10 * 60));
+        assert!(!rack_pays(&c, 6_000, 500, 10, 11 * 60));
     }
 
     #[test]
@@ -393,7 +393,8 @@ mod tests {
 
     #[test]
     fn racks_and_a_floor_take_work_to_build_again() {
-        let c = ValleyConfig::flat_land();
+        let mut c = ValleyConfig::flat_land();
+        c.rack_build_minutes = Minute(60);
         let mut larder = Larder::none(PointCm::new(Cm(0), Cm(0)));
         assert_eq!(larder.rebuild_minutes(&c, 10, |_| 5), 0);
         larder.racks = 2;
