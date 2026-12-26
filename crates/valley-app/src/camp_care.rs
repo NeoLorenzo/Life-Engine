@@ -20,6 +20,8 @@ pub const GROUND_M: f32 = 4.0;
 /// Half the thickness of a log.
 pub const LOG_R: f32 = 0.058;
 const LOG_M: f32 = 1.85;
+/// People are drawn sitting this much nearer to the fire than the place they have.
+const UNDER_M: f32 = 0.16;
 /// From the fire to the rubbish heap.
 const HEAP_M: f32 = 5.6;
 const DRAW_M: f32 = 120.0;
@@ -79,7 +81,7 @@ fn log_at(fire: Vec2, side: usize) -> (Vec2, Vec2) {
     let a = (side as f32 * 2.0 + 0.5) / PLACES as f32 * TAU;
     let out = Vec2::new(a.sin(), a.cos());
     (
-        fire + out * (RING_M * (TAU * 0.5 / PLACES as f32).cos() + 0.04),
+        fire + out * (RING_M * (TAU * 0.5 / PLACES as f32).cos() - UNDER_M),
         out.perp(),
     )
 }
@@ -173,7 +175,7 @@ mod tests {
                 let (at, _) = seat(Vec3::new(fire.x, 0.0, fire.y), place, 5);
                 let off = plan(at) - mid;
                 assert!(off.dot(way).abs() < LOG_M * 0.5, "{off}");
-                assert!(off.dot(way.perp()).abs() < 0.25, "{off}");
+                assert!((off.dot(way.perp()).abs() - UNDER_M).abs() < 0.2, "{off}");
             }
         }
     }
