@@ -62,3 +62,7 @@ Ten days of seeds 1 to 4, before other branches were merged (`cargo run --releas
 - Seen in pictures: rings of people round the fire, and a cleared camp next to an overgrown one, from near by and
   from 45 m. Somebody clearing the ground or laying a log was not seen.
 - The tests of this feature were written after its code.
+
+Forty days of the same seeds, joined with the left shelters: camps that people stay in are mostly 75 to 100% cleared, with one to five
+logs. After dark people spend 113 to 128 minutes a day by a fire on seeds 3 and 4, and 117 to 139 at home. About half of the time at
+home is before dawn, when nobody else is up; in the evening itself a fire has about twice as much of their time as home.
