@@ -23,6 +23,7 @@ use crate::charts::{
 use crate::feed::{Feed, News, Part, degrees};
 use crate::find::{self, Finder, Kind, Shown};
 use crate::ground::Ground;
+use crate::groups::{self, Camp, GroupsView};
 use crate::icons::{ICON_SIZE, Icon, draw_icon};
 use crate::inspect::{Found, MARKED_M, Scene};
 use crate::people::Tick;
@@ -91,6 +92,7 @@ pub enum InitialPanel {
     Person,
     Story,
     Dead,
+    Groups,
 }
 
 pub struct ScreenshotConfig {
@@ -105,6 +107,8 @@ pub struct ScreenshotConfig {
     pub watch: Option<String>,
     /// Whose story to open.
     pub person: usize,
+    /// Which group to choose.
+    pub group: Option<Camp>,
     pub distance: Option<f32>,
     pub pitch: Option<f32>,
     pub play_frames: u32,
@@ -176,6 +180,7 @@ pub struct ValleyApp {
     followed_id: Option<usize>,
     show_person_panel: bool,
     story: StoryView,
+    groups: GroupsView,
     show_analytics_panel: bool,
     analytics_tab: AnalyticsTab,
     show_new_run_modal: bool,
@@ -238,6 +243,9 @@ impl ValleyApp {
         let panel_height = screenshot
             .as_ref()
             .map_or(DEFAULT_PANEL_HEIGHT, |s| s.panel_height);
+        let groups = GroupsView::new(
+            (screenshot.as_ref()).is_some_and(|s| s.open_panel == InitialPanel::Groups),
+        );
         let ss_state = screenshot.map(|cfg| ScreenshotState {
             cfg,
             ff_sent: false,
@@ -281,6 +289,7 @@ impl ValleyApp {
             followed_id: None,
             show_person_panel: show_person,
             story: StoryView::default(),
+            groups,
             show_analytics_panel: show_analytics,
             analytics_tab: tab,
             show_new_run_modal: false,
@@ -332,6 +341,7 @@ impl ValleyApp {
                     self.last_snap_minute = snapshot.minute;
                     self.followed_id = None;
                     self.story = StoryView::default();
+                    self.groups.forget();
                     self.feed.clear();
                     self.marks.clear();
                     self.world = Some(*world);
@@ -354,6 +364,7 @@ impl ValleyApp {
                     self.feed.add(news);
                 }
                 SimMessage::Story(story) => self.story.receive(story),
+                SimMessage::Groups(told) => self.groups.receive(told),
                 SimMessage::Snapshot(snapshot) => {
                     self.apply_plant_changes(&snapshot);
                     let m = snapshot.minute;
@@ -743,6 +754,9 @@ impl ValleyApp {
             if i.key_pressed(Key::F) && self.followed_id.is_some() {
                 self.camera.follow_lock = !self.camera.follow_lock;
             }
+            if i.key_pressed(Key::Escape) {
+                self.groups.choose(None);
+            }
             if i.key_pressed(Key::G) {
                 self.finder.open = !self.finder.open;
             }
@@ -846,6 +860,13 @@ impl ValleyApp {
                             ui.toggle_value(&mut self.camera.follow_lock, "Lock");
                         }
                         ui.toggle_value(&mut self.show_person_panel, "Person");
+                        let groups = ui.toggle_value(&mut self.groups.open, "Groups");
+                        if groups.on_hover_text("Every group and its people").clicked()
+                            && self.groups.open
+                            && narrow(ui.ctx())
+                        {
+                            self.show_person_panel = false;
+                        }
                         ui.toggle_value(&mut self.show_analytics_panel, "Analytics");
                         ui.toggle_value(&mut self.show_feed, "Events");
                         ui.toggle_value(&mut self.finder.open, "Find (G)");
@@ -916,6 +937,95 @@ impl ValleyApp {
                     });
                 }
             });
+    }
+
+    fn draw_groups_panel(&mut self, ui: &mut Ui) {
+        self.groups.open &= !(self.show_person_panel && narrow(ui.ctx()));
+        if !self.groups.open {
+            return;
+        }
+        Panel::left(groups::PANEL)
+            .default_size(310.0)
+            .min_size(260.0)
+            .resizable(true)
+            .frame(
+                UiFrame::new()
+                    .fill(PANEL_BG)
+                    .inner_margin(Margin::same(10))
+                    .stroke(Stroke::new(1.0, BORDER_COL)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading(RichText::new("Groups").color(INK_MAIN).size(16.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("×").clicked() {
+                            self.groups.open = false;
+                        }
+                    });
+                });
+                let year = self.active_settings.days_per_year;
+                match self.groups.show(ui, self.followed_id, year) {
+                    Some(groups::Go::Camp(camp)) => self.go_to_group(camp),
+                    Some(groups::Go::Person(id)) => {
+                        let beside = self.show_person_panel;
+                        self.set_followed(Some(id));
+                        // The list they were clicked in stays.
+                        self.show_person_panel = beside || !narrow(ui.ctx());
+                        self.go_to(Kind::Person, Found::Person(id));
+                    }
+                    None => {}
+                }
+            });
+    }
+
+    /// Marks the people of a group and sets out to its camp.
+    fn go_to_group(&mut self, camp: Camp) {
+        self.groups.choose(Some(camp));
+        if let Some(id) = camp {
+            self.go_to(Kind::Camp, Found::Camp(id));
+        }
+    }
+
+    fn go_to(&mut self, kind: Kind, thing: Found) {
+        let mut finder = std::mem::take(&mut self.finder);
+        if let Some(shown) = self.shown() {
+            finder.go_to(&shown, kind, thing, &self.camera);
+        }
+        self.finder = finder;
+        self.camera.follow_lock = false;
+    }
+
+    /// Outlines everybody of the chosen group, in sight or not, with their names over them.
+    fn draw_group(&self, ui: &Ui, rect: Rect) {
+        let Some(camp) = self.groups.chosen() else {
+            return;
+        };
+        let Some(snap) = &self.snap else {
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(rect);
+        let size = GVec2::new(rect.width(), rect.height());
+        let colour = group_colour(camp);
+        let mut heads = Vec::new();
+        for p in snap.persons.iter().filter(|p| p.group_id == camp) {
+            let who = Found::Person(p.id);
+            let drawn = &self.frame_scratch;
+            let foot = drawn.drawn_pos(p.id);
+            let foot = foot.unwrap_or(Vec3::from_array(p.world_pos));
+            let top = self.top_of(who).unwrap_or(foot + Vec3::Y);
+            let Some((px, _)) = self.camera.project_to_screen(top, size) else {
+                continue;
+            };
+            let at = rect.min + Vec2::new(px.x, px.y);
+            if self.camera.distance > MARKED_M || drawn.drawn.bounds(who).is_none() {
+                painter.circle_stroke(at, 8.0, Stroke::new(2.0, colour));
+                heads.push((at - Vec2::new(0.0, 8.0), p.id));
+            } else {
+                self.draw_rim(&painter, rect, who, true, colour);
+                heads.push((at, p.id));
+            }
+        }
+        groups::names(&painter, heads, colour);
     }
 
     fn draw_person_panel(&mut self, ui: &mut Ui) {
@@ -1568,6 +1678,7 @@ impl ValleyApp {
             if self.pointed.is_some() && !response.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
+            self.draw_group(ui, rect);
             self.draw_found(ui, rect);
             self.draw_marks(ui, rect);
             let (Some(_), Some(snap)) = (&self.world, &self.snap) else {
@@ -1591,18 +1702,21 @@ impl ValleyApp {
                 Pos2::new(rect.left() + 12.0, rect.top() + 10.0),
                 Vec2::new(372.0, 22.0),
             );
-            ui.painter().rect_filled(
-                hint_rect,
-                CornerRadius::same(4),
-                Color32::from_rgba_unmultiplied(16, 20, 26, 195),
-            );
-            ui.painter().text(
-                hint_rect.center(),
-                Align2::CENTER_CENTER,
-                "LMB drag: Pan · RMB/QE: Orbit · Wheel: Zoom · Click: Follow or look inside",
-                FontId::proportional(11.5),
-                INK_MAIN,
-            );
+            // Not under the list of events, which takes the right of the view.
+            if hint_rect.right() < rect.right() - rect.width() * 0.4 - 12.0 {
+                ui.painter().rect_filled(
+                    hint_rect,
+                    CornerRadius::same(4),
+                    Color32::from_rgba_unmultiplied(16, 20, 26, 195),
+                );
+                ui.painter().text(
+                    hint_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "LMB drag: Pan · RMB/QE: Orbit · Wheel: Zoom · Click: Follow or look inside",
+                    FontId::proportional(11.5),
+                    INK_MAIN,
+                );
+            }
             self.draw_feed(ui, rect);
             self.draw_find_list(ui, rect, mini_rect);
         } else {
@@ -1676,14 +1790,19 @@ impl ValleyApp {
     /// Moves the camera on to what was found and keeps that in view.
     fn steer_to_found(&mut self, ui: &Ui) {
         let mut find = None;
+        let mut group = None;
         if let Some(ss) = self.screenshot.as_mut().filter(|ss| ss.ff_done)
             && !ss.found
         {
             ss.found = true;
             find = ss.cfg.find;
+            group = ss.cfg.group;
             self.finder.open |= ss.cfg.find_open;
         }
         let now = ui.input(|i| i.time);
+        if let Some(camp) = group {
+            self.go_to_group(camp);
+        }
         if let Some((kind, times)) = find {
             for _ in 0..times {
                 self.find(kind, now);
@@ -1777,7 +1896,14 @@ impl ValleyApp {
     }
 
     /// Draws the outline of somebody as they are drawn, or a ring round them when they are tiny.
-    fn draw_rim(&self, painter: &egui::Painter, rect: Rect, who: Found, strong: bool) {
+    fn draw_rim(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        who: Found,
+        strong: bool,
+        colour: Color32,
+    ) {
         let size = GVec2::new(rect.width(), rect.height());
         let drawn = &self.frame_scratch.drawn;
         let place = |p: GVec2| rect.min + Vec2::new(p.x, p.y);
@@ -1796,10 +1922,10 @@ impl ValleyApp {
                 );
             }
             for [a, b] in &rim {
-                painter.line_segment([place(*a), place(*b)], Stroke::new(width, FOUND));
+                painter.line_segment([place(*a), place(*b)], Stroke::new(width, colour));
             }
         } else if around.is_positive() {
-            painter.circle_stroke(around.center(), 10.0, Stroke::new(width, FOUND));
+            painter.circle_stroke(around.center(), 10.0, Stroke::new(width, colour));
         }
     }
 
@@ -1819,7 +1945,7 @@ impl ValleyApp {
                 continue;
             };
             let Some((plot, _)) = scene.outline(thing) else {
-                self.draw_rim(&painter, rect, thing, strong);
+                self.draw_rim(&painter, rect, thing, strong, FOUND);
                 continue;
             };
             let rim: Option<Vec<Pos2>> = (plot.rounded(0.10).into_iter())
@@ -2088,6 +2214,7 @@ impl eframe::App for ValleyApp {
         }
 
         self.draw_top_bar(ui);
+        self.draw_groups_panel(ui);
         self.draw_person_panel(ui);
         self.draw_analytics_panel(ui);
 
@@ -2115,6 +2242,11 @@ impl eframe::App for ValleyApp {
         // Keep frame loop silky smooth for animations, lighting flicker, and camera motion.
         ctx.request_repaint();
     }
+}
+
+/// Whether the window has room for only one panel beside the valley.
+fn narrow(ctx: &egui::Context) -> bool {
+    ctx.content_rect().width() < groups::BOTH_FROM_W
 }
 
 /// The loudspeaker, which mutes, and beside it how loud.

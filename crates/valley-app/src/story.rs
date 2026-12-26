@@ -606,7 +606,7 @@ impl Stories {
         })
     }
 
-    fn say(&self, state: &ValleyState, id: usize) -> Option<Say> {
+    pub fn say(&self, state: &ValleyState, id: usize) -> Option<Say> {
         self.lives[id].died.is_none().then_some(())?;
         let year = state.config.days_per_year;
         self.following.say(id, &self.homes, state.minute.0, year)
