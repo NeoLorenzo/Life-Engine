@@ -40,6 +40,7 @@ pub mod homes;
 pub mod household;
 pub mod hunting;
 pub mod huts;
+pub mod influence;
 pub mod invariants;
 pub mod kin;
 pub mod layout;

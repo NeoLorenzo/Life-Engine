@@ -59,6 +59,7 @@ use crate::huts::{
     Tier, ask_for_help, begin_work, drop_help, drop_parts, hut_over, lay_parts, leave_places,
     looks_for_an_axe, settle_places, share_a_roof, work_on_frame,
 };
+use crate::influence::come_home;
 use crate::kin::{
     are_kin_foragers, can_walk, carrier_of, children_at_home, closeness, fire_warms, is_carried,
     lives_with_parent, needs_raising,
@@ -94,7 +95,7 @@ use crate::tasks::{
 use crate::tidy::{settle_stack, stack_wood};
 use crate::ties::{
     GiftEvent, GiftGood, TieContext, TieEvent, ask, count_together, give, lack_of, needs_food,
-    needs_wood, offer, pair_at,
+    needs_wood, offer, pair_at, tie_of,
 };
 use crate::trade::{known_terms, next_short_of_wood, swap};
 use crate::traps::{look_at_traps, notice_signs, show_catch, work_left, work_on_trap};
@@ -179,7 +180,8 @@ fn habitual_target(state: &ValleyState, person: &Forager, choice: &TaskChoice) -
         && state.layout.places.y[place_id] == target.y.0
 }
 
-/// Someone at home with food ready to eat offers it to the hungry in their camp before they ask.
+/// Someone at home with food ready to eat offers it to the hungry in their camp before they ask:
+/// first to close kin, then to those they owe most, then to those they have seen bring home most.
 fn offer_food(
     state: &mut ValleyState,
     id: usize,
@@ -191,7 +193,7 @@ fn offer_food(
     if !at_hearth(person) || person.hungry || ready_kcal(&person.carried) == 0 {
         return;
     }
-    let guests: Vec<usize> = seen
+    let mut guests: Vec<usize> = seen
         .iter()
         .copied()
         .filter(|&o| {
@@ -209,6 +211,11 @@ fn offer_food(
                 && other.nature.age_milli >= state.config.solid_food_milli_years
         })
         .collect();
+    guests.sort_by_cached_key(|&o| {
+        let kin = closeness(&state.foragers, person, &state.foragers[o]);
+        let tie = tie_of(&person.ties, o);
+        std::cmp::Reverse((kin, (-tie.credit).max(0), tie.seen))
+    });
     for guest in guests {
         let mut pair = vec![
             state.foragers[id].tie_person(),
@@ -1965,6 +1972,7 @@ fn wake_up(
             }
         }
         let produced = credit_task(state, id, task, minute, &mut events);
+        state.foragers[id].catch += produced.kcal;
         let point = position_at_map(
             &state.route_paths,
             state.foragers[id].position,
@@ -2148,6 +2156,7 @@ fn wake_up(
     state.foragers[id].carried = spoiled.lots;
     state.totals.spoiled_kcal += spoiled.spoiled_kcal;
     state.today.spoiled_kcal += spoiled.spoiled_kcal;
+    come_home(state, id, minute);
 
     let keeps_food = milk_only(&state.config, &state.foragers[id], minute)
         || (!spent && !state.foragers[id].carried.is_empty() && state.family_need(id, minute).1);

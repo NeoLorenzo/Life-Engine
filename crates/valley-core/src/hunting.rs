@@ -45,7 +45,7 @@ const TRAIL_LEG_CM: i64 = 9_000;
 const TRAIL_MINUTES: i64 = MINUTES_PER_DAY;
 const MOST_MISSES: i32 = 3;
 /// How near people have to be to talk and to look at each other's things.
-const TALK_CM: i32 = 3_000;
+pub(crate) const TALK_CM: i32 = 3_000;
 /// How near home somebody still is who has just heard where the others of the camp went.
 const TOLD_CM: i32 = 30_000;
 /// How far behind the ground of the deer somebody goes who drives them.
@@ -1053,7 +1053,7 @@ pub(crate) fn tell_of_deer(
 }
 
 /// Whether two people have their fires in one camp.
-fn same_camp(a: &Forager, b: &Forager) -> bool {
+pub(crate) fn same_camp(a: &Forager, b: &Forager) -> bool {
     a.hearth == b.hearth || (a.group_id.is_some() && a.group_id == b.group_id)
 }
 

@@ -6,6 +6,7 @@
 //! size, and nobody decides for anyone else. A camp grows where people do better together, splits
 //! where they do not, and moves when enough of them would rather be elsewhere.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::successors;
 
@@ -23,6 +24,7 @@ use crate::geometry::{distance, distance_sq};
 use crate::growth::{age_milli, day_need};
 use crate::household;
 use crate::huts::{Tier, hut_over, whole_minutes, wind_kcal_per_hour};
+use crate::influence::{ProposedEvent, believed};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
 use crate::leaves::{cover_of, drop_leaves, leaves_of_a_tree};
 use crate::left_food::{LeftFood, leave};
@@ -32,6 +34,7 @@ use crate::shelter_ideas::knows;
 use crate::social::{choose_camp_flag, choose_home, clear_of_huts, dissolve_if_alone, new_group};
 use crate::stores::{day_kcal, store_kcal, unshelled_per_hour};
 use crate::tasks::TaskKind;
+use crate::ties::tie_of;
 use crate::trade::NIGHT_HOURS;
 use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
 use crate::ways::find_walk_scratch;
@@ -286,13 +289,92 @@ fn toil(
     best
 }
 
-/// One evening's weighing: what each person knows of the food around, gathered once.
+/// Whose work, by whose knowledge, at which place in cm and with how many mouths there.
+type Toil = (usize, usize, (i32, i32), i64);
+
+/// One evening's weighing: what each person knows of the food around, gathered once, and what they
+/// made of it for each place, which is asked again each time word goes round.
 struct Evening<'a> {
     state: &'a ValleyState,
     sources: BTreeMap<usize, Vec<FoodSource>>,
+    toils: RefCell<BTreeMap<Toil, i64>>,
 }
 
-impl Evening<'_> {
+impl<'a> Evening<'a> {
+    fn new(state: &'a ValleyState) -> Self {
+        Self {
+            state,
+            sources: BTreeMap::new(),
+            toils: RefCell::default(),
+        }
+    }
+
+    /// Minutes a day for `worker` to feed `home` from `place`, by what `knower` knows of the food. A
+    /// place someone tells of feeds you by your own skill, not theirs.
+    fn toil_at(
+        &self,
+        home: &Household,
+        worker: usize,
+        knower: usize,
+        place: PointCm,
+        mouths: i64,
+    ) -> i64 {
+        let key = (worker, knower, (place.x.0, place.y.0), mouths);
+        if let Some(&known) = self.toils.borrow().get(&key) {
+            return known;
+        }
+        let state = self.state;
+        let who = &state.foragers[worker];
+        let skill = (
+            who.skills.fish_rate,
+            state.foragers[knower].skills.fish_rate,
+        );
+        let need = need_kcal(state, home);
+        let toil = toil(
+            state,
+            who,
+            skill,
+            &self.sources[&knower],
+            place,
+            need,
+            mouths,
+        );
+        self.toils.borrow_mut().insert(key, toil);
+        toil
+    }
+
+    /// Whether `id` knows of food within reach of `place`.
+    fn knows_food_near(&self, id: usize, place: PointCm) -> bool {
+        let reach = i64::from(NEW_GROUND_CM);
+        let near = |s: &FoodSource| distance_sq(place, s.at) <= (reach * reach) as u64;
+        self.sources[&id].iter().any(near)
+    }
+
+    /// What `head` expects the daily work at `place` to be once `teller` has told them of it. Whoever
+    /// knows of no food there takes it to be like where they live, and a teller who knows of none
+    /// has no say.
+    fn toil_as_told(
+        &self,
+        home: &Household,
+        head: usize,
+        teller: usize,
+        place: PointCm,
+        mouths: i64,
+    ) -> i64 {
+        let me = &self.state.foragers[head];
+        let like = if self.knows_food_near(head, place) {
+            place
+        } else {
+            me.hearth
+        };
+        let own = self.toil_at(home, head, head, like, mouths);
+        if !self.knows_food_near(teller, place) {
+            return own;
+        }
+        let told = self.toil_at(home, head, teller, place, mouths);
+        believed(own, told, me.brought, tie_of(&me.ties, teller).seen)
+    }
+
     fn learn(&mut self, id: usize) {
         let state = self.state;
         self.sources.entry(id).or_insert_with(|| {
@@ -332,24 +414,13 @@ impl Evening<'_> {
         hunger: i64,
     ) -> i64 {
         let state = self.state;
-        let need = need_kcal(state, home);
         let mouths = (living_there.len() + home.heads.len() + home.young.len()) as i64;
         let toil = home
             .heads
             .iter()
-            .copied()
-            .chain(teller)
-            .filter_map(|id| Some((id, self.sources.get(&id)?)))
-            .map(|(id, sources)| {
-                // A place someone tells of feeds you by your own skill, not theirs.
-                let who = &state.foragers[home.heads[0]];
-                let worker = if home.heads.contains(&id) {
-                    &state.foragers[id]
-                } else {
-                    who
-                };
-                let skill = (worker.skills.fish_rate, state.foragers[id].skills.fish_rate);
-                toil(state, worker, skill, sources, place, need, mouths)
+            .map(|&id| match teller {
+                Some(teller) => self.toil_as_told(home, id, teller, place, mouths),
+                None => self.toil_at(home, id, id, place, mouths),
             })
             .min()
             .unwrap_or(MINUTES_PER_DAY);
@@ -561,7 +632,8 @@ pub(crate) fn weigh_home(
         weigh_going_home(state, &home, minute, events);
         return;
     }
-    let Some((proposer, place, party)) = better_home(state, &home, minute, workspace) else {
+    let Some((proposer, place, party)) = better_home(state, &home, minute, workspace, events)
+    else {
         return;
     };
     let plan = MovePlan {
@@ -661,10 +733,7 @@ fn weigh_going_home(
     {
         return;
     }
-    let mut evening = Evening {
-        state,
-        sources: BTreeMap::new(),
-    };
+    let mut evening = Evening::new(state);
     for &head in &home.heads {
         evening.learn(head);
     }
@@ -702,13 +771,11 @@ fn better_home(
     home: &Household,
     minute: Minute,
     workspace: &mut ValleyWorkspace,
+    events: &mut Vec<ValleyEvent>,
 ) -> Option<(usize, Home, Vec<Household>)> {
     let id = home.heads[0];
     let me = &state.foragers[id];
-    let mut evening = Evening {
-        state,
-        sources: BTreeMap::new(),
-    };
+    let mut evening = Evening::new(state);
     for &head in &home.heads {
         evening.learn(head);
     }
@@ -729,6 +796,7 @@ fn better_home(
     let mut camp: Vec<usize> = me
         .group_id
         .map_or_else(Vec::new, |gid| living_in(state, gid));
+    let everyone = camp.clone();
     camp.retain(|&o| !home.people().any(|mine| mine == o));
     let stay = evening.worth(home, me.hearth, &camp, &camp, None);
 
@@ -839,41 +907,77 @@ fn better_home(
                 evening.learn(head);
             }
         }
-        // Word goes round the fire until nobody else wants to come.
+        // What a household gains by going along if all these people go, itself aside.
+        let joins = |evening: &Evening<'_>, h: &Household, going: &BTreeSet<usize>| {
+            let mine: BTreeSet<usize> = h.people().collect();
+            let with: Vec<usize> = going.difference(&mine).copied().collect();
+            let stays = |o: &usize| !going.contains(o) && !mine.contains(o);
+            let left: Vec<usize> = everyone.iter().copied().filter(stays).collect();
+            let hearth = state.foragers[h.heads[0]].hearth;
+            let stay = evening.worth(h, hearth, &left, &left, Some(id));
+            gain(evening, h, place, &with, Some(id), stay) > 0
+        };
+        let people = |homes: &[Household]| homes.iter().flat_map(Household::people).collect();
+        let able: Vec<&Household> = others
+            .iter()
+            .filter(|h| can_reach(state, h, place.at()))
+            .collect();
+        // "Shall we all go?" Those who would rather have everyone there than everyone here form a
+        // party, and whoever would no longer go with those who really do drops out.
+        let all: BTreeSet<usize> = home.people().chain(campmates.iter().copied()).collect();
         let mut party = vec![home.clone()];
-        loop {
-            let going: BTreeSet<usize> = party.iter().flat_map(Household::people).collect();
-            let with: Vec<usize> = going.iter().copied().collect();
-            let next = others.iter().find(|h| {
-                if party.contains(h) || !can_reach(state, h, place.at()) {
-                    return false;
-                }
-                let mine: BTreeSet<usize> = h.people().collect();
-                let left: Vec<usize> = camp
-                    .iter()
-                    .copied()
-                    .filter(|o| !going.contains(o) && !mine.contains(o))
-                    .collect();
-                let hearth = state.foragers[h.heads[0]].hearth;
-                let stay = evening.worth(h, hearth, &left, &left, Some(id));
-                gain(&evening, h, place, &with, Some(id), stay) > 0
-            });
-            match next {
-                Some(h) => party.push(h.clone()),
-                None => break,
+        for h in &able {
+            let mine: BTreeSet<usize> = h.people().collect();
+            let with: Vec<usize> = all.difference(&mine).copied().collect();
+            let here: Vec<usize> = everyone
+                .iter()
+                .copied()
+                .filter(|o| !mine.contains(o))
+                .collect();
+            let hearth = state.foragers[h.heads[0]].hearth;
+            let stay = evening.worth(h, hearth, &here, &here, Some(id));
+            if gain(&evening, h, place, &with, Some(id), stay) > 0 {
+                party.push((*h).clone());
             }
         }
-        let with: Vec<usize> = party[1..].iter().flat_map(Household::people).collect();
-        if gain(&evening, home, place, &with, None, stay) <= 0 {
-            continue;
+        while let Some(out) =
+            (1..party.len()).find(|&i| !joins(&evening, &party[i], &people(&party)))
+        {
+            party.remove(out);
         }
+        // Then word goes round the fire until nobody else wants to come.
+        while let Some(h) = able
+            .iter()
+            .find(|h| !party.contains(h) && joins(&evening, h, &people(&party)))
+        {
+            party.push((*h).clone());
+        }
+        let with: Vec<usize> = party[1..].iter().flat_map(Household::people).collect();
+        let goes = gain(&evening, home, place, &with, None, stay) > 0;
         let site = match place {
+            _ if !goes => None,
             Home::Camp(..) => Some(place),
             Home::New(near) => camp_site(state, id, near).map(Home::New),
         };
-        if let Some(site) = site
-            && way_there(state, id, site.at(), workspace)
+        let site = site.filter(|site| way_there(state, id, site.at(), workspace));
+        if let Some(group_id) = me.group_id
+            && !others.is_empty()
         {
+            let heads = |homes: &[Household]| homes.iter().map(|h| h.heads[0]).collect();
+            events.push(ValleyEvent::Proposed(ProposedEvent {
+                minute,
+                proposer: id,
+                group_id,
+                to_group: match place {
+                    Home::Camp(gid, _) => Some(gid),
+                    Home::New(_) => None,
+                },
+                to: site.unwrap_or(place).at(),
+                asked: heads(&others),
+                came: site.map_or_else(Vec::new, |_| heads(&party[1..])),
+            }));
+        }
+        if let Some(site) = site {
             return Some((id, site, party));
         }
     }
