@@ -1943,3 +1943,28 @@ No number changed. [The spec](DELTA_SPEC_BERRIES.md) has what the choices were w
 | Days they look ahead and back | 10 | No source says how many stones a household kept. Small stores of stone at camps are known: 27 nodules of chalcedony lay together at Cova Gran in Spain [207] | Estimate |
 
 207. A store of nodules at Cova Gran de Santa Linya; read as a search summary. https://ddd.uab.cat/pub/artpub/2022/250640/jouarcscirep_a2022m2v41p103125.pdf
+
+## Bracken, 2026-12-27
+
+`config.bracken` (`bracken.rs`). The numbers of its sources start at 230, to leave room for others at work on this file.
+
+| Setting | Value | Why | Quality |
+|---|---|---|---|
+| `clump_kg` | 15 kg of dry fronds in a square of 5 m | At 28 to 38 fronds a m² and 28 g each, stands in Cumbria held 794 g/m² in August, 430 on shallow soil and 940 on deep [230]. Later work gives 404 to 1,947 [231]. At 750 g/m² that is 20 of the 25 m² | Derived |
+| `comes_up` | 85‰, about 20 April | Fronds emerge from the middle to the end of April [230] | Sourced |
+| `full_grown` | 340‰, about 22 July; weight grows with the square of the days, height with the days | One frond weighed 2.7 g in May, 14.6 in June, 28.4 in July, 29.9 in August, and stood 41, 80, 102 and 121 cm high [230] | Derived |
+| `turns_brown` | 640‰, about 9 November | It dies back at the first autumn frosts [232] | Date is an estimate |
+| `winter_loss` | 120‰ | Dead stalks lost 14.4% and leaflets 9.9% in their first 20 weeks [230]. It is spread evenly until April | Derived |
+| `clumps_per_hectare` | 20, 5% of the land | Dense bracken covers 2,600 to 4,400 km² of Great Britain, and there is some on 17,000 km² [233]: 1 to 2%, and 7%. A valley of light woods without grazing or ploughing lies between | Estimate |
+| Where it stands | Not in water, on its edge or on stone; best where trees shade a third of the ground, none in deep shade; more on poor soil and on slopes | It needs 30% of open light, does not grow in waterlogged soil and does best at pH 3 to 5.5 [230]. The weights in `likes` are estimates | Sourced direction, estimated weights |
+| `pull_kg_per_hour` | 50 | One frond of 28 g every two seconds. No timing of pulling by hand was found. Leaves come at 60 | Estimate |
+| Warmth and softness of a kg | as leaves | Bracken was cut for the bedding of animals [234, 235], and it is called long lasting and absorbent [235]. No measurement against tree leaves was found | Estimate |
+| Dead bracken | as good as green | It was cut for bedding from late September through the winter, and fallen fronds were still used late in it [235] | Sourced |
+| Growing again after cutting | what is cut is missing until next April; what an uncut clump would still put on, it does too | Nothing was found on growth in the same season. Cutting in July and early August weakens it, from late August much less [234]. That loss from year to year is left out | Estimate |
+
+230. Chen & Lindley, 1981: bracken at Hampsfell, Cumbria (Merlewood paper 80). https://nora.nerc.ac.uk/id/eprint/6810/1/R%26D080.pdf
+231. Rowe and others, 2016: yields of bracken in Great Britain; read as a search summary. https://nora.nerc.ac.uk/id/eprint/513860
+232. Common bracken through the year. https://northwestnatureandhistory.co.uk/2026/08/26/common-bracken/
+233. Questions about bracken, with the survey of 1990; read as a search summary. https://www.moorlandassociation.org/post/faqs-bracken-management-in-great-britain
+234. Pitman & Webber, 1998: bracken as a peat alternative (Forestry Commission). https://cdn.forestresearch.gov.uk/1998/01/fcin003.pdf
+235. Cutting bracken with a scythe for bedding. https://www.scythecymru.co.uk/2019/01/18/in-praise-of-bracken/ and https://www.scythecymru.co.uk/2020/03/17/late-bracken-harvest/
