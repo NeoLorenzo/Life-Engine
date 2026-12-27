@@ -7,11 +7,14 @@ use valley_core::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyState, step_valley};
 use valley_core::fire::night_hours_left;
+use valley_core::forager::decide_task;
 use valley_core::heat::Nights;
 use valley_core::invariants::check_valley_invariants;
 use valley_core::leaves::Bed;
+use valley_core::tasks::ActionReason;
 use valley_core::units::{Kcal, Kg, MINUTES_PER_DAY, Minute};
 use valley_core::view::PlaceKind;
+use valley_core::warming::feel_of;
 
 /// Founders with full stomachs at their hearths on `day`, with plenty of wood.
 fn camp(founders: i32, day: i64, hour: i64) -> ValleyState {
@@ -103,7 +106,7 @@ fn the_hungry_see_to_their_bed_first_only_when_they_would_freeze_without_one() {
 
 /// Wood fetched in an hour by the first of so many hungry people, on a morning after such nights. There
 /// are no roots to be had: the hungry fetch wood to roast those, whatever the night is like.
-fn wood_in_an_hour(founders: i32, change: impl Fn(&mut ValleyState)) -> i64 {
+fn wood_in_an_hour(founders: i32, mut change: impl FnMut(&mut ValleyState)) -> i64 {
     let mut s = camp(founders, 30, 10);
     s.config.weather = true;
     s.nights = Nights { air: 0, wind: 500 };
@@ -127,18 +130,35 @@ fn wood_in_an_hour(founders: i32, change: impl Fn(&mut ValleyState)) -> i64 {
 }
 
 #[test]
-fn the_hungry_fetch_a_nights_wood_first_only_when_they_would_freeze_without_a_fire() {
+fn the_hungry_fetch_a_nights_wood_before_food_unless_they_have_enough() {
     let stocked = |kg| wood_in_an_hour(1, move |s| s.foragers[0].wood = Kg(kg));
     assert!(stocked(0) > 0, "frost and no wood");
     assert!(stocked(4) > 0, "the fire would go out before dawn");
     assert_eq!(stocked(40), 0, "enough till morning");
-    let mild = wood_in_an_hour(1, |s| s.nights.air = 2_000);
-    assert_eq!(mild, 0, "mild nights");
-    let starving = wood_in_an_hour(1, |s| {
+    // A night of shivering would take more of what they have left than they could find meanwhile.
+    let thin = wood_in_an_hour(1, |s| {
         let p = &mut s.foragers[0];
         p.energy_kcal = Kcal(p.nature.reserve_max_kcal.0 / 5);
     });
-    assert_eq!(starving, 0, "nearly starved");
+    assert!(thin > 0, "thin, and frost");
+}
+
+#[test]
+fn the_hungry_fetch_a_nights_wood_first_when_shivering_would_cost_them_more_than_they_could_find() {
+    // What they set out for from their bed, hungry and with nothing to burn.
+    let sets_out = |air| {
+        let mut first = None;
+        wood_in_an_hour(1, |s| {
+            give_bed(s, 0);
+            s.nights = Nights { air, wind: 200 };
+            (s.sky.now.air, s.sky.now.wind) = (air, 200);
+            assert!(!feel_of(s, 0, s.minute).freezing_nights, "they would live");
+            first.replace(decide_task(&s.local_view_of(0, s.minute)).reason);
+        });
+        first
+    };
+    assert_eq!(sets_out(300), Some(ActionReason::Gathering), "a cold night");
+    assert_ne!(sets_out(2_600), Some(ActionReason::Gathering), "a warm one");
 }
 
 #[test]

@@ -607,21 +607,43 @@ impl Nights {
 /// are now, can shiver against where they sleep, once the fire is out. No night is warmer than its day.
 pub(crate) fn nights_freeze(state: &ValleyState, id: usize) -> bool {
     let (config, person) = (&state.config, &state.foragers[id]);
-    let roof = hut_over(state, id).is_some();
-    let freezes = |air: i32, wind: i32| {
-        let place = Place {
-            air: i64::from(air) + if roof { 200 } else { 0 },
-            wind: i64::from(wind) * if roof { 120 } else { 300 } / 1_000,
-            cover: i64::from(person.worn_clo())
-                + (BED_CLO + BARE_CLO) * bed_share(state, id) / 1_000
-                - BARE_CLO,
-            wet: person.heat.wet > 0,
-            ..Place::default()
-        };
-        heat_need(&place) * skin(config, &person.nature) / 1_000
+    nights_to_come(state, id).iter().any(|place| {
+        heat_need(place) * skin(config, &person.nature) / 1_000
             > by_weight(config, &person.nature, SHIVER)
-    };
-    freezes(state.nights.air, state.nights.wind) || freezes(state.sky.now.air, state.sky.now.wind)
+    })
+}
+
+/// Where `id` would sleep, as wet as they are now, with the fire out: in a night like the last ones, and
+/// in one like this very hour.
+fn nights_to_come(state: &ValleyState, id: usize) -> [Place; 2] {
+    let person = &state.foragers[id];
+    let roof = hut_over(state, id).is_some();
+    let cover = i64::from(person.worn_clo()) + (BED_CLO + BARE_CLO) * bed_share(state, id) / 1_000
+        - BARE_CLO;
+    let sky = &state.sky.now;
+    [(state.nights.air, state.nights.wind), (sky.air, sky.wind)].map(|(air, wind)| Place {
+        air: i64::from(air) + if roof { 200 } else { 0 },
+        wind: i64::from(wind) * if roof { 120 } else { 300 } / 1_000,
+        cover,
+        wet: person.heat.wet > 0,
+        ..Place::default()
+    })
+}
+
+/// Food that an hour by a fire would save `id` in the colder of the nights they reckon with. What they
+/// cannot shiver up at once they owe, and make later.
+pub(crate) fn a_fire_saves(state: &ValleyState, id: usize) -> i64 {
+    let (config, nature) = (&state.config, &state.foragers[id].nature);
+    let asleep = i64::from(nature.rates.sleep_kcal_per_hour.0);
+    let costs = |place: &Place| (heat_need(place) * skin(config, nature) / 1_000).max(asleep);
+    let saves = nights_to_come(state, id).map(|out| {
+        let lit = Place {
+            glow: FIRE * 600 / (600 + out.wind),
+            ..out
+        };
+        costs(&out) - costs(&lit)
+    });
+    saves[0].max(saves[1])
 }
 
 /// Whether `id` can work sitting up by the fire that burns where they are without cooling, by shivering

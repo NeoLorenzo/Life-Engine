@@ -9,7 +9,7 @@ use crate::cooking::home_fire;
 use crate::engine::{Forager, ValleyState};
 use crate::fire::{campfire_burn, day_hours_left, fire_care, night_hours_left};
 use crate::forager::{TaskChoice, at_hearth};
-use crate::heat::{fire_is_warm_enough, leaf_shelter, nights_freeze};
+use crate::heat::{a_fire_saves, fire_is_warm_enough, leaf_shelter, nights_freeze};
 use crate::household::home_wood;
 use crate::kin::can_walk;
 use crate::leaves::bed_share;
@@ -48,6 +48,11 @@ pub struct Feel {
     pub freezing_nights: bool,
     /// The wood at home would not keep a fire in from now until dawn.
     pub fire_dies: bool,
+    /// Wood they would have to bring for that, and food that each hour of fire in the night saves them.
+    pub fire_lacks: i64,
+    pub fire_saves: i64,
+    /// Wood their fire burns in an hour.
+    pub fire_burns: i64,
     /// They have no fire at home and nothing to burn, and fat enough to go and fetch some.
     pub wood_first: bool,
     /// What they could do at home now towards a cape, if such nights are ahead.
@@ -91,7 +96,7 @@ pub(crate) fn drowned_groups(state: &ValleyState) -> Vec<usize> {
 }
 
 /// What `id` feels at `minute`.
-pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
+pub fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
     let config = &state.config;
     if !config.weather {
         return Feel::default();
@@ -106,6 +111,10 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
     let wood = wood_for_the_fire(state, id, minute);
     let freezing_nights = strong && nights_freeze(state, id);
     let cape = freezing_nights.then(|| cape_work(state, id)).flatten();
+    let fire_lacks = (burn_until_dark(state, id, minute) + burn_until_dawn(state, id, minute))
+        * i64::from(fire_care(config, &person.nature.traits).0)
+        / 1_000
+        - wood;
     Feel {
         chilled: person.chilled(config),
         shivering: person.heat.owed > 0,
@@ -122,10 +131,10 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
                 .is_some_and(|task| task.reason == ActionReason::WarmingUp)
             && person.heat.need - person.heat.made > (person.heat.open - at_work).max(0),
         freezing_nights,
-        fire_dies: wood
-            < (burn_until_dark(state, id, minute) + burn_until_dawn(state, id, minute))
-                * i64::from(fire_care(config, &person.nature.traits).0)
-                / 1_000,
+        fire_dies: fire_lacks > 0,
+        fire_lacks,
+        fire_saves: a_fire_saves(state, id),
+        fire_burns: fire_burn(state, id),
         // Rain would put out whatever they lit.
         wood_first: strong && !fire && wood < fire_burn(state, id) && !fire_drowns(state, id),
         cape,

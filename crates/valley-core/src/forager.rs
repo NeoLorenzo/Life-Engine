@@ -40,7 +40,7 @@ use crate::drying::{hang_per_hour, rack_pays, store_pays};
 use crate::ducks::nest_task;
 use crate::engine::{Forager, TripGoal};
 use crate::evenings::Evening;
-use crate::fire::campfire_burn;
+use crate::fire::{campfire_burn, night_hours_left};
 use crate::food::{
     FoodKind, FoodLot, carried_by_food, carried_kcal, raw_kcal, ready_kcal, shelf_life_of,
 };
@@ -3348,6 +3348,25 @@ fn way_for_wood(view: &ForagerView<'_>, speed: i32) -> Option<i64> {
     Some(2 * estimate_minutes(view.config, person.hearth, trees, speed, 0).0)
 }
 
+/// Whether an armful of wood for a fire that would go out in the night saves them more food than they
+/// could find in the time it takes.
+fn fire_pays(view: &ForagerView<'_>, speed: i32) -> bool {
+    let (feel, person) = (&view.feel, view.person);
+    let rate = i64::from(person.skills.wood_rate);
+    if !feel.fire_dies || feel.fire_saves <= 0 || feel.fire_burns <= 0 || rate <= 0 {
+        return false;
+    }
+    let night = feel.fire_burns * night_hours_left(view.config, view.minute);
+    let load = feel
+        .fire_lacks
+        .min(night)
+        .min(i64::from(stick_load(view.config, person).0));
+    let food = i64::from(food_per_hour(view.config, &person.skills, view.minute));
+    way_for_wood(view, speed).is_some_and(|way| {
+        feel.fire_saves * load * 60 / feel.fire_burns > food * (way + load * 60 / rate)
+    })
+}
+
 /// Food someone could find in an hour at this time of year, if they went for it instead.
 pub(crate) fn food_per_hour(config: &ValleyConfig, skills: &DerivedSkills, minute: Minute) -> i32 {
     let day = day_of_year(config, minute);
@@ -4633,9 +4652,11 @@ pub fn decide_task_with_workspace(
         return leach;
     }
     let raw = raw_kcal(&person.carried) > 0;
-    // Whoever would freeze in the night and has no children to feed sees to their fire before their traps.
-    let fire_first =
-        view.feel.freezing_nights && view.feel.fire_dies && view.family_day_kcal == 0 && !raw;
+    // Whoever would freeze in the night and has no children to feed sees to their fire before their traps,
+    // and so does anybody whom a night of shivering would cost more than they could find meanwhile.
+    let fire_pays = !raw && fire_pays(view, speed);
+    let fire_first = fire_pays
+        || view.feel.freezing_nights && view.feel.fire_dies && view.family_day_kcal == 0 && !raw;
     // The hungry cook what they have before they look for more.
     if !(raw && person.hungry)
         && !fire_first
@@ -4729,7 +4750,7 @@ pub fn decide_task_with_workspace(
         return tidy;
     }
     // Whoever would freeze in the night sees to their fire and their bed before they eat, or bury anybody.
-    if cold && view.feel.fire_dies && family == 0 && !raw && person.leaves.0 == 0 {
+    if (fire_pays || cold && view.feel.fire_dies && family == 0 && !raw) && person.leaves.0 == 0 {
         if carrying_full_load(view.config, person) && !at_hearth(person) {
             return TaskChoice::walk_to(person.hearth, ActionReason::GoingHome);
         }
