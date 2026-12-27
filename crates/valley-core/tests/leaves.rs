@@ -62,6 +62,7 @@ fn give_bed(s: &mut ValleyState, id: usize) {
     s.foragers[id].bed = Bed {
         at: s.foragers[id].hearth,
         leaves,
+        bracken: Kg(0),
     };
 }
 
@@ -186,13 +187,15 @@ fn the_chilled_with_nothing_to_burn_fetch_wood_instead_of_lying_down_whether_the
 fn nobody_goes_for_leaves_before_there_are_any() {
     let day = early_spring();
     let end = step_valley(&camp(2, day, 6), Minute((day + 2) * MINUTES_PER_DAY));
-    assert_eq!(end.totals.gathered_leaves, 0);
+    // Last year's bracken is all there is to lie on.
+    assert_eq!(end.totals.gathered_leaves, end.totals.gathered_bracken);
 }
 
-/// Food one person has left the morning after a night in early spring.
+/// Food one person has left the morning after a night in early spring, with nothing to mend a bed.
 fn left_in_the_morning(change: impl Fn(&mut ValleyState)) -> i32 {
     let day = early_spring();
     let mut s = camp(1, day, 6);
+    s.config.bracken.clump_kg = Kg(0);
     // They have what an axe is bound with: there is no water here, and a morning out for nettles
     // would leave them thirsty enough to wake in the night.
     s.foragers[0].gear.flakes = 1;

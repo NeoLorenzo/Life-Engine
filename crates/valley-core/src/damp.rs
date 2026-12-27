@@ -482,6 +482,7 @@ mod tests {
             logs: 0,
             worked_minutes: 0,
             leaves,
+            bracken: Kg::ZERO,
             begun_minute: state.minute,
             abandoned_minute: None,
             worn: crate::wear::Stuff::default(),

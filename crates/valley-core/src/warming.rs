@@ -429,6 +429,7 @@ mod tests {
         state.foragers[0].bed = crate::leaves::Bed {
             at,
             leaves: state.config.bed_leaves,
+            bracken: Kg(0),
         };
         assert!(!feel_of(&state, 0, state.minute).freezing_nights);
         state.foragers[0].bed.leaves = Kg(0);

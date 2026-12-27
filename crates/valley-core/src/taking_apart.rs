@@ -190,7 +190,9 @@ pub(crate) fn take_apart(
     old.wood.0 -= wood;
     old.bark.0 -= bark;
     old.ties.0 -= ties;
+    let ferns = crate::bracken::share_of(old.bracken, old.leaves, leaves);
     old.leaves.0 -= leaves;
+    old.bracken.0 -= ferns;
     old.worn.ties.0 = old.worn.ties.0.min(old.ties.0);
     if stood && old.wood.0 <= 0 {
         // What else was in it lies in a heap.
@@ -202,6 +204,7 @@ pub(crate) fn take_apart(
         (old.worked_minutes, old.mending) = (0, None);
     }
     state.totals.rotted_leaves += i64::from(leaves);
+    state.totals.rotted_bracken += i64::from(ferns);
     let broken = Stuff {
         wood: Kg(wood - keeps),
         ties: Cm(ties),
@@ -258,6 +261,7 @@ pub(crate) fn lay_aside(state: &mut ValleyState, id: usize, minute: Minute) {
             logs: 0,
             worked_minutes: 0,
             leaves: Kg::ZERO,
+            bracken: Kg::ZERO,
             begun_minute: minute,
             abandoned_minute: None,
             worn: Stuff::default(),

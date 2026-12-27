@@ -229,9 +229,11 @@ pub fn new_person(
         in_hand: None,
         water_walks: Default::default(),
         leaves: Kg::ZERO,
+        bracken: Kg::ZERO,
         bed: crate::leaves::Bed {
             at: p.hearth,
             leaves: Kg::ZERO,
+            bracken: Kg::ZERO,
         },
         bed_wet: 0,
         kept: crate::damp::Kept::default(),

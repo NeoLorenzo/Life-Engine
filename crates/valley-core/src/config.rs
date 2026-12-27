@@ -885,6 +885,7 @@ pub struct ValleyConfig {
 
     /// Roots and whatever else grows or lives wild besides berries, hazels, fish, hares and deer.
     pub wild: WildFoods,
+    pub bracken: crate::bracken::BrackenRules,
     pub ducks: DuckRules,
     /// The land outside the valley, and the animals that come from it and go to it.
     pub outside: OutsideRules,
@@ -1457,6 +1458,7 @@ impl Default for ValleyConfig {
             starving_per_mille: PerMille(300),
 
             wild: WildFoods::default(),
+            bracken: Default::default(),
             ducks: DuckRules::default(),
             outside: OutsideRules::default(),
             nets: NetRules::default(),
@@ -2728,6 +2730,7 @@ impl ValleyConfig {
         self.validate_stores(&mut errors);
         self.validate_lore(&mut errors);
         self.wild.validate(&mut errors);
+        self.bracken.validate(&mut errors);
         self.ducks.validate(&mut errors);
         self.outside.validate(&mut errors);
 

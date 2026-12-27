@@ -21,6 +21,7 @@ use crate::bank_search::{
     body_box, body_distance_bound, is_puddle, knows_bank_within, nearest_banks_scratch,
 };
 use crate::body::water_thresholds;
+use crate::bracken::{bracken_of_a_clump, fronds_since, roof_to_be_had};
 use crate::burial::Duty;
 use crate::calendar::{day_of_year, days_to_window, dusk_minute, is_warm_half, window_days};
 pub use crate::calendar::{is_daylight, minute_of_day};
@@ -3412,7 +3413,8 @@ fn bring_in(view: &ForagerView<'_>) -> Option<TaskChoice> {
 }
 
 /// Fetching leaves for the beds and the hut, once the food that saves in warmer nights and the
-/// comfort of it are worth more than what they would find in the time.
+/// comfort of it are worth more than what they would find in the time. They go to the trees or the
+/// bracken where a load takes them least.
 fn leaf_work(
     view: &ForagerView<'_>,
     speed: i32,
@@ -3435,36 +3437,58 @@ fn leaf_work(
         return None;
     }
     let per_tree = leaves_of_a_tree(config, view.minute);
-    if per_tree <= Kg::ZERO {
-        return carrying.then_some(home);
-    }
+    let per_clump = bracken_of_a_clump(config, view.minute);
     let year_start = view.minute.0
         - minute_of_day(view.minute)
         - day_of_year(config, view.minute) * MINUTES_PER_DAY;
-    let expected = |id: usize| {
+    let expected = |id: usize, each: Kg, since: i64| {
         let gone = person
             .memory
             .checked_at(view.places, id)
-            .filter(|seen| seen.minute >= year_start)
+            .filter(|seen| seen.minute >= since)
             .map_or(0, |seen| seen.leaves_gone);
-        view.places.plant_count(id) * per_tree.0 - gone
+        view.places.plant_count(id) * each.0 - gone
     };
-    let trees = PlaceKind::WoodStand;
-    let goal = nearest_stand(view, trees, speed, expected, kcache, shared, first_tri).filter(
-        |&(_, there_and_back)| {
-            let work = i64::from(load.0) * 60 / i64::from(rate)
-                + i64::from(load.0) * 60 / i64::from(config.leaf_lay_kg_per_hour.0);
-            carrying || leaves_pay(&view.bedding, load, there_and_back + work, food_rate)
-        },
-    );
-    let work = goal.map(|(id, _)| {
+    let picking = |rate: i32| i64::from(load.0) * 60 / i64::from(rate);
+    let mut best: Option<(i64, usize, i32, i32)> = None;
+    let pull = person.finds_fallen(config.bracken.pull_kg_per_hour.0) * skills.wood_rate
+        / config.wood_per_hour.0.max(1);
+    let fronds = fronds_since(config, view.minute);
+    for (kind, each, since, rate) in [
+        (PlaceKind::WoodStand, per_tree, year_start, rate),
+        (PlaceKind::Bracken, per_clump, fronds, pull),
+    ] {
+        if each <= Kg::ZERO || rate <= 0 {
+            continue;
+        }
+        // Clumps are few and soon bare: nobody sets out for less than a load.
+        let least = if carrying || kind == PlaceKind::WoodStand {
+            1
+        } else {
+            load.0
+        };
+        let enough = |id: usize| expected(id, each, since) + 1 - least;
+        let goal = nearest_stand(view, kind, speed, enough, kcache, shared, first_tri)
+            .filter(|&(id, _)| !carrying || view.places.is_at(person.position, id));
+        if let Some((id, there_and_back)) = goal {
+            let minutes = there_and_back + picking(rate);
+            if best.is_none_or(|b| minutes < b.0) {
+                best = Some((minutes, id, rate, expected(id, each, since)));
+            }
+        }
+    }
+    let laying = i64::from(load.0) * 60 / i64::from(config.leaf_lay_kg_per_hour.0);
+    let goal = best.filter(|&(minutes, ..)| {
+        carrying || leaves_pay(&view.bedding, load, minutes + laying, food_rate)
+    });
+    let work = goal.map(|(_, id, rate, stock)| {
         work_at(
             view,
             id,
             TaskKind::Leaves,
             ActionReason::GatheringLeaves,
             rate,
-            expected(id),
+            stock,
         )
     });
     // Half a bundle is not worth a second stand.
@@ -3664,10 +3688,11 @@ fn shelter_work(
     }
     let moving = person.move_to.is_some();
     // A frame is no roof until there are leaves to put on it.
+    let knows_bracken = person.memory.known_places[PlaceKind::Bracken as usize] > 0;
     if roof.to <= roof.from
         || roof.others_at_it
         || moving
-        || leaves_of_a_tree(config, view.minute) <= Kg::ZERO
+        || !roof_to_be_had(config, view.minute, knows_bracken)
     {
         return None;
     }

@@ -836,6 +836,7 @@ mod tests {
             ties: Cm(480),
             worked_minutes: 0,
             leaves: Kg(24),
+            bracken: Kg(0),
             begun_minute: Minute::ZERO,
             abandoned_minute: None,
             worn: crate::wear::Stuff::default(),

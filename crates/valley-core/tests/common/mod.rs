@@ -42,6 +42,7 @@ pub fn give_shelter(s: &mut ValleyState, id: usize, sleeps: i32) -> usize {
         ties,
         worked_minutes: 0,
         leaves,
+        bracken: Kg(0),
         begun_minute: s.minute,
         abandoned_minute: None,
         worn: Stuff::default(),
@@ -138,6 +139,7 @@ pub fn people(count: i32, day: i64, in_camp: bool) -> ValleyState {
         p.bed = Bed {
             at: p.hearth,
             leaves: bed,
+            bracken: Kg(0),
         };
         s.queue.schedule(WakeEntry::new(
             start,

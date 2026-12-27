@@ -110,6 +110,8 @@ pub struct Hut {
     pub worked_minutes: i64,
     /// Leaves laid over it.
     pub leaves: Kg,
+    /// How much of them is bracken.
+    pub bracken: Kg,
     pub begun_minute: Minute,
     /// When the last of its people moved away or died.
     pub abandoned_minute: Option<Minute>,
@@ -831,6 +833,7 @@ fn begin_frame(state: &mut ValleyState, id: usize, minute: Minute) -> Option<usi
             logs: 0,
             worked_minutes: 0,
             leaves: Kg::ZERO,
+            bracken: Kg::ZERO,
             begun_minute: minute,
             abandoned_minute: None,
             worn: Stuff::default(),
@@ -952,9 +955,10 @@ pub(crate) fn work_on_frame(
                 let ties = frame.parts(&state.config).ties;
                 state.totals.cord.ties_gone += i64::from(frame.ties.0 - ties.0);
                 state.totals.rotted_leaves += i64::from(frame.leaves.0);
+                state.totals.rotted_bracken += i64::from(frame.bracken.0);
                 frame.ties = ties;
                 frame.worn.ties = Cm(0);
-                frame.leaves = Kg::ZERO;
+                (frame.leaves, frame.bracken) = (Kg::ZERO, Kg::ZERO);
             }
             events.push(ValleyEvent::Better(BetterEvent {
                 minute,

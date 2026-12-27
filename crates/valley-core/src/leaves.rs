@@ -1,6 +1,7 @@
 //! Leaves picked from trees or gathered from under them, the beds people make of them, and the
 //! cover they put over their huts.
 
+use crate::bracken::share_of;
 use crate::calendar::{day_of_year, window_days};
 use crate::comfort::{LEAVES, worth};
 use crate::config::ValleyConfig;
@@ -22,6 +23,8 @@ use crate::year::{natural_days, share_of_year};
 pub struct Bed {
     pub at: PointCm,
     pub leaves: Kg,
+    /// How much of them is bracken.
+    pub bracken: Kg,
 }
 
 /// Where a load of leaves goes.
@@ -134,7 +137,7 @@ fn leaves_in(owner: &Forager, hearth: PointCm) -> Kg {
 }
 
 /// Whose bed `id` lies in at home. Those too small to walk share the better of their parents'.
-fn bed_owner(state: &ValleyState, id: usize) -> usize {
+pub fn bed_owner(state: &ValleyState, id: usize) -> usize {
     let person = &state.foragers[id];
     if can_walk(&state.config, person) {
         return id;
@@ -401,6 +404,7 @@ pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
         if left <= 0 {
             break;
         }
+        let load = (state.foragers[id].leaves, state.foragers[id].bracken);
         let pile = match place {
             LeafPlace::Bed(who) => {
                 let full = state.config.bed_leaves.0;
@@ -409,25 +413,37 @@ pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
                 let bed = &mut sleeper.bed;
                 if bed.at != hearth {
                     state.totals.rotted_leaves += i64::from(bed.leaves.0);
+                    state.totals.rotted_bracken += i64::from(bed.bracken.0);
                     *bed = Bed {
                         at: hearth,
                         leaves: Kg::ZERO,
+                        bracken: Kg::ZERO,
                     };
                 }
                 let whole = bed.leaves.0 + left.min(room);
                 let thrown = (whole - full).clamp(0, soaked(bed.leaves, sleeper.bed_wet));
                 let water = bed.leaves.0 * sleeper.bed_wet - thrown * 1_000;
                 sleeper.bed_wet = water / (whole - thrown).max(1);
+                let ferns = share_of(bed.bracken, bed.leaves, thrown);
                 bed.leaves.0 -= thrown;
+                bed.bracken.0 -= ferns;
                 state.totals.rotted_leaves += i64::from(thrown);
-                &mut bed.leaves
+                state.totals.rotted_bracken += i64::from(ferns);
+                (&mut bed.leaves, &mut bed.bracken)
             }
-            LeafPlace::Hut(hut) => &mut state.huts[hut].leaves,
+            LeafPlace::Hut(hut) => {
+                let hut = &mut state.huts[hut];
+                (&mut hut.leaves, &mut hut.bracken)
+            }
         };
         let laid = left.min(room);
-        pile.0 += laid;
+        let ferns = share_of(load.1, load.0, laid);
+        pile.0.0 += laid;
+        pile.1.0 += ferns;
         left -= laid;
-        state.foragers[id].leaves.0 -= laid;
+        let person = &mut state.foragers[id];
+        person.leaves.0 -= laid;
+        person.bracken.0 -= ferns;
     }
 }
 
@@ -461,8 +477,12 @@ pub(crate) fn crush_beds_and_covers(state: &mut ValleyState, minute: Minute) {
     let due = |id: usize, days: i32| (day + id as i64).rem_euclid(i64::from(days)) == 0;
     for person in &mut state.foragers {
         if person.bed.leaves.0 > 0 && due(person.id, state.config.bed_kg_days) {
-            person.bed.leaves.0 -= 1;
+            let bed = &mut person.bed;
+            let ferns = share_of(bed.bracken, bed.leaves, 1);
+            bed.leaves.0 -= 1;
+            bed.bracken.0 -= ferns;
             state.totals.rotted_leaves += 1;
+            state.totals.rotted_bracken += i64::from(ferns);
         }
     }
     // Leaves under bark stay dry.
@@ -472,8 +492,11 @@ pub(crate) fn crush_beds_and_covers(state: &mut ValleyState, minute: Minute) {
         let due = |day: &i64| (day + hut.builder_id as i64).rem_euclid(days) == 0;
         let rotted = natural_days(&state.config, minute).filter(due).count() as i32;
         let rotted = rotted.min(hut.leaves.0);
+        let ferns = share_of(hut.bracken, hut.leaves, rotted);
         hut.leaves.0 -= rotted;
+        hut.bracken.0 -= ferns;
         state.totals.rotted_leaves += i64::from(rotted);
+        state.totals.rotted_bracken += i64::from(ferns);
     }
 }
 
@@ -503,8 +526,11 @@ pub fn cover_of(config: &ValleyConfig, hut: &Hut) -> PerMille {
 
 /// Leaves someone was carrying are dropped where they are.
 pub(crate) fn drop_leaves(state: &mut ValleyState, id: usize) {
-    let dropped = std::mem::replace(&mut state.foragers[id].leaves, Kg::ZERO);
+    let person = &mut state.foragers[id];
+    let dropped = std::mem::replace(&mut person.leaves, Kg::ZERO);
+    let ferns = std::mem::replace(&mut person.bracken, Kg::ZERO);
     state.totals.rotted_leaves += i64::from(dropped.0);
+    state.totals.rotted_bracken += i64::from(ferns.0);
 }
 
 #[cfg(test)]

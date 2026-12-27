@@ -82,6 +82,8 @@ fn a_couple_keep_their_own_roofs_while_there_are_no_leaves_for_a_wider_one() {
     while leaves_of_a_tree(&s.config, s.minute) > Kg::ZERO {
         s = camp(2, s.minute.0 / MINUTES_PER_DAY + 5);
     }
+    // Nor any bracken.
+    s.config.bracken.clump_kg = Kg::ZERO;
     give_shelter(&mut s, 0, 1);
     give_shelter(&mut s, 1, 1);
     pair(&mut s, 0, 1);

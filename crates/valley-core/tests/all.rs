@@ -5,6 +5,7 @@ mod acorns;
 mod architecture_rules;
 mod asking;
 mod better_shelters;
+mod bracken;
 mod burial;
 mod camp_care;
 mod cold_nights;

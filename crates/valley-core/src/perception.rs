@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::bank_search::BankMemorySet;
+use crate::bracken::bracken_of_a_clump;
 use crate::calendar::{last_window_start_minute, year_start_minute};
 use crate::clock::{WakeEntry, WakeKind, WakePhase, WakeQueue};
 use crate::config::ValleyConfig;
@@ -88,7 +89,7 @@ pub struct Checked {
     pub minute: i64,
     pub stock: i32,
     pub logs: i32,
-    /// Leaves missing from what its trees would hold untouched.
+    /// Leaves missing from what its trees, or bracken from what its clumps, would hold untouched.
     pub leaves_gone: i32,
     /// Bark missing from its trees, or stems cut from its nettles.
     pub fibre_gone: i32,
@@ -517,11 +518,17 @@ pub fn observe_at_scratch(
 
     let here = ctx.places.patch_at(origin.x.0, origin.y.0);
     memory.learn_patch(ctx.places, here);
+    let per_clump = bracken_of_a_clump(ctx.config, minute);
     for place_id in ctx.places.places_in(here) {
         let kind = ctx.places.kind[place_id];
+        let fronds_gone = match kind {
+            PlaceKind::Bracken => (ctx.stocks).bracken_gone(ctx.places, place_id, per_clump),
+            _ => 0,
+        };
         let stock = match kind {
             PlaceKind::WoodStand => ctx.stocks.wood_stock[place_id],
             PlaceKind::StoneOutcrop => ctx.stocks.stone_stock[place_id],
+            PlaceKind::Bracken => ctx.places.plant_count(place_id) * per_clump.0 - fronds_gone,
             _ => ctx.stocks.hanging(place_id, minute),
         };
         let logs = ctx.stocks.log_stock[place_id];
@@ -535,7 +542,7 @@ pub fn observe_at_scratch(
                 let cut = ctx.stocks.fibre_gone(ctx.config, ctx.places, place_id);
                 (0, cut, 0)
             }
-            _ => (0, 0, 0),
+            _ => (fronds_gone, 0, 0),
         };
         let checked = &mut memory.checked[kind as usize];
         let entry = Checked {
@@ -1353,7 +1360,7 @@ mod tests {
         assert_eq!((found.minute, found.stock), (1, 50));
         assert!(memory.knows_place(&world.places, 1));
         assert_eq!(memory.checked_at(&world.places, 1), None);
-        assert_eq!(memory.known_places, [1, 1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(memory.known_places, [1, 1, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

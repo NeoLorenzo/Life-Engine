@@ -185,6 +185,7 @@ pub(crate) fn world_wake_with_workspace(
         state.totals.regrown_wood += grown.wood;
         state.totals.regrown_logs += grown.logs;
         state.totals.regrown_leaves += grown.leaves;
+        state.totals.regrown_bracken += grown.bracken;
         state.totals.cord.bark_regrown += grown.bark;
         state.today.crop_berries_kcal += grown.crop[0];
         state.today.crop_nuts_kcal += grown.crop[1];

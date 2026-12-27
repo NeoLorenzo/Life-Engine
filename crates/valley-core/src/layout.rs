@@ -548,11 +548,50 @@ fn grow_plants(
             mushrooms.push(point);
         }
     }
+    // Bracken stands where nothing else does, drawn last and from its own stream.
+    for &p in &mushrooms {
+        bare[cell_at(p)] = false;
+    }
+    let mut ferns = Draws::new(derive_stream_seed(config.seed, StreamKind::Bracken));
+    let thick = patchy_ground(&mut ferns, cells, 14);
+    let fern_ground = |cell: usize| {
+        let at = near(cell, 0, 0);
+        let dry = bare[cell]
+            && (BUSH_GROUNDS >> terrain.ground[at]) & 1 == 1
+            && !terrain.water.is_dry_pan(at)
+            && [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .all(|(dx, dy)| !wet(near(cell, dx, dy)));
+        if dry {
+            crate::bracken::likes(thick[cell], woods[cell], soil[cell], steepness(terrain, at))
+        } else {
+            0
+        }
+    };
+    let all = (0..cells * cells).map(fern_ground).sum::<i64>();
+    let each = i64::from(config.bracken.clumps_per_hectare) * hectares_e2 * 10_000_000 / all.max(1);
+    let mut bracken = Vec::new();
+    for cell in 0..cells * cells {
+        let weight = fern_ground(cell);
+        if weight == 0 || i64::from(ferns.int(1_000_000)) >= weight * each / 1_000 {
+            continue;
+        }
+        let (x, y) = corner(cell);
+        let span = (PLANT_CELL_CM - 2 * PLANT_INSET_CM + 1) as u32;
+        let point = PointCm::new(
+            Cm(x + PLANT_INSET_CM + ferns.int(span)),
+            Cm(y + PLANT_INSET_CM + ferns.int(span)),
+        );
+        if on_ground(terrain, mesh, &terrain.ground, point, BUSH_GROUNDS) {
+            bracken.push(point);
+        }
+    }
     let (split, banks) = patch_banks(mesh, config.valley_size_cm);
     let mut places = group_places(
         config.valley_size_cm,
         [
             &plants[0], &plants[1], &plants[2], &plants[3], &burdock, &reedmace, &oaks, &mushrooms,
+            &bracken,
         ],
         split,
         &|patch, p| {
@@ -573,6 +612,21 @@ fn grow_plants(
         Some(terrain.water.bodies[terrain.water.body[water] as usize].id)
     });
     places
+}
+
+/// Rise of the ground across one cell of the terrain, in thousandths of its side.
+fn steepness(terrain: &Terrain, cell: usize) -> i32 {
+    let (col, row) = (cell % terrain.cells, cell / terrain.cells);
+    let first = row * (terrain.cells + 1) + col;
+    let corners = [
+        first,
+        first + 1,
+        first + terrain.cells + 1,
+        first + terrain.cells + 2,
+    ]
+    .map(|i| terrain.height[i]);
+    let rise = corners.iter().max().unwrap_or(&0) - corners.iter().min().unwrap_or(&0);
+    (i64::from(rise) * 1_000 / i64::from(terrain.cell_cm.0)) as i32
 }
 
 /// Which patches water divides, and for those and any that touch land off the mainland, the bank

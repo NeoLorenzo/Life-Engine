@@ -364,7 +364,8 @@ pub(crate) const fn crop_rule(config: &ValleyConfig, kind: PlaceKind) -> Option<
         PlaceKind::WoodStand
         | PlaceKind::StoneOutcrop
         | PlaceKind::Burdock
-        | PlaceKind::Reedmace => None,
+        | PlaceKind::Reedmace
+        | PlaceKind::Bracken => None,
     }
 }
 
@@ -377,7 +378,7 @@ pub const fn food_of(kind: PlaceKind) -> Option<FoodKind> {
         PlaceKind::Burdock | PlaceKind::Reedmace => Some(FoodKind::Roots),
         PlaceKind::Oak => Some(FoodKind::Acorns),
         PlaceKind::Mushrooms => Some(FoodKind::Mushrooms),
-        PlaceKind::WoodStand | PlaceKind::StoneOutcrop => None,
+        PlaceKind::WoodStand | PlaceKind::StoneOutcrop | PlaceKind::Bracken => None,
     }
 }
 

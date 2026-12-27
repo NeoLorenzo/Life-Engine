@@ -348,6 +348,7 @@ fn a_grown_child_who_leaves_takes_their_share() {
         logs: 0,
         worked_minutes: 0,
         leaves: Kg::ZERO,
+        bracken: Kg::ZERO,
         begun_minute: Minute(0),
         abandoned_minute: None,
         worn: Stuff::default(),

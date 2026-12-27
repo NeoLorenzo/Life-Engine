@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::iter::successors;
 
 use crate::asking::{Guest, Host, PleaEvent, PleaNews, hunger_of, tried};
+use crate::bracken::roof_to_be_had;
 use crate::burial::bodies_near;
 use crate::calendar::{dawn_minute, day_of, dusk_minute, in_window, is_daylight, minute_of_day};
 use crate::comfort::of_leaving;
@@ -26,7 +27,7 @@ use crate::household;
 use crate::huts::{Hut, Tier, hut_over, whole_minutes, wind_kcal_per_hour};
 use crate::influence::{ProposedEvent, believed};
 use crate::kin::{are_kin_foragers, can_walk, carrier_of, closeness};
-use crate::leaves::{cover_of, drop_leaves, leaves_of_a_tree};
+use crate::leaves::{cover_of, drop_leaves};
 use crate::left_food::{LeftFood, leave};
 use crate::nature::trait_factor;
 use crate::routes::{self, chunk_of, learn_triangle};
@@ -502,8 +503,10 @@ impl<'a> Evening<'a> {
         let days = outlook_days(config);
         let bare = chill * 60 / i64::from(head.skills.fish_rate.max(1)) + missed(None);
         let places = people().filter(|p| can_walk(config, p)).count() as i32;
+        let bracken = crate::view::PlaceKind::Bracken as usize;
+        let ferns = people().any(|p| p.memory.known_places[bracken] > 0);
         let can_build = |tier: &Tier| {
-            leaves_of_a_tree(config, state.minute) > Kg::ZERO
+            roof_to_be_had(config, state.minute, ferns)
                 && (!tier.closed() || bark_peels(config, state.minute))
                 && people().any(|p| knows(p, *tier))
         };

@@ -688,6 +688,8 @@ fn someone_who_knows_how_makes_a_bow_and_arrows_and_learns_to_shoot() {
 #[test]
 fn a_stave_at_home_is_worked_on_by_firelight() {
     let mut s = camp(6, 20260813, 60, 8);
+    // Nothing to make beds of, so that their cord does not go into a rack on the first day.
+    s.config.bracken.clump_kg = Kg(0);
     let maker = grown(&s)[0];
     stones(&mut s, maker);
     let p = &mut s.foragers[maker];

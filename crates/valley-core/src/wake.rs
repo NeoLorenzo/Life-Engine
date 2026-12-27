@@ -8,6 +8,7 @@ use crate::axes::{
     AxeExchangeEvent, begin_axe, cut_at, exchange_axes, log_cut, nearest_known, work_axe,
 };
 use crate::body::{energy_at_map, water_at_map, water_thresholds};
+use crate::bracken::bracken_of_a_clump;
 use crate::burial::{begin_grave, dies, give_up, look_and_tell, take_up_the_dead, work_at_grave};
 use crate::calendar::{dusk_minute, is_daylight, minute_of_day, next_dawn};
 use crate::camp_care::{care_for, drop_leavings, is_care};
@@ -1360,16 +1361,22 @@ fn credit_task(
         let rate = i64::from(task.production_per_hour);
         let person = &state.foragers[id];
         let room = (leaf_load(&state.config, &person.nature).0 - person.leaves.0).max(0);
-        let picked = state.stocks.take_leaves(
-            &state.config,
-            &state.layout.places,
-            pid,
-            ((rate * elapsed).div_euclid(60) as i32).min(room),
-            person.position,
-            leaves_of_a_tree(&state.config, minute),
-        );
+        let (config, places, from) = (&state.config, &state.layout.places, person.position);
+        let wanted = ((rate * elapsed).div_euclid(60) as i32).min(room);
+        let ferns = places.kind[pid] == PlaceKind::Bracken;
+        let picked = if ferns {
+            let per_clump = bracken_of_a_clump(config, minute);
+            (state.stocks).take_bracken(places, pid, wanted, from, per_clump)
+        } else {
+            let per_tree = leaves_of_a_tree(config, minute);
+            (state.stocks).take_leaves(config, places, pid, wanted, from, per_tree)
+        };
         worked_at = picked.last;
         state.foragers[id].leaves.0 += picked.amount;
+        if ferns {
+            state.foragers[id].bracken.0 += picked.amount;
+            state.totals.gathered_bracken += i64::from(picked.amount);
+        }
         state.totals.gathered_leaves += i64::from(picked.amount);
     }
     if task.kind == TaskKind::Sleep {
@@ -1621,7 +1628,9 @@ fn stand_at(state: &mut ValleyState, id: usize, plant: Option<usize>, minute: Mi
     let places = &state.layout.places;
     let person = &state.foragers[id];
     let knowledge = &person.memory.knowledge;
-    let point = if plant >= places.first_tree {
+    let point = if plant >= places.first_tree
+        && places.kind[places.place_of(plant)] != PlaceKind::Bracken
+    {
         let from = person.position;
         beside_tree(&state.nav, &state.config, places, knowledge, plant, from)
     } else {

@@ -448,13 +448,30 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
         .sum();
     let totals = &state.totals;
     let leaf_diff = totals.gathered_leaves - (kept_leaves + totals.rotted_leaves);
-    if leaf_diff != 0 || totals.gathered_leaves != totals.regrown_leaves + taken_leaves {
+    let picked = totals.gathered_leaves - totals.gathered_bracken;
+    if leaf_diff != 0 || picked != totals.regrown_leaves + taken_leaves {
         violations.push(InvariantViolation::new(
             InvariantKind::LeafConservation,
             format!(
                 "valley leaf conservation discrepancy: {leaf_diff} kg kept, {} kg on trees",
-                totals.gathered_leaves - totals.regrown_leaves - taken_leaves
+                picked - totals.regrown_leaves - taken_leaves
             ),
+        ));
+    }
+
+    // Every heap of leaves with the part of it that is bracken.
+    let heaps = (state.foragers.iter())
+        .flat_map(|p| [(p.leaves, p.bracken), (p.bed.leaves, p.bed.bracken)])
+        .chain(state.huts.iter().map(|h| (h.leaves, h.bracken)));
+    let whole = (heaps.clone()).all(|(heap, ferns)| (0..=heap.0).contains(&ferns.0));
+    let kept: i64 = heaps.map(|(_, ferns)| i64::from(ferns.0)).sum();
+    let cut: i64 = (state.stocks.bracken_cut.values().copied().map(i64::from)).sum();
+    let held = totals.gathered_bracken - (kept + totals.rotted_bracken);
+    let grows = totals.gathered_bracken - (totals.regrown_bracken + cut);
+    if !whole || held != 0 || grows != 0 {
+        violations.push(InvariantViolation::new(
+            InvariantKind::LeafConservation,
+            format!("bracken: {held} kg not held, {grows} kg not cut, or more than its heap"),
         ));
     }
 

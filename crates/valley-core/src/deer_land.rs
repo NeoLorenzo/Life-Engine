@@ -498,7 +498,8 @@ impl DeerLand {
                     PlaceKind::Burdock
                     | PlaceKind::Reedmace
                     | PlaceKind::Oak
-                    | PlaceKind::Mushrooms => continue,
+                    | PlaceKind::Mushrooms
+                    | PlaceKind::Bracken => continue,
                 };
                 let range = places.plants(id);
                 let xs = &places.plant_x[range.clone()];

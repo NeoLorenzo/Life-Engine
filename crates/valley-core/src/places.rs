@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use crate::bracken::comes_up;
 use crate::calendar::{
     arrival_day, daily_share, day_of_year, run_day_of, window_day_index, window_days, year_of,
     years_to_days,
@@ -65,6 +66,7 @@ pub const KINDS: [PlaceKind; PlaceKind::COUNT] = [
     PlaceKind::Mushrooms,
     PlaceKind::WoodStand,
     PlaceKind::StoneOutcrop,
+    PlaceKind::Bracken,
 ];
 
 /// What sort of tree one is. Only a broad-leaved one, such as a lime, has bark that peels off in
@@ -77,7 +79,7 @@ pub enum TreeKind {
 }
 
 // `PlaceTable::patch_kinds` has a bit for each kind.
-const _: () = assert!(PlaceKind::COUNT <= u8::BITS as usize);
+const _: () = assert!(PlaceKind::COUNT <= u16::BITS as usize);
 
 /// Every plant and loose stone, grouped by place. Places and plants are both in the order of
 /// [`KINDS`], so those that bear food are the first plants.
@@ -98,7 +100,7 @@ pub struct PlaceTable {
     /// Places people can walk to, by patch and then kind.
     patch_places: Vec<u32>,
     /// The kinds of the places in each patch that people can walk to, a bit for each.
-    patch_kinds: Vec<u8>,
+    patch_kinds: Vec<u16>,
     /// First plant of each place, and the plant count at the end.
     plant_start: Vec<u32>,
     pub plant_x: Vec<i32>,
@@ -429,6 +431,8 @@ pub struct PlaceStocks {
     pub taken_stones: BTreeSet<u32>,
     /// Stems of nettle cut this year at each berry clump.
     pub nettles_cut: BTreeMap<u32, i32>,
+    /// Kg of bracken pulled from each clump since its fronds came up.
+    pub bracken_cut: BTreeMap<u32, i32>,
     /// Those picking berries or nuts now.
     pub pickers: BTreeMap<usize, Picking>,
 }
@@ -458,6 +462,7 @@ impl PlaceStocks {
             trees: BTreeMap::new(),
             taken_stones: BTreeSet::new(),
             nettles_cut: BTreeMap::new(),
+            bracken_cut: BTreeMap::new(),
             pickers: BTreeMap::new(),
         };
         for id in (0..food_places).filter(|&id| places.kind[id].is_root()) {
@@ -621,6 +626,10 @@ impl PlaceStocks {
                             .count() as i32;
                         places.plant_count(id) - gone != self.stone_stock[id]
                     }
+                    PlaceKind::Bracken => self
+                        .bracken_cut
+                        .range(plants.start as u32..plants.end as u32)
+                        .any(|(_, cut)| !(1..=config.bracken.clump_kg.0).contains(cut)),
                 }
             })
             .collect()
@@ -670,6 +679,8 @@ pub struct RegrowSummary {
     pub overflow: [i64; PlaceKind::COUNT],
     /// Picked leaves that grew back.
     pub leaves: i64,
+    /// Bracken that came up again where it had been pulled.
+    pub bracken: i64,
     /// Bark that grew back, as strip in cm.
     pub bark: i64,
 }
@@ -687,7 +698,7 @@ pub fn build_places(
     split: Vec<bool>,
     bank_of: &dyn Fn(usize, PointCm) -> Option<i32>,
 ) -> PlaceTable {
-    let plants = [berries, hazels, trees, stones, &[], &[], &[], &[]];
+    let plants = [berries, hazels, trees, stones, &[], &[], &[], &[], &[]];
     group_places(valley_size_cm, plants, split, bank_of)
 }
 
@@ -881,6 +892,7 @@ pub fn capacity_of(config: &ValleyConfig, kind: PlaceKind) -> i32 {
     match kind {
         PlaceKind::WoodStand => fallen_wood(config).0,
         PlaceKind::StoneOutcrop => 1,
+        PlaceKind::Bracken => config.bracken.clump_kg.0,
         _ => thicket_capacity(config, kind).0,
     }
 }
@@ -1017,6 +1029,11 @@ pub fn regrow_places(
         if let Some(cb) = on_place.as_mut() {
             cb(id, growth);
         }
+    }
+
+    if comes_up(config, minute) {
+        let cut = std::mem::take(&mut stocks.bracken_cut);
+        summary.bracken = cut.values().map(|&kg| i64::from(kg)).sum();
     }
 
     let whole = whole_tree(config);

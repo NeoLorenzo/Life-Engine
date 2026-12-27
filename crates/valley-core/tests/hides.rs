@@ -122,8 +122,9 @@ fn soft_skins_keep_a_sleeper_warm() {
     let mut evening = camp(1, 0);
     // With a roof already, they do the same whatever their bed.
     give_shelter(&mut evening, 0, 1);
-    // No leaves to be had, so that each keeps the bed they are given.
+    // No leaves or bracken to be had, so that each keeps the bed they are given.
     evening.config.leaf_kg_per_year = Kg(0);
+    evening.config.bracken.clump_kg = Kg(0);
     let left = |soft: i32, leaves: i32| {
         let mut s = evening.clone();
         // Nothing to eat, so that all of the night shows.
@@ -134,6 +135,7 @@ fn soft_skins_keep_a_sleeper_warm() {
         s.foragers[0].bed = Bed {
             at: s.foragers[0].hearth,
             leaves: Kg(leaves),
+            bracken: Kg(0),
         };
 
         // They start rested, and sleep the second night. By seven they have eaten what it cost.

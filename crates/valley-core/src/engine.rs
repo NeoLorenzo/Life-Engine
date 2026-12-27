@@ -10,6 +10,7 @@ use crate::axes::{
     WornEvent,
 };
 use crate::body::{BodyRoute, energy_at_map, water_at_map};
+use crate::bracken::bracken_of_a_clump;
 use crate::burial::{duty_of, mourns};
 use crate::calendar::{day_of, minute_of_day, year_of};
 use crate::carcass::Carcasses;
@@ -457,6 +458,10 @@ pub struct ValleyTotals {
     pub regrown_leaves: i64,
     /// Leaves crushed in beds, rotted on huts, or dropped.
     pub rotted_leaves: i64,
+    /// How much of those was bracken, and what came up again where it was pulled.
+    pub gathered_bracken: i64,
+    pub regrown_bracken: i64,
+    pub rotted_bracken: i64,
     /// Flakes, bark, strips, nettles and cord.
     pub cord: crate::cord::CordTotals,
     pub water: crate::vessels::WaterTotals,
@@ -824,6 +829,8 @@ pub struct Forager {
     pub swims: crate::swimming::Swims,
     /// Leaves they are carrying.
     pub leaves: Kg,
+    /// How much of them is bracken.
+    pub bracken: Kg,
     /// The bed they lie on at home.
     pub bed: Bed,
     /// How wet it is, in per mille.
@@ -2341,6 +2348,7 @@ pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
     let kind = places.kind.get(place);
     let stone = kind == Some(&PlaceKind::StoneOutcrop);
     let per_tree = leaves_of_a_tree(config, task.end_minute);
+    let per_clump = bracken_of_a_clump(config, task.end_minute);
     let wanted = match task.kind {
         TaskKind::Gather if stone => task.end_minute.0 - task.start_minute.0,
         TaskKind::Gather => made(person.gather_remainder).min(i64::from(
@@ -2364,6 +2372,9 @@ pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
         let holds = match task.kind {
             TaskKind::Gather if stone => i32::from(!stocks.taken_stones.contains(&(plant as u32))),
             TaskKind::Gather => stocks.tree(config, plant).wood,
+            TaskKind::Leaves if kind == Some(&PlaceKind::Bracken) => {
+                stocks.bracken_left(plant, per_clump)
+            }
             TaskKind::Leaves => stocks.tree(config, plant).leaves_left(per_tree),
             _ if task.reason == ActionReason::PeelingBirch => {
                 crate::vessels::birch_left(state, plant)
@@ -3033,6 +3044,9 @@ fn hash_totals(h: &mut Fnv1a64, t: &ValleyTotals) {
     h.write_i64(t.gathered_leaves);
     h.write_i64(t.regrown_leaves);
     h.write_i64(t.rotted_leaves);
+    for n in [t.gathered_bracken, t.regrown_bracken, t.rotted_bracken] {
+        h.write_i64(n);
+    }
     for n in t.cord.all() {
         h.write_i64(n);
     }
@@ -3096,6 +3110,8 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(p.larder.tier as i32);
         combined_h.write_i32(p.leaves.0);
         combined_h.write_i32(p.bed.leaves.0);
+        combined_h.write_i32(p.bracken.0);
+        combined_h.write_i32(p.bed.bracken.0);
         combined_h.write_i32(p.bed_wet);
         for amount in p.kept.amounts() {
             combined_h.write_i64(amount);
@@ -3116,6 +3132,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     }
     for hut in &state.huts {
         combined_h.write_i32(hut.leaves.0);
+        combined_h.write_i32(hut.bracken.0);
         combined_h.write_i32(hut.sleeps);
         combined_h.write_i32(hut.planned);
         combined_h.write_i32(hut.wood.0);
@@ -3131,6 +3148,10 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         }
         combined_h.write_opt_i64(hut.mending.map(|m| m.minutes));
         combined_h.write_opt_i64(hut.fallen.map(|f| f.minute.0));
+    }
+    for (&clump, &cut) in &state.stocks.bracken_cut {
+        combined_h.write_i64(i64::from(clump));
+        combined_h.write_i32(cut);
     }
     state.hares.digest(&mut |v| combined_h.write_i64(v));
     state.deer.digest(&mut |v| combined_h.write_i64(v));

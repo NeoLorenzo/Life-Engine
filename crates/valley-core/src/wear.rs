@@ -300,7 +300,8 @@ pub(crate) fn weather(
     }));
     // The leaves blow away. The rest lies where it fell.
     state.totals.rotted_leaves += i64::from(old.leaves.0);
-    old.leaves = Kg::ZERO;
+    state.totals.rotted_bracken += i64::from(old.bracken.0);
+    (old.leaves, old.bracken) = (Kg::ZERO, Kg::ZERO);
     old.fallen = Some(Fallen {
         minute,
         sleeps: old.sleeps.max(old.planned),

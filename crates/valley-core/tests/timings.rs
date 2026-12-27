@@ -61,6 +61,7 @@ const SETTINGS: &[(&str, Clock)] = &[
     // Each of their own settings has a line in a list of its own.
     ("wild", No),
     ("ducks", No),
+    ("bracken", No),
     ("nets", No),
     ("outside", No),
     // A switch.
@@ -122,6 +123,17 @@ const OUTSIDE_SETTINGS: &[(&str, Clock)] = &[
     ("young_bucks", Year),
     ("young_does", Year),
     ("ducks", Year),
+];
+
+/// The settings of bracken. What a clump holds is the same in a year of any length.
+const BRACKEN_SETTINGS: &[(&str, Clock)] = &[
+    ("clumps_per_hectare", No),
+    ("clump_kg", No),
+    ("comes_up", Year),
+    ("full_grown", Year),
+    ("turns_brown", Year),
+    ("winter_loss", Year),
+    ("pull_kg_per_hour", Day),
 ];
 
 /// The settings of what people set at the water's edge. All of it is work and wear.
@@ -467,6 +479,7 @@ fn every_setting_says_which_clock_it_goes_by() {
 #[test]
 fn every_setting_of_the_wild_foods_says_which_clock_it_goes_by() {
     says_its_clocks("wild_foods.rs", "WildFoods", WILD_SETTINGS);
+    says_its_clocks("bracken.rs", "BrackenRules", BRACKEN_SETTINGS);
     says_its_clocks("ducks.rs", "DuckRules", DUCK_SETTINGS);
     says_its_clocks("nets.rs", "NetRules", NET_SETTINGS);
     says_its_clocks("outside.rs", "OutsideRules", OUTSIDE_SETTINGS);

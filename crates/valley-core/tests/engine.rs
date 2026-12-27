@@ -303,6 +303,11 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
             // trees that may be in leaf already.
             daylight_swing_per_mille: PerMille::ZERO,
             leaf_kg_per_year: Kg::ZERO,
+            // Nor is there bracken, which has seasons too.
+            bracken: valley_core::bracken::BrackenRules {
+                clumps_per_hectare: 0,
+                ..Default::default()
+            },
             // An hour brings more ideas in a short year.
             trap_idea_per_million: 0,
             skill_rules: SKILL_RULES.map(|rule| SkillRule {
@@ -395,6 +400,7 @@ fn beside_a_hazel() -> ValleyState {
     p.bed = Bed {
         at: p.hearth,
         leaves: s.config.bed_leaves,
+        bracken: Kg(0),
     };
     p.memory
         .learn_patch(&places, places.patch[hazel_id] as usize);

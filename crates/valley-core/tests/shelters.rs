@@ -231,6 +231,8 @@ fn a_full_store_leaves_time_for_a_roof_and_an_empty_one_does_not_forbid_it() {
 fn nobody_puts_up_a_frame_before_there_are_leaves_to_cover_it() {
     let config = ValleyConfig::flat_land();
     let mut s = people(1, run_day_of(&config, 1, 2), false);
+    // With last year's bracken they could.
+    s.config.bracken.clump_kg = valley_core::units::Kg(0);
     run(&mut s, 12 * HOUR);
     assert!(s.huts.is_empty());
 }

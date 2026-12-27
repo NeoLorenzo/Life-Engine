@@ -29,15 +29,17 @@ pub enum PlaceKind {
     Oak,
     /// Mushrooms that come up in the woods in autumn, fit to eat or not.
     Mushrooms,
+    /// Bracken, pulled for beds and roofs.
+    Bracken,
 }
 
 impl PlaceKind {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 9;
 
     /// Whether what grows here is food.
     #[inline]
     pub const fn bears_food(self) -> bool {
-        !matches!(self, Self::WoodStand | Self::StoneOutcrop)
+        !matches!(self, Self::WoodStand | Self::StoneOutcrop | Self::Bracken)
     }
 
     /// Whether the food here is a root, which is dug and has to be cooked.
