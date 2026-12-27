@@ -557,9 +557,19 @@ mod tests {
     #[test]
     fn a_click_on_a_moment_or_a_person_leads_there() {
         let (mut state, mut stories) = valley(8, 2, 20);
-        live(&mut state, &mut stories, 40, MINUTES_PER_DAY, |_| {});
-        let born = (state.foragers.iter().rev()).find(|p| p.mother_id.is_some());
-        let child = born.expect("somebody was born");
+        // Until a while after somebody is born.
+        let born = |state: &valley_core::engine::ValleyState| {
+            state.foragers.iter().any(|p| p.mother_id.is_some())
+        };
+        for _ in 0..10 {
+            let had_a_child = born(&state);
+            live(&mut state, &mut stories, 20, MINUTES_PER_DAY, |_| {});
+            if had_a_child {
+                break;
+            }
+        }
+        let child = (state.foragers.iter().rev()).find(|p| p.mother_id.is_some());
+        let child = child.expect("somebody was born");
         let ctx = Context::default();
         let mut view = StoryView::default();
         let asked = Asked::Life(child.id);
