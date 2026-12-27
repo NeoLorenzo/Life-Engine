@@ -236,7 +236,8 @@ pub(crate) fn wakes_from_cold(state: &ValleyState, id: usize) -> bool {
 /// Whether `id` sits up at home and has begun to shiver there.
 pub(crate) fn shivers_sitting_up(state: &ValleyState, id: usize) -> bool {
     let person = &state.foragers[id];
-    let sits = (person.task.as_ref()).is_some_and(|task| task.reason.sits_up());
+    let sits = (person.task.as_ref())
+        .is_some_and(|task| task.reason.sits_up() || task.reason == ActionReason::OutOfTheRain);
     sits && person.heat.owed > 0 && at_hearth(person) && can_walk(&state.config, person)
 }
 
@@ -367,6 +368,23 @@ mod tests {
         }
         let (by_fire, without) = (night(true, 600).1, night(false, 600).1);
         assert!(by_fire < without, "the fire reaches them");
+    }
+
+    #[test]
+    fn rain_keeps_nobody_who_shivers_from_their_own_fire() {
+        let mut state = camp(40);
+        let minute = Minute(21 * 60);
+        (state.sky.now.air, state.sky.now.wind, state.sky.now.fall) = (300, 900, 1_500);
+        state.foragers[0].position = state.foragers[0].hearth;
+        state.foragers[0].heat.owed = 600;
+        let at = state.foragers[0].hearth;
+        let hut = None;
+        let view = state.local_view_of(0, minute);
+        let view = view.with_rain(Some(crate::staying_dry::Refuge { at, hut }), None);
+        assert_eq!(decide_task(&view).reason, ActionReason::WarmingUp);
+        let task = state.foragers[0].task.as_mut().expect("at something");
+        (task.kind, task.reason) = (TaskKind::Rest, ActionReason::OutOfTheRain);
+        assert!(shivers_sitting_up(&state, 0), "they think again");
     }
 
     #[test]

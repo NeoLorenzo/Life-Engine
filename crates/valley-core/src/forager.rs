@@ -4207,7 +4207,9 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
     {
         return work;
     }
-    if view.refuge.is_some() {
+    // Under a tree without a fire there is nothing warmer to do.
+    let warmer = view.feel.shivering && at_hearth(person) && (view.feel.roof || view.fire.ready);
+    if view.refuge.is_some() && !warmer {
         return TaskChoice::rest(ActionReason::OutOfTheRain);
     }
     match view.evening.go {
