@@ -19,6 +19,7 @@ pub mod comfort;
 pub mod config;
 pub mod cooking;
 pub mod cord;
+pub mod couples;
 pub mod damp;
 pub mod deer;
 mod deer_land;

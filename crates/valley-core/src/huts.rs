@@ -6,6 +6,7 @@ use crate::comfort::{of_a_better_roof, of_a_first_roof};
 use crate::config::ValleyConfig;
 use crate::cooking::{BuiltEvent, QUIET, Structure};
 use crate::cord::{Gear, Job, gear_minutes, tie_up};
+use crate::couples::wait_for_a_place;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
 use crate::food::{add_lots, ready_kcal, take_oldest};
 use crate::forager::{at_hearth, ceil_div};
@@ -646,7 +647,13 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
             .filter(|p| p.alive && p.hearth == person.hearth)
     };
     let roofless = |p: &&Forager| can_walk(config, p) && p.hut_id.is_none();
-    let lacking = at_home().filter(roofless).count() as i32;
+    // A partner who waits for a place here, and their children, need one as well.
+    let coming = wait_for_a_place(state, id);
+    let coming = || {
+        let people = coming.iter().map(|&mover| &state.foragers[mover]);
+        people.filter(|p| can_walk(config, p))
+    };
+    let lacking = (at_home().filter(roofless).count() + coming().count()) as i32;
     // Whoever cannot make one can still lend a hand with one that is going up.
     let knows = knows(person, Tier::LeanTo) || frame_at(&state.huts, person.hearth).is_some();
     if lacking == 0 {
@@ -695,12 +702,14 @@ pub(crate) fn roof_of(state: &ValleyState, id: usize, minute: Minute) -> Roof {
     // The first it would cover, and the little ones who lie against them.
     roof.night_kcal = at_home()
         .filter(roofless)
+        .chain(coming())
         .take((roof.to - roof.from) as usize)
         .chain(at_home().filter(|p| !can_walk(config, p) && hut_over(state, p.id).is_none()))
         .map(|p| Hut::wind_kcal(&state.felt, p))
         .sum();
     roof.comfort = at_home()
         .filter(roofless)
+        .chain(coming())
         .take((roof.to - roof.from) as usize)
         .map(|p| of_a_first_roof(config, p, roof.to, wind_kcal_per_hour(&state.felt, p)))
         .sum();

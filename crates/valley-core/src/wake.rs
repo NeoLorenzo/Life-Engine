@@ -24,6 +24,7 @@ use crate::cord::{
     ask_for_gear, bind_axe, cut, food_room_kcal, knap, pass_on_gear, stick_load, strip, twist,
     unbind_axe,
 };
+use crate::couples::move_in_with_partner;
 use crate::drying::{HungEvent, hang_carried, pass_on, put_by};
 use crate::ducks::{Sight, forget_nest, notice_nest, pass_by, take_nest};
 use crate::engine::{
@@ -58,7 +59,7 @@ use crate::hunting::{
 };
 use crate::huts::{
     Tier, ask_for_help, begin_work, drop_help, drop_parts, hut_over, lay_parts, leave_places,
-    looks_for_an_axe, settle_places, share_a_roof, work_on_frame,
+    looks_for_an_axe, share_a_roof, work_on_frame,
 };
 use crate::influence::come_home;
 use crate::kin::{
@@ -1867,36 +1868,6 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
     for other_id in to_address {
         address(state, other_id, minute);
     }
-}
-
-/// Partners in one camp live at one hearth: whoever has the smaller shelter moves in with the
-/// other, bringing the children who live with them. Returns whether anybody moved.
-fn move_in_with_partner(state: &mut ValleyState, id: usize, minute: Minute) -> bool {
-    let p = &state.foragers[id];
-    let Some(pid) = p.partner_id else {
-        return false;
-    };
-    let o = &state.foragers[pid];
-    if p.hearth == o.hearth || p.group_id.is_none() || p.group_id != o.group_id {
-        return false;
-    }
-    let places = |f: &Forager| hut_over(state, f.id).map_or(0, |hut| state.huts[hut].sleeps);
-    let (stays, moves) = if (places(p), o.id) >= (places(o), p.id) {
-        (id, pid)
-    } else {
-        (pid, id)
-    };
-    let hearth = state.foragers[stays].hearth;
-    let mut movers = children_at_home(&state.foragers, &state.foragers[moves]);
-    movers.push(moves);
-    for mover in movers {
-        state.foragers[mover].hearth = hearth;
-        if mover != id {
-            address(state, mover, minute);
-        }
-    }
-    settle_places(state, hearth);
-    true
 }
 
 /// The skins of someone who has died stay with the family at their hearth: their partner, else their
