@@ -225,6 +225,7 @@ pub fn new_person(
         log: 0,
         bark: Cm(0),
         bucket: None,
+        stone_pile: Default::default(),
         in_hand: None,
         water_walks: Default::default(),
         leaves: Kg::ZERO,

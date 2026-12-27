@@ -66,6 +66,7 @@ pub mod skills;
 pub mod sleep;
 pub mod social;
 pub mod spear;
+pub mod stones;
 pub mod store_tiers;
 pub mod stores;
 pub mod taking_apart;

@@ -247,6 +247,22 @@ fn a_camp_moves_as_one_when_its_water_is_fished_out() {
     books_balance(&next);
 }
 
+#[test]
+fn those_who_move_take_the_stones_they_will_use_and_leave_the_rest() {
+    let mut s = evening_camp(700_000);
+    friends(&mut s, &[0, 1, 2, 3, 4, 5, 6, 7]);
+    fish_out(&mut s, 280_000);
+    let old = s.foragers[0].hearth;
+    let pile = &mut s.foragers[0].stone_pile;
+    (pile.stones, pile.used[1]) = (5, 2);
+    s.totals.initial_stones += 5;
+    let next = step_valley(&s, Minute(NEXT_NIGHT));
+    assert_ne!(next.foragers[0].hearth, old);
+    let left: Vec<(PointCm, i32)> = next.left_stones.iter().map(|l| (l.at, l.stones)).collect();
+    assert_eq!(left, [(old, 3)]);
+    books_balance(&next);
+}
+
 /// A shelter is up again in a few hours, so losing one costs that work and not every cold night to come.
 #[test]
 fn shelters_do_not_hold_a_camp_to_empty_water() {

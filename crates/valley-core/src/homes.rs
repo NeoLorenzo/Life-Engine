@@ -1476,8 +1476,11 @@ fn pack_stocks(
         store.append(&mut lots);
         store.sort_by_key(|lot| lot.harvest_tick);
     }
-    let first = party[0].heads[0];
-    leave(state, first, state.foragers[first].hearth, lots);
+    let grown: Vec<usize> = party.iter().flat_map(|home| home.heads.clone()).collect();
+    let first = grown[0];
+    let hearth = state.foragers[first].hearth;
+    leave(state, first, hearth, lots);
+    crate::stones::pack(state, &people, &grown, hearth);
 }
 
 /// Leaves the camp `id` belongs to and joins `to`.

@@ -43,6 +43,7 @@ mod same_time;
 mod shared_land;
 mod shelters;
 mod shots;
+mod stones;
 mod store_tiers;
 mod task_takes;
 mod tidy;

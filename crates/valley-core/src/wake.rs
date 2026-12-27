@@ -40,7 +40,7 @@ use crate::food::{
 };
 use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, forager_load_kg, next_hungry,
-    nut_room_kcal, route_for_scratch, walk_speed, water_from_home,
+    nut_room_kcal, route_for_scratch, stones_on_the_way, walk_speed, water_from_home,
 };
 use crate::gathering::{from_water, landings, settle_on_fruit, settle_picked};
 use crate::geometry::distance_sq;
@@ -87,6 +87,7 @@ use crate::skills::{InventTarget, invent_after, practice_budget};
 use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
 use crate::spear::{pass_on_spear, wear};
+use crate::stones::lacking;
 use crate::store_tiers::look_at_stores;
 use crate::stores::{day_kcal, store_kcal, take_from_store};
 use crate::taking_apart::{apart_minutes, lay_aside, old_shelter, take_apart};
@@ -365,6 +366,13 @@ fn schedule_task(
         if let Some(fetch) = water_from_home(&view, workspace.0, workspace.1) {
             choice = fetch;
         }
+    }
+    let person = &state.foragers[id];
+    if choice.target == Some(person.hearth)
+        && lacking(&state.config, person) > 0
+        && let Some(by) = stones_on_the_way(&state.local_view_of(id, minute), &choice)
+    {
+        choice = by;
     }
     if choice.kind != TaskKind::Walk
         && let Some(out) = ashore(state, id)
@@ -970,11 +978,9 @@ fn schedule_task(
         end = minute.0 + ceil_div(cut_left, axe_q * 60).min(dusk_left).max(1);
     }
     if choice.kind == TaskKind::Gather
-        && choice
-            .place_id
-            .is_some_and(|pid| state.layout.places.kind[pid] == PlaceKind::StoneOutcrop)
+        && let Some(lying) = crate::stones::lying(state, id, choice.reason, choice.place_id)
     {
-        end = minute.0 + 1;
+        end = minute.0 + i64::from(choice.expected_stock.min(lying)).max(1);
     }
     let cold = choice.kind == TaskKind::Sleep
         || choice.reason.sits_up()
@@ -1539,10 +1545,10 @@ fn credit_task(
         && let Some(pid) = task.place_id
     {
         if state.layout.places.kind[pid] == PlaceKind::StoneOutcrop {
-            if elapsed > 0 {
+            for _ in 0..elapsed {
                 let from = state.foragers[id].position;
                 let taken = state.stocks.take_stone(&state.layout.places, pid, from);
-                produced.stones = taken.amount;
+                produced.stones += taken.amount;
                 state.foragers[id].stone += taken.amount;
                 stand_at(state, id, taken.last, minute);
             }
@@ -1577,6 +1583,11 @@ fn credit_task(
         state.foragers[id].seconds_worked.gather += elapsed * 60;
     }
 
+    if crate::stones::from_a_pile(task.kind, task.reason, task.place_id) {
+        let at = state.foragers[id].position;
+        produced.stones = crate::stones::take_left(state, at, elapsed as i32);
+        state.foragers[id].stone += produced.stones;
+    }
     if takes_apart(task.kind, task.reason, task.place_id) {
         produced.wood = take_apart(state, id, elapsed, minute, events);
     }
@@ -1589,7 +1600,7 @@ fn credit_task(
 fn takes_apart(kind: TaskKind, reason: ActionReason, place: Option<usize>) -> bool {
     match kind {
         TaskKind::Build => reason == ActionReason::TakingApartAShelter,
-        TaskKind::Gather => place.is_none(),
+        TaskKind::Gather => place.is_none() && !crate::stones::from_a_pile(kind, reason, place),
         _ => false,
     }
 }
@@ -1907,6 +1918,7 @@ fn leave_home_to_family(
     );
     pass_on_gear(state, id, heir);
     pass_on_bucket(state, id, heir);
+    crate::stones::pass_on(state, id, heir);
     pass_on_sets(state, id, heir);
     pass_on_spear(state, id, heir);
     crate::digging::pass_on(state, id, heir);
@@ -2284,6 +2296,7 @@ fn wake_up(
         take_back(&mut state.foragers[id]);
         put_by(state, id, minute, &mut events);
         set_down(state, id, minute);
+        crate::stones::put_down(state, id);
         if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
             drop_leaves(state, id);
         }

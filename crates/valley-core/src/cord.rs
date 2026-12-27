@@ -15,6 +15,7 @@ use crate::kin::closeness;
 use crate::nature::wood_armful;
 use crate::places::{PlaceStocks, PlaceTable, Taken, TreeKind};
 use crate::routes::NavMap;
+use crate::stones::{use_one, within_reach};
 use crate::stores::day_kcal;
 use crate::ties::{Tie, goodwill_covers, put_tie, tie_of};
 use crate::trade::night_wood;
@@ -658,10 +659,10 @@ pub fn strap_pays(
 pub(crate) fn knap(state: &mut ValleyState, id: usize) {
     let person = &mut state.foragers[id];
     if person.gear.core == 0 {
-        if person.stone == 0 {
+        if within_reach(person) == 0 {
             return;
         }
-        person.stone -= 1;
+        use_one(person);
         person.gear.core = state.config.flakes_per_stone;
         state.totals.cord.stones_flaked += 1;
     }
@@ -847,7 +848,8 @@ fn spare_for(config: &ValleyConfig, giver: &Forager, asker: &Forager) -> (i32, C
         own.cord.0 += config.axe_cord_cm.0;
     }
     // Nobody gives away the flake they cut with.
-    let edge = lacks.edge && asker.gear.core == 0 && asker.stone == 0 && giver.gear.flakes > 1;
+    let edge =
+        lacks.edge && asker.gear.core == 0 && within_reach(asker) == 0 && giver.gear.flakes > 1;
     let cord = (giver.gear.cord.0 - own.cord.0).clamp(0, lacks.cord.0);
     let mut helped = asker.gear.clone();
     helped.cord.0 += cord;

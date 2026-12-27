@@ -785,7 +785,9 @@ pub struct Forager {
     pub gear: crate::cord::Gear,
     /// The bucket of their household, while its stock is in their hands.
     pub bucket: Option<crate::vessels::Bucket>,
-    /// The same, on the way to the water and back.
+    /// Their stones at home, held in the same way.
+    pub stone_pile: crate::stones::StonePile,
+    /// The bucket, on the way to the water and back.
     pub in_hand: Option<crate::vessels::Bucket>,
     pub water_walks: crate::vessels::WaterWalks,
     /// The work they were last short of a flake, strips or cord for today.
@@ -890,6 +892,7 @@ impl Forager {
             trip_wood: self.trip_wood,
             food: carried_by_food(&self.carried),
             log: self.log,
+            stones: self.stone,
             bark: self.bark,
             leaves: self.leaves,
             water: self.in_hand.map_or(Ml::ZERO, |b| b.water),
@@ -953,7 +956,7 @@ impl Forager {
             ideas: self.ideas(),
             known: self.known(),
             proficiency: self.skills.proficiency.clone(),
-            stone: self.stone,
+            stone: crate::stones::within_reach(self),
             wood: self.wood,
             log: self.log,
             chop_remainder: self.chop_remainder,
@@ -976,7 +979,7 @@ impl Forager {
     pub fn apply_axe_actor(&mut self, actor: AxeActor) {
         self.experience = actor.experience;
         self.skills.proficiency = actor.proficiency;
-        self.stone = actor.stone;
+        crate::stones::after_axe_work(self, actor.stone);
         self.wood = actor.wood;
         self.log = actor.log;
         self.chop_remainder = actor.chop_remainder;
@@ -1126,6 +1129,8 @@ pub struct ValleyState {
     pub carcasses: Carcasses,
     /// People who died, in that order, and their graves.
     pub dead: Vec<crate::burial::Dead>,
+    /// Stones that nobody has any more, where people lived or died.
+    pub left_stones: Vec<crate::stones::LeftStones>,
     /// Spears and arrows, and what they were thrown or shot at.
     pub arms: crate::weapons::Arms,
     /// Hides, bone, sinew and skins that went into clothes.
@@ -1596,6 +1601,7 @@ impl ValleyState {
         .with_evening(crate::evenings::evening_of(self, id, minute))
         .with_hearsay(crate::tales::Hearsay::of(&self.config, person))
         .with_help_near(crate::asking::help_near(self, id, minute))
+        .with_left_stones(crate::stones::left_in_sight(self, id))
     }
 
     /// Updates `self.people_index.person_chunk` in place without allocating a `presences` `Vec`.
@@ -2217,6 +2223,7 @@ fn settle_valley(
         sets: crate::nets::WaterSets::default(),
         carcasses: Carcasses::default(),
         dead: Vec::new(),
+        left_stones: Vec::new(),
         arms: crate::weapons::Arms::default(),
         clothes_used: crate::clothes::Used::default(),
         talks: Vec::new(),
@@ -2268,7 +2275,9 @@ pub fn plant_at_work(state: &ValleyState, id: usize, minute: Minute) -> Option<u
     let order = places.plants_from(place, person.position);
     if kind == PlaceKind::StoneOutcrop {
         let left = |s: &usize| !stocks.taken_stones.contains(&(*s as u32));
-        return order.into_iter().find(left);
+        // One after the other, a minute each.
+        let done = (minute.0 - task.start_minute.0).max(0) as usize;
+        return order.into_iter().filter(left).take(done + 1).last();
     }
     let elapsed = minute.0 - task.start_minute.0;
     let mut done = (i64::from(task.production_per_hour) * elapsed).div_euclid(60);
@@ -2315,7 +2324,7 @@ pub fn task_takes(state: &ValleyState, id: usize) -> Vec<PlantShare> {
     let stone = kind == Some(&PlaceKind::StoneOutcrop);
     let per_tree = leaves_of_a_tree(config, task.end_minute);
     let wanted = match task.kind {
-        TaskKind::Gather if stone => 1,
+        TaskKind::Gather if stone => task.end_minute.0 - task.start_minute.0,
         TaskKind::Gather => made(person.gather_remainder).min(i64::from(
             crate::cord::stick_load(config, person).0 - person.trip_wood.0,
         )),
@@ -3102,6 +3111,7 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
     state.arms.digest(&mut |v| combined_h.write_i64(v));
     state.carcasses.digest(&mut |v| combined_h.write_i64(v));
     crate::burial::digest(state, &mut |v| combined_h.write_i64(v));
+    crate::stones::digest(state, &mut |v| combined_h.write_i64(v));
     crate::influence::digest(state, &mut |v| combined_h.write_i64(v));
     crate::camp_care::digest(state, &mut |v| combined_h.write_i64(v));
     for person in &state.foragers {

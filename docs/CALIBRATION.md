@@ -1855,3 +1855,12 @@ No number changed. [The spec](DELTA_SPEC_BERRIES.md) has what the choices were w
 192. Return rates of roots in the Great Basin. https://par.nsf.gov/servlets/purl/10385438 (read as extracted text, its columns out of line)
 193. Digging burdock. https://henriettes-herb.com/comment/196
 194. Roberfroid, 1999: caloric value of inulin. https://www.farm.ucl.ac.be/Full-texts-FARM/Roberfroid-1999-4.pdf
+
+## Stones at home, 2026-12-27
+
+| Setting | Value | Why | Quality |
+|---|---|---|---|
+| `stone_kg` | 2 | A round cobble 11 cm across is 0.7 l, at 2.8 kg a litre. Stones for axes are given above as 10 to 25 cm | Estimate |
+| Days they look ahead and back | 10 | No source says how many stones a household kept. Small stores of stone at camps are known: 27 nodules of chalcedony lay together at Cova Gran in Spain [195] | Estimate |
+
+195. A store of nodules at Cova Gran de Santa Linya; read as a search summary. https://ddd.uab.cat/pub/artpub/2022/250640/jouarcscirep_a2022m2v41p103125.pdf

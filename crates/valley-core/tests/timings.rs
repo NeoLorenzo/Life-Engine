@@ -282,6 +282,7 @@ const CONSTANTS: &[(&str, &str, Clock)] = &[
     ("nets.rs", "SPELL_MINUTES", Day),
     ("nets.rs", "DAYS_REMEMBERED", Day),
     ("shore.rs", "LOOK_DAYS", Day),
+    ("stones.rs", "DAYS", Day),
     ("asking.rs", "WAITS_AFTER_DUSK", Day),
     ("burial.rs", "SPELL_MINUTES", Day),
     ("burial.rs", "DAY_OF_WORK", Day),

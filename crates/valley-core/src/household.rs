@@ -14,6 +14,7 @@ use crate::food::FoodLot;
 use crate::forager::at_hearth;
 use crate::growth::{age_milli, day_need};
 use crate::left_food::{LeftFood, add_heap};
+use crate::stones::StonePile;
 use crate::store_tiers::StoreTier;
 use crate::stores::{DependentChild, day_kcal, family_day_kcal, store_kcal, store_target};
 use crate::tasks::ActionReason;
@@ -30,6 +31,7 @@ struct Stock {
     wood: Kg,
     stacked: Kg,
     bucket: Option<Bucket>,
+    stones: StonePile,
 }
 
 impl Stock {
@@ -39,6 +41,7 @@ impl Stock {
             && self.left_food.is_empty()
             && self.wood.0 == 0
             && self.bucket.is_none()
+            && self.stones.is_bare()
     }
 }
 
@@ -54,6 +57,7 @@ pub(crate) fn holds_stock(person: &Forager) -> bool {
         || !person.left_food.is_empty()
         || home_wood(person).0 > 0
         || person.bucket.is_some()
+        || !person.stone_pile.is_bare()
 }
 
 fn lift(person: &mut Forager) -> Stock {
@@ -67,6 +71,7 @@ fn lift(person: &mut Forager) -> Stock {
         wood,
         stacked: std::mem::replace(&mut person.stacked, Kg::ZERO).min(wood),
         bucket: person.bucket.take(),
+        stones: std::mem::take(&mut person.stone_pile),
     }
 }
 
@@ -87,18 +92,25 @@ fn add_stock(state: &mut ValleyState, id: usize, mut stock: Stock, minute: Minut
         (person.store_at, &mut person.store),
         (stock.store_at, &mut stock.store),
     ];
-    for (at, store) in stores {
+    let mut left = Vec::new();
+    let piles = [&mut person.stone_pile, &mut stock.stones];
+    for ((at, store), pile) in stores.into_iter().zip(piles) {
         if at != hearth {
             let lots = std::mem::take(store);
             add_heap(&mut person.left_food, LeftFood { at, lots });
+            left.push((at, std::mem::take(&mut pile.stones)));
         }
     }
+    person.stone_pile.add(&stock.stones);
     person.store_at = hearth;
     if person.store.is_empty() {
         person.store = stock.store;
     } else {
         person.store.extend(stock.store);
         person.store.sort_by_key(|lot| lot.harvest_tick);
+    }
+    for (at, stones) in left {
+        crate::stones::leave(state, at, stones);
     }
     add_larder(state, id, stock.larder, minute);
     if let Some(bucket) = stock.bucket {
@@ -322,6 +334,11 @@ fn divide(
                 wood,
                 stacked: Kg(part(stock.stacked.0)).min(wood),
                 bucket: stock.bucket.take_if(|_| Some(side) == stays),
+                stones: if Some(side) == stays {
+                    std::mem::take(&mut stock.stones)
+                } else {
+                    StonePile::default()
+                },
             },
         ));
         before = upto;

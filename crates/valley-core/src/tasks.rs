@@ -303,6 +303,7 @@ pub struct Load {
     pub wood: Kg,
     pub food: FoodByKind,
     pub log: i32,
+    pub stones: i32,
     /// Sheets of bark, as the length of strip they would have made.
     pub bark: Cm,
     pub leaves: Kg,
@@ -399,6 +400,7 @@ pub struct TaskActor<'a> {
     pub trip_wood: Kg,
     pub food: FoodByKind,
     pub log: i32,
+    pub stones: i32,
     pub bark: Cm,
     pub leaves: Kg,
     pub water: Ml,
@@ -462,6 +464,7 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
         wood: actor.trip_wood.min(actor.carried_wood),
         food: actor.food,
         log: actor.log,
+        stones: actor.stones,
         bark: actor.bark,
         leaves: actor.leaves,
         water: actor.water,
@@ -496,6 +499,7 @@ pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
     Kg(load.wood.0
         + food_kg(config, berries, nuts, Kcal(fish as i32)).0
         + load.log * config.log_kg.0
+        + load.stones * config.stone_kg.0
         + (load.bark.0 + config.bark_cm_per_kg.0 - 1) / config.bark_cm_per_kg.0
         + load.leaves.0
         + (load.water.0 + 999) / 1_000
@@ -763,6 +767,7 @@ mod tests {
             trip_wood: Kg(0),
             food: FoodByKind::default(),
             log: 0,
+            stones: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,
             water: Ml(0),

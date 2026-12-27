@@ -506,6 +506,8 @@ pub struct ValleyConfig {
     pub wood_armful: Kg,
     pub logs_per_tree: i32,
     pub log_kg: Kg,
+    /// A stone for flakes or an axe head.
+    pub stone_kg: Kg,
     /// Ground under a shelter besides what its sleepers lie on, in dm².
     pub hut_base_dm2: i32,
     /// Ground under a shelter for each sleeper, in dm².
@@ -1056,6 +1058,7 @@ impl Default for ValleyConfig {
             wood_armful: Kg(12),
             logs_per_tree: 3,
             log_kg: Kg(35),
+            stone_kg: Kg(2),
             hut_base_dm2: 120,
             hut_place_dm2: 120,
             hut_wood_per_10_m2: Kg(60),
@@ -3232,6 +3235,7 @@ impl ValleyConfig {
             || self.logs_per_tree <= 0
             || !(100..=20_000).contains(&self.bark_cm_per_tree.0)
             || self.log_kg <= Kg(0)
+            || self.stone_kg <= Kg(0)
             || self.hut_base_dm2 < 0
             || self.hut_place_dm2 <= 0
             || self.hut_wood_per_10_m2 <= Kg(0)

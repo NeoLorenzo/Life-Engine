@@ -7,9 +7,12 @@
 mod fetching;
 pub(crate) mod hunt;
 mod shore;
+mod stones;
 
 use std::collections::BTreeMap;
 
+use self::stones::fetch_stones;
+pub(crate) use self::stones::stones_on_the_way;
 use crate::acorns::{acorn_rate, leaching, once_sweet};
 use crate::asking::{HelpNear, Host, in_time};
 use crate::axes::{best_technique, farthest_on_the_way, make_seconds, nearest_known};
@@ -57,6 +60,8 @@ use crate::routes::{
 use crate::shots::Mark;
 use crate::skills::{DerivedSkills, practice_budget};
 use crate::sleep::sleepy;
+use crate::stones::LeftStones;
+use crate::stones::within_reach;
 use crate::store_tiers::{StoreTier, is_full, next_known};
 use crate::stores::{cracked_per_hour, day_kcal, store_kcal, unshelled_per_hour};
 use crate::taking_apart::{OldShelter, carrying, sheets_save};
@@ -211,6 +216,7 @@ pub struct ForagerView<'a> {
     roof: Roof,
     mend: Roof,
     old_shelter: Option<OldShelter>,
+    left_stones: Option<LeftStones>,
     duty: Option<Duty>,
     mourns: bool,
     hunt: Option<HuntSeen>,
@@ -269,6 +275,7 @@ impl<'a> ForagerView<'a> {
             roof: Roof::default(),
             mend: Roof::default(),
             old_shelter: None,
+            left_stones: None,
             duty: None,
             mourns: false,
             hunt: None,
@@ -398,6 +405,13 @@ impl<'a> ForagerView<'a> {
         self
     }
 
+    /// The nearest stones in sight that somebody left behind.
+    #[inline]
+    pub const fn with_left_stones(mut self, left: Option<LeftStones>) -> Self {
+        self.left_stones = left;
+        self
+    }
+
     /// What they mean to do for one of the dead, and whether they mourn someone.
     #[inline]
     pub fn with_the_dead(mut self, duty: Option<Duty>, mourns: bool) -> Self {
@@ -479,6 +493,7 @@ pub fn load_of_forager(forager: &Forager) -> Load {
         wood: Kg(forager.trip_wood.0.min(forager.wood.0)),
         food: carried_by_food(&forager.carried),
         log: forager.log,
+        stones: forager.stone,
         bark: forager.bark,
         leaves: forager.leaves,
         water: forager.in_hand.map_or(Ml::ZERO, |b| b.water),
@@ -2083,7 +2098,7 @@ fn cook_choice(view: &ForagerView<'_>) -> Option<TaskChoice> {
     }
     // Fish to dry has to be split, and nobody does that without an edge.
     let gear = &person.gear;
-    let edge = gear.flakes > 0 || gear.core > 0 || person.stone > 0;
+    let edge = gear.flakes > 0 || gear.core > 0 || within_reach(person) > 0;
     let spare = if person.knows(Skill::Rack) && edge {
         fish_to_hang(view, raw)
     } else {
@@ -2218,13 +2233,11 @@ fn gear_step(
         if !person.knows(Skill::Flakes) {
             return GearStep::Cannot;
         }
-        if person.gear.core > 0 || person.stone > 0 {
+        if person.gear.core > 0 || within_reach(person) > 0 {
             return step(Some(strike_a_flake()));
         }
-        return step(nearest_stone(view, speed).map(|id| {
-            let reason = ActionReason::FetchingAStoneForFlakes;
-            work_at(view, id, TaskKind::Gather, reason, 60, 1)
-        }));
+        let reason = ActionReason::FetchingAStoneForFlakes;
+        return step(fetch_stones(view, reason, 60, speed));
     }
     if !person.knows(if to_cut { Skill::Bark } else { Skill::Cord }) {
         return GearStep::Cannot;
@@ -3434,7 +3447,7 @@ fn work_at_trap(view: &ForagerView<'_>) -> Option<TaskChoice> {
     let needs = view.traps.iter().find_map(|t| t.needs)?;
     let gear = &view.person.gear;
     if needs == TrapNeed::Skinning && gear.flakes == 0 {
-        return (gear.core > 0 || view.person.stone > 0).then(|| TaskChoice {
+        return (gear.core > 0 || within_reach(view.person) > 0).then(|| TaskChoice {
             job: Some(Job::SkinHares),
             ..strike_a_flake()
         });
@@ -3935,17 +3948,12 @@ fn axe_step(
         GearStep::Do(step) => return Some(*step),
         GearStep::Cannot => return None,
     }
-    if person.stone <= 0 {
-        return nearest_stone(view, speed).map(|id| TaskChoice {
+    if person.stone + person.stone_pile.stones <= 0 {
+        let rate = person.finds_fallen(60).max(1);
+        let fetch = fetch_stones(view, ActionReason::PickingUpAStone, rate, speed);
+        return fetch.map(|fetch| TaskChoice {
             job: Some(job),
-            ..work_at(
-                view,
-                id,
-                TaskKind::Gather,
-                ActionReason::PickingUpAStone,
-                person.finds_fallen(60).max(1),
-                1,
-            )
+            ..fetch
         });
     }
     if person.wood.0 < view.config.axe_wood.0 {
@@ -5002,23 +5010,20 @@ fn practice_choice(
     if person.wood.0 < view.config.axe_wood.0 {
         return None;
     }
-    if person.stone >= 1 {
+    if person.stone + person.stone_pile.stones >= 1 {
         return match gear_step(view, Job::Axe, speed, kcache, shared, first_tri) {
             GearStep::Ready => Some(home(ActionReason::Practising, true)),
             GearStep::Do(step) => Some(*step),
             GearStep::Cannot => None,
         };
     }
-    nearest_stone(view, speed).map(|id| {
-        work_at(
-            view,
-            id,
-            TaskKind::Gather,
-            ActionReason::FetchingAStoneToPractise,
-            60,
-            1,
-        )
-    })
+    fetch_stones(view, ActionReason::FetchingAStoneToPractise, 60, speed)
+}
+
+/// Whether there may be a stone at the outcrop `id`, as far as they know.
+fn has_stones(view: &ForagerView<'_>, id: usize) -> bool {
+    let seen = view.person.memory.checked_at(view.places, id);
+    seen.is_none_or(|c| c.stock > 0)
 }
 
 /// The nearest outcrop someone knows with a stone to pick up that they can bring home by dusk.
@@ -5041,8 +5046,7 @@ fn nearest_stone(view: &ForagerView<'_>, speed: i32) -> Option<usize> {
         |id, cm| {
             let target = PointCm::new(Cm(view.places.x[id]), Cm(view.places.y[id]));
             let back = distance(target, person.hearth).0;
-            let seen = person.memory.checked_at(view.places, id);
-            seen.is_none_or(|c| c.stock > 0)
+            has_stones(view, id)
                 && back <= person.nature.exploring_range_cm.0
                 && i128::from(cm) + i128::from(back) + speed_i128 <= i128::from(left) * speed_i128
         },

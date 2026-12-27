@@ -143,6 +143,7 @@ pub(crate) fn world_wake_with_workspace(
         crate::camp_care::age_grounds(state, minute);
         wear_gear(state, minute);
         wear_buckets(state, minute);
+        crate::stones::turn_the_day(state);
 
         // New year's harvest draw.
         if day_of_year(&state.config, minute) == 0 {
