@@ -83,7 +83,18 @@
   half that was asked for at night. A year of 8 days makes a soaked bed last half a year, which overstates it.
 - **Deaths of cold in eight valleys over two years** (`--example inventions`): 28, against 89 with the slower inventions alone and 29 before
   them. 17 of the 28 were in seed 7. Before the last change it was 18 there, all of them starving.
+- **A wet skin cools the body less than it did.** Two people froze on day 11 at 17 to 18 degrees, wet, after their fire had gone out. The heat that
+  drying takes was added in full to what the body loses. It is taken from the skin, which gets cooler and so loses less to the air; only the
+  part that comes through the flesh is the body's. Published models of the body count it so too (CALIBRATION, "Wet skin"). Nobody froze like
+  that in the eight valleys any more.
+- **A bare frame keeps no fire in either** when it pours.
+- **Wood before a deadly night.** Well-fed people let their wood run out with hundreds of stands within 700 m. Three causes, all mended:
+  they went by the last three nights alone, also in the middle of a frosty day; they went round their traps first; and in bitter cold they
+  stayed in as soon as they had wood for an ordinary night. Now nobody expects a night milder than the hour they are in, and whoever has fat
+  to spare and no children to feed sees to the wood first.
+- **After these**: 683 deaths in the 72 valleys against 711, which may be chance (0.4 fewer a valley, give or take 0.3), and 23 of cold in the eight
+  valleys over 180 days against 28, 18 of them in seed 7. In seeds 3028720173 and 3186621092, 62 days (`--example cold_deaths`), 60 froze
+  against 75, and 35 of them had no wood against 48.
 - **Open:**
-  - Nearly all who still freeze have no wood left. Some of them are well fed, and could have fetched wood by day before the fire ran out.
-  - A group's fire is still taken to be out of a downpour when one of them has a frame, bare or not.
-  - Two people in seed 20260813 froze on day 11 at about 20 degrees, naked and soaked in the rain, with a fire and wood. That looks too harsh.
+  - Most who still freeze are below a fifth of their fat, where food goes before wood and shivering is limited to an estimate without a source.
+  - A few with fat to spare still run out: chilled at 0 degrees in wind and snow, they bring one small load before they must go in again.

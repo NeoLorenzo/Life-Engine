@@ -1866,6 +1866,17 @@ that wets them. One wet spell in one valley is little to go by.
 
 191. Studies of wet clothing on thermal manikins, read as search summaries only. https://www.sciencedirect.com/science/article/abs/pii/S0360132324011417, https://www.researchgate.net/publication/267605180, https://apps.dtic.mil/sti/tr/pdf/AD0099563.pdf
 
+### Wet skin, 2026-12-27
+
+| What | Number | From |
+| --- | --- | --- |
+| Heat that drying takes from the body | 0.58 kcal a ml, times (air and cover) / (flesh, air and cover) | In Gagge's two-node model evaporation is taken from the skin, and heat reaches the skin through the flesh [192] |
+| How long a naked man lasts | 1.8, 2.5, 4.1 and 9 hours at -30, -20, -10 and 0 degrees in air that moves 1 km an hour, over a day at 10 | Tikuisis 1995, read as a search summary only [193]. A test holds the valley to within a factor of two of it |
+| Shivering below a fifth of the fat | 150 kcal an hour against 250 | Estimate, no source |
+
+192. Code of pythermalcomfort, Gagge's two-node model. https://pythermalcomfort.readthedocs.io/en/latest/_modules/pythermalcomfort/models/two_nodes_gagge.html
+193. Tikuisis, 1995. Predicting survival time for cold exposure. https://pubmed.ncbi.nlm.nih.gov/8530210/
+
 ## How rarely things are found, 2026-12-26
 
 These replace the rates of ideas in step 19.10 and the later steps for everything founders do not bring. The rates, how often each occasion comes and the measurements are in [DELTA_SPEC_INVENTIONS.md](DELTA_SPEC_INVENTIONS.md).

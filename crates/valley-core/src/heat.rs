@@ -129,12 +129,14 @@ fn dries(place: &Place) -> i64 {
 
 /// Heat a resting body of 60 kg must make in `place`, in kcal an hour.
 pub fn heat_need(place: &Place) -> i64 {
-    let clo = FLESH_CLO + air_clo(place.wind) + place.cover;
+    let on_the_skin = air_clo(place.wind) + place.cover;
+    let clo = FLESH_CLO + on_the_skin;
     let gap = (BODY - place.air - place.glow).max(0);
     let dry = PER_DEGREE * gap / clo / 100;
-    // A fire dries people with its own heat.
+    // A fire dries people with its own heat. Otherwise it is taken from the skin, which gets cooler and so
+    // loses less to the air: only a part comes out of the body, through the flesh.
     let drying = if place.wet && place.glow < FIRE / 2 {
-        dries(place) * DRYING / 1_000
+        dries(place) * DRYING / 1_000 * on_the_skin.max(0) / clo
     } else {
         0
     };
@@ -574,21 +576,25 @@ impl Nights {
     }
 }
 
-/// Whether nights like the last ones are colder than `id`, as wet as they are now, can shiver against
-/// where they sleep, once the fire is out.
+/// Whether nights like the last ones, or one like this very hour, are colder than `id`, as wet as they
+/// are now, can shiver against where they sleep, once the fire is out. No night is warmer than its day.
 pub(crate) fn nights_freeze(state: &ValleyState, id: usize) -> bool {
     let (config, person) = (&state.config, &state.foragers[id]);
     let roof = hut_over(state, id).is_some();
-    let place = Place {
-        air: i64::from(state.nights.air) + if roof { 200 } else { 0 },
-        wind: i64::from(state.nights.wind) * if roof { 120 } else { 300 } / 1_000,
-        cover: i64::from(person.worn_clo()) + (BED_CLO + BARE_CLO) * bed_share(state, id) / 1_000
-            - BARE_CLO,
-        wet: person.heat.wet > 0,
-        ..Place::default()
+    let freezes = |air: i32, wind: i32| {
+        let place = Place {
+            air: i64::from(air) + if roof { 200 } else { 0 },
+            wind: i64::from(wind) * if roof { 120 } else { 300 } / 1_000,
+            cover: i64::from(person.worn_clo())
+                + (BED_CLO + BARE_CLO) * bed_share(state, id) / 1_000
+                - BARE_CLO,
+            wet: person.heat.wet > 0,
+            ..Place::default()
+        };
+        heat_need(&place) * skin(config, &person.nature) / 1_000
+            > by_weight(config, &person.nature, SHIVER)
     };
-    heat_need(&place) * skin(config, &person.nature) / 1_000
-        > by_weight(config, &person.nature, SHIVER)
+    freezes(state.nights.air, state.nights.wind) || freezes(state.sky.now.air, state.sky.now.wind)
 }
 
 /// Whether `id` can work sitting up by the fire that burns where they are without cooling, by shivering

@@ -11,7 +11,6 @@ use crate::fire::{campfire_burn, day_hours_left, fire_care, night_hours_left};
 use crate::forager::{TaskChoice, at_hearth};
 use crate::heat::{fire_is_warm_enough, leaf_shelter, nights_freeze};
 use crate::household::home_wood;
-use crate::huts::hut_over;
 use crate::kin::can_walk;
 use crate::leaves::bed_share;
 use crate::nature::trait_factor;
@@ -71,7 +70,7 @@ pub(crate) fn fire_drowns(state: &ValleyState, id: usize) -> bool {
     pours(state)
         && match state.foragers[id].group_id {
             Some(gid) => group_drowns(state, gid),
-            None => hut_over(state, id).is_none(),
+            None => dry_roof(state, id).is_none(),
         }
 }
 
@@ -79,7 +78,7 @@ fn group_drowns(state: &ValleyState, gid: usize) -> bool {
     !state
         .foragers
         .iter()
-        .any(|p| p.alive && p.group_id == Some(gid) && hut_over(state, p.id).is_some())
+        .any(|p| p.alive && p.group_id == Some(gid) && dry_roof(state, p.id).is_some())
 }
 
 /// The groups whose fire the rain has put out.
@@ -210,7 +209,8 @@ pub fn away_from_the_weather(person: &Forager, feel: &Feel) -> Option<TaskChoice
         }
     }
     // Wood is worth going out for in any cold.
-    (feel.bitter && home && (feel.fire || feel.bed) && !person.short_of_wood)
+    let needs_wood = person.short_of_wood || (feel.freezing_nights && feel.fire_dies);
+    (feel.bitter && home && (feel.fire || feel.bed) && !needs_wood)
         .then(|| TaskChoice::rest(ActionReason::WarmingUp))
 }
 
@@ -288,6 +288,7 @@ mod tests {
     use crate::engine::{advance_valley, create_valley};
     use crate::forager::decide_task;
     use crate::heat::{Nights, feel_the_air, heat_need, place_of};
+    use crate::lore::{How, Skill, learn};
     use crate::units::{Cm, Kcal, PerMille, PointCm};
 
     /// A camp sitting at home before its first dawn, with so much wood for each.
@@ -438,14 +439,89 @@ mod tests {
     #[test]
     fn the_soaked_see_that_a_night_they_could_bear_dry_is_too_cold_for_them() {
         let mut state = camp(0);
+        (state.sky.now.air, state.sky.now.wind) = (2_000, 0);
         state.nights = Nights {
-            air: 1_400,
+            air: 2_000,
             wind: 700,
         };
         let freezing = |state: &ValleyState| feel_of(state, 0, state.minute).freezing_nights;
+        while !freezing(&state) {
+            state.nights.air -= 10;
+        }
+        // Half a degree warmer than the first night that they could not bear.
+        state.nights.air += 50;
         assert!(!freezing(&state), "dry");
         state.foragers[0].heat.wet = 100 * 60;
         assert!(freezing(&state), "soaked");
+    }
+
+    #[test]
+    fn who_feels_frost_by_day_does_not_expect_a_night_as_mild_as_the_last_ones() {
+        let mut state = camp(0);
+        state.nights = Nights {
+            air: 1_800,
+            wind: 500,
+        };
+        let freezing = |state: &ValleyState| feel_of(state, 0, state.minute).freezing_nights;
+        (state.sky.now.air, state.sky.now.wind) = (1_800, 500);
+        assert!(!freezing(&state), "mild");
+        (state.sky.now.air, state.sky.now.wind) = (-100, 900);
+        assert!(freezing(&state), "a cold spell has come");
+    }
+
+    #[test]
+    fn who_has_too_little_wood_for_a_deadly_night_goes_for_some_before_anything_else() {
+        let noon = Minute(12 * 60);
+        // Bitter cold, warm by a lit fire, with more than an ordinary night's wood.
+        let choice = |wood: i32, change: fn(&mut ValleyState)| {
+            let mut state = camp(0);
+            (state.sky.now.air, state.sky.now.wind) = (-900, 600);
+            let person = &mut state.foragers[0];
+            person.task = None;
+            person.position = person.hearth;
+            person.bed.at = person.hearth;
+            person.bed.leaves = Kg(state.config.bed_leaves.0 / 2);
+            person.wood = Kg(wood);
+            person.short_of_wood = false;
+            person.warm = true;
+            person.heat.open = 400;
+            change(&mut state);
+            decide_task(&state.local_view_of(0, noon))
+        };
+        assert_eq!(choice(200, |_| ()).reason, ActionReason::WarmingUp);
+        let place = choice(15, |_| ()).place_id.expect("a place to go to");
+        let kind = |id: usize| camp(0).layout.places.kind[id];
+        assert_eq!(kind(place), crate::view::PlaceKind::WoodStand, "bitter");
+        // A trap that has stood for some nights is no reason to put it off.
+        let with_trap = |state: &mut ValleyState| {
+            for skill in [Skill::Flakes, Skill::Traps] {
+                learn(
+                    state,
+                    0,
+                    skill,
+                    How::Invented,
+                    None,
+                    Minute(0),
+                    &mut Vec::new(),
+                );
+            }
+            let person = &mut state.foragers[0];
+            person.gear.flakes = 1;
+            person.heat.open = 0;
+            let at = PointCm::new(Cm(person.hearth.x.0 + 5_000), person.hearth.y);
+            state.traps.list.push(crate::traps::Trap {
+                id: 0,
+                owner: 0,
+                at,
+                run: (0, 1),
+                checked: Minute(-3 * 1_440),
+                set: true,
+                holds: None,
+            });
+        };
+        assert_eq!(choice(200, with_trap).reason, ActionReason::CheckingTraps);
+        let place = choice(15, with_trap).place_id.expect("a place to go to");
+        assert_eq!(kind(place), crate::view::PlaceKind::WoodStand, "traps");
     }
 
     #[test]

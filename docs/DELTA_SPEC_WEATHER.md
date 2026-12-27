@@ -88,7 +88,7 @@ at 27 °C, the measured limit of comfort for the naked [8], and 192 kcal, 3.2 ti
 |---|---|---|
 | Wind at the body | leaves 1 / (0.61 + 0.19 √v) clo of still air, v in cm/s; people stir 0.2 m/s themselves | [14] |
 | Sun | up to +10 °C under a clear sky with the sun overhead, less as it sinks or clouds over | *estimate* |
-| Wet | 0.58 kcal for each ml that dries, 80 to 250 ml an hour by wind; naked skin holds 150 ml | physics |
+| Wet | 0.58 kcal for each ml that dries, 80 to 250 ml an hour by wind, taken from the skin: the body gives the part that the air and cover are of all that keeps it warm; naked skin holds 150 ml | physics; two-node model, CALIBRATION [192] |
 | Work | the heat of work counts; only what is missing costs food | |
 | A lit fire near by | +10 °C on whoever lies or sits by it, less in wind (half at 6 m/s) | *estimate*; measured: enough for naked sleepers to rest in balance on windless nights [10] |
 | Roof | no rain; wind × 0.4 (lean-to), 0.1 (bark hut), 0 (post house); air +2, +4, +5 °C from the people inside; with fire, bark hut and post house +5 more | *estimate* |
@@ -143,6 +143,7 @@ The weighing of minutes and food stays as it is; weather only changes the prices
   bitter cold.
 - Nobody moves camp in bitter cold: a move leaves bed, roof and fire behind.
 - The worth of a roof, a bed, a cover and firewood comes from how cold their own last nights were.
+  Whether a night would freeze them they judge by those, and by the hour they are in if that is colder.
   As nights grow colder they gather more. The careful and the worried do it sooner, by the traits
   that govern this already. The price is all the heat a night takes, also what a body cannot make at once: that
   is owed, and made later. (Capped at what a body can make, a bed seemed worth less the colder it got.)
