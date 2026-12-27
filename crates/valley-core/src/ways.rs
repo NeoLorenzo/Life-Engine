@@ -8,11 +8,11 @@ use crate::nature::PersonNature;
 use crate::routes::{
     Knowledge, KnowledgeCache, NavMap, Route, SharedNavScratch, WalkEnergyRates,
     corridor_route_with_speed_scratch, dry_corridor_scratch, known_components_ref, knows,
-    line_corridor, route_triangle_scratch, standing_triangle_scratch,
+    line_corridor, route_triangle_scratch, segment_time_units, standing_triangle_scratch,
 };
 use crate::terrain::{DEEPER, GRASS, SHALLOWS, terrain_percent_of};
-use crate::units::{Kg, Minute, PointCm};
-use crate::wading::{LAND, wades};
+use crate::units::{Cm, Kg, Minute, PointCm};
+use crate::wading::{CLOSED, LAND, in_water, shuns_cm, wades};
 
 /// How a walk's corridor was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -113,7 +113,33 @@ pub fn find_walk_scratch(
     kcache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
 ) -> Option<WalkFound> {
-    let wade = wades(nature);
+    let mut within = |wade| {
+        find_walk_within(
+            nav, config, nature, minute, from, knowledge, ways, target, habitual, load_kg, kcache,
+            shared, wade,
+        )
+    };
+    // Whoever has come into water too deep for them gets out by any way there is.
+    within(wades(nature)).or_else(|| in_water(nav, from).then(|| within(CLOSED))?)
+}
+
+/// [`find_walk_scratch`] through water no deeper than `wade`.
+#[allow(clippy::too_many_arguments)]
+fn find_walk_within(
+    nav: &NavMap,
+    config: &ValleyConfig,
+    nature: &PersonNature,
+    minute: Minute,
+    from: PointCm,
+    knowledge: &Knowledge,
+    ways: &[Way],
+    target: PointCm,
+    habitual: bool,
+    load_kg: Kg,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    wade: u8,
+) -> Option<WalkFound> {
     let first = standing_triangle_scratch(nav, knowledge, wade, from, shared)?;
     let last = route_triangle_scratch(nav, knowledge, target, None, shared)?;
     let speed =
@@ -190,7 +216,7 @@ pub fn find_walk_scratch(
     let mut wet = None;
     if let Some(corridor) = straight {
         let walk = planned(corridor, WalkPlan::Straight, shared);
-        if barely_wet(config, &walk.route) {
+        if barely_wet(nav, config, &walk.route, speed) {
             return Some(walk);
         }
         wet = Some(walk);
@@ -214,15 +240,23 @@ pub fn find_walk_scratch(
             &mut shared.search_buffers,
         )
         .map(|corridor| planned(corridor, WalkPlan::Steered, shared));
+    let costs =
+        |walk: &WalkFound| walk.route.time_units + shunning(nav, config, &walk.route, speed);
     match (wet, quickest) {
-        (Some(wet), Some(other)) if other.route.time_units < wet.route.time_units => Some(other),
+        (Some(wet), Some(other)) if costs(&other) < costs(&wet) => Some(other),
         (wet, other) => wet.or(other),
     }
 }
 
-/// True when the water on a walk adds no more than a twentieth to its time, so no other way could
-/// be clearly quicker.
-fn barely_wet(config: &ValleyConfig, route: &Route) -> bool {
+/// Time that someone walks further to stay out of the water on `route`.
+fn shunning(nav: &NavMap, config: &ValleyConfig, route: &Route, speed: i32) -> i64 {
+    let further = Cm(shuns_cm(nav, route) as i32);
+    segment_time_units(config, further, 0, false, GRASS, speed)
+}
+
+/// True when the water on a walk costs no more than a twentieth of its time, so no other way could
+/// be clearly better.
+fn barely_wet(nav: &NavMap, config: &ValleyConfig, route: &Route, speed: i32) -> bool {
     let grass = i64::from(terrain_percent_of(config, GRASS));
     let lost: i64 = route
         .segments
@@ -233,7 +267,7 @@ fn barely_wet(config: &ValleyConfig, route: &Route) -> bool {
             s.time_units * (percent - grass).max(0) / percent
         })
         .sum();
-    lost * 20 <= route.time_units
+    (lost + shunning(nav, config, route, speed)) * 20 <= route.time_units
 }
 
 /// Finds a route corridor to `target`, reusing a remembered habitual way unless invalid or due
@@ -401,7 +435,6 @@ mod tests {
         triangle_point,
     };
     use crate::terrain::generate_terrain;
-    use crate::units::Cm;
 
     const HOME: PointCm = PointCm::new(Cm(1_000), Cm(30_000));
     const THICKET: PointCm = PointCm::new(Cm(61_000), Cm(30_000));

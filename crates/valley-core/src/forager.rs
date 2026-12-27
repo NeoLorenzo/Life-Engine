@@ -4,6 +4,7 @@
 //! Enforces Principle #2 by accepting only a read-only [`ForagerView`] holding the single
 //! agent's body, memory, family, and same-minute local observations — never `&ValleyState`.
 
+mod bathing;
 mod fetching;
 pub(crate) mod hunt;
 mod shore;
@@ -216,6 +217,7 @@ pub struct ForagerView<'a> {
     hunt: Option<HuntSeen>,
     feel: Feel,
     evening: Evening,
+    tempting: Vec<crate::swimming::Tempting>,
     hearsay: Hearsay,
     help_near: Vec<HelpNear>,
     water: HomeWater,
@@ -274,6 +276,7 @@ impl<'a> ForagerView<'a> {
             hunt: None,
             feel: Feel::default(),
             evening: Evening::default(),
+            tempting: Vec::new(),
             hearsay: Hearsay::default(),
             help_near: Vec::new(),
             water: HomeWater::default(),
@@ -435,6 +438,11 @@ impl<'a> ForagerView<'a> {
 
     pub(crate) fn with_evening(mut self, evening: Evening) -> Self {
         self.evening = evening;
+        self
+    }
+
+    pub(crate) fn with_tempting(mut self, waters: Vec<crate::swimming::Tempting>) -> Self {
+        self.tempting = waters;
         self
     }
 
@@ -1067,7 +1075,10 @@ fn work_at(
     rate: i32,
     stock: i32,
 ) -> TaskChoice {
-    let by_the_water = matches!(kind, TaskKind::Drink | TaskKind::Fill | TaskKind::Fish);
+    let by_the_water = matches!(
+        kind,
+        TaskKind::Drink | TaskKind::Fill | TaskKind::Fish | TaskKind::Swim
+    );
     let target = if by_the_water {
         view.person
             .memory
@@ -4772,6 +4783,10 @@ pub fn decide_task_with_workspace(
         {
             visit.promote_spare_axe = promote_spare_axe;
             return visit;
+        }
+        if let Some(mut swim) = bathing::swim(view, speed, kcache, shared) {
+            swim.promote_spare_axe = promote_spare_axe;
+            return swim;
         }
         if let Some(mut skin) = work_on_skins(view) {
             skin.promote_spare_axe = promote_spare_axe;

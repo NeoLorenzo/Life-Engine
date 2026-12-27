@@ -262,6 +262,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         },
         bag: p.hunting.bag,
         huddled: p.huddles(),
+        bathes: None,
     }
 }
 

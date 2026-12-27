@@ -46,6 +46,10 @@ const CATCHES_M2: i64 = 500;
 /// The most a body of 60 kg can make by shivering for hours, and with its reserve nearly gone.
 const SHIVER: i64 = 250;
 const SHIVER_SPENT: i64 = 150;
+/// What keeps the warmth in somebody who moves about in water, in thousandths of a clo: water has no
+/// still air to offer, and the blood goes to the muscles. At easy work the body then loses heat in
+/// water below about 25 degrees, as was measured.
+const IN_WATER_CLO: i64 = 460;
 /// How much of the wind 10 m up reaches people at work about the valley, among trees and out of them.
 const WIND_AT_WORK: i64 = 400;
 /// Trees in a patch of a quarter of a hectare for one to be close by.
@@ -110,6 +114,8 @@ pub struct Place {
     pub beside: i64,
     /// Snow on the ground, in mm.
     pub snow_mm: i32,
+    /// Whether `air` is the water they are in.
+    pub in_water: bool,
 }
 
 /// The layer of still air on the skin, thinned by wind of `wind` cm a second, in thousandths of a
@@ -127,7 +133,11 @@ fn dries(place: &Place) -> i64 {
 
 /// Heat a resting body of 60 kg must make in `place`, in kcal an hour.
 pub fn heat_need(place: &Place) -> i64 {
-    let clo = FLESH_CLO + air_clo(place.wind) + place.cover;
+    let clo = if place.in_water {
+        IN_WATER_CLO
+    } else {
+        FLESH_CLO + air_clo(place.wind) + place.cover
+    };
     let gap = (BODY - place.air - place.glow).max(0);
     let dry = PER_DEGREE * gap / clo / 100;
     // A fire dries people with its own heat.
@@ -183,10 +193,23 @@ fn lies_down(task: &TaskRecord) -> bool {
     task.kind == TaskKind::Sleep || task.reason == ActionReason::WarmingUp
 }
 
+/// Warmth that the sun throws on people in the open, in hundredths of a degree.
+pub(crate) fn sun_glow(state: &ValleyState, minute: Minute) -> i64 {
+    let sun = i64::from(sun_height(&state.config, minute).max(0));
+    SUN * sun / 1_000 * i64::from(1_000 - state.sky.now.cloud) / 1_000
+}
+
 /// The weather that reaches `id` where they are at `minute`.
 pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place {
     let (config, sky, person) = (&state.config, &state.sky, &state.foragers[id]);
     let task = person.task.as_ref();
+    if let Some(water) = crate::swimming::water_round(state, person) {
+        return Place {
+            air: water,
+            in_water: true,
+            ..Place::default()
+        };
+    }
     let at = position_at_map(&state.route_paths, person.position, task, minute);
     let places = &state.layout.places;
     let patch = places.patch_at(at.x.0, at.y.0);
@@ -239,8 +262,7 @@ pub(crate) fn place_of(state: &ValleyState, id: usize, minute: Minute) -> Place 
             let close = task.is_some_and(|task| task.reason == ActionReason::OutOfTheRain);
             place.rain = place.rain * if close { 1 } else { 2 } / 3;
         }
-        let sun = i64::from(sun_height(config, minute).max(0));
-        place.glow = SUN * sun / 1_000 * i64::from(1_000 - sky.now.cloud) / 1_000;
+        place.glow = sun_glow(state, minute);
     }
     place.fire = fire * 600 / (600 + place.wind);
     place.glow += place.fire;
@@ -372,7 +394,12 @@ pub(crate) fn feel_the_air(state: &mut ValleyState, id: usize, minute: Minute) {
         kcal_per_hour: Kcal(((shivering + 2) / 5 * 5) as i32),
         sweat_ml_per_hour: Ml(((sweat + 10) / 20 * 20) as i32),
     };
-    let wetting = caught - dries(&place) * size / 1_000;
+    let wetting = if place.in_water {
+        // Wet all over within the minute.
+        by_weight(config, &person.nature, SKIN_ML) * 60
+    } else {
+        caught - dries(&place) * size / 1_000
+    };
     let unwarmed = heat_need(&Place {
         glow: place.glow - place.fire,
         ..place

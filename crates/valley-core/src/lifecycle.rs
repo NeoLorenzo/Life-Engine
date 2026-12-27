@@ -268,6 +268,7 @@ pub fn new_person(
         hunting: crate::hunting::Hunting::default(),
         tales: crate::tales::Tales::default(),
         evening: crate::evenings::EveningSoFar::default(),
+        swims: crate::swimming::Swims::default(),
         fire_given: 0,
         warm_by_fire_minutes: 0,
         swap_totals: crate::trade::SwapTotals::default(),

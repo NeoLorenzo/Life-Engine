@@ -1040,6 +1040,8 @@ const fn can_wait(kind: TaskKind, reason: ActionReason) -> bool {
             | ActionReason::Visiting
             | ActionReason::Exploring
             | ActionReason::GoingHomeToRest
+            | ActionReason::GoingToSwim
+            | ActionReason::Swimming
             | ActionReason::Practising
             | ActionReason::GoingHomeToPractise
             | ActionReason::FetchingAStoneToPractise

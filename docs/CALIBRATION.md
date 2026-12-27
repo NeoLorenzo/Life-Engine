@@ -197,7 +197,8 @@ Permanent water now follows the generated land. The former north-edge lake area 
 | `fishMinAreaM2` | 1,000 m² | Smaller pools on rivers and short river reaches remain water but contain no modelled fish stock. Eligible bodies start full; empty stocks are not reseeded. | Choice |
 | `fishKgPerHectare`, `fishGrowthPercentPerYear` | 100; 40 | Existing northern-lake evidence above supports the order of magnitude. A separate stock belongs to each lake/reach. River values remain provisional. | Lake estimates, provisionally extended |
 | `waterBaseMlPerDay` | 2,000 ml net resting replacement | [EFSA 2010](https://efsa.onlinelibrary.wiley.com/doi/abs/10.2903/j.efsa.2010.1459) gives adequate total intake of 2.0 L/day for adult women and 2.5 L/day for adult men under moderate conditions, including food moisture. Those values do not directly establish this net drinking requirement. | Reference range plus model estimate |
-| `wade_child_depth_cm`, `wade_depth_cm` | 50 cm for people of 25 to 50 m·kg (height times weight), 100 cm above that, none below | Children of 25 to 50 m·kg kept their footing up to 0.5 m and adults up to 1.2 m under good conditions; smaller children should stay out [83]. Troops on foot, who carry loads, ford up to 1.0 m [84]. Streams here have no current, which would lower both. | Sourced limits; the lower adult figure is a choice |
+| `LEGS_PERCENT`, `SHALLOW`, `DEEP` in `wading.rs` | Grown-ups 50% of their height and never over 100 cm, children of 25 to 50 m·kg (height times weight) 50 cm, smaller ones none | Hikers are told to keep to knee depth, deeper only in calm pools [189], and that water above the thighs is too dangerous [190]. Troops on foot, who carry loads, ford up to 1.0 m [84]. Children of 25 to 50 m·kg kept their footing up to 0.5 m and adults up to 1.2 m under good conditions [83], and footing grows with height times weight [191]. Streams here have no current, which would lower all of it. | Between the sources; half of the height, the top of the legs, is an estimate |
+| `DETOUR_CM` in `wading.rs` | 2 m of dry way for each cm of depth: 100 m for a ford to the knees | No source. About two minutes of walking, for taking off what is worn on the legs, drying and dressing again. | Estimate |
 | `wade_shallow_percent`, `wade_deep_percent` | 200 to 50 cm, 230 to 100 cm: 0.62 and 0.54 m/s for an unloaded adult | People chose about 0.62 m/s at the knee and 0.54 m/s at the hip [85]; walking speed halved at 0.5 m in a flood study [86]. All read as summaries, not in full. | Rough, two sources agree |
 | Energy of wading | The flat walking rate per hour, so about twice as much per metre | Slow wading costs about the same as walking on land [87]. Held to 4 km/h in thigh-deep water, oxygen use doubled, 9.84 to 20.16 ml/min/kg [88]; people here slow down instead. | Rough |
 | `trunk_clearance_cm` | 60 cm between the middle of a walker and of a tree | Estimate, no source: trunks here are 16 cm from middle to bark in a birch, 23 cm in a pine and up to 36 cm at the foot, and half a walking person is about 25 cm. No tree grows nearer than this to a spot where people drink or fish |
@@ -1838,3 +1839,30 @@ here is an estimate.
 | Settling in | People put up with 14 times as much on day 1, twice as much on day 7, and the usual from day 14 | Rubbish is left lying in stays up to a week or two |
 | A log | 12 kg, 2 m, two people, 5 minutes, 3 years | 11 cm thick at 600 kg a m³ |
 | Bare ground under a sitter | Half of what it costs a sleeper | About half as much of them touches it |
+
+## Wading and swimming, 2026-12-27
+
+All read as search summaries, not in full. The rows for wading are in the tables above.
+
+Swimming for fun, in `swimming.rs` and `heat.rs`. No source was found on how often foragers swim for pleasure, so how often it happens here is a result and has nothing to be checked against.
+
+| Number | Value | Evidence | Status |
+| --- | --- | --- | --- |
+| `COLD_WATER`, `MILD_WATER` | Nobody goes in for fun at 14 °C, nobody is put off at 22 °C | Cold shock is strongest in water of 10 to 15 °C [193]. Germany counts bathing days from water of 15 °C [195], races ask for wetsuits below 18 °C [194], and bathers at a lake called it comfortable above 21 °C [196]. Polish lakes pass 18 °C in their season [197]. | Between the sources |
+| `WARM`, `HOT` | Air and sun together: no wish to cool down at 20 °C, all of it at 30 °C | None | Estimate |
+| `IN_WATER_CLO` | 0.46 clo in all, whatever is worn | Set so that somebody at easy work loses heat in water below about 25 °C, as was measured [193] | Fitted to one source |
+| `SHIVERS_BELOW` | Out at 36.5 °C inside, half a degree down | None; well above the 35 °C that counts as too cold | Estimate |
+| `FILL_MINUTES`, `SPELL` | An hour in the water at most, thought over every 10 minutes; as keen as ever a day later | None | Estimate |
+| `AFLOAT_PERCENT`, `OUT_CM` | They go in where the water within 10 m of the bank gets as deep as 40% of their height | None; about the top of the thighs, enough to lie in it and kick | Estimate |
+| `SHADE`, `UNDRESSING`, `WALK_PER_KM` | 300, 100 and 1,000 thousandths of the best swim | None | Estimate |
+| Energy | The rate of gathering | Leisurely swimming is 6.0 MET [192], but people here stand about for part of it | Rough |
+
+189. US National Park Service on crossing streams. https://www.nps.gov/kaww/stream-crossing-safety.htm and https://home.nps.gov/articles/safe-river-crossings.htm
+190. Appalachian Trail Conservancy and Green Mountain Club on crossing streams. https://appalachiantrail.org/explore/plan-and-prepare/hiking-basics/safety/river-and-stream-crossings/ and https://www.greenmountainclub.org/education/hiking-101-vermont/safe-water-crossing/
+191. Arrighi, Oumeraci and Castelli 2017, on people losing their footing in floods. https://hess.copernicus.org/articles/21/515/2017/hess-21-515-2017.pdf
+192. Compendium of Physical Activities, water activities, code 18310. https://pacompendium.com/water-activities/
+193. A review of cold water and exercise in Extreme Physiology & Medicine. https://link.springer.com/doi/10.1186/2046-7648-3-12
+194. World Aquatics on wetsuits in open water. https://www.worldaquatics.com/news/4479872/
+195. German Environment Agency, bathing temperatures as an indicator for tourism. https://www.umweltbundesamt.de/en/monitoring-on-das/cluster/tourism-industry/tou-i-1/indicator
+196. Bathers at Lake Balaton and the warmth of its water. https://www.mdpi.com/2073-4433/16/4/387
+197. The warmth of lakes in Poland in the bathing season. https://apcz.umk.pl/BOGPGS/article/view/15726

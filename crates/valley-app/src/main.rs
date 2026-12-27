@@ -47,6 +47,7 @@ mod snow;
 mod sound;
 mod story;
 mod story_ui;
+mod swimming;
 mod traps;
 mod tree;
 mod ui;

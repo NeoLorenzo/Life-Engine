@@ -59,6 +59,8 @@ pub enum TaskKind {
     Throw,
     /// Cutting up a deer, or a hare hit with a spear.
     Butcher,
+    /// In the water for fun.
+    Swim,
     Store,
     EatStore,
     Carried,
@@ -128,6 +130,8 @@ pub enum ActionReason {
     Exploring,
     Searching,
     OutForAWalk,
+    GoingToSwim,
+    Swimming,
     Visiting,
     GoingHomeToRest,
     GoingToAskForHelp,
@@ -571,7 +575,10 @@ pub fn task_rates(
         TaskKind::Pick | TaskKind::Nuts | TaskKind::Fish | TaskKind::Store => {
             rates.pick_kcal_per_hour
         }
-        TaskKind::Gather | TaskKind::Leaves | TaskKind::Strip => rates.gather_kcal_per_hour,
+        // Leisurely swimming takes 6 times what lying still does, and standing about in it less.
+        TaskKind::Gather | TaskKind::Leaves | TaskKind::Strip | TaskKind::Swim => {
+            rates.gather_kcal_per_hour
+        }
         TaskKind::Cut => rates.chop_kcal_per_hour,
         TaskKind::Make
         | TaskKind::Cook

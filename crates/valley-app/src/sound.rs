@@ -301,6 +301,9 @@ fn heard_of(was: &Seen, f: &Figure) -> Option<Heard> {
         return None;
     }
     let m = &f.motion;
+    if f.with.bathes.is_some_and(|b| b.strokes) {
+        return passed(was.cycle, m.cycle, 0.75).then_some(Heard::Work(Sound::Splash));
+    }
     if m.moving {
         // The left foot comes down at whole strides and the right one halfway.
         return passed(was.strides * 2.0, m.strides * 2.0, 0.0).then_some(Heard::Step);

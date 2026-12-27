@@ -284,8 +284,7 @@ impl FrameScratch {
         self.person_pos.clear();
         for person in &snap.persons {
             let pos = self.animator.get(person.id).map_or(Vec3::ZERO, |f| f.pos);
-            let height = person.height_cm as f32 * 0.01;
-            let mut y = Shallows::of(world).foot_height_m(pos.x, pos.z, height);
+            let mut y = Shallows::of(world).foot_height_m(pos.x, pos.z);
             if person.route.is_none() && self.on_a_log(person, pos) {
                 y += 2.0 * LOG_R;
             }
@@ -476,6 +475,10 @@ impl FrameScratch {
             }
             return goal;
         }
+        if person.task == Some(TaskKind::Swim) {
+            self.bathe(world, person, &mut goal, (base, k, side), height, cycle);
+            return goal;
+        }
         if at_water {
             let fishing = person.task == Some(TaskKind::Fish);
             let key = (spot, k, fishing, spell(person.task, cycle));
@@ -533,6 +536,48 @@ impl FrameScratch {
             let mut fires = self.camps.fires.iter();
             fires.any(|f| f.at.distance(plan(pos)) < RING_M + 0.25)
         })
+    }
+
+    /// Puts someone who is in the water for fun where they are in it now.
+    fn bathe(
+        &mut self,
+        world: &StaticWorld,
+        person: &PersonSnap,
+        goal: &mut Goal,
+        (base, k, side): (Vec3, usize, f32),
+        height: f32,
+        cycle: f32,
+    ) {
+        let water = Shallows::of(world);
+        // They stay where they can stand, and those with a child near the edge.
+        let swims = height > 1.45 && !goal.with.child;
+        let key = (spot_of(person), k, false, usize::MAX);
+        let (at, way) = match self.waterside.get(&person.id) {
+            Some(&(old, at, way)) if old == key => (at, way),
+            _ => {
+                let bank = base + Vec3::Y.cross(goal.facing).normalize_or(Vec3::X) * side * 1.4;
+                let deep = height * if swims { 0.42 } else { 0.28 };
+                let found = wade(&water, bank, goal.facing, deep);
+                self.waterside.insert(person.id, (key, found.0, found.1));
+                found
+            }
+        };
+        let depth = |p: Vec3| water.depth_m(p.x, p.z);
+        let who = (person.id, height, swims);
+        let (pos, facing, strokes) = crate::swimming::place(depth, (at, way), who, cycle);
+        (goal.pos, goal.facing) = (pos, facing);
+        let shown = self.animator.get(person.id).map_or(pos, |f| f.pos);
+        let deep_m = depth(shown).unwrap_or(0.0) / goal.height;
+        let strokes = strokes && deep_m >= crate::swimming::AFLOAT_M;
+        if strokes {
+            goal.ease = crate::swimming::SWIMS_MPS / crate::people::STROLL_MPS;
+        }
+        // What they have on them lies on the bank.
+        goal.with = Carrying {
+            child: goal.with.child,
+            bathes: Some(crate::swimming::Bathes { deep_m, strokes }),
+            ..Carrying::default()
+        };
     }
 
     /// Where someone clears the ground round `fire`, outside of all that stands on it.
@@ -603,10 +648,10 @@ impl Shallows<'_> {
         Some(depth.max(0) as f32 * 0.01)
     }
 
-    /// Height of the ground or lake bed under someone's feet. Nobody wades deeper than their waist.
-    fn foot_height_m(&self, wx: f32, wz: f32, height: f32) -> f32 {
+    /// Height of the ground or lake bed under someone's feet, however deep it is.
+    fn foot_height_m(&self, wx: f32, wz: f32) -> f32 {
         let deep = self.depth_m(wx, wz).unwrap_or(0.0);
-        sample_ground_height_m(self.mesh, self.half_cm, wx, wz) - deep.min(height * 0.70)
+        sample_ground_height_m(self.mesh, self.half_cm, wx, wz) - deep
     }
 }
 
@@ -2729,7 +2774,7 @@ mod tests {
                 }
                 let deep = depth(at).expect("in the water");
                 depths[who].push((deep * 100.0) as i32);
-                let foot = water.foot_height_m(at.x, at.z, height);
+                let foot = water.foot_height_m(at.x, at.z);
                 let top = sample_ground_height_m(mesh, half_cm, at.x, at.z);
                 assert!((top - foot - deep).abs() < 0.02, "feet off the bed");
             }
@@ -2756,14 +2801,14 @@ mod tests {
         let history = &mut HistoryCache::default();
         let water = Shallows::of(&world);
 
-        // Grown-ups wade to their waist, and stand on the bed there too.
+        // They stand on the bed wherever anybody wades.
         let mesh = &world.nav.mesh;
-        for t in (0..mesh.triangles).filter(|&t| world.nav.wade[t] == DEEP) {
+        for t in (0..mesh.triangles).filter(|&t| (1..=DEEP).contains(&world.nav.wade[t])) {
             let (x, z) = (mesh.cx[t] as f32 - half_cm, mesh.cy[t] as f32 - half_cm);
             let (x, z) = (x * 0.01, z * 0.01);
             let deep = water.depth_m(x, z).unwrap_or(0.0);
             let top = sample_ground_height_m(mesh, half_cm, x, z);
-            let foot = water.foot_height_m(x, z, 1.5);
+            let foot = water.foot_height_m(x, z);
             assert!(
                 (top - deep - foot).abs() < 0.02,
                 "{deep} m deep: {}",
@@ -2784,6 +2829,8 @@ mod tests {
         }
 
         let (mut deepest, mut floating, mut late) = (0.0_f32, 0.0_f32, Vec::new());
+        // Of their height, for whoever is where they are drawn.
+        let mut covered = 0.0_f32;
         let mut gaps = Vec::new();
         // Close up at ten seconds a second, then as most people watch it, at a minute a second.
         for (pace, from, until) in [(10.0, 600, 660), (60.0, 660, 1_080)] {
@@ -2816,6 +2863,9 @@ mod tests {
                         if gap < 0.1 {
                             on_the_way.insert(p.id, route.origin_minute);
                         }
+                        if gap < 0.1 {
+                            covered = covered.max(deep / (p.height_cm as f32 * 0.01));
+                        }
                         if deep > 0.1 && on_the_way.get(&p.id) == Some(&route.origin_minute) {
                             late.push(gap);
                         }
@@ -2839,9 +2889,10 @@ mod tests {
         gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
         late.sort_by(f32::total_cmp);
         println!(
-            "deepest {deepest:.2} m; nearest to a trunk {:?}",
+            "deepest {deepest:.2} m, {covered:.2} of a person; nearest to a trunk {:?}",
             gaps.first()
         );
+        assert!((0.2..0.52).contains(&covered), "in up to {covered} of them");
         assert!(floating < 0.02, "feet {floating} m off the bed");
         let behind = late.last().expect("someone wades");
         assert!(*behind < 0.5, "{behind} m behind where they are");
