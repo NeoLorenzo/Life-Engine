@@ -162,6 +162,27 @@ fn the_hungry_fetch_a_nights_wood_first_when_shivering_would_cost_them_more_than
 }
 
 #[test]
+fn the_hungry_take_the_nights_wood_home_before_they_look_for_food() {
+    let next = |at_home: i32| {
+        let mut first = None;
+        wood_in_an_hour(1, |s| {
+            let p = &mut s.foragers[0];
+            p.position.x.0 += 3_000;
+            p.trip_wood = Kg(14);
+            p.wood = Kg(at_home + 14);
+            first.replace(decide_task(&s.local_view_of(0, s.minute)).reason);
+        });
+        first
+    };
+    assert_eq!(next(14), Some(ActionReason::TakingALoadHome));
+    assert_ne!(
+        next(40),
+        Some(ActionReason::TakingALoadHome),
+        "enough there"
+    );
+}
+
+#[test]
 fn wood_that_covers_the_night_only_if_the_fire_burns_none_before_dark_is_not_enough() {
     let gathered = |hours: fn(&ValleyConfig, Minute) -> i64| {
         wood_in_an_hour(1, |s| {

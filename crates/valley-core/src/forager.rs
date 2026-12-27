@@ -4655,7 +4655,13 @@ pub fn decide_task_with_workspace(
     // Whoever would freeze in the night and has no children to feed sees to their fire before their traps,
     // and so does anybody whom a night of shivering would cost more than they could find meanwhile.
     let fire_pays = !raw && fire_pays(view, speed);
+    // What they fetched for it warms nobody until it is there.
+    let wood_for_home = !raw
+        && !at_hearth(person)
+        && view.feel.fire_saves > 0
+        && (1 - i64::from(person.trip_wood.0)..=0).contains(&view.feel.fire_lacks);
     let fire_first = fire_pays
+        || wood_for_home
         || view.feel.freezing_nights && view.feel.fire_dies && view.family_day_kcal == 0 && !raw;
     // The hungry cook what they have before they look for more.
     if !(raw && person.hungry)
@@ -4750,6 +4756,9 @@ pub fn decide_task_with_workspace(
         return tidy;
     }
     // Whoever would freeze in the night sees to their fire and their bed before they eat, or bury anybody.
+    if wood_for_home {
+        return TaskChoice::walk_to(person.hearth, ActionReason::TakingALoadHome);
+    }
     if (fire_pays || cold && view.feel.fire_dies && family == 0 && !raw) && person.leaves.0 == 0 {
         if carrying_full_load(view.config, person) && !at_hearth(person) {
             return TaskChoice::walk_to(person.hearth, ActionReason::GoingHome);
