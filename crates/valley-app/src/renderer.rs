@@ -5435,6 +5435,8 @@ mod tests {
             ("1", (LeanTo, 1), (LeanTo, 1), 0.0, 1.0),
             ("2", (LeanTo, 2), (LeanTo, 2), 0.0, 1.0),
             ("4", (LeanTo, 4), (LeanTo, 4), 0.0, 1.0),
+            ("bracken", (LeanTo, 2), (LeanTo, 2), 0.0, 1.0),
+            ("bracken-half", (LeanTo, 2), (LeanTo, 2), 0.0, 1.0),
             ("half", (LeanTo, 0), (LeanTo, 2), 0.5, 0.0),
             ("wider", (LeanTo, 1), (LeanTo, 2), 0.6, 1.0),
             ("bark-1", (BarkHut, 1), (BarkHut, 1), 0.0, 1.0),
@@ -5464,6 +5466,11 @@ mod tests {
                 world_pos: hearth,
                 up,
                 covered,
+                bracken: match name {
+                    "bracken" => 1.0,
+                    "bracken-half" => 0.5,
+                    _ => 0.0,
+                },
                 ..hut_for_a_picture(&config, now, will)
             }];
             let builds = up > 0.0;
