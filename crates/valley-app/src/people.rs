@@ -2153,7 +2153,7 @@ fn loads(
         } else {
             // Against the chest, with the hands on its far side.
             let hands = (left.w_axis + right.w_axis).truncate() * 0.5;
-            root * Mat4::from_translation(hands - Vec3::Z * 0.15) * turn
+            root * Mat4::from_translation(hands - Vec3::Z * 0.08) * turn
         };
         let what = match (with.bracken > 0.5, with.dead_bracken) {
             (false, _) => Part::Leaves,

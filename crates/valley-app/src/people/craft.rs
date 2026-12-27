@@ -1200,6 +1200,7 @@ mod tests {
                     }),
                 ),
                 ("leaves, axe", of(&|c| (c.leaves_kg, c.axe) = (4.0, true))),
+                ("bracken", of(&|c| (c.leaves_kg, c.bracken) = (5.0, 1.0))),
                 (
                     "child, spear, bow",
                     of(&|c| {

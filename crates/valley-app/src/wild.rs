@@ -241,7 +241,8 @@ pub fn bracken_far() -> ModelMeshData {
 const PULLED: [f32; 3] = [0.34, 0.47, 0.17];
 const DEAD: [f32; 3] = [0.52, 0.33, 0.15];
 
-/// An armful of pulled bracken lying along x, as heavy as a bundle of leaves.
+/// An armful of pulled bracken lying along x, as heavy as a bundle of leaves. It is pressed flat on
+/// the side of whoever holds it.
 pub fn bracken_sheaf(brown: bool) -> ModelMeshData {
     let mut m = ModelMeshData::default();
     let color = if brown { DEAD } else { PULLED };
@@ -257,7 +258,8 @@ pub fn bracken_sheaf(brown: bool) -> ModelMeshData {
         let spray = round * 0.8 + Vec3::new(0.0, h(4) - 0.5, h(5) - 0.5) * 0.12;
         let way = |t: f32| {
             let sag = Vec3::Y * 0.10 * (2.0 * t - 1.0).powi(2);
-            foot + Vec3::X * turn * long * t + spray * t - sag
+            let at = foot + Vec3::X * turn * long * t + spray * t - sag;
+            Vec3::new(at.x, at.y, at.z.max(at.z * 0.35))
         };
         let up = (round + Vec3::Y * 0.04).normalize_or(Vec3::Y);
         let shade = color.map(|c| c * (0.75 + 0.45 * h(6)));
