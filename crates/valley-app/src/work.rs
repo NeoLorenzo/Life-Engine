@@ -1085,7 +1085,6 @@ mod tests {
     use crate::plants::PlantsSeen;
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
-    use std::collections::BTreeSet;
     use std::sync::{Arc, OnceLock};
     use valley_core::engine::{
         ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
@@ -1170,8 +1169,6 @@ mod tests {
     #[test]
     fn a_task_ends_as_the_engine_settles_it() {
         let mut checked: BTreeMap<String, usize> = BTreeMap::new();
-        // Those who had company at it, now or earlier.
-        let mut crossed: BTreeSet<(usize, i64)> = BTreeSet::new();
         watch(|works, world, camps, before, after| {
             let end = after.minute;
             works.update(world, before, camps, end as f64 - 1e-4, 1.0);
@@ -1189,14 +1186,11 @@ mod tests {
                                 < 1.0
                             || o.plant.is_some() && o.plant == p.plant)
                 };
-                if before.persons.iter().any(|o| same(&o)) {
-                    crossed.insert((p.id, work.start));
-                }
                 let settled = after.persons.iter().find(|o| o.id == p.id);
                 let (Some(settled), true) = (settled, work.end == end) else {
                     continue;
                 };
-                if crossed.contains(&(p.id, work.start)) {
+                if before.persons.iter().any(|o| same(&o)) {
                     continue;
                 }
                 let shown = &works.of(p.id).expect("shown").with;
