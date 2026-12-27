@@ -573,8 +573,8 @@ impl ValleyRenderer {
                 }
                 PlaceKind::Bracken => {
                     // As large as the ground its fronds cover.
-                    let all = places.plant_count(id) as i32 * state.config.bracken.clump_kg.0;
-                    let holds = places.plant_count(id) as i32 * uncut.0
+                    let all = places.plant_count(id) * state.config.bracken.clump_kg.0;
+                    let holds = places.plant_count(id) * uncut.0
                         - state.stocks.bracken_gone(places, id, uncut);
                     let frac = (holds as f32 / all.max(1) as f32).clamp(0.0, 1.0);
                     let clumps = places.plant_count(id) as f32;
