@@ -93,6 +93,7 @@ fn put(s: &mut ValleyState, kind: SetKind, m2: i32, at: PointCm, body_id: i32) -
     s.sets.list.push(WaterSet {
         id,
         owner: 0,
+        maker: 0,
         kind,
         at,
         body_id,
@@ -360,6 +361,23 @@ fn whoever_passes_a_net_learns_how_it_works() {
     assert!(s.foragers[1].knows(Skill::Nets));
     let how = s.foragers[1].lore.learned(Skill::Nets).expect("knows");
     assert_eq!((how.how, how.from), (How::Seen, Some(0)));
+}
+
+/// A net shows how it is knotted whoever has it now: they have it from its maker, not from an heir who
+/// cannot make one.
+#[test]
+fn whoever_passes_an_inherited_net_learns_from_its_maker() {
+    let mut s = camp(3);
+    let (body, at) = lake(&s);
+    know(&mut s, 0, Skill::Nets);
+    put(&mut s, SetKind::Net, 6, at, body);
+    s.sets.list[0].owner = 2;
+    assert!(!s.foragers[2].knows(Skill::Nets));
+    let way = [(at, 0), (PointCm::new(Cm(at.x.0 + 500), at.y), 10_000)];
+    let minute = s.minute;
+    valley_core::nets::notice_sets(&mut s, 1, minute, &way, &mut Vec::new());
+    let how = s.foragers[1].lore.learned(Skill::Nets).expect("knows");
+    assert_eq!(how.from, Some(0));
 }
 
 #[test]
