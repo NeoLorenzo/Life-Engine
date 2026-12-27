@@ -26,8 +26,9 @@ const PRACTISED: i64 = 600;
 /// How far from the camp they throw at a mark, and from how far.
 const RANGE_CM: i32 = 2_500;
 const MARK_CM: i32 = 800;
-/// How far past the mark a spear may fly and slide.
-const PAST_CM: i32 = 1_000;
+/// How far past the mark a spear of a beginner may fly, let go too high, and how far to the side.
+const PAST_CM: i32 = 1_800;
+const WIDE_CM: i32 = 300;
 
 /// Meat of deer that somebody has with them or their household at home.
 fn venison(person: &Forager) -> i64 {
@@ -459,20 +460,24 @@ pub(crate) fn practice_range(nav: &NavMap, person: &Forager) -> Option<[PointCm;
     let known = Some(person.memory.knowledge.as_ref());
     (0..4).find_map(|turn| {
         let (x, y) = ways[(person.id + turn) % 4];
-        let at = |far: i32| {
+        let beside = |far: i32, side: i32| {
             let home = person.hearth;
-            PointCm::new(Cm(home.x.0 + x * far), Cm(home.y.0 + y * far))
+            PointCm::new(
+                Cm(home.x.0 + x * far - y * side),
+                Cm(home.y.0 + y * far + x * side),
+            )
         };
         let ends = [RANGE_CM, RANGE_CM + MARK_CM];
-        let ground = [
-            ends[0] - PAST_CM,
-            ends[0],
-            ends[1],
-            ends[1] + PAST_CM / 2,
-            ends[1] + PAST_CM,
-        ];
-        let clear = |far: i32| walkable_triangle(&nav.mesh, known, at(far)).is_some();
-        ground.into_iter().all(clear).then(|| ends.map(at))
+        let clear =
+            |far: i32, side: i32| walkable_triangle(&nav.mesh, known, beside(far, side)).is_some();
+        (ends[0] - PAST_CM..=ends[1] + PAST_CM)
+            .step_by(400)
+            .all(|far| {
+                [0, -WIDE_CM, WIDE_CM]
+                    .into_iter()
+                    .all(|side| clear(far, side))
+            })
+            .then(|| ends.map(|far| beside(far, 0)))
     })
 }
 
