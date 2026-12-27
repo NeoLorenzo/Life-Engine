@@ -37,19 +37,35 @@ fn few_find_the_same_thing_on_their_own() {
     assert!(found <= 5, "{found} finds in ten days");
 }
 
-/// What one person knows and uses, the others take up from them and from each other.
+/// What one person knows and uses, the others take up from them and from each other. How fast is a
+/// matter of who hunts with whom, so it takes more than one valley to tell.
 #[test]
 fn what_one_person_knows_passes_on() {
-    let mut config = ValleyConfig::default();
-    config
-        .skill_rules
-        .iter_mut()
-        .for_each(|r| r.idea_per_million = 0);
-    let s = after(config, 30, |s| {
-        let known = BROUGHT.with(Skill::Hunting);
-        s.foragers[0].lore = Lore::arriving_with(known, Minute(0));
+    let taught = |seed: u32| {
+        let mut config = ValleyConfig {
+            seed,
+            ..ValleyConfig::default()
+        };
+        config
+            .skill_rules
+            .iter_mut()
+            .for_each(|r| r.idea_per_million = 0);
+        let s = after(config, 30, |s| {
+            let known = BROUGHT.with(Skill::Hunting);
+            s.foragers[0].lore = Lore::arriving_with(known, Minute(0));
+        });
+        let (know, alone) = who_knows(&s, Skill::Hunting);
+        assert_eq!(alone, 0);
+        assert!(know > 1, "nobody took up deer hunting in valley {seed}");
+        know
+    };
+    let seeds = [ValleyConfig::default().seed, 1, 2, 3];
+    let known_by = std::thread::scope(|all| {
+        let valleys = seeds.map(|seed| all.spawn(move || taught(seed)));
+        valleys.map(|v| v.join().expect("a valley that runs"))
     });
-    let (know, alone) = who_knows(&s, Skill::Hunting);
-    assert_eq!(alone, 0);
-    assert!(know >= 5, "{know} know how to hunt deer after thirty days");
+    assert!(
+        known_by.iter().sum::<usize>() >= 5 * known_by.len(),
+        "{known_by:?} know how to hunt deer after thirty days"
+    );
 }
