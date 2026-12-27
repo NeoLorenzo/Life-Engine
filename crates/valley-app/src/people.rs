@@ -316,6 +316,10 @@ const CROSS_LEGGED: Pose = Pose {
 };
 
 impl Pose {
+    pub const fn upright() -> Self {
+        STANDING
+    }
+
     pub const fn cross_legged() -> Self {
         CROSS_LEGGED
     }
@@ -519,6 +523,8 @@ pub struct Carrying {
     pub woven: f32,
     /// Metres of strip and cord wound round the waist.
     pub tied_m: f32,
+    /// How they are in the water for fun.
+    pub bathes: Option<crate::swimming::Bathes>,
     /// Metres of strip hanging from the hands, coming off a tree.
     pub peeled_m: f32,
     /// How they are peeling it, when it is known to the hand's breadth.
@@ -1571,6 +1577,7 @@ fn rhythm(task: Option<TaskKind>) -> (f32, f32) {
         Some(TaskKind::EatStore | TaskKind::Drink) => (0.28, 0.7),
         // Shifting their weight and looking about while they wait.
         Some(TaskKind::Fish) => (0.011, 0.2),
+        Some(TaskKind::Swim) => (0.50, 1.0),
         Some(TaskKind::Sleep) => (0.22, 0.25),
         Some(TaskKind::Shape | TaskKind::Butcher) => (0.80, 1.0),
         Some(
@@ -1618,6 +1625,11 @@ fn huddled(pose: Pose, c: f32, moving: bool) -> Pose {
 }
 
 fn pose_in_fair_weather(task: Option<TaskKind>, m: Motion, id: usize, with: &Carrying) -> Pose {
+    if let Some(bathes) = with.bathes
+        && (bathes.strokes || !m.moving)
+    {
+        return crate::swimming::pose(m.cycle, bathes);
+    }
     if m.moving && task != Some(TaskKind::Carried) {
         return walking(m, with);
     }
@@ -2366,7 +2378,7 @@ const BLEND_S: f32 = 0.22;
 /// Seconds it takes to lie down or get up.
 const LIE_DOWN_S: f32 = 2.4;
 /// Walking over to a spot, and hurrying after a route that has already set off, in metres a second.
-const STROLL_MPS: f32 = 1.3;
+pub const STROLL_MPS: f32 = 1.3;
 const CATCH_UP_MPS: f32 = 1.8;
 /// How near the middle of a trunk someone walks.
 const BESIDE_M: f32 = 0.35;
@@ -2522,6 +2534,7 @@ impl Figure {
                     + 8 * u32::from(self.with.throwing.is_some())
                     + 16 * self.with.act as u32
                     + 1_024 * craft::stage(&self.with)
+                    + 65_536 * u32::from(self.with.bathes.is_some_and(|b| b.strokes))
             }
         };
         (self.task, self.motion.moving, style)
@@ -2674,7 +2687,7 @@ impl Figure {
         self.motion.rate = repeats_per_s(tick.pace, rhythm(self.task));
         if let Some((cycle, pause)) = to.beat {
             (self.motion.cycle, self.motion.pause) = (cycle, pause);
-        } else if !self.motion.moving {
+        } else if !self.motion.moving || self.with.bathes.is_some() {
             self.motion.pause = false;
             self.motion.cycle += (self.motion.rate * tick.dt).min(MOST_A_FRAME);
         }
@@ -3484,7 +3497,8 @@ mod tests {
     use super::*;
     use crate::wound::{Bare, STRIP_CM, pull};
 
-    const TASKS: [Option<TaskKind>; 32] = [
+    const TASKS: [Option<TaskKind>; 33] = [
+        Some(TaskKind::Swim),
         Some(TaskKind::Leach),
         Some(TaskKind::Fill),
         Some(TaskKind::Tend),

@@ -115,7 +115,7 @@ pub(crate) fn fire_away_burns(
 /// What the company of `other` is worth to `me`, in thousandths of all the company they could want:
 /// by how closely they are related or how much of their days they share, and by what they were told
 /// of them. Nothing if they do not know them.
-fn worth_of(state: &ValleyState, me: &Forager, other: &Forager) -> i64 {
+pub(crate) fn worth_of(state: &ValleyState, me: &Forager, other: &Forager) -> i64 {
     let config = &state.config;
     let tie = me.ties.get(&other.id).copied();
     let kin = i64::from(closeness(&state.foragers, me, other));

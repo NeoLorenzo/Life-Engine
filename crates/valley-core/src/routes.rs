@@ -62,6 +62,8 @@ pub struct NavMap {
     /// Fishing spot of each bank in `access_banks`: one for each water in each chunk, or
     /// `u32::MAX` where the water is too small for fish.
     pub bank_spots: Vec<u32>,
+    /// Deepest water near each bank in `access_banks`, in cm: [`crate::swimming::off_banks`].
+    pub off_banks: Vec<u8>,
     pub bank_index: BankIndex,
     pub body_grid: BodyGrid,
     pub links: ChunkLinks,
@@ -1052,6 +1054,7 @@ pub fn build_nav_from_mesh(
     }
     let body_grid = build_body_grid(&bank_index, i64::from(config.fish_min_area_m2));
     let bank_spots = build_bank_spots(config, &bank_index, &bank_chunks, &bank_chunk_slots);
+    let off_banks = crate::swimming::off_banks(terrain, &mesh, &access_banks);
     let mut min_s_by_halfedge = vec![0u32; mesh.triangles * 3];
     let mut edge_mx2 = vec![0i32; mesh.triangles * 3];
     let mut edge_my2 = vec![0i32; mesh.triangles * 3];
@@ -1113,6 +1116,7 @@ pub fn build_nav_from_mesh(
         bank_chunk_slots,
         bank_slot_by_halfedge,
         bank_spots,
+        off_banks,
         bank_index,
         body_grid,
         links,

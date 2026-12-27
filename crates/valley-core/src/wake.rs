@@ -649,6 +649,9 @@ fn schedule_task(
     if choice.kind == TaskKind::Fill {
         end = minute.0 + 1;
     }
+    if choice.kind == TaskKind::Swim {
+        end = minute.0 + crate::swimming::SPELL;
+    }
     note_errand(&mut state.foragers[id], &choice);
     if matches!(
         choice.kind,
@@ -1971,6 +1974,7 @@ fn wake_up(
     state.queue.cancel_person(id as u32, None);
     let mut events = Vec::new();
     let sat_at = sits_at(state, id);
+    let swam_in = crate::swimming::swims_in(state, &state.foragers[id]);
     finish_tale(state, id, minute, &mut events);
     let ended_task = state.foragers[id].task.take();
     let mut ended_index: Option<usize> = None;
@@ -2839,6 +2843,7 @@ fn wake_up(
     }
     events.extend(started);
     settle_evening(state, id, sat_at, minute);
+    crate::swimming::settle_swim(state, id, swam_in, minute, &mut events);
     events
 }
 

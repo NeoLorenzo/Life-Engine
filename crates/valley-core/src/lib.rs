@@ -68,6 +68,7 @@ pub mod social;
 pub mod spear;
 pub mod store_tiers;
 pub mod stores;
+pub mod swimming;
 pub mod taking_apart;
 pub mod tales;
 pub mod tasks;

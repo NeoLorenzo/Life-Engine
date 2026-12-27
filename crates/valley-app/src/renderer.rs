@@ -475,6 +475,10 @@ impl FrameScratch {
             }
             return goal;
         }
+        if person.task == Some(TaskKind::Swim) {
+            self.bathe(world, person, &mut goal, (base, k, side), height, cycle);
+            return goal;
+        }
         if at_water {
             let fishing = person.task == Some(TaskKind::Fish);
             let key = (spot, k, fishing, spell(person.task, cycle));
@@ -532,6 +536,48 @@ impl FrameScratch {
             let mut fires = self.camps.fires.iter();
             fires.any(|f| f.at.distance(plan(pos)) < RING_M + 0.25)
         })
+    }
+
+    /// Puts someone who is in the water for fun where they are in it now.
+    fn bathe(
+        &mut self,
+        world: &StaticWorld,
+        person: &PersonSnap,
+        goal: &mut Goal,
+        (base, k, side): (Vec3, usize, f32),
+        height: f32,
+        cycle: f32,
+    ) {
+        let water = Shallows::of(world);
+        // They stay where they can stand, and those with a child near the edge.
+        let swims = height > 1.45 && !goal.with.child;
+        let key = (spot_of(person), k, false, usize::MAX);
+        let (at, way) = match self.waterside.get(&person.id) {
+            Some(&(old, at, way)) if old == key => (at, way),
+            _ => {
+                let bank = base + Vec3::Y.cross(goal.facing).normalize_or(Vec3::X) * side * 1.4;
+                let deep = height * if swims { 0.42 } else { 0.28 };
+                let found = wade(&water, bank, goal.facing, deep);
+                self.waterside.insert(person.id, (key, found.0, found.1));
+                found
+            }
+        };
+        let depth = |p: Vec3| water.depth_m(p.x, p.z);
+        let who = (person.id, height, swims);
+        let (pos, facing, strokes) = crate::swimming::place(depth, (at, way), who, cycle);
+        (goal.pos, goal.facing) = (pos, facing);
+        let shown = self.animator.get(person.id).map_or(pos, |f| f.pos);
+        let deep_m = depth(shown).unwrap_or(0.0) / goal.height;
+        let strokes = strokes && deep_m >= crate::swimming::AFLOAT_M;
+        if strokes {
+            goal.ease = crate::swimming::SWIMS_MPS / crate::people::STROLL_MPS;
+        }
+        // What they have on them lies on the bank.
+        goal.with = Carrying {
+            child: goal.with.child,
+            bathes: Some(crate::swimming::Bathes { deep_m, strokes }),
+            ..Carrying::default()
+        };
     }
 
     /// Where someone clears the ground round `fire`, outside of all that stands on it.

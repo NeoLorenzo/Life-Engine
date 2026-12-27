@@ -413,6 +413,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     let told = tale_violations(state)
         .into_iter()
         .chain(talk_violations(state))
+        .chain(crate::swimming::swim_violations(state))
         .chain(crate::camp_care::faults(state));
     for err in lore_violations(state).into_iter().chain(told) {
         violations.push(InvariantViolation::new(

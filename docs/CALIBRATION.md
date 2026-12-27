@@ -1844,6 +1844,25 @@ here is an estimate.
 
 All read as search summaries, not in full. The rows for wading are in the tables above.
 
+Swimming for fun, in `swimming.rs` and `heat.rs`. No source was found on how often foragers swim for pleasure, so how often it happens here is a result and has nothing to be checked against.
+
+| Number | Value | Evidence | Status |
+| --- | --- | --- | --- |
+| `COLD_WATER`, `MILD_WATER` | Nobody goes in for fun at 14 °C, nobody is put off at 22 °C | Cold shock is strongest in water of 10 to 15 °C [193]. Germany counts bathing days from water of 15 °C [195], races ask for wetsuits below 18 °C [194], and bathers at a lake called it comfortable above 21 °C [196]. Polish lakes pass 18 °C in their season [197]. | Between the sources |
+| `WARM`, `HOT` | Air and sun together: no wish to cool down at 20 °C, all of it at 30 °C | None | Estimate |
+| `IN_WATER_CLO` | 0.46 clo in all, whatever is worn | Set so that somebody at easy work loses heat in water below about 25 °C, as was measured [193] | Fitted to one source |
+| `SHIVERS_BELOW` | Out at 36.5 °C inside, half a degree down | None; well above the 35 °C that counts as too cold | Estimate |
+| `FILL_MINUTES`, `SPELL` | An hour in the water at most, thought over every 10 minutes; as keen as ever a day later | None | Estimate |
+| `AFLOAT_PERCENT`, `OUT_CM` | They go in where the water within 10 m of the bank gets as deep as 40% of their height | None; about the top of the thighs, enough to lie in it and kick | Estimate |
+| `SHADE`, `UNDRESSING`, `WALK_PER_KM` | 300, 100 and 1,000 thousandths of the best swim | None | Estimate |
+| Energy | The rate of gathering | Leisurely swimming is 6.0 MET [192], but people here stand about for part of it | Rough |
+
 189. US National Park Service on crossing streams. https://www.nps.gov/kaww/stream-crossing-safety.htm and https://home.nps.gov/articles/safe-river-crossings.htm
 190. Appalachian Trail Conservancy and Green Mountain Club on crossing streams. https://appalachiantrail.org/explore/plan-and-prepare/hiking-basics/safety/river-and-stream-crossings/ and https://www.greenmountainclub.org/education/hiking-101-vermont/safe-water-crossing/
 191. Arrighi, Oumeraci and Castelli 2017, on people losing their footing in floods. https://hess.copernicus.org/articles/21/515/2017/hess-21-515-2017.pdf
+192. Compendium of Physical Activities, water activities, code 18310. https://pacompendium.com/water-activities/
+193. A review of cold water and exercise in Extreme Physiology & Medicine. https://link.springer.com/doi/10.1186/2046-7648-3-12
+194. World Aquatics on wetsuits in open water. https://www.worldaquatics.com/news/4479872/
+195. German Environment Agency, bathing temperatures as an indicator for tourism. https://www.umweltbundesamt.de/en/monitoring-on-das/cluster/tourism-industry/tou-i-1/indicator
+196. Bathers at Lake Balaton and the warmth of its water. https://www.mdpi.com/2073-4433/16/4/387
+197. The warmth of lakes in Poland in the bathing season. https://apcz.umk.pl/BOGPGS/article/view/15726

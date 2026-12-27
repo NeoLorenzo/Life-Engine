@@ -28,6 +28,10 @@ fn piece(flesh: Flesh, kg: f32) -> Piece {
     Piece { flesh, kg }
 }
 
+fn bathes(deep_m: f32, strokes: bool) -> Option<crate::swimming::Bathes> {
+    Some(crate::swimming::Bathes { deep_m, strokes })
+}
+
 fn catch(c: &mut Carrying, fish: usize, halves: usize) {
     let fish = (0..fish).map(|_| piece(Flesh::Fish, 0.5));
     c.strung = fish
@@ -322,6 +326,13 @@ fn sheets() -> Vec<(&'static str, Vec<Scene>)> {
             vec![
                 Scene(T::Fish, |c| c.spear = true, 0.05, 0.16),
                 Scene(T::Fish, plain, 0.05, 0.16),
+            ],
+        ),
+        (
+            "swim",
+            vec![
+                Scene(T::Swim, |c| c.bathes = bathes(0.9, true), 0.0, 0.166),
+                Scene(T::Swim, |c| c.bathes = bathes(0.7, false), 0.05, 0.34),
             ],
         ),
         (

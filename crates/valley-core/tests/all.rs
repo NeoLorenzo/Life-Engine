@@ -43,6 +43,7 @@ mod shared_land;
 mod shelters;
 mod shots;
 mod store_tiers;
+mod swimming;
 mod task_takes;
 mod tidy;
 mod timings;

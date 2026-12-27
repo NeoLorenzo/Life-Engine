@@ -1450,6 +1450,7 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Pick) => "Picking berries",
         Some(TaskKind::Nuts) => "Gathering nuts",
         Some(TaskKind::Fish) => "Fishing",
+        Some(TaskKind::Swim) => "Swimming",
         Some(TaskKind::Drink) => "Drinking",
         Some(TaskKind::Gather) => "Gathering wood",
         Some(TaskKind::Cut) => "Cutting logs",
@@ -1485,7 +1486,7 @@ pub fn by_the_water(p: &PersonSnap) -> bool {
         Some(TaskKind::Drink) => p.carrying.act != Act::AtABucket,
         task => matches!(
             task,
-            Some(TaskKind::Fish | TaskKind::Leach | TaskKind::Fill)
+            Some(TaskKind::Fish | TaskKind::Leach | TaskKind::Fill | TaskKind::Swim)
         ),
     }
 }
@@ -1531,6 +1532,8 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Exploring) => "Exploring",
         Some(ActionReason::Searching) => "Searching",
         Some(ActionReason::OutForAWalk) => "Out for a walk",
+        Some(ActionReason::GoingToSwim) => "Going for a swim",
+        Some(ActionReason::Swimming) => "Swimming for fun",
         Some(ActionReason::Visiting) => "Visiting another camp",
         Some(ActionReason::GoingToAskForHelp) => "Going to ask for help",
         Some(ActionReason::AskingForHelp) => "Asking for help",
