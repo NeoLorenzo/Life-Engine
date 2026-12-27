@@ -363,7 +363,9 @@ fn wading_corridor(
                 if next_i32 == parent {
                     continue;
                 }
-                let next = next_i32 as usize;
+                let Ok(next) = usize::try_from(next_i32) else {
+                    continue;
+                };
                 if ((know_bytes[next >> 3] >> (next & 7)) & 1) == 0 {
                     continue;
                 }
@@ -428,7 +430,9 @@ fn wading_corridor(
                 if next_i32 == parent {
                     continue;
                 }
-                let next = next_i32 as usize;
+                let Ok(next) = usize::try_from(next_i32) else {
+                    continue;
+                };
                 if ((know_bytes[next >> 3] >> (next & 7)) & 1) == 0 {
                     continue;
                 }
@@ -729,6 +733,30 @@ mod tests {
             let shore = nearest_shore(&land.nav, &land.knowledge, CLOSED, from).expect("a shore");
             let walk = land.walk(years, from, shore).expect("a way out");
             assert!(land.metres(&walk, true) <= 4);
+        }
+    }
+
+    /// Whoever is in water too deep for them looks for any way at all, also along the edge of the
+    /// valley, where there is no ground on one side.
+    #[test]
+    fn a_way_out_of_deep_water_ends_at_the_edge_of_the_valley() {
+        let land = Land::new(stream(150));
+        let (from, to) = (at(303, 202), at(300, 1));
+        let on = |p| wadeable_triangle(&land.nav, &land.knowledge, CLOSED, p).expect("ground");
+        let mut buffers = SearchBuffers::default();
+        for (from, to) in [(from, to), (to, from), (at(5, 1), at(300, 1))] {
+            let way = wading_corridor(
+                &land.nav,
+                &land.config,
+                &land.knowledge,
+                CLOSED,
+                on(from),
+                on(to),
+                from,
+                to,
+                &mut buffers,
+            );
+            assert_eq!(way.expect("a way").last(), Some(&on(to)));
         }
     }
 
