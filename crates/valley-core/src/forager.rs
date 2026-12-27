@@ -4575,8 +4575,12 @@ pub fn decide_task_with_workspace(
         return leach;
     }
     let raw = raw_kcal(&person.carried) > 0;
+    // Whoever would freeze in the night and has no children to feed sees to their fire before their traps.
+    let fire_first =
+        view.feel.freezing_nights && view.feel.fire_dies && view.family_day_kcal == 0 && !raw;
     // The hungry cook what they have before they look for more.
     if !(raw && person.hungry)
+        && !fire_first
         && let Some(round) = trap_round(
             view,
             food_per_hour(view.config, &person.skills, view.minute),
@@ -4589,6 +4593,7 @@ pub fn decide_task_with_workspace(
         return round;
     }
     if !(raw && person.hungry)
+        && !fire_first
         && let Some(round) = {
             let hour = food_per_hour(view.config, &person.skills, view.minute);
             shore::round(view, hour, speed, shared)

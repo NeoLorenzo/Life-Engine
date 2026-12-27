@@ -236,7 +236,8 @@ fn a_fish_stays_one_fish_until_it_is_eaten() {
     let mut kept: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     let mut raw: BTreeMap<usize, i32> = BTreeMap::new();
     let mut cooked = 0;
-    watch_in(skilled(), 24, |state| {
+    // Mostly nothing is left of a cooked fish after the meal, so it takes a while to see some.
+    watch_in(skilled(), 40, |state| {
         let most = *fish_there_are(&state.config).end();
         for end in ended(state).filter(|e| e.task.kind == TaskKind::Fish) {
             let (task, id) = (&end.task, end.forager_id);

@@ -539,6 +539,16 @@ mod tests {
     }
 
     #[test]
+    fn a_downpour_puts_out_a_fire_under_a_bare_frame() {
+        let mut state = home();
+        roof(&mut state, 1);
+        (state.sky.now.air, state.sky.now.fall) = (1_600, 4_000);
+        assert!(!crate::warming::fire_drowns(&state, 0), "a whole roof");
+        state.huts[0].leaves = Kg::ZERO;
+        assert!(crate::warming::fire_drowns(&state, 0), "bare poles");
+    }
+
+    #[test]
     fn a_full_shelter_takes_skins_and_food_before_wood() {
         let mut state = home();
         state.foragers[0].nature.work_per_mille.0 = 1_000;

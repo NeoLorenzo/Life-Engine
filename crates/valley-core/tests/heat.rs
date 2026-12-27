@@ -56,7 +56,7 @@ fn wind_and_wet_cost_heat_and_cover_fire_and_arms_save_it() {
     let bare = still(500);
     let need = heat_need(&bare);
     assert!(heat_need(&Place { wind: 300, ..bare }) > need * 5 / 4);
-    assert!(heat_need(&Place { wet: true, ..bare }) > need + 20);
+    assert!(heat_need(&Place { wet: true, ..bare }) > need + 10);
     assert!(
         heat_need(&Place {
             cover: 1_000,
@@ -70,6 +70,40 @@ fn wind_and_wet_cost_heat_and_cover_fire_and_arms_save_it() {
         }) < need * 3 / 4
     );
     assert_eq!(heat_need(&Place { held: true, ..bare }), need / 2);
+}
+
+#[test]
+fn a_wet_skin_costs_the_body_no_more_than_gets_to_it_through_the_flesh() {
+    // Water dries off the skin and cools it, and a cooler skin loses less to the air. Even a skin as cold
+    // as the air takes no more than 0.9 clo of flesh lets through: 9.6 * 20 / 0.9 kcal at 17 degrees.
+    for wind in [0, 100, 300, 600] {
+        let dry = Place {
+            wind,
+            ..still(1_700)
+        };
+        let wet = Place { wet: true, ..dry };
+        assert!(heat_need(&wet) > heat_need(&dry), "wind {wind}");
+        assert!(heat_need(&wet) <= 213, "{} in wind {wind}", heat_need(&wet));
+    }
+}
+
+#[test]
+fn a_naked_body_in_the_cold_lasts_about_as_long_as_was_reckoned() {
+    // Hours until a naked man in nearly calm air has cooled to 30 degrees, after Tikuisis 1995.
+    for (air, hours) in [(-3_000, 18), (-2_000, 25), (-1_000, 41)] {
+        let need = heat_need(&Place {
+            wind: 28,
+            ..still(air)
+        });
+        // He shivers 250 kcal an hour, and 50 make a degree.
+        let lasts = 7 * 50 * 10 / (need - 250);
+        assert!((hours / 2..=hours * 2).contains(&lasts), "{lasts} at {air}");
+    }
+    let mild = Place {
+        wind: 28,
+        ..still(1_000)
+    };
+    assert!(heat_need(&mild) < 250);
 }
 
 /// Has everyone go through `days`, and gives the valley.
