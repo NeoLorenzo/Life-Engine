@@ -142,6 +142,62 @@ fn every_fish_landed_is_in_the_hand_at_its_own_weight() {
 }
 
 #[test]
+fn nobody_loses_a_fish_from_the_hand_to_another_fisher() {
+    let mut tried = 0;
+    let config = ValleyConfig {
+        founders: 24,
+        ..skilled()
+    };
+    watch_in(config, 4, |state| {
+        if tried >= 5 {
+            return;
+        }
+        let now = state.minute;
+        let in_hand = |state: &ValleyState, id| {
+            let mut fish = catches(state, id);
+            fish.retain(|fish| fish.minute <= now);
+            fish
+        };
+        let mut at: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
+        for p in &state.foragers {
+            let task = p.task.as_ref();
+            let task = task.filter(|t| t.kind == TaskKind::Fish && t.end_minute.0 > now.0 + 1);
+            if let Some(place) = task.and_then(|t| t.place_id)
+                && !in_hand(state, p.id).is_empty()
+            {
+                let bank = p.memory.known_banks.get_in(&state.nav, place);
+                at.entry(bank.expect("known").body_id)
+                    .or_default()
+                    .push(p.id);
+            }
+        }
+        for (body, ids) in at.into_iter().filter(|(_, ids)| ids.len() > 1) {
+            // One fish fewer in the water than they would have between them.
+            let mut state = state.clone();
+            let kcal = |fish: Vec<Landed>| fish.iter().map(|f| i64::from(f.kcal.0)).sum::<i64>();
+            let all: i64 = ids.iter().map(|&id| kcal(in_hand(&state, id))).sum();
+            let water = state.fish.iter_mut().find(|w| w.body_id == body);
+            let water = water.expect("water");
+            let gone = water.stock - (all - 1);
+            water.stock -= gone;
+            state.fish_kcal -= gone;
+            state.totals.initial_kcal -= gone;
+            let had: Vec<_> = ids.iter().map(|&id| in_hand(&state, id)).collect();
+            assert!(had.iter().cloned().map(kcal).sum::<i64>() < all);
+            let (_, after) = stopped(&state, ids[0], Minute(now.0 + 1));
+            for (&id, had) in ids.iter().zip(&had).skip(1) {
+                let task = |state: &ValleyState| state.foragers[id].task.clone();
+                if task(&after).map(|t| t.start_minute) == task(&state).map(|t| t.start_minute) {
+                    assert_eq!(in_hand(&after, id), *had);
+                    tried += 1;
+                }
+            }
+        }
+    });
+    assert!(tried >= 5, "{tried}");
+}
+
+#[test]
 fn a_fisher_called_away_keeps_what_they_had_landed_by_then() {
     let mut tried = 0;
     let mut some_way = 0;

@@ -9,7 +9,7 @@ use crate::ducks::Doing;
 use crate::engine::{FishMemory, Forager, Produced, ValleyEvent, ValleyState};
 use crate::fish::fish_rate;
 use crate::food::{FoodKind, FoodLot, add_lots, carried_kcal, spoiled_by};
-use crate::gathering::a_fish;
+use crate::gathering::{a_fish, in_hands};
 use crate::geometry::distance_sq;
 use crate::hares::away_from_line;
 use crate::lore::{How, Skill, learn, wonder};
@@ -384,6 +384,7 @@ fn lose_catch(state: &mut ValleyState, kcal: i64) {
 
 /// The fish of the next hour, in proportion to how many swim in that water.
 fn fish_go_in(state: &mut ValleyState, i: usize, minute: Minute, rng: &mut RngStream) {
+    let in_hands = in_hands(state, state.sets.list[i].body_id, minute);
     let config = &state.config;
     let set = &mut state.sets.list[i];
     let Some(water) = state.fish.iter_mut().find(|w| w.body_id == set.body_id) else {
@@ -402,7 +403,7 @@ fn fish_go_in(state: &mut ValleyState, i: usize, minute: Minute, rng: &mut RngSt
     let fish = i64::from(a_fish(config, rng).0);
     let full = NetRules::keeps_alive(set.kind)
         && carried_kcal(&set.holds) + fish > i64::from(config.nets.basket_holds.0);
-    if fish > water.stock || full {
+    if fish > water.stock - in_hands || full {
         return;
     }
     water.stock -= fish;

@@ -71,18 +71,70 @@ pub(crate) fn from_water(
     })
 }
 
-/// The fish someone lands as far as their task goes on.
-pub fn catches(state: &ValleyState, id: usize) -> Vec<Landed> {
-    let person = &state.foragers[id];
-    let fishing = person.task.as_ref().filter(|t| t.kind == TaskKind::Fish);
-    let bank = |place| person.memory.known_banks.get_in(&state.nav, place);
-    let Some((task, bank)) = fishing.and_then(|t| Some((t, bank(t.place_id?)?))) else {
+/// The water someone fishes in at `task`.
+fn water_of(state: &ValleyState, id: usize, task: &TaskRecord) -> Option<i32> {
+    let place = task.place_id.filter(|_| task.kind == TaskKind::Fish)?;
+    let bank = (state.foragers[id].memory.known_banks).get_in(&state.nav, place)?;
+    Some(bank.body_id)
+}
+
+/// The fish that everyone at the water `body_id` lands by `until`, and who lands each. Whoever is
+/// first has it. `fisher` is somebody whose task is no longer with them.
+fn landed_from(
+    state: &ValleyState,
+    body_id: i32,
+    fisher: Option<(usize, &TaskRecord)>,
+    until: Minute,
+) -> Vec<(usize, Landed)> {
+    let others = (state.foragers.iter())
+        .filter(|p| fisher.is_none_or(|(id, _)| id != p.id))
+        .filter_map(|p| Some((p.id, p.task.as_ref()?)));
+    let mut landed: Vec<(usize, Landed)> = others
+        .chain(fisher)
+        .filter(|&(id, task)| water_of(state, id, task) == Some(body_id))
+        .flat_map(|(id, task)| {
+            let end = until.min(task.end_minute);
+            let rate = task.production_per_hour;
+            landings(&state.config, id, rate, task.start_minute, end).map(move |fish| (id, fish))
+        })
+        .collect();
+    landed.sort_by_key(|&(id, fish)| (fish.minute, id));
+    let water = state.fish.iter().find(|w| w.body_id == body_id);
+    let mut stock = water.map_or(0, |w| w.stock);
+    landed.retain(|(_, fish)| {
+        let there = i64::from(fish.kcal.0) <= stock;
+        stock -= if there { i64::from(fish.kcal.0) } else { 0 };
+        there
+    });
+    landed
+}
+
+/// The fish `id` lands at `task` by `until`.
+pub(crate) fn landed_by(
+    state: &ValleyState,
+    id: usize,
+    task: &TaskRecord,
+    until: Minute,
+) -> Vec<Landed> {
+    let Some(body_id) = water_of(state, id, task) else {
         return Vec::new();
     };
-    let water = state.fish.iter().find(|w| w.body_id == bank.body_id);
-    let (rate, from) = (task.production_per_hour, task.start_minute);
-    let fish = landings(&state.config, id, rate, from, task.end_minute);
-    from_water(fish, water.map_or(0, |w| w.stock)).collect()
+    landed_from(state, body_id, Some((id, task)), until)
+        .into_iter()
+        .filter_map(|(who, fish)| (who == id).then_some(fish))
+        .collect()
+}
+
+/// Kcal of fish that people still fishing in a water have out of it by `minute`.
+pub(crate) fn in_hands(state: &ValleyState, body_id: i32, minute: Minute) -> i64 {
+    let landed = landed_from(state, body_id, None, minute);
+    landed.iter().map(|(_, fish)| i64::from(fish.kcal.0)).sum()
+}
+
+/// The fish someone lands as far as their task goes on.
+pub fn catches(state: &ValleyState, id: usize) -> Vec<Landed> {
+    let task = state.foragers[id].task.as_ref();
+    task.map_or(Vec::new(), |t| landed_by(state, id, t, t.end_minute))
 }
 
 /// Someone picking berries or nuts: how fast, and which fruit they have settled on.
