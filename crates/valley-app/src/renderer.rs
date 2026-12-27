@@ -284,8 +284,7 @@ impl FrameScratch {
         self.person_pos.clear();
         for person in &snap.persons {
             let pos = self.animator.get(person.id).map_or(Vec3::ZERO, |f| f.pos);
-            let height = person.height_cm as f32 * 0.01;
-            let mut y = Shallows::of(world).foot_height_m(pos.x, pos.z, height);
+            let mut y = Shallows::of(world).foot_height_m(pos.x, pos.z);
             if person.route.is_none() && self.on_a_log(person, pos) {
                 y += 2.0 * LOG_R;
             }
@@ -457,7 +456,11 @@ impl FrameScratch {
             let flat = |p: Vec2| Vec3::new(p.x, base.y, p.y);
             let way = flat(home.way) - Vec3::Y * base.y;
             goal.facing = way;
-            if asleep {
+            if let Some([(at, face), (mid, open)]) = self.camps.sheltering(person) {
+                goal.pos = flat(at);
+                goal.facing = flat(face) - Vec3::Y * base.y;
+                goal.hut = Some((flat(mid), flat(open) - Vec3::Y * base.y));
+            } else if asleep {
                 let own = self.camps.home(person.id) == Some(home);
                 let bed = if own { self.camps.bed(person) } else { None };
                 goal.pos = flat(bed.unwrap_or_else(|| home.bed(k)).mid);
@@ -474,6 +477,10 @@ impl FrameScratch {
                 let seat = home.at + home.way * YARD_M + right_of(home.way) * side * 0.85;
                 goal.pos = flat(seat);
             }
+            return goal;
+        }
+        if person.task == Some(TaskKind::Swim) {
+            self.bathe(world, person, &mut goal, (base, k, side), height, cycle);
             return goal;
         }
         if at_water {
@@ -533,6 +540,48 @@ impl FrameScratch {
             let mut fires = self.camps.fires.iter();
             fires.any(|f| f.at.distance(plan(pos)) < RING_M + 0.25)
         })
+    }
+
+    /// Puts someone who is in the water for fun where they are in it now.
+    fn bathe(
+        &mut self,
+        world: &StaticWorld,
+        person: &PersonSnap,
+        goal: &mut Goal,
+        (base, k, side): (Vec3, usize, f32),
+        height: f32,
+        cycle: f32,
+    ) {
+        let water = Shallows::of(world);
+        // They stay where they can stand, and those with a child near the edge.
+        let swims = height > 1.45 && !goal.with.child;
+        let key = (spot_of(person), k, false, usize::MAX);
+        let (at, way) = match self.waterside.get(&person.id) {
+            Some(&(old, at, way)) if old == key => (at, way),
+            _ => {
+                let bank = base + Vec3::Y.cross(goal.facing).normalize_or(Vec3::X) * side * 1.4;
+                let deep = height * if swims { 0.42 } else { 0.28 };
+                let found = wade(&water, bank, goal.facing, deep);
+                self.waterside.insert(person.id, (key, found.0, found.1));
+                found
+            }
+        };
+        let depth = |p: Vec3| water.depth_m(p.x, p.z);
+        let who = (person.id, height, swims);
+        let (pos, facing, strokes) = crate::swimming::place(depth, (at, way), who, cycle);
+        (goal.pos, goal.facing) = (pos, facing);
+        let shown = self.animator.get(person.id).map_or(pos, |f| f.pos);
+        let deep_m = depth(shown).unwrap_or(0.0) / goal.height;
+        let strokes = strokes && deep_m >= crate::swimming::AFLOAT_M;
+        if strokes {
+            goal.ease = crate::swimming::SWIMS_MPS / crate::people::STROLL_MPS;
+        }
+        // What they have on them lies on the bank.
+        goal.with = Carrying {
+            child: goal.with.child,
+            bathes: Some(crate::swimming::Bathes { deep_m, strokes }),
+            ..Carrying::default()
+        };
     }
 
     /// Where someone clears the ground round `fire`, outside of all that stands on it.
@@ -603,10 +652,10 @@ impl Shallows<'_> {
         Some(depth.max(0) as f32 * 0.01)
     }
 
-    /// Height of the ground or lake bed under someone's feet. Nobody wades deeper than their waist.
-    fn foot_height_m(&self, wx: f32, wz: f32, height: f32) -> f32 {
+    /// Height of the ground or lake bed under someone's feet, however deep it is.
+    fn foot_height_m(&self, wx: f32, wz: f32) -> f32 {
         let deep = self.depth_m(wx, wz).unwrap_or(0.0);
-        sample_ground_height_m(self.mesh, self.half_cm, wx, wz) - deep.min(height * 0.70)
+        sample_ground_height_m(self.mesh, self.half_cm, wx, wz) - deep
     }
 }
 
@@ -2729,7 +2778,7 @@ mod tests {
                 }
                 let deep = depth(at).expect("in the water");
                 depths[who].push((deep * 100.0) as i32);
-                let foot = water.foot_height_m(at.x, at.z, height);
+                let foot = water.foot_height_m(at.x, at.z);
                 let top = sample_ground_height_m(mesh, half_cm, at.x, at.z);
                 assert!((top - foot - deep).abs() < 0.02, "feet off the bed");
             }
@@ -2756,14 +2805,14 @@ mod tests {
         let history = &mut HistoryCache::default();
         let water = Shallows::of(&world);
 
-        // Grown-ups wade to their waist, and stand on the bed there too.
+        // They stand on the bed wherever anybody wades.
         let mesh = &world.nav.mesh;
-        for t in (0..mesh.triangles).filter(|&t| world.nav.wade[t] == DEEP) {
+        for t in (0..mesh.triangles).filter(|&t| (1..=DEEP).contains(&world.nav.wade[t])) {
             let (x, z) = (mesh.cx[t] as f32 - half_cm, mesh.cy[t] as f32 - half_cm);
             let (x, z) = (x * 0.01, z * 0.01);
             let deep = water.depth_m(x, z).unwrap_or(0.0);
             let top = sample_ground_height_m(mesh, half_cm, x, z);
-            let foot = water.foot_height_m(x, z, 1.5);
+            let foot = water.foot_height_m(x, z);
             assert!(
                 (top - deep - foot).abs() < 0.02,
                 "{deep} m deep: {}",
@@ -2784,6 +2833,8 @@ mod tests {
         }
 
         let (mut deepest, mut floating, mut late) = (0.0_f32, 0.0_f32, Vec::new());
+        // Of their height, for whoever is where they are drawn.
+        let mut covered = 0.0_f32;
         let mut gaps = Vec::new();
         // Close up at ten seconds a second, then as most people watch it, at a minute a second.
         for (pace, from, until) in [(10.0, 600, 660), (60.0, 660, 1_080)] {
@@ -2816,6 +2867,9 @@ mod tests {
                         if gap < 0.1 {
                             on_the_way.insert(p.id, route.origin_minute);
                         }
+                        if gap < 0.1 {
+                            covered = covered.max(deep / (p.height_cm as f32 * 0.01));
+                        }
                         if deep > 0.1 && on_the_way.get(&p.id) == Some(&route.origin_minute) {
                             late.push(gap);
                         }
@@ -2839,9 +2893,10 @@ mod tests {
         gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
         late.sort_by(f32::total_cmp);
         println!(
-            "deepest {deepest:.2} m; nearest to a trunk {:?}",
+            "deepest {deepest:.2} m, {covered:.2} of a person; nearest to a trunk {:?}",
             gaps.first()
         );
+        assert!((0.2..0.52).contains(&covered), "in up to {covered} of them");
         assert!(floating < 0.02, "feet {floating} m off the bed");
         let behind = late.last().expect("someone wades");
         assert!(*behind < 0.5, "{behind} m behind where they are");
@@ -3202,7 +3257,7 @@ mod tests {
             }),
             ("skins", 5, |c, s| {
                 let mut people = s.persons.iter();
-                let p = people.find(|p| by_day(s) && p.goods.skins.drying > 1)?;
+                let p = people.find(|p| by_day(s) && p.goods.outside().skins.drying > 1)?;
                 let plot = c.place(Item::Skins(p.id))?;
                 view(plot.mid, 0.0, plot.way, 3.2, 0.75)
             }),
@@ -5701,13 +5756,14 @@ mod tests {
         let mut studio = Studio::new(&mut world);
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
         std::fs::create_dir_all(&dir).expect("folder");
-        for (name, kg, soft) in [
-            ("ground", 0, 0),
-            ("leaves", 10, 0),
-            ("few-hides", 0, 4),
-            ("hides", 0, 10),
-            ("both-few", 10, 4),
-            ("both", 10, 10),
+        for (name, kg, soft, wet) in [
+            ("ground", 0, 0, 0.0),
+            ("leaves", 10, 0, 0.0),
+            ("few-hides", 0, 4, 0.0),
+            ("hides", 0, 10, 0.0),
+            ("both-few", 10, 4, 0.0),
+            ("both", 10, 10, 0.0),
+            ("both-few-wet", 10, 4, 1.0),
         ] {
             for (how, task) in [("empty", TaskKind::Rest), ("asleep", TaskKind::Sleep)] {
                 let p = &mut snap.persons[i];
@@ -5719,6 +5775,8 @@ mod tests {
                 p.goods = Goods {
                     bed_kg: kg,
                     bed_share: kg as f32 / 10.0,
+                    wet_bed: wet,
+                    wet_bed_skins: wet,
                     ..Goods::default()
                 };
                 p.goods.skins.soft = soft;
@@ -6053,6 +6111,8 @@ mod tests {
             Door,
             Behind,
             End,
+            /// Into the open one with most in it.
+            Indoors,
         }
         fn noon(m: i64) -> bool {
             (10 * 60..15 * 60).contains(&m)
@@ -6075,6 +6135,15 @@ mod tests {
             ("rain-lake", From::Lake, |s, m| noon(m) && s.rain > 1.5),
             ("rain-valley", From::Valley, |s, m| noon(m) && s.rain > 1.5),
             ("rain-night", From::Camp, |s, m| night(m) && s.rain > 1.0),
+            ("rain-indoors", From::Indoors, |s, m| {
+                noon(m) && s.rain > 0.3
+            }),
+            ("after-rain-indoors", From::Indoors, |s, m| {
+                noon(m) && m % 1440 > 12 * 60 && s.rain == 0.0 && s.cloud > 0.5
+            }),
+            ("rain-evening-indoors", From::Indoors, |s, m| {
+                (21 * 60..23 * 60).contains(&m) && s.rain > 0.3
+            }),
             ("snowfall-camp", From::Camp, |s, m| {
                 noon(m) && s.snowfall > 0.4 && s.snow_m[0] > 0.01
             }),
@@ -6185,12 +6254,26 @@ mod tests {
                         (a.sleeps as f32 * a.covered).total_cmp(&(b.sleeps as f32 * b.covered))
                     })
                     .expect("a shelter");
+                let lies_in = |i: &usize| {
+                    let all = crate::indoors::Inside::of(&snap, &BTreeMap::new(), *i);
+                    // One without a front can be looked into.
+                    let open = snap.huts[*i].tier == valley_core::huts::Tier::LeanTo;
+                    let most = all.wood_kg + all.food_kg() as i32 + all.skins as i32 * 10;
+                    (open && most > 0, most)
+                };
+                let hut = match from {
+                    From::Indoors => (0..snap.huts.len())
+                        .max_by_key(lies_in)
+                        .map_or(hut, |i| &snap.huts[i]),
+                    _ => hut,
+                };
                 let hut_at = plan(Vec3::from_array(hut.world_pos));
                 let door = plan(Vec3::from_array(hut.door_dir)).normalize();
                 let (at, way, distance, pitch) = match from {
                     From::Door => (hut_at, door + right_of(door) * 0.4, 5.5, 0.35),
                     From::Behind => (hut_at, right_of(door) * 0.4 - door, 5.5, 0.35),
                     From::End => (hut_at, right_of(door) - door * 0.15, 5.0, 0.25),
+                    From::Indoors => (hut_at, door + right_of(door) * 0.25, 3.6, 0.22),
                     From::Camp => (camp, Vec2::new(0.5, 1.0), 11.0, 0.24),
                     From::Above => (camp, Vec2::new(0.5, 1.0), 38.0, 0.75),
                     From::Valley => (camp, Vec2::new(0.3, 1.0), 900.0, 0.42),

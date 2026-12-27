@@ -18,14 +18,14 @@ use crate::mesh::{
 };
 use crate::nature::PersonNature;
 use crate::tasks::{RoutePath, RoutePathSegment, speed_for_load};
-use crate::terrain::{DEEPER, SHALLOWS, Terrain, terrain_percent_of};
+use crate::terrain::{Terrain, terrain_percent_of};
 use crate::units::{Cm, Kcal, Kg, Minute, PointCm};
-use crate::wading::{LAND, SHALLOW, wade_classes};
+use crate::wading::{LAND, wade_depths, water_ground};
 use crate::water::{CellHeap, FastHeap};
 
 /// Integer fixed-point multiplier used inside A* Euclidean distance steps (`1/2048 cm` precision
 /// when applied to half-centimetre coordinates).
-const ASTAR_SCALE: i128 = 1_024;
+pub(crate) const ASTAR_SCALE: i128 = 1_024;
 /// Fixed-point denominator for exact clamped edge intersection cuts.
 const CUT_SCALE: i128 = 1_000_000_000;
 /// Maximum cached whole-centimetre ground lookup entries before clearing.
@@ -51,7 +51,7 @@ pub struct NavMap {
     pub chunk_cells: usize,
     /// Ground class of each triangle, from the layout's ground (outcrops included) at its centroid.
     pub ground: Vec<u8>,
-    /// How deep the water on each triangle is: [`crate::wading::LAND`] to [`crate::wading::CLOSED`].
+    /// How deep the water on each triangle is, in cm: [`crate::wading::LAND`] to [`crate::wading::CLOSED`].
     pub wade: Vec<u8>,
     pub access_banks: Vec<BankMemory>,
     pub bank_chunks: Vec<Vec<BankMemory>>,
@@ -62,6 +62,8 @@ pub struct NavMap {
     /// Fishing spot of each bank in `access_banks`: one for each water in each chunk, or
     /// `u32::MAX` where the water is too small for fish.
     pub bank_spots: Vec<u32>,
+    /// Deepest water near each bank in `access_banks`, in cm: [`crate::swimming::off_banks`].
+    pub off_banks: Vec<u8>,
     pub bank_index: BankIndex,
     pub body_grid: BodyGrid,
     pub links: ChunkLinks,
@@ -1037,7 +1039,7 @@ pub fn build_nav_from_mesh(
     let chunk_cm = config.chunk_cm;
     let chunk_cells = mesh.chunk_cells;
     let slots = compute_slots(&mesh);
-    let wade = wade_classes(config, terrain, &mesh);
+    let wade = wade_depths(terrain, &mesh);
     let fords = crate::wading::ford_triangles(&mesh, &wade);
     let (access_banks, bank_chunks, bank_chunk_slots, bank_slot_by_halfedge) =
         build_access_banks(config, terrain, &mesh, chunk_cm, chunk_cells);
@@ -1052,6 +1054,7 @@ pub fn build_nav_from_mesh(
     }
     let body_grid = build_body_grid(&bank_index, i64::from(config.fish_min_area_m2));
     let bank_spots = build_bank_spots(config, &bank_index, &bank_chunks, &bank_chunk_slots);
+    let off_banks = crate::swimming::off_banks(terrain, &mesh, &access_banks);
     let mut min_s_by_halfedge = vec![0u32; mesh.triangles * 3];
     let mut edge_mx2 = vec![0i32; mesh.triangles * 3];
     let mut edge_my2 = vec![0i32; mesh.triangles * 3];
@@ -1113,6 +1116,7 @@ pub fn build_nav_from_mesh(
         bank_chunk_slots,
         bank_slot_by_halfedge,
         bank_spots,
+        off_banks,
         bank_index,
         body_grid,
         links,
@@ -2747,8 +2751,7 @@ pub(crate) fn segment_on(
     let (slope, uphill) = slope_class(rise, length_cm);
     let ground = match nav.wade[piece.triangle] {
         LAND => nav.ground[piece.triangle],
-        SHALLOW => SHALLOWS,
-        _ => DEEPER,
+        deep => water_ground(deep),
     };
     let duration = segment_time_units(config, length_cm, slope, uphill, ground, speed);
     let energy_per_hour = segment_energy_rate_for(rates, slope, uphill);

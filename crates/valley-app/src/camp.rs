@@ -11,11 +11,14 @@ use glam::{Vec2, Vec3};
 use valley_core::carcass::Remains;
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::{Structure, by_hand_per_hour};
+use valley_core::damp::WETS;
 use valley_core::engine::{Forager, ValleyState};
 use valley_core::food::{FoodKind, FoodLot, kcal_per_kg_of};
+use valley_core::household::home_wood;
 use valley_core::kin::{can_walk, parents_at_hearth};
 use valley_core::mesh::{GROUND_AREA, triangle_at};
 use valley_core::store_tiers::{StoreTier, store_ml};
+use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::tidy::loose_wood;
 use valley_core::weapons::Craft;
@@ -145,6 +148,18 @@ pub struct Goods {
     pub beside_kg: f32,
     pub stacked_kg: i32,
     pub loose_kg: i32,
+    /// What of the wood, of the food and of the skins being dried lies under their roof: `stacked_kg`
+    /// and `loose_kg` are the rest of the wood, `food_kg` and `skins` have all there is.
+    pub wood_inside: i32,
+    pub food_inside: f32,
+    pub skins_inside: usize,
+    /// How wet their wood, their food, the leaves and the skins of their bed are, from 0 to 1, and whether it rains on skins
+    /// outside.
+    pub wet_wood: f32,
+    pub wet_food: f32,
+    pub wet_bed: f32,
+    pub wet_bed_skins: f32,
+    pub skins_wet: bool,
     pub racks: i32,
     pub hanging: Vec<Hung>,
     pub skins: SkinPiles,
@@ -241,6 +256,11 @@ impl Goods {
                 0
             }
         };
+        let wood_inside = p.kept.wood_inside.0.min(p.stacked.0);
+        let share = |part: i64, all: i64| (part as f32 / all.max(1) as f32).clamp(0.0, 1.0);
+        let stored = store_kcal(&p.store);
+        let food_inside = share(p.kept.food_inside, stored);
+        let now = &state.sky.now;
         let bed_kg = if p.bed.at == p.hearth {
             p.bed.leaves.0
         } else {
@@ -252,9 +272,17 @@ impl Goods {
             tier,
             taken: (store_ml(config, &p.store) as f32 / (tier.litres(config) * 1_000) as f32)
                 .min(1.0),
-            beside_kg: over_kg.min(nuts_kg),
-            stacked_kg: p.stacked.0,
+            beside_kg: (over_kg - nuts_kg * food_inside).clamp(0.0, nuts_kg * (1.0 - food_inside)),
+            stacked_kg: p.stacked.0 - wood_inside,
             loose_kg: loose_wood(p).0,
+            wood_inside,
+            food_inside,
+            skins_inside: p.skins.inside.min(p.skins.drying.len()),
+            wet_wood: share(p.kept.wet_wood, i64::from(home_wood(p).0) * 1_000),
+            wet_food: share(p.kept.wet_food, stored),
+            wet_bed: share(i64::from(p.bed_wet), 1_000),
+            wet_bed_skins: share(i64::from(p.skins.soft_wet), 1_000),
+            skins_wet: config.weather && i64::from(now.rain(now.air)) >= WETS,
             racks: if kept { p.larder.racks } else { 0 },
             hanging: hanging.collect(),
             skins: SkinPiles {
@@ -321,12 +349,28 @@ impl Goods {
     }
 
     fn has_skins(&self) -> bool {
-        self.skins.fresh + self.skins.drying + self.skins.stiff > 0
+        self.skins.fresh + self.skins.drying - self.skins_inside + self.skins.stiff > 0
+    }
+
+    /// What of it lies outside. The dried food at the end of the list is what is inside.
+    pub fn outside(&self) -> Self {
+        let mut out = self.clone();
+        for kg in &mut out.food_kg {
+            *kg *= 1.0 - self.food_inside;
+        }
+        out.dried.truncate(self.dried_outside());
+        out.skins.drying -= self.skins_inside;
+        out
+    }
+
+    /// How many of the dried pieces lie outside.
+    pub fn dried_outside(&self) -> usize {
+        (self.dried.len() as f32 * (1.0 - self.food_inside)).round() as usize
     }
 
     fn has_store(&self) -> bool {
         self.tier > StoreTier::Heap
-            || self.food_kg.iter().any(|&kg| kg > 0.0)
+            || self.food_inside < 1.0 && self.food_kg.iter().any(|&kg| kg > 0.0)
             || self.stacked_kg > 0
             || self.axes
                 + self.fish_spears
@@ -754,6 +798,8 @@ pub struct Camps {
     places: BTreeMap<Item, (Cell, Plot)>,
     /// Which place at the fire each cook has.
     cooks: BTreeMap<usize, (Cell, bool, usize)>,
+    /// Which of the guests in a shelter each is.
+    guests: BTreeMap<usize, usize>,
     /// Fires of people of no camp that have burnt.
     ashes: BTreeSet<Cell>,
 }
@@ -820,6 +866,15 @@ impl Camps {
                 up: h.up,
             };
             self.shelters.insert(i, shelter);
+        }
+        self.guests.clear();
+        let mut let_in: BTreeMap<usize, usize> = BTreeMap::new();
+        for p in snap.persons.iter().filter(|p| p.indoors != p.roof) {
+            if let Some(hut) = p.indoors {
+                let nth = let_in.entry(hut).or_default();
+                self.guests.insert(p.id, *nth);
+                *nth += 1;
+            }
         }
         self.hands.clear();
         let mut at_it: BTreeMap<usize, usize> = BTreeMap::new();
@@ -1114,6 +1169,63 @@ impl Camps {
     pub fn next_spit(&self, home: &Home) -> Option<(Vec2, usize)> {
         let fire = self.fires.iter().find(|f| f.at == home.fire);
         Some((home.fire, fire.map_or(0, |f| f.spits)))
+    }
+
+    /// Where someone who is not in their own bed is in the shelter they went into, the way they face,
+    /// and its middle and open side. People sit at the foot of their beds, and guests in front.
+    pub fn sheltering(&self, p: &PersonSnap) -> Option<[(Vec2, Vec2); 2]> {
+        let shelter = self.shelters.get(&p.indoors?)?;
+        let asleep = p.task == Some(TaskKind::Sleep);
+        let own = p.indoors == p.roof;
+        if own && asleep {
+            return None;
+        }
+        let shape = shelter.now?;
+        let at = match self.guests.get(&p.id) {
+            None => self.bed(p)?.at(0.0, 0.25),
+            Some(&nth) if asleep => {
+                let used = self.beds.values().filter(|b| b.0.1 == p.indoors);
+                let seat = lowest_free(used.map(|b| b.1)) + nth;
+                if seat < shape.places {
+                    bed_under(shelter.mid, shelter.way, shape, seat).mid
+                } else {
+                    // Between two others.
+                    let beside = bed_under(shelter.mid, shelter.way, shape, nth % shape.places);
+                    beside.at(PLACE_M * 0.5, 0.0)
+                }
+            }
+            Some(&nth) => {
+                let [lo, hi] = shape.span();
+                let all = self.guests.len().max(nth + 1).min(4) as f32;
+                let x = lo + (hi - lo) * ((nth % 4) as f32 + 0.5) / all;
+                shelter.out(Vec2::new(x, 0.62), Vec2::Y).0
+            }
+        };
+        Some([(at, shelter.way), (shelter.mid, shelter.way)])
+    }
+
+    /// The floor on either side of the beds in a shelter, the wider side first, and whether it is a
+    /// house.
+    pub fn free_floor(&self, hut: usize) -> Option<([Plot; 2], bool)> {
+        let shelter = self.shelters.get(&hut)?;
+        let shape = shelter.now?;
+        let [lo, hi] = shape.span();
+        let beds = self.beds.values().filter(|b| b.0.1 == Some(hut));
+        let beds: Vec<f32> = beds.map(|b| shape.place_x(b.1)).collect();
+        let half_bed = PLACE_M * 0.48;
+        let mid = (lo + hi) * 0.5;
+        let from = beds.iter().map(|x| x - half_bed).reduce(f32::min);
+        let to = beds.iter().map(|x| x + half_bed).reduce(f32::max);
+        let side = |a: f32, b: f32| Plot {
+            mid: shelter.out(Vec2::new((a + b) * 0.5, 0.0), Vec2::Y).0,
+            way: shelter.way,
+            half: Vec2::new((b - a).max(0.2) * 0.5, shape.deep()),
+        };
+        let mut sides = [side(lo, from.unwrap_or(mid)), side(to.unwrap_or(mid), hi)];
+        if sides[1].half.x > sides[0].half.x {
+            sides.swap(0, 1);
+        }
+        Some((sides, shape.house()))
     }
 
     /// Where someone laying leaves on a shelter stands, and the way they face.

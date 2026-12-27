@@ -511,7 +511,9 @@ const fn set_icon(kind: SetKind) -> Icon {
 const fn task_icon(reason: ActionReason) -> Icon {
     use ActionReason as R;
     match reason {
-        R::Drinking | R::SeekingWater | R::DrinkingFromABucket => Icon::Water,
+        R::Drinking | R::SeekingWater | R::DrinkingFromABucket | R::GoingToSwim | R::Swimming => {
+            Icon::Water
+        }
         R::FetchingWater | R::FillingABucket | R::TakingWaterHome => Icon::Bucket,
         R::GoingHome => Icon::Hut,
         R::Sleepy | R::GoingHomeToRest => Icon::Moon,
@@ -547,6 +549,7 @@ const fn task_icon(reason: ActionReason) -> Icon {
         R::StackingWood | R::GoingToStackWood | R::LayingALog => Icon::Wood,
         R::ClearingTheCamp | R::GoingToCare => Icon::Leaf,
         R::RestingAtHome => Icon::Fire,
+        R::BringingThingsIn => Icon::Rain,
         R::GatheringLeaves | R::TakingLeavesHome | R::MakingABed | R::CoveringTheHut => Icon::Leaf,
         R::Building(what) | R::GoingHomeToBuild(what) | R::FetchingWoodToBuild(what) => {
             structure_icon(what)
@@ -802,6 +805,21 @@ fn small_news(state: &ValleyState, homes: &[Option<usize>], event: &ValleyEvent)
             let icon = if e.log { Icon::Wood } else { Icon::Leaf };
             let text = vec![who(e.forager_id), say(did_for_camp(e))];
             told(icon, &[e.forager_id], text)
+        }
+        ValleyEvent::Swam(e) => {
+            let mut text = vec![who(e.forager_id), say(" went for a swim")];
+            match e.with[..] {
+                [] => {}
+                [one] => text.extend([say(" with "), who(one)]),
+                [a, b] => text.extend([say(" with "), who(a), say(" and "), who(b)]),
+                _ => text.push(say(format!(" with {} others", e.with.len()))),
+            }
+            let minutes = e.minute.0 - e.began.0;
+            let water = f64::from(e.water) / 100.0;
+            text.push(say(format!(
+                ", {minutes} minutes in water of {water:.0} °C"
+            )));
+            told(Icon::Water, &[e.forager_id], text)
         }
         ValleyEvent::Told(e) => {
             let mut text = vec![who(e.forager_id), say(" told ")];
@@ -1149,6 +1167,7 @@ fn event_minute(event: &ValleyEvent, state: &ValleyState) -> i64 {
         ValleyEvent::Sale(e) => e.minute,
         ValleyEvent::Skill(e) => e.minute,
         ValleyEvent::Told(e) => e.minute,
+        ValleyEvent::Swam(e) => e.minute,
         ValleyEvent::Care(e) => e.minute,
         ValleyEvent::Trap(e) => e.minute,
         ValleyEvent::FellIll(e) => e.minute,

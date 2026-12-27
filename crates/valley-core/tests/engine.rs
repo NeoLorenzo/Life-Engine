@@ -304,7 +304,7 @@ fn first_day_bodies_and_meals_match_at_8_and_365_days_per_year() {
             daylight_swing_per_mille: PerMille::ZERO,
             leaf_kg_per_year: Kg::ZERO,
             // An hour brings more ideas in a short year.
-            trap_idea_per_mille: PerMille::ZERO,
+            trap_idea_per_million: 0,
             skill_rules: SKILL_RULES.map(|rule| SkillRule {
                 idea_per_million: 0,
                 ..rule

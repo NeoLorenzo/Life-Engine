@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cooking::{Structure, drop_building};
+use crate::damp::Kept;
 use crate::drying::{Larder, add_larder};
 use crate::engine::{Forager, ValleyState};
 use crate::food::FoodLot;
@@ -32,6 +33,7 @@ struct Stock {
     stacked: Kg,
     bucket: Option<Bucket>,
     stones: StonePile,
+    kept: Kept,
 }
 
 impl Stock {
@@ -72,6 +74,7 @@ fn lift(person: &mut Forager) -> Stock {
         stacked: std::mem::replace(&mut person.stacked, Kg::ZERO).min(wood),
         bucket: person.bucket.take(),
         stones: std::mem::take(&mut person.stone_pile),
+        kept: std::mem::take(&mut person.kept),
     }
 }
 
@@ -83,6 +86,7 @@ fn add_stock(state: &mut ValleyState, id: usize, mut stock: Stock, minute: Minut
     let person = &mut state.foragers[id];
     person.wood.0 += stock.wood.0;
     person.stacked.0 += stock.stacked.0;
+    person.kept.add(stock.kept);
     for heap in stock.left_food {
         add_heap(&mut person.left_food, heap);
     }
@@ -339,6 +343,7 @@ fn divide(
                 } else {
                     StonePile::default()
                 },
+                kept: stock.kept.part(|v| v * upto / all - v * before / all),
             },
         ));
         before = upto;

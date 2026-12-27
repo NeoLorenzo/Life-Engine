@@ -123,10 +123,12 @@ pub(crate) fn lose_damp_wood(state: &mut ValleyState) {
     }
 }
 
-/// People burn and use the sticks lying about before those in the stack.
+/// People burn and use the sticks lying about before those in the stack, and the part of it under their
+/// roof last.
 pub(crate) fn settle_stack(person: &mut Forager) {
     let here = Kg((person.wood.0 - person.trip_wood.0).max(0));
     person.stacked = person.stacked.min(here);
+    person.kept.wood_inside = person.kept.wood_inside.min(person.stacked);
 }
 
 #[cfg(test)]
@@ -140,6 +142,17 @@ mod tests {
             extraversion,
             ..Personality::default()
         }
+    }
+
+    /// What is burned of the stack inside is not there any more when the next wood is stacked outside.
+    #[test]
+    fn wood_burned_under_the_roof_does_not_count_as_inside() {
+        let mut s = crate::engine::create_valley(ValleyConfig::default()).unwrap();
+        let p = &mut s.foragers[0];
+        (p.wood, p.trip_wood, p.stacked) = (Kg(4), Kg::ZERO, Kg(20));
+        p.kept.wood_inside = Kg(20);
+        settle_stack(p);
+        assert_eq!((p.stacked, p.kept.wood_inside), (Kg(4), Kg(4)));
     }
 
     #[test]

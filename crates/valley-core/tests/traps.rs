@@ -215,7 +215,7 @@ fn a_catch_left_too_long_rots_and_an_untended_trap_falls_apart() {
 #[test]
 fn nobody_sees_tracks_inside_a_tree() {
     let mut s = camp(2, 0, 8);
-    s.config.trap_idea_per_mille = PerMille(0);
+    s.config.trap_idea_per_million = 0;
     let clear = f64::from(s.config.trunk_clearance_cm.0);
     let places = &s.layout.places;
     let trees: Vec<PointCm> = (0..places.count)
@@ -266,7 +266,7 @@ fn walkers_notice_the_runs_they_cross() {
     let from = PointCm::new(Cm(middle.x.0 - dx), Cm(middle.y.0 - dy));
     let to = PointCm::new(Cm(middle.x.0 + dx), Cm(middle.y.0 + dy));
     s.foragers[0].hearth = from;
-    s.config.trap_idea_per_mille = PerMille(0);
+    s.config.trap_idea_per_million = 0;
     let mut found = Vec::new();
     notice_signs(
         &mut s,
@@ -278,7 +278,7 @@ fn walkers_notice_the_runs_they_cross() {
     let trapping = &s.foragers[0].trapping;
     assert!(trapping.signs.iter().any(|g| g.run == runs[0]));
     assert!(!s.foragers[0].knows(Skill::Traps) && found.is_empty());
-    s.config.trap_idea_per_mille = PerMille(1_000);
+    s.config.trap_idea_per_million = 1_000_000;
     s.foragers[0].trapping.signs.clear();
     notice_signs(
         &mut s,
@@ -297,7 +297,7 @@ fn walkers_notice_the_runs_they_cross() {
     assert_eq!(found.len(), 1);
 
     // Whoever passes a trap sees how it works, and that this run is taken.
-    s.config.trap_idea_per_mille = PerMille(0);
+    s.config.trap_idea_per_million = 0;
     put_trap(&mut s, 0, runs[0], true);
     s.foragers[1].hearth = from;
     notice_signs(

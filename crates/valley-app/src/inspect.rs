@@ -11,6 +11,7 @@ use crate::camp::{Camps, Goods, Hung, Item, Plot, household_goods, plan};
 use crate::flora;
 use crate::goods::{Flesh, LeftSnap, food_hanging};
 use crate::ground::Ground;
+use crate::indoors::Inside;
 use crate::pick::Drawn;
 use crate::plants::{PlantKind, PlantState};
 use crate::renderer::set_plot;
@@ -509,6 +510,10 @@ impl Scene<'_> {
                         short.push(format!("{n} {what}"));
                     }
                 }
+                let inside = self.goods(id)?.skins_inside;
+                if inside > 0 {
+                    line("Under their roof", inside.to_string());
+                }
                 line("Belongs to", of(id));
                 ("Hare skins", short.join(", "))
             }
@@ -688,6 +693,16 @@ impl Scene<'_> {
                     line("Sleep here", count(under, "person", "people"));
                     line("Cover", leaves(share * hut.cover_kg as f32));
                     line("Covered", format!("{:.0}%", share * 100.0));
+                    let inside = Inside::of(self.snap, &self.works.goods, i);
+                    if inside.wood_kg > 0 {
+                        line("Firewood inside", kilos(inside.wood_kg as f32));
+                    }
+                    if inside.food_kg() > 0.0 {
+                        line("Food inside", kilos(inside.food_kg()));
+                    }
+                    if inside.skins > 0 {
+                        line("Skins drying inside", inside.skins.to_string());
+                    }
                 }
                 if let Some(ruin) = hut.ruin {
                     // Sheets laid ready for a shelter are no ruin.
@@ -1052,7 +1067,12 @@ mod tests {
                 }
             }
             match thing {
-                Found::Stack(id) => assert!(sticks(state.foragers[id].stacked.0), "{facts:?}"),
+                Found::Stack(id) => {
+                    // The rest is under their roof.
+                    let p = &state.foragers[id];
+                    let inside = p.kept.wood_inside.0.min(p.stacked.0);
+                    assert!(sticks(p.stacked.0 - inside), "{facts:?}");
+                }
                 Found::Bed(id) => {
                     let p = &state.foragers[id];
                     let kg = p.bed.leaves.0;

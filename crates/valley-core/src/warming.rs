@@ -15,6 +15,7 @@ use crate::huts::hut_over;
 use crate::kin::can_walk;
 use crate::leaves::bed_share;
 use crate::nature::trait_factor;
+use crate::staying_dry::dry_roof;
 use crate::tasks::{ActionReason, TaskKind};
 use crate::units::{Kg, Minute};
 
@@ -57,7 +58,7 @@ pub struct Feel {
 }
 
 /// Part of a whole bed, in per mille, that covers someone who creeps into it.
-const COVERS: i64 = 500;
+pub(crate) const COVERS: i64 = 500;
 
 /// Whether it rains too hard for a fire in the open.
 fn pours(state: &ValleyState) -> bool {
@@ -112,7 +113,7 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
         bitter: person.heat.open > at_work,
         pouring: rain >= DOWNPOUR,
         tree: leaf_shelter(state, person.position, minute),
-        roof: hut_over(state, id).is_some(),
+        roof: dry_roof(state, id).is_some(),
         fire,
         bed: bed_share(state, id) >= COVERS,
         warmer_at_work: at_hearth(person)
@@ -204,7 +205,7 @@ pub fn away_from_the_weather(person: &Forager, feel: &Feel) -> Option<TaskChoice
             return Some(TaskChoice::rest(ActionReason::OutOfTheRain));
         }
         // Sitting still under a tree is no way to get warm.
-        if !home && feel.tree && !feel.shivering {
+        if feel.tree && !feel.shivering {
             return Some(TaskChoice::rest(ActionReason::OutOfTheRain));
         }
     }
@@ -231,6 +232,14 @@ pub(crate) fn wakes_from_cold(state: &ValleyState, id: usize) -> bool {
     let person = &state.foragers[id];
     let asleep = (person.task.as_ref()).is_some_and(|task| task.kind == TaskKind::Sleep);
     asleep && can_walk(&state.config, person) && person.chilled(&state.config)
+}
+
+/// Whether `id` sits up at home and has begun to shiver there.
+pub(crate) fn shivers_sitting_up(state: &ValleyState, id: usize) -> bool {
+    let person = &state.foragers[id];
+    let sits = (person.task.as_ref())
+        .is_some_and(|task| task.reason.sits_up() || task.reason == ActionReason::OutOfTheRain);
+    sits && person.heat.owed > 0 && at_hearth(person) && can_walk(&state.config, person)
 }
 
 /// Whether they are at it because of the weather already.
@@ -327,6 +336,56 @@ mod tests {
             heat_need(&place_of(&state, 0, state.minute))
         };
         assert!(need(choice.reason) * 4 < need(ActionReason::ByTheFire) * 3);
+    }
+
+    #[test]
+    fn who_shivers_at_home_in_the_dark_without_a_bed_does_the_warmest_thing_there() {
+        let night = |lit: bool, owed: i64| {
+            let mut state = camp(40);
+            (state.sky.now.air, state.sky.now.wind) = (-500, 500);
+            let (at, minute) = (state.foragers[0].hearth, Minute(21 * 60));
+            state.groups.push(crate::social::new_group(0, at, minute));
+            state.groups[0].fire_lit = lit;
+            for person in &mut state.foragers {
+                (person.group_id, person.hearth, person.position) = (Some(0), at, at);
+                person.wood = Kg(if lit { 40 } else { 0 });
+                person.bed.leaves = Kg(0);
+                person.heat.owed = owed;
+            }
+            let choice = decide_task(&state.local_view_of(0, minute));
+            let mut need = |reason| {
+                let task = state.foragers[0].task.as_mut().expect("at something");
+                (task.kind, task.reason) = (TaskKind::Rest, reason);
+                heat_need(&place_of(&state, 0, minute))
+            };
+            let sitting = need(ActionReason::RestingAtHome);
+            (choice.reason, need(choice.reason), sitting)
+        };
+        assert_eq!(night(true, 0).0, ActionReason::RestingAtHome, "warm");
+        for lit in [true, false] {
+            let (reason, need, sitting) = night(lit, 600);
+            assert_eq!(reason, ActionReason::WarmingUp, "fire {lit}");
+            assert!(need < sitting, "fire {lit}: {need} against {sitting}");
+        }
+        let (by_fire, without) = (night(true, 600).1, night(false, 600).1);
+        assert!(by_fire < without, "the fire reaches them");
+    }
+
+    #[test]
+    fn rain_keeps_nobody_who_shivers_from_their_own_fire() {
+        let mut state = camp(40);
+        let minute = Minute(21 * 60);
+        (state.sky.now.air, state.sky.now.wind, state.sky.now.fall) = (300, 900, 1_500);
+        state.foragers[0].position = state.foragers[0].hearth;
+        state.foragers[0].heat.owed = 600;
+        let at = state.foragers[0].hearth;
+        let hut = None;
+        let view = state.local_view_of(0, minute);
+        let view = view.with_rain(Some(crate::staying_dry::Refuge { at, hut }), None);
+        assert_eq!(decide_task(&view).reason, ActionReason::WarmingUp);
+        let task = state.foragers[0].task.as_mut().expect("at something");
+        (task.kind, task.reason) = (TaskKind::Rest, ActionReason::OutOfTheRain);
+        assert!(shivers_sitting_up(&state, 0), "they think again");
     }
 
     #[test]

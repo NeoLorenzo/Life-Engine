@@ -379,13 +379,9 @@ pub struct ValleyConfig {
     // Hydrology & fish
     pub river_catchment_m2: i32,
     pub river_depth_cm: Cm,
-    /// Deepest water a child who can wade goes into.
-    pub wade_child_depth_cm: Cm,
-    /// Deepest water a grown-up wades, with a load or without.
-    pub wade_depth_cm: Cm,
-    /// Time a metre takes through water up to `wade_child_depth_cm`, in percent of hard flat ground.
+    /// Time a metre takes through water up to 50 cm deep, in percent of hard flat ground.
     pub wade_shallow_percent: i32,
-    /// The same through deeper water, up to `wade_depth_cm`.
+    /// The same through deeper water.
     pub wade_deep_percent: i32,
     /// How far a walker's middle keeps from the middle of a standing tree.
     pub trunk_clearance_cm: Cm,
@@ -438,7 +434,7 @@ pub struct ValleyConfig {
     pub trap_stands_days: i32,
     /// How often somebody who finds the run of a hare hits on the idea of a trap, in a year of 365 days.
     /// Ideas come more readily in a short year, as skill does: see `crate::year`.
-    pub trap_idea_per_mille: PerMille,
+    pub trap_idea_per_million: i32,
     /// How often someone who walks past a closed shelter sees how it is made, by the same rule.
     pub shelter_seen_per_mille: PerMille,
     // Spears & hunting
@@ -988,8 +984,6 @@ impl Default for ValleyConfig {
 
             river_catchment_m2: 250_000,
             river_depth_cm: Cm(50),
-            wade_child_depth_cm: Cm(50),
-            wade_depth_cm: Cm(100),
             wade_shallow_percent: 200,
             wade_deep_percent: 230,
             trunk_clearance_cm: Cm(60),
@@ -1019,7 +1013,7 @@ impl Default for ValleyConfig {
             trap_build_minutes: Minute(6),
             trap_reset_minutes: Minute(2),
             trap_stands_days: 30,
-            trap_idea_per_mille: PerMille(20),
+            trap_idea_per_million: 150,
             shelter_seen_per_mille: PerMille(100),
             pole_minutes: Minute(15),
             spear_minutes: Minute(60),
@@ -2816,7 +2810,12 @@ impl ValleyConfig {
                 5_000,
             ),
             ("trap_wood", self.trap_wood.0, 5, 60),
-            ("trap_idea_per_mille", self.trap_idea_per_mille.0, 0, 1_000),
+            (
+                "trap_idea_per_million",
+                self.trap_idea_per_million,
+                0,
+                1_000_000,
+            ),
             ("pole_minutes", self.pole_minutes.0 as i32, 5, 240),
             ("spear_minutes", self.spear_minutes.0 as i32, 10, 1_440),
             ("stave_minutes", self.stave_minutes.0 as i32, 5, 480),
@@ -3194,12 +3193,6 @@ impl ValleyConfig {
         }
         if !(0..=150).contains(&self.trunk_clearance_cm.0) {
             errors.push("trunk_clearance_cm must be from 0 to 150".to_string());
-        }
-        if self.wade_child_depth_cm < Cm(0) || self.wade_depth_cm < self.wade_child_depth_cm {
-            errors.push(
-                "wading depths must be non-negative, a child's no more than a grown-up's"
-                    .to_string(),
-            );
         }
         if self.river_catchment_m2 <= 0
             || self.river_depth_cm <= Cm(0)

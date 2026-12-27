@@ -32,6 +32,7 @@ const IDEA_STREAM_SALT: u32 = 0x4944_4541;
 const LESSON_STREAM_SALT: u32 = 0x4c45_5353;
 const EVENING_STREAM_SALT: u32 = 0x4556_454e;
 const TALK_STREAM_SALT: u32 = 0x5441_4c4b;
+const SWIM_STREAM_SALT: u32 = 0x5357_494d;
 const SHELTER_SEEN_STREAM_SALT: u32 = 0x5348_4944;
 const SHOT_STREAM_SALT: u32 = 0x5348_4f54;
 const WOUND_STREAM_SALT: u32 = 0x574f_554e;
@@ -206,6 +207,11 @@ pub enum StreamKind {
         day: u32,
         forager_id: u32,
     },
+    /// How much someone feels like a swim on one day.
+    Swim {
+        day: u32,
+        forager_id: u32,
+    },
     /// What someone at a fire would tell, how keen they are to and how long it would take.
     Talk {
         minute: Minute,
@@ -346,6 +352,10 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         StreamKind::Evening { day, forager_id } => {
             let inner = mix_seed(mix_seed(day.wrapping_add(1)) ^ forager_id.wrapping_add(1));
             mix_seed(root ^ EVENING_STREAM_SALT ^ inner)
+        }
+        StreamKind::Swim { day, forager_id } => {
+            let inner = mix_seed(mix_seed(day.wrapping_add(1)) ^ forager_id.wrapping_add(1));
+            mix_seed(root ^ SWIM_STREAM_SALT ^ inner)
         }
         StreamKind::Talk { minute, forager_id } => {
             mix_seed(root ^ TALK_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
@@ -663,6 +673,10 @@ mod tests {
                     teacher_id: 0,
                 },
                 StreamKind::Evening {
+                    day: 0,
+                    forager_id: 0,
+                },
+                StreamKind::Swim {
                     day: 0,
                     forager_id: 0,
                 },

@@ -115,7 +115,7 @@ pub(crate) fn fire_away_burns(
 /// What the company of `other` is worth to `me`, in thousandths of all the company they could want:
 /// by how closely they are related or how much of their days they share, and by what they were told
 /// of them. Nothing if they do not know them.
-fn worth_of(state: &ValleyState, me: &Forager, other: &Forager) -> i64 {
+pub(crate) fn worth_of(state: &ValleyState, me: &Forager, other: &Forager) -> i64 {
     let config = &state.config;
     let tie = me.ties.get(&other.id).copied();
     let kin = i64::from(closeness(&state.foragers, me, other));
@@ -133,7 +133,7 @@ fn worth_of(state: &ValleyState, me: &Forager, other: &Forager) -> i64 {
 }
 
 /// Whether somebody who sits at the fire where `id` came to sit is glad to have them there.
-fn welcome(state: &ValleyState, id: usize, there: &[usize]) -> bool {
+pub(crate) fn welcome(state: &ValleyState, id: usize, there: &[usize]) -> bool {
     let guest = &state.foragers[id];
     there.iter().any(|&host| {
         let host = &state.foragers[host];
@@ -146,6 +146,23 @@ fn welcome(state: &ValleyState, id: usize, there: &[usize]) -> bool {
         worth_of(state, host, guest) > 0
             && goodwill_covers(&state.config, host.nature.give_goodwill_per_mille, tie, kin)
     })
+}
+
+/// What the company of those who sit up where `id` is means to them, in thousandths of all the company
+/// they could want.
+pub(crate) fn company_at(state: &ValleyState, id: usize) -> i64 {
+    let me = &state.foragers[id];
+    let outgoing = i64::from(trait_factor(
+        state.config.extraversion_rule,
+        me.nature.traits.extraversion,
+    ));
+    let there = sitting_at(state, me.position);
+    let lonely = (there.iter())
+        .filter(|&&o| o != id)
+        .fold(1_000, |lonely, &o| {
+            lonely * (1_000 - worth_of(state, me, &state.foragers[o])) / 1_000
+        });
+    (1_000 - lonely) * outgoing / 1_000
 }
 
 /// What `id` makes of the evening, from who is awake around them.

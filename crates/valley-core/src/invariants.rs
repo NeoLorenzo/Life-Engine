@@ -413,6 +413,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     let told = tale_violations(state)
         .into_iter()
         .chain(talk_violations(state))
+        .chain(crate::swimming::swim_violations(state))
         .chain(crate::camp_care::faults(state));
     for err in lore_violations(state).into_iter().chain(told) {
         violations.push(InvariantViolation::new(
@@ -573,6 +574,16 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             violations.push(InvariantViolation::new(
                 InvariantKind::StructuralBounds,
                 format!("person {} negative carried material", person.id),
+            ));
+        }
+        if !(0..=1_000).contains(&person.bed_wet)
+            || !(0..=1_000).contains(&person.skins.soft_wet)
+            || person.kept.amounts().iter().any(|&amount| amount < 0)
+            || person.skins.inside > person.skins.drying.len()
+        {
+            violations.push(InvariantViolation::new(
+                InvariantKind::StructuralBounds,
+                format!("person {} has a wrong count of what is wet", person.id),
             ));
         }
         let home = &state.foragers[person.household];

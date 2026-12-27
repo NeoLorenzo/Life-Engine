@@ -27,6 +27,7 @@ use valley_core::places::CropClass;
 use valley_core::routes::NavMap;
 use valley_core::skills::knows;
 use valley_core::sleep;
+use valley_core::staying_dry::{dry_roof, guest_in};
 use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, RoutePath, TaskKind, load_kg, load_of, position_at_map};
 use valley_core::terrain::{DIRT, STONE, Terrain};
@@ -163,6 +164,10 @@ pub struct PersonSnap {
     /// The shelter they have a place in, and the one they are building.
     pub roof: Option<usize>,
     pub frame: Option<usize>,
+    /// The shelter they went into out of the rain, their own or that of others.
+    pub indoors: Option<usize>,
+    /// They carry things in out of the rain.
+    pub brings_in: bool,
     pub sex: Sex,
     pub age_years: f32,
 }
@@ -1050,6 +1055,16 @@ pub fn extract_live_snapshot(
                     }
                     _ => t.hut,
                 }),
+            indoors: guest_in(state, p.id).or_else(|| {
+                let in_the_dry = p.task.as_ref().is_some_and(|t| {
+                    t.reason == ActionReason::OutOfTheRain && t.kind == TaskKind::Rest
+                });
+                dry_roof(state, p.id).filter(|_| in_the_dry && p.position == p.hearth)
+            }),
+            brings_in: p
+                .task
+                .as_ref()
+                .is_some_and(|t| t.reason == ActionReason::BringingThingsIn),
             sex: p.nature.sex,
             age_years: am as f32 / 1_000.0,
         });
@@ -1450,6 +1465,7 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Pick) => "Picking berries",
         Some(TaskKind::Nuts) => "Gathering nuts",
         Some(TaskKind::Fish) => "Fishing",
+        Some(TaskKind::Swim) => "Swimming",
         Some(TaskKind::Drink) => "Drinking",
         Some(TaskKind::Gather) => "Gathering wood",
         Some(TaskKind::Cut) => "Cutting logs",
@@ -1485,7 +1501,7 @@ pub fn by_the_water(p: &PersonSnap) -> bool {
         Some(TaskKind::Drink) => p.carrying.act != Act::AtABucket,
         task => matches!(
             task,
-            Some(TaskKind::Fish | TaskKind::Leach | TaskKind::Fill)
+            Some(TaskKind::Fish | TaskKind::Leach | TaskKind::Fill | TaskKind::Swim)
         ),
     }
 }
@@ -1531,6 +1547,8 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::Exploring) => "Exploring",
         Some(ActionReason::Searching) => "Searching",
         Some(ActionReason::OutForAWalk) => "Out for a walk",
+        Some(ActionReason::GoingToSwim) => "Going for a swim",
+        Some(ActionReason::Swimming) => "Swimming for fun",
         Some(ActionReason::Visiting) => "Visiting another camp",
         Some(ActionReason::GoingToAskForHelp) => "Going to ask for help",
         Some(ActionReason::AskingForHelp) => "Asking for help",
@@ -1666,6 +1684,7 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
         Some(ActionReason::GatheringLeaves) => "Picking leaves for a bed or a shelter",
         Some(ActionReason::TakingLeavesHome) => "Taking leaves home",
         Some(ActionReason::StackingWood) => "Stacking the wood lying about",
+        Some(ActionReason::BringingThingsIn) => "Carrying things in out of the rain",
         Some(ActionReason::GoingToStackWood) => "Going to stack wood lying about",
         Some(ActionReason::ClearingTheCamp) => "Clearing the ground round the fire",
         Some(ActionReason::LayingALog) => "Laying a log to sit on by the fire",

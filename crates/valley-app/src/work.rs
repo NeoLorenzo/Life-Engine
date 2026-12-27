@@ -262,6 +262,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         },
         bag: p.hunting.bag,
         huddled: p.huddles(),
+        bathes: None,
     }
 }
 
@@ -285,6 +286,9 @@ const TRIP: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum What {
+    /// Something that is carried in out of the rain, taken up and put down.
+    Fetched,
+    PutInside,
     /// A stick from this pile, or the stone.
     Plant(usize),
     /// A stick from the loose ones of this person.
@@ -637,7 +641,26 @@ impl Works {
             };
             steps.push((step, walk));
         };
-        if p.task == Some(TaskKind::Tidy) {
+        if p.brings_in {
+            // From where it lies to the open side of their roof, and back.
+            let of = p.household;
+            let lying = [Item::Store(of), Item::Loose(of), Item::Skins(p.id)];
+            let lying: Vec<_> = lying.iter().filter_map(|&i| camps.place(i)).collect();
+            if let (Some(roof), false) = (camps.roof(p), lying.is_empty()) {
+                for trip in 0..(work.kg as usize).div_ceil(TRIP).clamp(1, 6) {
+                    let plot = lying[trip % lying.len()];
+                    let foot = plot.at(0.0, -plot.half.y - 0.3);
+                    add(What::Fetched, HEAP_S, foot, plot.way, None);
+                    add(
+                        What::PutInside,
+                        DOWN_S,
+                        roof.0 + roof.1 * 1.1,
+                        -roof.1,
+                        None,
+                    );
+                }
+            }
+        } else if p.task == Some(TaskKind::Tidy) {
             let mut left = work.kg as usize;
             let home = camps.home(p.id);
             // The stock of their household comes first.
@@ -746,6 +769,8 @@ impl Works {
                         goods.loose_kg -= 1;
                     }
                 }
+                // What went in is there when they are done.
+                What::Fetched | What::PutInside => {}
                 What::Stack(owner, n) => {
                     doing.with.sticks -= n.min(doing.with.sticks);
                     if let Some(goods) = self.goods_of(snap, owner) {
@@ -778,7 +803,7 @@ impl Works {
         if let Some(step) = steps.get(i).or(steps.last()) {
             let c = (0.5 + (minute - step.at) / step.long) as f32;
             let c = if (0.0..1.0).contains(&c) { c } else { 0.0 };
-            let down = matches!(step.what, What::Stack(..));
+            let down = matches!(step.what, What::Stack(..) | What::PutInside);
             doing.with.in_hand = !down && (0.5..0.88).contains(&c) && doing.with.sticks > 0;
             doing.beat = Some((c, down && c > 0.0));
             doing.stand = Some((step.stand, step.face));
@@ -898,8 +923,13 @@ impl Works {
                 LeafPlace::Bed(who) => {
                     let sleeper = snap.persons.iter().find(|p| p.id == who);
                     if let Some(goods) = self.goods_of(snap, who) {
-                        let has = goods.bed_kg as f32 + done;
-                        goods.bed_share = has / work.full_bed.max(1) as f32;
+                        let full = work.full_bed.max(1) as f32;
+                        let had = goods.bed_kg as f32;
+                        // In a full bed they take the place of wet ones.
+                        let has = (had + done).min(full.max(had));
+                        let water = had * goods.wet_bed - (had + done - has);
+                        goods.wet_bed = (water / has.max(1.0)).clamp(0.0, 1.0);
+                        goods.bed_share = has / full;
                         goods.bed_kg = has.ceil() as i32;
                     }
                     let bed = sleeper.and_then(|p| camps.bed(p));
@@ -1124,8 +1154,13 @@ mod tests {
                             who.map_or(0.0, |o| o.goods.bed_kg as f32)
                         };
                         let laid: f32 = (work.lays.iter())
-                            .map(|&(at, _)| match at {
-                                LeafPlace::Bed(id) => bed(after, id) - bed(before, id),
+                            .map(|&(at, kg)| match at {
+                                LeafPlace::Bed(id) => {
+                                    // Wet ones are thrown out for those that find no room.
+                                    let had = bed(before, id);
+                                    let thrown = had + kg as f32 - work.full_bed as f32;
+                                    bed(after, id) - had + thrown.max(0.0)
+                                }
                                 LeafPlace::Hut(hut) => cover(after, hut) - cover(before, hut),
                             })
                             .sum();
@@ -1136,7 +1171,7 @@ mod tests {
                         let off = shown.leaves_kg - settled.carrying.leaves_kg;
                         assert!(off.abs() < 0.3, "{what}: {off} kg");
                     }
-                    TaskKind::Tidy => {
+                    TaskKind::Tidy if !p.brings_in => {
                         assert_eq!(shown.sticks, p.carrying.sticks, "{what}");
                         let goods = |s: &LiveSnapshot| {
                             let keeper = s.persons.iter().find(|o| o.id == p.household);

@@ -327,6 +327,7 @@ pub enum ValleyEvent {
     Fed(FedEvent),
     Carried(CarriedEvent),
     Told(crate::evenings::ToldEvent),
+    Swam(crate::swimming::SwamEvent),
     Vessel(crate::vessels::VesselEvent),
     Care(crate::camp_care::CareEvent),
 }
@@ -389,6 +390,7 @@ impl ValleyEvent {
             Self::Fed(e) => Some(e.forager_id),
             Self::Carried(e) => Some(e.forager_id),
             Self::Told(e) => Some(e.forager_id),
+            Self::Swam(e) => Some(e.forager_id),
             Self::Vessel(e) => Some(e.forager_id),
             _ => None,
         }
@@ -752,6 +754,8 @@ pub struct Forager {
     pub stone: i32,
     /// The shelter they have a place in.
     pub hut_id: Option<usize>,
+    /// Whose shelter they have gone into out of the rain.
+    pub under: Option<usize>,
     /// Whose shelter they said they would work on.
     pub helps: Option<Help>,
     pub axe: Option<Axe>,
@@ -817,10 +821,15 @@ pub struct Forager {
     /// What they lived through and what others told them.
     pub tales: crate::tales::Tales,
     pub evening: crate::evenings::EveningSoFar,
+    pub swims: crate::swimming::Swims,
     /// Leaves they are carrying.
     pub leaves: Kg,
     /// The bed they lie on at home.
     pub bed: Bed,
+    /// How wet it is, in per mille.
+    pub bed_wet: i32,
+    /// What of the stock of their household is wet, and what lies under their roof.
+    pub kept: crate::damp::Kept,
     pub fire_given: i64,
     pub warm_by_fire_minutes: i64,
     pub swap_totals: SwapTotals,
@@ -1599,6 +1608,11 @@ impl ValleyState {
         .with_hunt(crate::hunting::hunt_seen(self, id, minute))
         .with_feel(crate::warming::feel_of(self, id, minute))
         .with_evening(crate::evenings::evening_of(self, id, minute))
+        .with_tempting(crate::swimming::tempting(self, id, minute))
+        .with_rain(
+            crate::staying_dry::refuge_of(self, id, minute),
+            crate::damp::bring_in(self, id),
+        )
         .with_hearsay(crate::tales::Hearsay::of(&self.config, person))
         .with_help_near(crate::asking::help_near(self, id, minute))
         .with_left_stones(crate::stones::left_in_sight(self, id))
@@ -1854,7 +1868,11 @@ pub fn measure_task(state: &mut ValleyState, id: usize, minute: Minute) {
             state.today.seconds.forage += seconds;
             state.today.forage_seconds_by_id[id] += seconds;
         }
-        TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried | TaskKind::Rest => {
+        TaskKind::Drink
+        | TaskKind::EatStore
+        | TaskKind::Carried
+        | TaskKind::Rest
+        | TaskKind::Swim => {
             state.today.seconds.rest += seconds;
         }
         TaskKind::Walk => {
@@ -3056,6 +3074,12 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(p.water_deficit_ml.0);
         combined_h.write_i64(p.heat.owed);
         combined_h.write_i64(p.heat.wet);
+        for swim in [p.swims.began, p.swims.last] {
+            combined_h.write_opt_i64(swim.map(|m| m.0));
+        }
+        for &other in &p.swims.with {
+            combined_h.write_i64(other as i64);
+        }
         combined_h.write_i64(i64::from(p.snow_mm));
         for (&lake, seen) in &p.frozen_lakes {
             combined_h.write_i64(i64::from(lake));
@@ -3072,6 +3096,11 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(p.larder.tier as i32);
         combined_h.write_i32(p.leaves.0);
         combined_h.write_i32(p.bed.leaves.0);
+        combined_h.write_i32(p.bed_wet);
+        for amount in p.kept.amounts() {
+            combined_h.write_i64(amount);
+        }
+        combined_h.write_opt_i64(p.under.map(|hut| hut as i64));
         combined_h.write_i32(p.stacked.0);
         let gear = &p.gear;
         combined_h.write_i32(gear.flakes);

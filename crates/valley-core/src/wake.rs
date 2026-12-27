@@ -109,7 +109,7 @@ use crate::vessels::{
     dip, drank, fill, fills_first, note_errand, pass_on_bucket, peel_birch, set_down, take_along,
 };
 use crate::view::PlaceKind;
-use crate::wading::{in_water, nearest_shore, wades};
+use crate::wading::{CLOSED, in_water, nearest_shore, wades};
 use crate::warming::fire_drowns;
 use crate::ways::remember_walk;
 use crate::weapons::{
@@ -332,12 +332,9 @@ fn ashore(state: &ValleyState, id: usize) -> Option<TaskChoice> {
     if !can_walk(&state.config, person) || !in_water(&state.nav, person.position) {
         return None;
     }
-    let shore = nearest_shore(
-        &state.nav,
-        &person.memory.knowledge,
-        wades(&person.nature),
-        person.position,
-    )?;
+    let (nav, known) = (&state.nav, &person.memory.knowledge);
+    let shore = nearest_shore(nav, known, wades(&person.nature), person.position)
+        .or_else(|| nearest_shore(nav, known, CLOSED, person.position))?;
     Some(TaskChoice::walk_to(shore, ActionReason::WadingAshore))
 }
 
@@ -394,6 +391,7 @@ fn schedule_task(
     {
         state.foragers[id].axe = Some(spare);
     }
+    state.foragers[id].under = crate::staying_dry::goes_under(state, id, &choice, minute);
     if let Some(trip) = choice.set_trip {
         state.foragers[id].trip = trip;
     }
@@ -659,6 +657,9 @@ fn schedule_task(
     }
     if choice.kind == TaskKind::Fill {
         end = minute.0 + 1;
+    }
+    if choice.kind == TaskKind::Swim {
+        end = minute.0 + crate::swimming::SPELL;
     }
     note_errand(&mut state.foragers[id], &choice);
     if matches!(
@@ -1008,6 +1009,7 @@ fn schedule_task(
                     lit: person.warm,
                 }));
             }
+            crate::damp::burn_wet(state, id, burned, None);
         }
     }
 
@@ -1344,7 +1346,12 @@ fn credit_task(
         care_for(state, id, task, elapsed, minute, events);
     } else if task.kind == TaskKind::Tidy {
         let rate = i64::from(task.production_per_hour);
-        stack_wood(state, id, (rate * elapsed).div_euclid(60) as i32);
+        let kg = (rate * elapsed).div_euclid(60) as i32;
+        if task.reason == ActionReason::BringingThingsIn {
+            crate::damp::carry_in(state, id, kg);
+        } else {
+            stack_wood(state, id, kg);
+        }
     }
     if task.kind == TaskKind::Leaves
         && let Some(pid) = task.place_id
@@ -1986,6 +1993,7 @@ fn wake_up(
     state.queue.cancel_person(id as u32, None);
     let mut events = Vec::new();
     let sat_at = sits_at(state, id);
+    let swam_in = crate::swimming::swims_in(state, &state.foragers[id]);
     finish_tale(state, id, minute, &mut events);
     let ended_task = state.foragers[id].task.take();
     let mut ended_index: Option<usize> = None;
@@ -2822,6 +2830,7 @@ fn wake_up(
         ) {
             state.today.fire_given_by_id[id] += i64::from(fed.wood.0);
             work_off(state, id, fed.wood);
+            crate::damp::burn_wet(state, id, fed.wood, Some(gid));
             if record {
                 events.push(ValleyEvent::FeedFire(fed));
             }
@@ -2855,6 +2864,7 @@ fn wake_up(
     }
     events.extend(started);
     settle_evening(state, id, sat_at, minute);
+    crate::swimming::settle_swim(state, id, swam_in, minute, &mut events);
     events
 }
 

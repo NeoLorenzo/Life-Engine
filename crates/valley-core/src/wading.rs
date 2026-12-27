@@ -1,7 +1,8 @@
 //! Which water can be waded, by whom, and the quickest way that wades.
 //!
 //! A triangle of water is open by its deepest point: the water's surface less the real ground under
-//! it. Water is only ever crossed: every place people walk to is on land.
+//! it. People go in to the top of their legs and no deeper, and walk some way round to stay dry.
+//! Water is only ever crossed: every place people walk to is on land.
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -10,39 +11,58 @@ use crate::geometry::{distance, distance_sq};
 use crate::mesh::{GROUND_AREA, GroundMesh, plane_height};
 use crate::nature::PersonNature;
 use crate::routes::{
-    Knowledge, NavMap, SearchBuffers, knows, on_walkable_ground, scaled_dist_ceil,
-    scaled_dist_floor, triangle_distance_zero, triangle_point, wadeable_triangle,
+    ASTAR_SCALE, Knowledge, NavMap, Route, SearchBuffers, knows, on_walkable_ground,
+    scaled_dist_ceil, scaled_dist_floor, triangle_distance_zero, triangle_point, wadeable_triangle,
 };
 use crate::terrain::{DEEPER, GRASS, SHALLOWS, Terrain, height_at, terrain_percent_of};
 use crate::units::{Cm, PointCm};
 
 /// Dry land, and the reach of someone who never wades.
 pub const LAND: u8 = 0;
-/// Water no deeper than `wade_child_depth_cm`.
-pub const SHALLOW: u8 = 1;
-/// Water no deeper than `wade_depth_cm`.
-pub const DEEP: u8 = 2;
+/// Deepest water a child who can wade goes into, in cm.
+pub const SHALLOW: u8 = 50;
+/// Deepest water that anybody goes into, however tall, in cm.
+pub const DEEP: u8 = 100;
 /// Water nobody goes through.
-pub const CLOSED: u8 = 3;
+pub const CLOSED: u8 = u8::MAX;
 
 /// Height times weight, in cm·kg, from which a child keeps their footing, and a grown-up theirs.
 const CHILD_CM_KG: i32 = 2_500;
 const GROWN_CM_KG: i32 = 5_000;
+/// Deepest water a grown-up goes into, in percent of their height: the top of the legs.
+const LEGS_PERCENT: i32 = 50;
+/// How much further people walk to stay out of the water, for each cm of its depth: about what
+/// taking off what they wear on their legs, drying them and dressing again takes. An estimate.
+const DETOUR_CM: i64 = 200;
 /// How far onto the land someone leaving the water goes.
 const STEP_ASHORE_CM: i64 = 30;
 /// Depth is looked at every two metres.
 const DEPTH_STEP_CM: i32 = 200;
 
-/// Deepest class of water someone with this body wades.
+/// Deepest water that someone with this body wades, in cm.
 pub const fn wades(nature: &PersonNature) -> u8 {
     let size = nature.height_cm.0 * nature.weight_kg.0;
     if size > GROWN_CM_KG {
-        DEEP
+        let legs = nature.height_cm.0 * LEGS_PERCENT / 100;
+        if legs < DEEP as i32 { legs as u8 } else { DEEP }
     } else if size >= CHILD_CM_KG {
         SHALLOW
     } else {
         LAND
     }
+}
+
+/// The ground code of water `cm` deep.
+pub(crate) const fn water_ground(cm: u8) -> u8 {
+    if cm <= SHALLOW { SHALLOWS } else { DEEPER }
+}
+
+/// Dry way that someone walks rather than go into the water of `route`, in cm.
+pub(crate) fn shuns_cm(nav: &NavMap, route: &Route) -> i64 {
+    let deep = route.segments.iter().map(|s| nav.wade[s.triangle]);
+    let mut before = deep.clone().next().unwrap_or(LAND);
+    let deeper = deep.map(|cm| i64::from(cm.saturating_sub(std::mem::replace(&mut before, cm))));
+    deeper.sum::<i64>() * DETOUR_CM
 }
 
 /// True for someone standing in water, with no land in reach of their feet.
@@ -100,18 +120,16 @@ fn step_onto(mesh: &GroundMesh, t: usize, edge: PointCm) -> PointCm {
     }
 }
 
-/// How deep the water on each triangle is at its deepest.
-pub(crate) fn wade_classes(config: &ValleyConfig, terrain: &Terrain, mesh: &GroundMesh) -> Vec<u8> {
+/// How deep the water on each triangle is at its deepest, in cm.
+pub(crate) fn wade_depths(terrain: &Terrain, mesh: &GroundMesh) -> Vec<u8> {
     (0..mesh.triangles)
         .map(|t| {
             if mesh.area[t] == GROUND_AREA {
                 return LAND;
             }
-            let deepest = deepest_cm(config, terrain, mesh, t);
-            if deepest <= config.wade_child_depth_cm.0 {
-                SHALLOW
-            } else if deepest <= config.wade_depth_cm.0 {
-                DEEP
+            let deepest = deepest_cm(terrain, mesh, t);
+            if deepest <= i32::from(DEEP) {
+                deepest.max(1) as u8
             } else {
                 CLOSED
             }
@@ -120,7 +138,7 @@ pub(crate) fn wade_classes(config: &ValleyConfig, terrain: &Terrain, mesh: &Grou
 }
 
 /// Deepest water found on `t`, looking no further once it is too deep for anyone.
-fn deepest_cm(config: &ValleyConfig, terrain: &Terrain, mesh: &GroundMesh, t: usize) -> i32 {
+fn deepest_cm(terrain: &Terrain, mesh: &GroundMesh, t: usize) -> i32 {
     let depth = |x, y| plane_height(mesh, t, x, y, false) - height_at(terrain, x, y);
     let corners = [0, 1, 2].map(|e| mesh.tv[3 * t + e] as usize);
     let (xs, ys) = (corners.map(|v| mesh.vx[v]), corners.map(|v| mesh.vy[v]));
@@ -144,7 +162,7 @@ fn deepest_cm(config: &ValleyConfig, terrain: &Terrain, mesh: &GroundMesh, t: us
         }
         let skip = (left - x0 + DEPTH_STEP_CM - 1) / DEPTH_STEP_CM * DEPTH_STEP_CM;
         for x in (x0 + skip..=right).step_by(DEPTH_STEP_CM as usize) {
-            if deepest > config.wade_depth_cm.0 {
+            if deepest > i32::from(DEEP) {
                 return deepest;
             }
             deepest = deepest.max(depth(x, y));
@@ -162,7 +180,7 @@ pub(crate) struct FordTriangle {
     /// Neighbour across each edge, or `-1`.
     next: [i32; 3],
     wade: u8,
-    /// Wade class of each neighbour (or `CLOSED` when there is none), fitting in the struct's padding.
+    /// Depth of each neighbour (or `CLOSED` when there is none), fitting in the struct's padding.
     next_wade: [u8; 3],
 }
 
@@ -280,7 +298,7 @@ impl FoundWays {
 }
 
 /// Triangles of the quickest way over known land and water no deeper than `wade`, with a metre of
-/// water counted as the land it takes as long to walk.
+/// water counted as the land it takes as long to walk, and going in as [`DETOUR_CM`] says.
 #[allow(clippy::too_many_arguments)]
 fn wading_corridor(
     nav: &NavMap,
@@ -295,8 +313,11 @@ fn wading_corridor(
 ) -> Option<Vec<usize>> {
     let mesh = &nav.mesh;
     let grass = i64::from(terrain_percent_of(config, GRASS));
-    let weight = [GRASS, SHALLOWS, DEEPER]
-        .map(|ground| i64::from(terrain_percent_of(config, ground)) * 1_000 / grass);
+    let weight =
+        |deep: u8| i64::from(terrain_percent_of(config, water_ground(deep))) * 1_000 / grass;
+    let slower = [weight(SHALLOW), weight(DEEP)];
+    // Costs are in parts of half a centimetre.
+    let detour = 2 * DETOUR_CM * ASTAR_SCALE as i64;
     let half = |p: PointCm| (i64::from(p.x.0) * 2, i64::from(p.y.0) * 2);
     let ((from_x2, from_y2), (to_x2, to_y2)) = (half(from), half(to));
     let stamp = buffers.prepare(mesh.triangles);
@@ -305,7 +326,7 @@ fn wading_corridor(
     let fords = nav.fords.as_slice();
     let use_fast = mesh.triangles <= crate::water::FastHeap::MAX_ID
         && config.valley_size_cm.0 <= 2_000_000
-        && weight[usize::from(DEEP)] <= 10_000;
+        && slower[1] <= 10_000;
     // Half centimetres of any valley fit.
     let short = |p: (i64, i64)| (p.0 as i32, p.1 as i32);
     let start = &mut nodes[first];
@@ -332,7 +353,7 @@ fn wading_corridor(
             let (px, py) = (i64::from(here.point.0), i64::from(here.point.1));
             let triangle = &fords[t];
             let tri_wade = triangle.wade;
-            let slow = weight[usize::from(tri_wade)];
+            let slow = slower[usize::from(tri_wade > SHALLOW)];
             let t_i32 = t as i32;
             for e in 0..3 {
                 if triangle.next_wade[e] > wade {
@@ -368,7 +389,7 @@ fn wading_corridor(
                     so_far + step
                 } else {
                     so_far + step * slow / 1_000
-                };
+                } + i64::from(triangle.next_wade[e].saturating_sub(tri_wade)) * detour;
                 if !seen || cost < there.cost || (cost == there.cost && t_i32 < there.parent) {
                     there.seen = stamp;
                     there.cost = cost;
@@ -397,7 +418,7 @@ fn wading_corridor(
             let (px, py) = (i64::from(here.point.0), i64::from(here.point.1));
             let triangle = &fords[t];
             let tri_wade = triangle.wade;
-            let slow = weight[usize::from(tri_wade)];
+            let slow = slower[usize::from(tri_wade > SHALLOW)];
             let t_i32 = t as i32;
             for e in 0..3 {
                 if triangle.next_wade[e] > wade {
@@ -433,7 +454,7 @@ fn wading_corridor(
                     so_far + step
                 } else {
                     so_far + step * slow / 1_000
-                };
+                } + i64::from(triangle.next_wade[e].saturating_sub(tri_wade)) * detour;
                 if !seen || cost < there.cost || (cost == there.cost && t_i32 < there.parent) {
                     there.seen = stamp;
                     there.cost = cost;
@@ -554,6 +575,16 @@ mod tests {
         PointCm::new(Cm(x_m * 100), Cm(y_m * 100))
     }
 
+    /// The deepest water on `walk`, in cm.
+    fn deepest(land: &Land, walk: &WalkFound) -> u8 {
+        let deep = walk
+            .route
+            .segments
+            .iter()
+            .map(|s| land.nav.wade[s.triangle]);
+        deep.max().unwrap_or(LAND)
+    }
+
     /// A stream 5 m wide and 400 m long from west to east, 200 m north of the edge.
     fn stream(depth: i32) -> impl Fn(usize, usize) -> i32 {
         move |col, row| {
@@ -618,9 +649,87 @@ mod tests {
             land.metres(&walk, true) > 0
         };
         let knee = Land::new(stream(50));
-        let hip = Land::new(stream(90));
+        let hip = Land::new(stream(75));
         assert!(wades(&knee, 30) && wades(&knee, 9) && !wades(&knee, 4));
         assert!(wades(&hip, 30) && !wades(&hip, 9) && !wades(&hip, 4));
+        // Over the legs of someone 160 cm tall, on a bed wide enough to be level in the middle.
+        let waist = Land::new(|col, row| {
+            if (40..42).contains(&row) && (20..100).contains(&col) {
+                85
+            } else {
+                0
+            }
+        });
+        assert!(!wades(&waist, 30));
+    }
+
+    #[test]
+    fn a_taller_person_wades_deeper() {
+        let land = Land::new(|_, _| 0);
+        let tall = |cm| {
+            wades(&PersonNature {
+                height_cm: Cm(cm),
+                ..land.person(30)
+            })
+        };
+        assert_eq!([150, 160, 184, 230].map(tall), [75, 80, 92, DEEP]);
+    }
+
+    #[test]
+    fn people_go_some_way_round_to_stay_dry_and_further_for_deeper_water() {
+        // The stream ends 53 m from where they would cross it.
+        let short = |depth| {
+            move |col: usize, row: usize| {
+                if row == 40 && (50..71).contains(&col) {
+                    depth
+                } else {
+                    0
+                }
+            }
+        };
+        let wet = |land: &Land, x| {
+            let walk = land.walk(30, at(x, 150), at(x, 250)).expect("walk");
+            land.metres(&walk, true) > 0
+        };
+        assert!(!wet(&Land::new(short(50)), 303), "42 m further");
+        // The nearer end is 100 m off, which makes the way round some 125 m longer.
+        let long = |depth| {
+            move |col: usize, row: usize| {
+                if (40..42).contains(&row) && (30..110).contains(&col) {
+                    depth
+                } else {
+                    0
+                }
+            }
+        };
+        assert!(wet(&Land::new(long(30)), 250), "far round for the shins");
+        assert!(!wet(&Land::new(long(78)), 250), "not for the waist");
+    }
+
+    #[test]
+    fn the_shallow_place_of_a_stream_is_chosen() {
+        // The deep water ends 40 m east of the walker, and only shallow water lies beyond it.
+        let land = Land::new(|col, row| match (row, col) {
+            (40, 20..62) => 78,
+            (42, 20..100) => 20,
+            _ => 0,
+        });
+        let walk = land.walk(30, at(270, 150), at(270, 250)).expect("walk");
+        assert!(land.metres(&walk, true) > 0);
+        assert!((1..=20).contains(&deepest(&land, &walk)), "{walk:?}");
+    }
+
+    /// Nobody goes in that deep, but a child may be set down there when whoever carries it stops.
+    #[test]
+    fn someone_in_water_too_deep_for_them_gets_out() {
+        let land = Land::new(stream(150));
+        for years in [30, 9, 4] {
+            let from = at(303, 202);
+            assert!(in_water(&land.nav, from));
+            let shore = nearest_shore(&land.nav, &land.knowledge, CLOSED, from).expect("a shore");
+            let walk = land.walk(years, from, shore).expect("a way out");
+            assert!(land.metres(&walk, true) <= 4);
+        }
     }
 
     #[test]
@@ -673,7 +782,7 @@ mod tests {
         let mut knowledge = Knowledge::new_empty(mesh.triangles);
         knowledge.fill_all();
         let mut tried = 0;
-        for t in (0..mesh.triangles).filter(|&t| nav.wade[t] == SHALLOW) {
+        for t in (0..mesh.triangles).filter(|&t| (1..=SHALLOW).contains(&nav.wade[t])) {
             let ford = PointCm::new(Cm(mesh.cx[t]), Cm(mesh.cy[t]));
             if let Some(shore) = nearest_shore(&nav, &knowledge, SHALLOW, ford) {
                 assert!(!in_water(&nav, shore), "{ford:?} to {shore:?}");
@@ -697,7 +806,7 @@ mod tests {
         knowledge.fill_all();
         let mut shared = SharedNavScratch::new();
         let mut tried = 0;
-        for t in (0..mesh.triangles).filter(|&t| matches!(nav.wade[t], SHALLOW | DEEP)) {
+        for t in (0..mesh.triangles).filter(|&t| (1..=DEEP).contains(&nav.wade[t])) {
             let middle = PointCm::new(Cm(mesh.cx[t]), Cm(mesh.cy[t]));
             if nearest_shore(&nav, &knowledge, DEEP, middle).is_none() {
                 continue;

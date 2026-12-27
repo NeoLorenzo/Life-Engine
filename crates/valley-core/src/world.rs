@@ -9,6 +9,7 @@ use crate::clock::{WakeEntry, WakeKind, WakePhase};
 use crate::clothes::wear;
 use crate::cooking::{cooks_at, light_fire};
 use crate::cord::wear_gear;
+use crate::damp::{burn_wet, wet_and_dry};
 use crate::deer::deer_look_about;
 use crate::deer_year::deer_at_midnight;
 use crate::drying::{dry_racks, lose_to_the_ground};
@@ -34,6 +35,7 @@ use crate::lifecycle::lifecycle;
 use crate::nets::age_sets;
 use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
+use crate::staying_dry::look_at_the_sky;
 use crate::store_tiers::think_of_stores;
 use crate::stores::spoil_store;
 use crate::tasks::{ActionReason, RateChange};
@@ -43,7 +45,9 @@ use crate::traps::{age_traps, catch_ahead};
 use crate::units::Minute;
 use crate::vessels::{stand_in_the_cold, wear_buckets};
 use crate::wake::{address, person_wake_with_workspace};
-use crate::warming::{driven_in, drowned_groups, fire_drowns, wakes_from_cold, wants_a_day_fire};
+use crate::warming::{
+    driven_in, drowned_groups, fire_drowns, shivers_sitting_up, wakes_from_cold, wants_a_day_fire,
+};
 use crate::weapons::age_arms;
 use crate::weather::SkyEvent;
 use crate::work::{tend_fire, warmth_at};
@@ -93,6 +97,7 @@ pub(crate) fn world_wake_with_workspace(
     age_arms(state, minute);
     age_carcasses(state, minute);
     wear(state, minute, &mut events);
+    wet_and_dry(state, minute);
     age_skins(state, minute);
     stand_in_the_cold(state);
     if minute_of_day(minute) == 0 {
@@ -271,10 +276,10 @@ pub(crate) fn world_wake_with_workspace(
     // Personal fires and sleep rate updates.
     for id in 0..count {
         if !state.foragers[id].alive
-            || state.foragers[id]
-                .task
-                .as_ref()
-                .is_none_or(|t| !t.feels_the_cold())
+            || state.foragers[id].task.as_ref().is_none_or(|t| {
+                let warms = !daylight && t.reason == ActionReason::WarmingUp;
+                !(t.feels_the_cold() || warms)
+            })
         {
             continue;
         }
@@ -300,6 +305,7 @@ pub(crate) fn world_wake_with_workspace(
                 burned,
                 lit: p.warm,
             }));
+            burn_wet(state, id, burned, None);
         }
         if state.foragers[id].nature_minute == minute {
             continue;
@@ -358,7 +364,9 @@ pub(crate) fn world_wake_with_workspace(
     if state.config.weather {
         for id in 0..count {
             feel_the_air(state, id, minute);
-            let driven = daylight && driven_in(state, id, minute) || wakes_from_cold(state, id);
+            let driven = daylight && driven_in(state, id, minute)
+                || wakes_from_cold(state, id)
+                || !daylight && shivers_sitting_up(state, id);
             if state.foragers[id].alive && driven {
                 address(state, id, minute);
             }
@@ -371,6 +379,7 @@ pub(crate) fn world_wake_with_workspace(
             }
         }
     }
+    look_at_the_sky(state, minute);
     settle(state, minute);
     dry_racks(state, minute);
     catch_ahead(state, minute);

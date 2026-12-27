@@ -197,7 +197,8 @@ Permanent water now follows the generated land. The former north-edge lake area 
 | `fishMinAreaM2` | 1,000 m² | Smaller pools on rivers and short river reaches remain water but contain no modelled fish stock. Eligible bodies start full; empty stocks are not reseeded. | Choice |
 | `fishKgPerHectare`, `fishGrowthPercentPerYear` | 100; 40 | Existing northern-lake evidence above supports the order of magnitude. A separate stock belongs to each lake/reach. River values remain provisional. | Lake estimates, provisionally extended |
 | `waterBaseMlPerDay` | 2,000 ml net resting replacement | [EFSA 2010](https://efsa.onlinelibrary.wiley.com/doi/abs/10.2903/j.efsa.2010.1459) gives adequate total intake of 2.0 L/day for adult women and 2.5 L/day for adult men under moderate conditions, including food moisture. Those values do not directly establish this net drinking requirement. | Reference range plus model estimate |
-| `wade_child_depth_cm`, `wade_depth_cm` | 50 cm for people of 25 to 50 m·kg (height times weight), 100 cm above that, none below | Children of 25 to 50 m·kg kept their footing up to 0.5 m and adults up to 1.2 m under good conditions; smaller children should stay out [83]. Troops on foot, who carry loads, ford up to 1.0 m [84]. Streams here have no current, which would lower both. | Sourced limits; the lower adult figure is a choice |
+| `LEGS_PERCENT`, `SHALLOW`, `DEEP` in `wading.rs` | Grown-ups 50% of their height and never over 100 cm, children of 25 to 50 m·kg (height times weight) 50 cm, smaller ones none | Hikers are told to keep to knee depth, deeper only in calm pools [189], and that water above the thighs is too dangerous [190]. Troops on foot, who carry loads, ford up to 1.0 m [84]. Children of 25 to 50 m·kg kept their footing up to 0.5 m and adults up to 1.2 m under good conditions [83], and footing grows with height times weight [191]. Streams here have no current, which would lower all of it. | Between the sources; half of the height, the top of the legs, is an estimate |
+| `DETOUR_CM` in `wading.rs` | 2 m of dry way for each cm of depth: 100 m for a ford to the knees | No source. About two minutes of walking, for taking off what is worn on the legs, drying and dressing again. | Estimate |
 | `wade_shallow_percent`, `wade_deep_percent` | 200 to 50 cm, 230 to 100 cm: 0.62 and 0.54 m/s for an unloaded adult | People chose about 0.62 m/s at the knee and 0.54 m/s at the hip [85]; walking speed halved at 0.5 m in a flood study [86]. All read as summaries, not in full. | Rough, two sources agree |
 | Energy of wading | The flat walking rate per hour, so about twice as much per metre | Slow wading costs about the same as walking on land [87]. Held to 4 km/h in thigh-deep water, oxygen use doubled, 9.84 to 20.16 ml/min/kg [88]; people here slow down instead. | Rough |
 | `trunk_clearance_cm` | 60 cm between the middle of a walker and of a tree | Estimate, no source: trunks here are 16 cm from middle to bark in a birch, 23 cm in a pine and up to 36 cm at the foot, and half a walking person is about 25 cm. No tree grows nearer than this to a spot where people drink or fish |
@@ -477,7 +478,7 @@ Sources added for step 19.4:
 | Young hares moving on | They look one run further on about once a week and move where there is more room | Without it, land emptied by traps never filled again | Estimate |
 | `trap_wood`, `trap_build_minutes`, `trap_reset_minutes`, `trap_stands_days` | 15 kg, 6 minutes, 2 minutes, 30 days (work was 30 and 5; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | A bundle that kills a hare, on three sticks | Estimate |
 | `trap_catch_per_mille` | 3% of the hares that come along the run trip the trap | A hare notices a new thing on its path | Estimate |
-| `trap_kill_per_mille`, `trap_idea_per_mille` | 75% killed at once; 2% have the idea when they find a run | | Estimate |
+| `trap_kill_per_mille`, `trap_idea_per_million` | 75% killed at once; 150 in a million have the idea when they find a run (was 2%; see [how rarely things are found](#how-rarely-things-are-found-2026-12-26)) | | Estimate |
 | `hare_keeps_warm_hours`, `hare_keeps_cold_hours` | 1 day and 4 days | Raw meat | Estimate |
 | `skin_hare_minutes`, `scrape_minutes`, `skin_dry_days`, `soften_minutes` | 8 minutes, 20 minutes, 2 days, 1 hour (the first two were 15 and 30; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | A small, thin skin. Skinning uses as many minutes of a flake's edge (step 19.6) | Estimate |
 | `skin_keeps_warm_hours`, `skin_keeps_cold_hours` | 2 days and 8 days | A fresh skin that nobody scraped | Estimate |
@@ -1839,28 +1840,95 @@ here is an estimate.
 | A log | 12 kg, 2 m, two people, 5 minutes, 3 years | 11 cm thick at 600 kg a m³ |
 | Bare ground under a sitter | Half of what it costs a sleeper | About half as much of them touches it |
 
+## Wading and swimming, 2026-12-27
+
+All read as search summaries, not in full. The rows for wading are in the tables above.
+
+Swimming for fun, in `swimming.rs` and `heat.rs`. No source was found on how often foragers swim for pleasure, so how often it happens here is a result and has nothing to be checked against.
+
+| Number | Value | Evidence | Status |
+| --- | --- | --- | --- |
+| `COLD_WATER`, `MILD_WATER` | Nobody goes in for fun at 14 °C, nobody is put off at 22 °C | Cold shock is strongest in water of 10 to 15 °C [193]. Germany counts bathing days from water of 15 °C [195], races ask for wetsuits below 18 °C [194], and bathers at a lake called it comfortable above 21 °C [196]. Polish lakes pass 18 °C in their season [197]. | Between the sources |
+| `WARM`, `HOT` | Air and sun together: no wish to cool down at 20 °C, all of it at 30 °C | None | Estimate |
+| `IN_WATER_CLO` | 0.46 clo in all, whatever is worn | Set so that somebody at easy work loses heat in water below about 25 °C, as was measured [193] | Fitted to one source |
+| `SHIVERS_BELOW` | Out at 36.5 °C inside, half a degree down | None; well above the 35 °C that counts as too cold | Estimate |
+| `FILL_MINUTES`, `SPELL` | An hour in the water at most, thought over every 10 minutes; as keen as ever a day later | None | Estimate |
+| `AFLOAT_PERCENT`, `OUT_CM` | They go in where the water within 10 m of the bank gets as deep as 40% of their height | None; about the top of the thighs, enough to lie in it and kick | Estimate |
+| `SHADE`, `UNDRESSING`, `WALK_PER_KM` | 300, 100 and 1,000 thousandths of the best swim | None | Estimate |
+| Energy | The rate of gathering | Leisurely swimming is 6.0 MET [192], but people here stand about for part of it | Rough |
+
+189. US National Park Service on crossing streams. https://www.nps.gov/kaww/stream-crossing-safety.htm and https://home.nps.gov/articles/safe-river-crossings.htm
+190. Appalachian Trail Conservancy and Green Mountain Club on crossing streams. https://appalachiantrail.org/explore/plan-and-prepare/hiking-basics/safety/river-and-stream-crossings/ and https://www.greenmountainclub.org/education/hiking-101-vermont/safe-water-crossing/
+191. Arrighi, Oumeraci and Castelli 2017, on people losing their footing in floods. https://hess.copernicus.org/articles/21/515/2017/hess-21-515-2017.pdf
+192. Compendium of Physical Activities, water activities, code 18310. https://pacompendium.com/water-activities/
+193. A review of cold water and exercise in Extreme Physiology & Medicine. https://link.springer.com/doi/10.1186/2046-7648-3-12
+194. World Aquatics on wetsuits in open water. https://www.worldaquatics.com/news/4479872/
+195. German Environment Agency, bathing temperatures as an indicator for tourism. https://www.umweltbundesamt.de/en/monitoring-on-das/cluster/tourism-industry/tou-i-1/indicator
+196. Bathers at Lake Balaton and the warmth of its water. https://www.mdpi.com/2073-4433/16/4/387
+197. The warmth of lakes in Poland in the bathing season. https://apcz.umk.pl/BOGPGS/article/view/15726
+
+## Staying dry, 2026-12-26
+
+Constants in `staying_dry.rs` and `damp.rs`. Only two of them lean on something published; the rest are marked as estimates.
+
+| What | Number | From |
+| --- | --- | --- |
+| Rain that soaks a bed through | 17 mm | Litter of spruce, beech and oak holds about 2 l a kg of dry leaves (abstracts on forest litter in the Alps, seen as search results and not read in full; another study gives 1.4 to 4.2). 10 kg on 1.2 m² |
+| Drying of soaked firewood | 6 mm of water at 0.04 mm an hour at 0 degrees, 0.12 at 16: two to six days | "A couple of days to a week" for seasoned wood that was rained on, on firewood sellers' pages. The mm are an estimate |
+| Drying beside a lit fire | twice as fast | Estimate |
+| Rain that soaks a pile of sticks | 6 mm | Estimate |
+| Rain that wets a heap of nuts | 5 mm | Estimate |
+| Warmth a soaked bed keeps | half | Estimate. Insulation soaked through loses 30% in clothing on a manikin (15 to over 30% in liferafts; an old army report has 3.36 clo falling to 2.26) [200]; whether they count the heat that drying takes was not checked. No figure for leaves under a sleeper was found |
+| Drying of a soaked bed | 17 mm at 0.09 mm an hour at 10 degrees, twice that by a fire: eight days, or four | The rate is the estimate above. By the fire it takes about 0.2 kg of water an hour out of 20 kg, a small part of what a fire of 1 kg of wood an hour gives off |
+| Rain that soaks the skins of a bed | 1.7 mm | Estimate: ten soft skins weigh 1 kg against the 10 kg of leaves they do the work of, and hold as much for their weight. They dry in under a day |
+| Wet wood that goes into boiling off its own water | half | Estimate. By the heat of evaporation alone it would be about 15% at equal weights of wood and water; the rest is smoke and wood that will not catch |
+| Drying that an hour of rain costs a skin | 2 hours | Estimate: that hour, and the one that dries it again |
+| Rain below which things dry | 0.1 mm an hour | Estimate |
+| Room under a roof | the floor beside the beds, 0.5 m high; 3 l a kg of sticks, 5 l a skin in its hoop | Estimate |
+| People who sit where one sleeps | 2 | Estimate |
+| Water that bothers as much as the best company pleases | 150 ml an hour more than dries | What skin holds, in Step 19.16's weather; the comparison is an estimate |
+
+Measured on seeds 1 to 4 for eight days, person-minutes sat by the fire in rain of 0.5 mm an hour or more: 0 / 0 / 0 / 3,290 before and
+0 / 0 / 0 / 50 after. In rain of 0.1 to 0.5 mm: 0 / 11,740 / 0 / 0 before and 0 / 12,540 / 0 / 0 after, as the fire dries people as fast as
+that wets them. One wet spell in one valley is little to go by.
+
+200. Studies of wet clothing on thermal manikins, read as search summaries only. https://www.sciencedirect.com/science/article/abs/pii/S0360132324011417, https://www.researchgate.net/publication/267605180, https://apps.dtic.mil/sti/tr/pdf/AD0099563.pdf
+
+## How rarely things are found, 2026-12-26
+
+These replace the rates of ideas in step 19.10 and the later steps for everything founders do not bring. The rates, how often each occasion comes and the measurements are in [DELTA_SPEC_INVENTIONS.md](DELTA_SPEC_INVENTIONS.md).
+
+| What | Value | Source | Quality |
+|---|---|---|---|
+| A plain thing | One person in 40 thinks of it in a year of all that suggests it | About 2% of British adults a year make or change any product for themselves [198] | Estimate, over ten times that for all things together, as the owner wants them found within a few years |
+| A harder thing | One in 100 | None | Estimate |
+| Copying against finding | Seen and shown rates unchanged, 5% to 60% an hour | 8% of children of 4 to 5 think of a hook, nearly all make one once shown [199] | Direction sourced |
+
+198. von Hippel, de Jong and Flowers, 2012, abstract. https://dspace.mit.edu/handle/1721.1/76350
+199. Review citing Cutting et al., 2011. https://pmc.ncbi.nlm.nih.gov/articles/PMC4027417
+
 ## Berries against roots, 2026-12-27
 
 No number changed. [The spec](DELTA_SPEC_BERRIES.md) has what the choices were worth.
 
 | Setting | Value | Real world | Quality |
 |---|---|---|---|
-| `berry_kcal_per_hour` | 1,200 at a full bush, about 2 kg | Best huckleberry patch 2.3 kg an hour [6]; bilberries by hand 0.225 kg, up to 0.3 in a good spot [189]; berries in general 0.2 to 0.5 kg, 110 to 300 kcal [190]; huckleberries from 1 US gallon in 4 hours to 1.5 in one [191] | Generous end. [189] is one picker, [190] names no source |
-| Burdock with a stick | 1,200 | Bitterroot 1,237 [155]; roots of the Great Basin from tens to about 3,000 by kind [192]; burdock is called slow, its root breaks [193] | Estimate, not measured for burdock. Cleaning is not in it |
-| `root_kcal_per_kg` | 720 | Counts all carbohydrate at 4 kcal a gram; inulin gives about 1.5 [194] | May be too high; how much of burdock is inulin was found in secondary sources only |
+| `berry_kcal_per_hour` | 1,200 at a full bush, about 2 kg | Best huckleberry patch 2.3 kg an hour [6]; bilberries by hand 0.225 kg, up to 0.3 in a good spot [201]; berries in general 0.2 to 0.5 kg, 110 to 300 kcal [202]; huckleberries from 1 US gallon in 4 hours to 1.5 in one [203] | Generous end. [201] is one picker, [202] names no source |
+| Burdock with a stick | 1,200 | Bitterroot 1,237 [155]; roots of the Great Basin from tens to about 3,000 by kind [204]; burdock is called slow, its root breaks [205] | Estimate, not measured for burdock. Cleaning is not in it |
+| `root_kcal_per_kg` | 720 | Counts all carbohydrate at 4 kcal a gram; inulin gives about 1.5 [206] | May be too high; how much of burdock is inulin was found in secondary sources only |
 
-189. One picker's bilberries by hand and with a comb. https://atomicshrimp.com/post/2012/06/29/Bilberries-And-The-Test-Run-Of-The-Berry-Picker
-190. A guide to food on camping trips. https://fanvancouver.com/explore/camping-bc/survival/food/
-191. Huckleberry pickers in a newspaper of Idaho. https://www.eastidahonews.com/?p=549584
-192. Return rates of roots in the Great Basin. https://par.nsf.gov/servlets/purl/10385438 (read as extracted text, its columns out of line)
-193. Digging burdock. https://henriettes-herb.com/comment/196
-194. Roberfroid, 1999: caloric value of inulin. https://www.farm.ucl.ac.be/Full-texts-FARM/Roberfroid-1999-4.pdf
+201. One picker's bilberries by hand and with a comb. https://atomicshrimp.com/post/2012/06/29/Bilberries-And-The-Test-Run-Of-The-Berry-Picker
+202. A guide to food on camping trips. https://fanvancouver.com/explore/camping-bc/survival/food/
+203. Huckleberry pickers in a newspaper of Idaho. https://www.eastidahonews.com/?p=549584
+204. Return rates of roots in the Great Basin. https://par.nsf.gov/servlets/purl/10385438 (read as extracted text, its columns out of line)
+205. Digging burdock. https://henriettes-herb.com/comment/196
+206. Roberfroid, 1999: caloric value of inulin. https://www.farm.ucl.ac.be/Full-texts-FARM/Roberfroid-1999-4.pdf
 
 ## Stones at home, 2026-12-27
 
 | Setting | Value | Why | Quality |
 |---|---|---|---|
 | `stone_kg` | 2 | A round cobble 11 cm across is 0.7 l, at 2.8 kg a litre. Stones for axes are given above as 10 to 25 cm | Estimate |
-| Days they look ahead and back | 10 | No source says how many stones a household kept. Small stores of stone at camps are known: 27 nodules of chalcedony lay together at Cova Gran in Spain [195] | Estimate |
+| Days they look ahead and back | 10 | No source says how many stones a household kept. Small stores of stone at camps are known: 27 nodules of chalcedony lay together at Cova Gran in Spain [207] | Estimate |
 
-195. A store of nodules at Cova Gran de Santa Linya; read as a search summary. https://ddd.uab.cat/pub/artpub/2022/250640/jouarcscirep_a2022m2v41p103125.pdf
+207. A store of nodules at Cova Gran de Santa Linya; read as a search summary. https://ddd.uab.cat/pub/artpub/2022/250640/jouarcscirep_a2022m2v41p103125.pdf

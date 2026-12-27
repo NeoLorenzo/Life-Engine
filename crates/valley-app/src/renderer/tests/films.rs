@@ -1,6 +1,7 @@
 //! Films of single movements and of peeled trunks, put there for the picture. They need no days of
 //! simulation, so a movement can be looked at in seconds.
 
+mod lake;
 mod movements;
 
 use super::*;
@@ -132,14 +133,19 @@ impl Set {
     }
 
     fn cut(&self) -> Vec<u8> {
-        let all = self.studio.picture();
-        let (left, top) = ((WIDTH as usize - W) / 2, (HEIGHT as usize - H) / 2);
-        let row = |y: usize| {
-            let from = ((top + y) * WIDTH as usize + left) * 4;
-            &all[from..from + W * 4]
-        };
-        (0..H).flat_map(row).copied().collect()
+        middle(&self.studio)
     }
+}
+
+/// The middle of the frame, `W` by `H`.
+fn middle(studio: &Studio) -> Vec<u8> {
+    let all = studio.picture();
+    let (left, top) = ((WIDTH as usize - W) / 2, (HEIGHT as usize - H) / 2);
+    let row = |y: usize| {
+        let from = ((top + y) * WIDTH as usize + left) * 4;
+        &all[from..from + W * 4]
+    };
+    (0..H).flat_map(row).copied().collect()
 }
 
 /// Saves pictures of `W` by `H`, `across` in a row.
