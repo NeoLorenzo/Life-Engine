@@ -161,6 +161,8 @@ impl NetRules {
 pub struct WaterSet {
     pub id: u32,
     pub owner: usize,
+    /// Who made it, whoever has it since.
+    pub maker: usize,
     pub kind: SetKind,
     /// Where its owner stands to reach it.
     pub at: PointCm,
@@ -226,6 +228,8 @@ pub struct Setting {
     pub spots: Vec<Spot>,
     /// Baskets, square metres of net and rows of nooses they have made and not set yet.
     pub ready: [i32; 3],
+    /// Who made those that came to them from somebody dead, while they cannot make one.
+    pub made_by: [Option<usize>; 3],
     /// Minutes of work done on the next of each.
     pub work: [i64; 3],
     /// Days their nooses stood and ducks they found in them, in hundredths. Old days fade.
@@ -519,20 +523,24 @@ pub fn notice_sets(
                 && away_from_line(at, a, b).0 <= SEEN_CM
         })
     };
-    let others = state.sets.list.iter().filter(|s| s.owner != id);
+    let others = state
+        .sets
+        .list
+        .iter()
+        .filter(|s| s.owner != id && s.maker != id);
     let mut seen: Vec<(SetKind, usize)> = others
         .filter(|s| unknown(s.kind) && passes(s.at))
-        .map(|s| (s.kind, s.owner))
+        .map(|s| (s.kind, s.maker))
         .collect();
     seen.sort_unstable();
     seen.dedup_by_key(|s| s.0);
-    for (kind, owner) in seen {
+    for (kind, maker) in seen {
         learn(
             state,
             id,
             kind.skill(),
             How::Seen,
-            Some(owner),
+            Some(maker),
             minute,
             events,
         );
@@ -698,10 +706,13 @@ fn set_out(state: &mut ValleyState, id: usize, kind: SetKind, minute: Minute) ->
         return None;
     }
     *ready -= m2;
+    let person = &state.foragers[id];
+    let from = person.setting.made_by[k].filter(|_| !person.knows(kind.skill()));
     let sets = &mut state.sets;
     sets.list.push(WaterSet {
         id: sets.next_id,
         owner: id,
+        maker: from.unwrap_or(id),
         kind,
         at: here,
         body_id,
@@ -807,6 +818,14 @@ pub(crate) fn pass_on_sets(state: &mut ValleyState, id: usize, heir: Option<usiz
         }
         return;
     };
+    for kind in SetKind::ALL {
+        let k = kind as usize;
+        if old.ready[k] > 0 && !state.foragers[heir].knows(kind.skill()) {
+            let made = state.foragers[id].knows(kind.skill());
+            let maker = if made { Some(id) } else { old.made_by[k] };
+            state.foragers[heir].setting.made_by[k] = maker;
+        }
+    }
     let held = &mut state.foragers[heir].setting.ready;
     for (held, more) in held.iter_mut().zip(old.ready) {
         *held += more;
