@@ -309,7 +309,7 @@ impl Goods {
                 + i32::from(at_home && p.axe.is_some() && doing(TaskKind::Walk).is_none()),
             fish_spears: i32::from(here && p.spear.is_some()),
             digging_sticks: i32::from(here && p.digging_stick.is_some()),
-            stones: if at_home { p.stone } else { 0 },
+            stones: p.stone_pile.stones + if at_home { p.stone } else { 0 },
             logs: if at_home && doing(TaskKind::Walk).is_none() {
                 p.log
             } else {

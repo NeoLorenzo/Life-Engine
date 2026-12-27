@@ -86,10 +86,12 @@ fn a_raw_skin_becomes_soft_bedding() {
     assert_eq!(skins.drying.len(), 3);
     days_on(&mut s, 6);
     let skins = &s.foragers[0].skins;
-    assert_eq!((skins.drying.len(), skins.stiff), (0, 0));
-    // And those of any hare they have caught since.
     assert!(skins.soft >= 3);
-    assert_eq!(i64::from(skins.soft), s.traps.skinned);
+    assert_eq!((skins.fresh.len(), skins.stiff), (0, 0));
+    // And those of any hare they have caught since, but for the ones that are not dry yet.
+    assert!(skins.drying.iter().all(|skin| skin.dry > s.minute));
+    let all = i64::from(skins.soft) + skins.drying.len() as i64;
+    assert_eq!(all, s.traps.skinned);
     assert_eq!(s.traps.skins_rotted, 0);
 }
 

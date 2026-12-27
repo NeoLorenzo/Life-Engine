@@ -11,6 +11,7 @@ use valley_core::cooking::Structure;
 use valley_core::engine::ValleyState;
 use valley_core::food::{FoodKind, kcal_per_kg_of};
 use valley_core::store_tiers::StoreTier;
+use valley_core::units::PointCm;
 
 use crate::bucket::{ICE, WATER, bucket_mesh, water_mesh};
 use crate::camp::{
@@ -1253,6 +1254,10 @@ pub fn draw_camps(
             let seat = lie(ground, plot.at(at.x, at.y), plot.way, 0.4);
             draw_nut_heap(seat, kg, true, away < NUTS_M, 0.0, &mut put);
         }
+        if left.stones > 0 {
+            let seat = lie(ground, plot.at(0.0, 0.0), plot.way, 0.4);
+            draw_stones(seat, left.stones, 0, &mut put);
+        }
     }
     draw_inside(camps, snap, midway, ground, eye, &mut put);
     for p in &snap.persons {
@@ -1518,12 +1523,14 @@ fn nearest_size(sizes: &[f32], kg: f32) -> usize {
         .unwrap_or(0)
 }
 
-/// Nuts lying where people lived before.
+/// Food and stones lying where people lived before.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LeftSnap {
     pub at: Vec2,
+    /// How much food.
     pub kg: f32,
-    /// Whose they are, by who keeps the stock of each household.
+    pub stones: i32,
+    /// Whose the food is, by who keeps the stock of each household.
     pub owners: Vec<usize>,
 }
 
@@ -1540,17 +1547,23 @@ impl LeftSnap {
 /// What people left at their old homes. Those who lived together have theirs in one place.
 pub fn left_of(state: &ValleyState, half_cm: f32) -> Vec<LeftSnap> {
     let mut all: BTreeMap<(i32, i32), LeftSnap> = BTreeMap::new();
+    let nothing = |at: PointCm| LeftSnap {
+        at: Vec2::new(at.x.0 as f32 - half_cm, at.y.0 as f32 - half_cm) * 0.01,
+        kg: 0.0,
+        stones: 0,
+        owners: Vec::new(),
+    };
+    for left in &state.left_stones {
+        let key = (left.at.x.0, left.at.y.0);
+        all.entry(key).or_insert_with(|| nothing(left.at)).stones += left.stones;
+    }
     for p in &state.foragers {
         for heap in &p.left_food {
-            let (x, y) = (heap.at.x.0, heap.at.y.0);
             let kg = heap.lots.iter().map(|lot| {
                 lot.kcal.0 as f32 / kcal_per_kg_of(&state.config, lot.food).0.max(1) as f32
             });
-            let there = all.entry((x, y)).or_insert_with(|| LeftSnap {
-                at: Vec2::new(x as f32 - half_cm, y as f32 - half_cm) * 0.01,
-                kg: 0.0,
-                owners: Vec::new(),
-            });
+            let key = (heap.at.x.0, heap.at.y.0);
+            let there = all.entry(key).or_insert_with(|| nothing(heap.at));
             there.kg += kg.sum::<f32>();
             there.owners.push(p.id);
         }
@@ -1805,10 +1818,8 @@ fn draw_store(
         }
     }
     draw_kept(floor, goods, id, put);
-    for i in 0..goods.stones.max(0) {
-        let at = Vec3::new(0.50 + out, 0.0, 0.85 - 0.18 * i as f32);
-        put(Thing::Stone, floor * Mat4::from_translation(at), WHITE);
-    }
+    let at = Mat4::from_translation(Vec3::new(0.52 + out, 0.0, 0.80));
+    draw_stones(floor * at, goods.stones, id, put);
     for i in 0..goods.logs.max(0) {
         let at = Vec3::new(-0.56 - out, 0.07 + 0.13 * i as f32, 0.0);
         let half = Vec3::Z * 1.1;
@@ -1817,6 +1828,28 @@ fn draw_store(
             floor * pole(at - half, at + half, 0.075),
             LOG_BARK,
         );
+    }
+}
+
+/// Stones thrown on a heap at `seat`: nine on the ground, four on those and one on top, and then the
+/// next heap behind it.
+fn draw_stones(seat: Mat4, stones: i32, seed: usize, put: &mut impl FnMut(Thing, Mat4, [f32; 3])) {
+    for i in 0..stones.max(0) as usize {
+        let (heap, n) = (i / 14, i % 14);
+        let (row, first, up) = match n {
+            0..9 => (3, 0, 0.0),
+            9..13 => (2, 9, 0.075),
+            _ => (1, 13, 0.15),
+        };
+        let h = |k: usize| hash(seed * 37 + i, k);
+        let off = |k: usize| (k as f32 - (row - 1) as f32 * 0.5) * 0.155;
+        let at = Vec3::new(
+            off((n - first) % row) + 0.03 * (h(70) - 0.5),
+            up,
+            off((n - first) / row) + 0.03 * (h(71) - 0.5) - 0.5 * heap as f32,
+        );
+        let lies = Mat4::from_translation(at) * Mat4::from_rotation_y(h(72) * TAU);
+        put(Thing::Stone, seat * lies, WHITE);
     }
 }
 

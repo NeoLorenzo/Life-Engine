@@ -780,15 +780,23 @@ impl Scene<'_> {
             }
             Found::Left(x, z) => {
                 let left = self.left(x, z)?;
-                let much = kilos(left.kg);
-                line("Food", much.clone());
-                line(
-                    "Kept on",
-                    "the bare ground, where they lived before".to_string(),
-                );
-                let whose: Vec<String> = left.owners.iter().map(|&id| self.household(id)).collect();
-                line("Belongs to", whose.join(", "));
-                ("Food at an old home", much)
+                let stones = count(left.stones.max(0) as usize, "stone", "stones");
+                if left.stones > 0 {
+                    line("Stones", format!("{stones}, for whoever takes them"));
+                }
+                if left.owners.is_empty() {
+                    ("Stones left behind", stones)
+                } else {
+                    let much = kilos(left.kg);
+                    line("Food", much.clone());
+                    line(
+                        "Kept on",
+                        "the bare ground, where they lived before".to_string(),
+                    );
+                    let whose = left.owners.iter().map(|&id| self.household(id));
+                    line("Belongs to", whose.collect::<Vec<_>>().join(", "));
+                    ("Food at an old home", much)
+                }
             }
             Found::Grave(person) => {
                 let g = self.snap.graves.iter().find(|g| g.person == person)?;

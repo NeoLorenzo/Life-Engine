@@ -3175,7 +3175,7 @@ mod tests {
     fn camp_pictures() {
         use crate::goods::Flesh;
         use valley_core::cooking::Structure;
-        let wishes: [(&str, i64, Wish); 61] = [
+        let wishes: [(&str, i64, Wish); 63] = [
             ("pick-berries", 10, |c, s| {
                 let v = at_plant(c, s, TaskKind::Pick)?;
                 Some(View {
@@ -3521,6 +3521,19 @@ mod tests {
                     by_day(s) && p.goods.tied_m > 1.0 && p.goods.flakes > 0 && p.goods.trays > 0
                 })?;
                 a_store(c, p.id)
+            }),
+            ("stones", 1, |c, s| {
+                let many = |p: &&PersonSnap| by_day(s) && p.goods.stones >= 4;
+                a_store(c, s.persons.iter().find(many)?.id)
+            }),
+            ("stones-left", 1, |_, s| {
+                // Where no roof hides them.
+                let open = |at: Vec2| {
+                    let hut = |h: &HutSnap| plan(Vec3::from_array(h.world_pos)).distance(at) < 4.0;
+                    !s.huts.iter().any(hut)
+                };
+                let is = |l: &&crate::goods::LeftSnap| by_day(s) && l.stones > 0 && open(l.at);
+                view(s.left_food.iter().find(is)?.at, 0.1, Vec2::ONE, 3.0, 0.62)
             }),
         ];
         fn fibre(s: &LiveSnapshot, tree: bool) -> Option<View> {

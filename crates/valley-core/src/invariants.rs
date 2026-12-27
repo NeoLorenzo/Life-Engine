@@ -459,10 +459,16 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
     }
 
     let place_stones: i64 = state.stocks.stone_stock.iter().map(|&v| i64::from(v)).sum();
-    let person_stones: i64 = state.foragers.iter().map(|p| i64::from(p.stone)).sum();
+    let person_stones = crate::stones::held(state);
     let stone_diff = state.totals.initial_stones
         - (place_stones + person_stones + state.totals.stones_worked)
         - state.totals.cord.stones_flaked;
+    if crate::stones::below_nothing(state) {
+        violations.push(InvariantViolation::new(
+            InvariantKind::StructuralBounds,
+            "fewer than no stones in a pile".to_string(),
+        ));
+    }
     if stone_diff != 0 {
         violations.push(InvariantViolation::new(
             InvariantKind::StoneStockConservation,

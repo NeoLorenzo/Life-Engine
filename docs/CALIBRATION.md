@@ -1917,3 +1917,29 @@ These replace the rates of ideas in step 19.10 and the later steps for everythin
 
 198. von Hippel, de Jong and Flowers, 2012, abstract. https://dspace.mit.edu/handle/1721.1/76350
 199. Review citing Cutting et al., 2011. https://pmc.ncbi.nlm.nih.gov/articles/PMC4027417
+
+## Berries against roots, 2026-12-27
+
+No number changed. [The spec](DELTA_SPEC_BERRIES.md) has what the choices were worth.
+
+| Setting | Value | Real world | Quality |
+|---|---|---|---|
+| `berry_kcal_per_hour` | 1,200 at a full bush, about 2 kg | Best huckleberry patch 2.3 kg an hour [6]; bilberries by hand 0.225 kg, up to 0.3 in a good spot [201]; berries in general 0.2 to 0.5 kg, 110 to 300 kcal [202]; huckleberries from 1 US gallon in 4 hours to 1.5 in one [203] | Generous end. [201] is one picker, [202] names no source |
+| Burdock with a stick | 1,200 | Bitterroot 1,237 [155]; roots of the Great Basin from tens to about 3,000 by kind [204]; burdock is called slow, its root breaks [205] | Estimate, not measured for burdock. Cleaning is not in it |
+| `root_kcal_per_kg` | 720 | Counts all carbohydrate at 4 kcal a gram; inulin gives about 1.5 [206] | May be too high; how much of burdock is inulin was found in secondary sources only |
+
+201. One picker's bilberries by hand and with a comb. https://atomicshrimp.com/post/2012/06/29/Bilberries-And-The-Test-Run-Of-The-Berry-Picker
+202. A guide to food on camping trips. https://fanvancouver.com/explore/camping-bc/survival/food/
+203. Huckleberry pickers in a newspaper of Idaho. https://www.eastidahonews.com/?p=549584
+204. Return rates of roots in the Great Basin. https://par.nsf.gov/servlets/purl/10385438 (read as extracted text, its columns out of line)
+205. Digging burdock. https://henriettes-herb.com/comment/196
+206. Roberfroid, 1999: caloric value of inulin. https://www.farm.ucl.ac.be/Full-texts-FARM/Roberfroid-1999-4.pdf
+
+## Stones at home, 2026-12-27
+
+| Setting | Value | Why | Quality |
+|---|---|---|---|
+| `stone_kg` | 2 | A round cobble 11 cm across is 0.7 l, at 2.8 kg a litre. Stones for axes are given above as 10 to 25 cm | Estimate |
+| Days they look ahead and back | 10 | No source says how many stones a household kept. Small stores of stone at camps are known: 27 nodules of chalcedony lay together at Cova Gran in Spain [207] | Estimate |
+
+207. A store of nodules at Cova Gran de Santa Linya; read as a search summary. https://ddd.uab.cat/pub/artpub/2022/250640/jouarcscirep_a2022m2v41p103125.pdf

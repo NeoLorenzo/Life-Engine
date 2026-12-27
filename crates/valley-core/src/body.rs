@@ -498,6 +498,7 @@ mod tests {
             trip_wood: Kg(0),
             food: FoodByKind::default(),
             log: 0,
+            stones: 0,
             bark: Cm(0),
             leaves: Kg::ZERO,
             water: Ml(0),

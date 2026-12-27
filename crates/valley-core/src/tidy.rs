@@ -1,5 +1,6 @@
 //! Firewood lies where it was dropped until somebody is bothered enough to stack it.
 
+use crate::camp_care::fire_of;
 use crate::config::ValleyConfig;
 use crate::engine::{Forager, ValleyState};
 use crate::geometry::distance_sq;
@@ -39,20 +40,21 @@ pub(crate) fn mess_seen(state: &ValleyState, id: usize) -> Mess {
     if person.on_the_move {
         return Mess::default();
     }
-    let mut at_hearth = false;
+    // From the fire of the camp they see it as well as from the hearths.
+    let mut in_camp = fire_of(state, person) == person.position;
     let mut any_tidy = false;
     for o in &state.foragers {
         if !o.alive || !shares_camp(person, o) {
             continue;
         }
         if o.hearth == person.position {
-            at_hearth = true;
+            in_camp = true;
         }
         if o.id != id && o.task.as_ref().is_some_and(|t| t.kind == TaskKind::Tidy) {
             any_tidy = true;
         }
     }
-    if !at_hearth {
+    if !in_camp {
         return Mess::default();
     }
     let mut mess = Mess::default();

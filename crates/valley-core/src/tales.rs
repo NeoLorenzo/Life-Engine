@@ -7,7 +7,6 @@ use crate::geometry::distance;
 use crate::lore::{Skill, WATCHING};
 use crate::ties::{TieEvent, tie_of};
 use crate::units::{MINUTES_PER_DAY, Minute, PointCm};
-use crate::view::PlaceKind;
 
 /// What happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -383,11 +382,9 @@ impl Hearsay {
                     }
                 }
                 Happening::Picked { place, left, .. } => {
-                    let seen = |kind: PlaceKind| {
-                        let own = person.memory.checked[kind as usize].get(&(place as u32));
-                        own.is_some_and(|own| own.minute >= minute.0)
-                    };
-                    if seen(PlaceKind::BerryThicket) || seen(PlaceKind::HazelThicket) {
+                    let mut own = person.memory.checked.iter();
+                    let id = place as u32;
+                    if own.any(|seen| seen.get(&id).is_some_and(|own| own.minute >= minute.0)) {
                         continue;
                     }
                     let news = HeardPlace {

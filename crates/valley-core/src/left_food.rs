@@ -90,6 +90,8 @@ pub(crate) fn leave_stores_behind(state: &mut ValleyState) {
         }
         let at = std::mem::replace(&mut p.store_at, p.hearth);
         let mut lots = std::mem::take(&mut p.store);
+        let stones = std::mem::take(&mut p.stone_pile.stones);
+        crate::stones::leave(state, at, stones);
         let there = |p: &&Forager| p.nature.work_per_mille.0 >= 1_000 && p.position == at;
         let hands: Vec<usize> = members(state, id).filter(there).map(|p| p.id).collect();
         for by in hands {

@@ -256,11 +256,10 @@ pub(crate) fn evening_of(state: &ValleyState, id: usize, minute: Minute) -> Even
         company(fire, camp) * outgoing / 1_000 * mood / 1_000 + warmth + own
     };
 
-    if let Some(&(fire, camp)) = fires
-        .iter()
-        .find(|f| f.0 == me.position)
-        .filter(|_| !at_hearth(me))
-    {
+    // Another camp may have its fire on the same spot.
+    let mut here = fires.iter().filter(|f| f.0 == me.position);
+    let own = here.clone().find(|f| f.1.is_some() && f.1 == me.group_id);
+    if let Some(&(fire, camp)) = own.or_else(|| here.next()).filter(|_| !at_hearth(me)) {
         let there = sitting_at(state, fire);
         let waited = (me.evening.alone).is_some_and(|since| minute.0 - since.0 >= WAITS_MINUTES);
         let own = camp.is_some() && camp == me.group_id;

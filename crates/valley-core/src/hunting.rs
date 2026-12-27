@@ -153,6 +153,8 @@ pub struct Hunting {
     /// What they carry of deer besides meat, and what they have at home.
     pub bag: Remains,
     pub kept: Remains,
+    /// Whether they cut meat off a deer and have not been home with it yet.
+    pub brings_meat: bool,
 }
 
 impl Hunting {

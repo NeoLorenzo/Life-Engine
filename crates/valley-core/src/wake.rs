@@ -24,6 +24,7 @@ use crate::cord::{
     ask_for_gear, bind_axe, cut, food_room_kcal, knap, pass_on_gear, stick_load, strip, twist,
     unbind_axe,
 };
+use crate::couples::move_in_with_partner;
 use crate::drying::{HungEvent, hang_carried, pass_on, put_by};
 use crate::ducks::{Sight, forget_nest, notice_nest, pass_by, take_nest};
 use crate::engine::{
@@ -40,7 +41,7 @@ use crate::food::{
 };
 use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, forager_load_kg, next_hungry,
-    nut_room_kcal, route_for_scratch, walk_speed, water_from_home,
+    nut_room_kcal, route_for_scratch, stones_on_the_way, walk_speed, water_from_home,
 };
 use crate::gathering::{from_water, landings, settle_on_fruit, settle_picked};
 use crate::geometry::distance_sq;
@@ -58,7 +59,7 @@ use crate::hunting::{
 };
 use crate::huts::{
     Tier, ask_for_help, begin_work, drop_help, drop_parts, hut_over, lay_parts, leave_places,
-    looks_for_an_axe, settle_places, share_a_roof, work_on_frame,
+    looks_for_an_axe, share_a_roof, work_on_frame,
 };
 use crate::influence::come_home;
 use crate::kin::{
@@ -87,6 +88,7 @@ use crate::skills::{InventTarget, invent_after, practice_budget};
 use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
 use crate::spear::{pass_on_spear, wear};
+use crate::stones::lacking;
 use crate::store_tiers::look_at_stores;
 use crate::stores::{day_kcal, store_kcal, take_from_store};
 use crate::taking_apart::{apart_minutes, lay_aside, old_shelter, take_apart};
@@ -362,6 +364,13 @@ fn schedule_task(
         if let Some(fetch) = water_from_home(&view, workspace.0, workspace.1) {
             choice = fetch;
         }
+    }
+    let person = &state.foragers[id];
+    if choice.target == Some(person.hearth)
+        && lacking(&state.config, person) > 0
+        && let Some(by) = stones_on_the_way(&state.local_view_of(id, minute), &choice)
+    {
+        choice = by;
     }
     if choice.kind != TaskKind::Walk
         && let Some(out) = ashore(state, id)
@@ -971,11 +980,9 @@ fn schedule_task(
         end = minute.0 + ceil_div(cut_left, axe_q * 60).min(dusk_left).max(1);
     }
     if choice.kind == TaskKind::Gather
-        && choice
-            .place_id
-            .is_some_and(|pid| state.layout.places.kind[pid] == PlaceKind::StoneOutcrop)
+        && let Some(lying) = crate::stones::lying(state, id, choice.reason, choice.place_id)
     {
-        end = minute.0 + 1;
+        end = minute.0 + i64::from(choice.expected_stock.min(lying)).max(1);
     }
     let cold = choice.kind == TaskKind::Sleep
         || choice.reason.sits_up()
@@ -1546,10 +1553,10 @@ fn credit_task(
         && let Some(pid) = task.place_id
     {
         if state.layout.places.kind[pid] == PlaceKind::StoneOutcrop {
-            if elapsed > 0 {
+            for _ in 0..elapsed {
                 let from = state.foragers[id].position;
                 let taken = state.stocks.take_stone(&state.layout.places, pid, from);
-                produced.stones = taken.amount;
+                produced.stones += taken.amount;
                 state.foragers[id].stone += taken.amount;
                 stand_at(state, id, taken.last, minute);
             }
@@ -1584,6 +1591,11 @@ fn credit_task(
         state.foragers[id].seconds_worked.gather += elapsed * 60;
     }
 
+    if crate::stones::from_a_pile(task.kind, task.reason, task.place_id) {
+        let at = state.foragers[id].position;
+        produced.stones = crate::stones::take_left(state, at, elapsed as i32);
+        state.foragers[id].stone += produced.stones;
+    }
     if takes_apart(task.kind, task.reason, task.place_id) {
         produced.wood = take_apart(state, id, elapsed, minute, events);
     }
@@ -1596,7 +1608,7 @@ fn credit_task(
 fn takes_apart(kind: TaskKind, reason: ActionReason, place: Option<usize>) -> bool {
     match kind {
         TaskKind::Build => reason == ActionReason::TakingApartAShelter,
-        TaskKind::Gather => place.is_none(),
+        TaskKind::Gather => place.is_none() && !crate::stones::from_a_pile(kind, reason, place),
         _ => false,
     }
 }
@@ -1858,36 +1870,6 @@ fn exchange(state: &mut ValleyState, id: usize, minute: Minute, events: &mut Vec
     }
 }
 
-/// Partners in one camp live at one hearth: whoever has the smaller shelter moves in with the
-/// other, bringing the children who live with them. Returns whether anybody moved.
-fn move_in_with_partner(state: &mut ValleyState, id: usize, minute: Minute) -> bool {
-    let p = &state.foragers[id];
-    let Some(pid) = p.partner_id else {
-        return false;
-    };
-    let o = &state.foragers[pid];
-    if p.hearth == o.hearth || p.group_id.is_none() || p.group_id != o.group_id {
-        return false;
-    }
-    let places = |f: &Forager| hut_over(state, f.id).map_or(0, |hut| state.huts[hut].sleeps);
-    let (stays, moves) = if (places(p), o.id) >= (places(o), p.id) {
-        (id, pid)
-    } else {
-        (pid, id)
-    };
-    let hearth = state.foragers[stays].hearth;
-    let mut movers = children_at_home(&state.foragers, &state.foragers[moves]);
-    movers.push(moves);
-    for mover in movers {
-        state.foragers[mover].hearth = hearth;
-        if mover != id {
-            address(state, mover, minute);
-        }
-    }
-    settle_places(state, hearth);
-    true
-}
-
 /// The skins of someone who has died stay with the family at their hearth: their partner, else their
 /// eldest child there. The stock stays with their household, or if they were the last of it, goes to
 /// the same heir.
@@ -1914,6 +1896,7 @@ fn leave_home_to_family(
     );
     pass_on_gear(state, id, heir);
     pass_on_bucket(state, id, heir);
+    crate::stones::pass_on(state, id, heir);
     pass_on_sets(state, id, heir);
     pass_on_spear(state, id, heir);
     crate::digging::pass_on(state, id, heir);
@@ -2268,7 +2251,7 @@ fn wake_up(
             legs.remove(0);
         }
         look_at_traps(state, id, minute);
-        look_at_spot(state, id);
+        look_at_spot(state, id, minute);
     }
     let reads = |t: &crate::tasks::TaskRecord| {
         matches!(
@@ -2289,9 +2272,11 @@ fn wake_up(
         tell_of_deer(state, id, minute, &mut events);
         let hunting = &mut state.foragers[id].hunting;
         hunting.kept = hunting.kept.plus(std::mem::take(&mut hunting.bag));
+        hunting.brings_meat = false;
         take_back(&mut state.foragers[id]);
         put_by(state, id, minute, &mut events);
         set_down(state, id, minute);
+        crate::stones::put_down(state, id);
         if state.foragers[id].leaves.0 > 0 && bedding_of(state, id).next.is_none() {
             drop_leaves(state, id);
         }
