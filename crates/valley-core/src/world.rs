@@ -45,7 +45,9 @@ use crate::traps::{age_traps, catch_ahead};
 use crate::units::Minute;
 use crate::vessels::{stand_in_the_cold, wear_buckets};
 use crate::wake::{address, person_wake_with_workspace};
-use crate::warming::{driven_in, drowned_groups, fire_drowns, wakes_from_cold, wants_a_day_fire};
+use crate::warming::{
+    driven_in, drowned_groups, fire_drowns, shivers_sitting_up, wakes_from_cold, wants_a_day_fire,
+};
 use crate::weapons::age_arms;
 use crate::weather::SkyEvent;
 use crate::work::{tend_fire, warmth_at};
@@ -273,10 +275,10 @@ pub(crate) fn world_wake_with_workspace(
     // Personal fires and sleep rate updates.
     for id in 0..count {
         if !state.foragers[id].alive
-            || state.foragers[id]
-                .task
-                .as_ref()
-                .is_none_or(|t| !t.feels_the_cold())
+            || state.foragers[id].task.as_ref().is_none_or(|t| {
+                let warms = !daylight && t.reason == ActionReason::WarmingUp;
+                !(t.feels_the_cold() || warms)
+            })
         {
             continue;
         }
@@ -361,7 +363,9 @@ pub(crate) fn world_wake_with_workspace(
     if state.config.weather {
         for id in 0..count {
             feel_the_air(state, id, minute);
-            let driven = daylight && driven_in(state, id, minute) || wakes_from_cold(state, id);
+            let driven = daylight && driven_in(state, id, minute)
+                || wakes_from_cold(state, id)
+                || !daylight && shivers_sitting_up(state, id);
             if state.foragers[id].alive && driven {
                 address(state, id, minute);
             }

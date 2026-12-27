@@ -4093,9 +4093,13 @@ fn non_walker_task(view: &ForagerView<'_>, severe: bool) -> TaskChoice {
 }
 
 /// What someone does who stays awake where they are: sit by the fire if one burns there, or could.
-/// That of a camp is some way from the beds.
+/// That of a camp is some way from the beds. Whoever shivers at home lies down close to the fire and
+/// to the others there, on whatever bed they have.
 fn sitting_up(view: &ForagerView<'_>) -> ActionReason {
     let person = view.person;
+    if view.feel.shivering && at_hearth(person) {
+        return ActionReason::WarmingUp;
+    }
     let burns = view.firelight || view.fire.ready && at_hearth(person);
     if burns && !(at_hearth(person) && person.group_id.is_some()) {
         ActionReason::ByTheFire
@@ -4207,8 +4211,11 @@ fn night_task(view: &ForagerView<'_>) -> TaskChoice {
         return TaskChoice::rest(ActionReason::OutOfTheRain);
     }
     match view.evening.go {
-        // Nobody leaves a fire of their own in bitter cold.
-        Some(fire) if at_hearth(person) && !(view.feel.bitter && view.fire.ready) => {
+        // Nobody leaves a fire of their own in bitter cold, or when they shiver.
+        Some(fire)
+            if at_hearth(person)
+                && !((view.feel.bitter || view.feel.shivering) && view.fire.ready) =>
+        {
             TaskChoice::walk_to(fire, ActionReason::GoingToTheFire)
         }
         _ => TaskChoice::rest(sitting_up(view)),
@@ -4402,6 +4409,7 @@ pub fn decide_task_with_workspace(
     if view.evening.stay
         && view.refuge.is_none()
         && back_to_bed(&view.feel).is_none()
+        && !(view.feel.shivering && at_hearth(person))
         && !drops_off(view)
         && !(person.hungry && view.home_store_kcal() > 0)
     {

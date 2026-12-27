@@ -7,6 +7,7 @@ mod asking;
 mod better_shelters;
 mod burial;
 mod camp_care;
+mod cold_nights;
 mod comfort;
 mod common;
 mod company;

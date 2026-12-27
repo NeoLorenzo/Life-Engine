@@ -233,6 +233,13 @@ pub(crate) fn wakes_from_cold(state: &ValleyState, id: usize) -> bool {
     asleep && can_walk(&state.config, person) && person.chilled(&state.config)
 }
 
+/// Whether `id` sits up at home and has begun to shiver there.
+pub(crate) fn shivers_sitting_up(state: &ValleyState, id: usize) -> bool {
+    let person = &state.foragers[id];
+    let sits = (person.task.as_ref()).is_some_and(|task| task.reason.sits_up());
+    sits && person.heat.owed > 0 && at_hearth(person) && can_walk(&state.config, person)
+}
+
 /// Whether they are at it because of the weather already.
 const fn is_shelter(reason: ActionReason) -> bool {
     matches!(
@@ -327,6 +334,39 @@ mod tests {
             heat_need(&place_of(&state, 0, state.minute))
         };
         assert!(need(choice.reason) * 4 < need(ActionReason::ByTheFire) * 3);
+    }
+
+    #[test]
+    fn who_shivers_at_home_in_the_dark_without_a_bed_does_the_warmest_thing_there() {
+        let night = |lit: bool, owed: i64| {
+            let mut state = camp(40);
+            (state.sky.now.air, state.sky.now.wind) = (-500, 500);
+            let (at, minute) = (state.foragers[0].hearth, Minute(21 * 60));
+            state.groups.push(crate::social::new_group(0, at, minute));
+            state.groups[0].fire_lit = lit;
+            for person in &mut state.foragers {
+                (person.group_id, person.hearth, person.position) = (Some(0), at, at);
+                person.wood = Kg(if lit { 40 } else { 0 });
+                person.bed.leaves = Kg(0);
+                person.heat.owed = owed;
+            }
+            let choice = decide_task(&state.local_view_of(0, minute));
+            let mut need = |reason| {
+                let task = state.foragers[0].task.as_mut().expect("at something");
+                (task.kind, task.reason) = (TaskKind::Rest, reason);
+                heat_need(&place_of(&state, 0, minute))
+            };
+            let sitting = need(ActionReason::RestingAtHome);
+            (choice.reason, need(choice.reason), sitting)
+        };
+        assert_eq!(night(true, 0).0, ActionReason::RestingAtHome, "warm");
+        for lit in [true, false] {
+            let (reason, need, sitting) = night(lit, 600);
+            assert_eq!(reason, ActionReason::WarmingUp, "fire {lit}");
+            assert!(need < sitting, "fire {lit}: {need} against {sitting}");
+        }
+        let (by_fire, without) = (night(true, 600).1, night(false, 600).1);
+        assert!(by_fire < without, "the fire reaches them");
     }
 
     #[test]
