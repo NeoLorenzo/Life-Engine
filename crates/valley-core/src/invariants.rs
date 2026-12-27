@@ -570,6 +570,7 @@ pub fn check_valley_invariants(state: &ValleyState) -> Result<(), Vec<InvariantV
             ));
         }
         if !(0..=1_000).contains(&person.bed_wet)
+            || !(0..=1_000).contains(&person.skins.soft_wet)
             || person.kept.amounts().iter().any(|&amount| amount < 0)
             || person.skins.inside > person.skins.drying.len()
         {

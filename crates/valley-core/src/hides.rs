@@ -31,6 +31,8 @@ pub struct Skins {
     pub stiff: i32,
     /// Soft ones, in their bed.
     pub soft: i32,
+    /// How wet those are, in per mille.
+    pub soft_wet: i32,
     /// Work begun on the next skin.
     pub begun: Option<(SkinWork, i64)>,
 }
@@ -71,6 +73,7 @@ impl Skins {
             self.fresh.len() as i64,
             i64::from(self.stiff),
             i64::from(self.soft),
+            i64::from(self.soft_wet),
         ] {
             write(v);
         }
@@ -86,7 +89,14 @@ impl Skins {
         self.fresh.extend(other.fresh);
         self.drying.extend(other.drying);
         self.stiff += other.stiff;
-        self.soft += other.soft;
+        self.add_soft(other.soft, other.soft_wet);
+    }
+
+    /// Puts `count` more soft skins, so wet, in the bed.
+    pub(crate) fn add_soft(&mut self, count: i32, wet: i32) {
+        let all = self.soft + count;
+        self.soft_wet = (self.soft * self.soft_wet + count * wet) / all.max(1);
+        self.soft = all;
     }
 
     /// The leaves that the soft skins in a bed do the work of.
@@ -179,7 +189,7 @@ pub(crate) fn work_on_skin(
                 .into_iter()
                 .min_by_key(|&who| (state.foragers[who].skins.soft, who != id, who))
                 .unwrap_or(id);
-            state.foragers[gets].skins.soft += 1;
+            state.foragers[gets].skins.add_soft(1, 0);
         }
     }
     true

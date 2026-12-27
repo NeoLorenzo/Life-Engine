@@ -20,6 +20,8 @@ use crate::units::{Kg, Minute};
 
 /// Rain that soaks a bed through: 10 kg of leaves on 1.2 square metres hold 2 litres a kg.
 const BED_HOLDS: i64 = 17_000;
+/// Rain that soaks the skins in a bed: they hold twice their weight too, but weigh a tenth.
+const SKINS_HOLD: i64 = BED_HOLDS / 10;
 /// Rain that soaks a pile of sticks, and the outside of a heap of nuts. Estimates.
 const WOOD_HOLDS: i64 = 6_000;
 const FOOD_HOLDS: i64 = 5_000;
@@ -121,6 +123,8 @@ pub(crate) fn wet_and_dry(state: &mut ValleyState, minute: Minute) {
             store_kcal(&person.store),
             i64::from(home_wood(person).0) * 1_000,
         );
+        // Whoever is at home pulls the skins to where the roof is whole.
+        let skins_out = !(roof.is_some() && at_hearth(person));
         let person = &mut state.foragers[id];
         if roof.is_none() {
             (person.kept.wood_inside, person.kept.food_inside) = (Kg::ZERO, 0);
@@ -144,6 +148,9 @@ pub(crate) fn wet_and_dry(state: &mut ValleyState, minute: Minute) {
         );
         person.bed_wet = bed as i32;
         let skins = &mut person.skins;
+        let falls_on = if skins_out { falls_in } else { 0 };
+        let wet = i64::from(skins.soft_wet);
+        skins.soft_wet = soak(wet, 1_000, 1_000, falls_on, dries, SKINS_HOLD) as i32;
         skins.inside = skins.inside.min(skins.drying.len());
         if rain >= WETS {
             for skin in skins.drying.iter_mut().skip(skins.inside) {
@@ -412,6 +419,28 @@ mod tests {
         let dry = crate::leaves::bed_share(&state, 0);
         state.foragers[0].bed_wet = 1_000;
         assert_eq!(crate::leaves::bed_share(&state, 0) * 2, dry);
+    }
+
+    #[test]
+    fn skins_on_a_bed_are_pulled_out_of_the_rain_and_dry_long_before_the_leaves() {
+        let mut state = home();
+        let p = &mut state.foragers[0];
+        (p.bed.at, p.bed.leaves) = (p.hearth, Kg(5));
+        p.skins.soft = 5;
+        hours(&mut state, RAIN, 13);
+        let p = &state.foragers[0];
+        assert_eq!((p.skins.soft_wet, p.bed_wet), (1_000, 1_000), "no roof");
+        hours(&mut state, 0, 24);
+        let p = &state.foragers[0];
+        assert_eq!(p.skins.soft_wet, 0);
+        assert!(p.bed_wet > 800);
+        roof(&mut state, 1);
+        state.huts[0].leaves.0 /= 2;
+        hours(&mut state, RAIN, 6);
+        assert_eq!(state.foragers[0].skins.soft_wet, 0);
+        state.foragers[0].position.x.0 += 10_000;
+        hours(&mut state, RAIN, 6);
+        assert!(state.foragers[0].skins.soft_wet > 0, "nobody at home");
     }
 
     #[test]

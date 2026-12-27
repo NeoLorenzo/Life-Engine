@@ -153,11 +153,12 @@ pub struct Goods {
     pub wood_inside: i32,
     pub food_inside: f32,
     pub skins_inside: usize,
-    /// How wet their wood, their food and their bed are, from 0 to 1, and whether it rains on skins
+    /// How wet their wood, their food, the leaves and the skins of their bed are, from 0 to 1, and whether it rains on skins
     /// outside.
     pub wet_wood: f32,
     pub wet_food: f32,
     pub wet_bed: f32,
+    pub wet_bed_skins: f32,
     pub skins_wet: bool,
     pub racks: i32,
     pub hanging: Vec<Hung>,
@@ -280,6 +281,7 @@ impl Goods {
             wet_wood: share(p.kept.wet_wood, i64::from(home_wood(p).0) * 1_000),
             wet_food: share(p.kept.wet_food, stored),
             wet_bed: share(i64::from(p.bed_wet), 1_000),
+            wet_bed_skins: share(i64::from(p.skins.soft_wet), 1_000),
             skins_wet: config.weather && i64::from(now.rain(now.air)) >= WETS,
             racks: if kept { p.larder.racks } else { 0 },
             hanging: hanging.collect(),

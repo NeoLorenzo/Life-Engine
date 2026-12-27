@@ -1355,7 +1355,8 @@ fn draw_bed_skins(
             * Mat4::from_translation(Vec3::new(p.x * half.x, up, p.y * half.y))
             * Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, lean))
             * Mat4::from_rotation_y(0.25 * (h(101) - 0.5) + if i % 2 == 0 { 0.0 } else { PI });
-        put(Thing::Pelt, m, shade(FUR, 0.82 + 0.40 * h(102)));
+        let fur = shade(FUR, 0.82 + 0.40 * h(102));
+        put(Thing::Pelt, m, damp(fur, goods.wet_bed_skins));
     }
 }
 

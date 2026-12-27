@@ -5692,13 +5692,14 @@ mod tests {
         let mut studio = Studio::new(&mut world);
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
         std::fs::create_dir_all(&dir).expect("folder");
-        for (name, kg, soft) in [
-            ("ground", 0, 0),
-            ("leaves", 10, 0),
-            ("few-hides", 0, 4),
-            ("hides", 0, 10),
-            ("both-few", 10, 4),
-            ("both", 10, 10),
+        for (name, kg, soft, wet) in [
+            ("ground", 0, 0, 0.0),
+            ("leaves", 10, 0, 0.0),
+            ("few-hides", 0, 4, 0.0),
+            ("hides", 0, 10, 0.0),
+            ("both-few", 10, 4, 0.0),
+            ("both", 10, 10, 0.0),
+            ("both-few-wet", 10, 4, 1.0),
         ] {
             for (how, task) in [("empty", TaskKind::Rest), ("asleep", TaskKind::Sleep)] {
                 let p = &mut snap.persons[i];
@@ -5710,6 +5711,8 @@ mod tests {
                 p.goods = Goods {
                     bed_kg: kg,
                     bed_share: kg as f32 / 10.0,
+                    wet_bed: wet,
+                    wet_bed_skins: wet,
                     ..Goods::default()
                 };
                 p.goods.skins.soft = soft;

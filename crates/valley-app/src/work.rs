@@ -922,8 +922,13 @@ impl Works {
                 LeafPlace::Bed(who) => {
                     let sleeper = snap.persons.iter().find(|p| p.id == who);
                     if let Some(goods) = self.goods_of(snap, who) {
-                        let has = goods.bed_kg as f32 + done;
-                        goods.bed_share = has / work.full_bed.max(1) as f32;
+                        let full = work.full_bed.max(1) as f32;
+                        let had = goods.bed_kg as f32;
+                        // In a full bed they take the place of wet ones.
+                        let has = (had + done).min(full.max(had));
+                        let water = had * goods.wet_bed - (had + done - has);
+                        goods.wet_bed = (water / has.max(1.0)).clamp(0.0, 1.0);
+                        goods.bed_share = has / full;
                         goods.bed_kg = has.ceil() as i32;
                     }
                     let bed = sleeper.and_then(|p| camps.bed(p));
@@ -1148,8 +1153,13 @@ mod tests {
                             who.map_or(0.0, |o| o.goods.bed_kg as f32)
                         };
                         let laid: f32 = (work.lays.iter())
-                            .map(|&(at, _)| match at {
-                                LeafPlace::Bed(id) => bed(after, id) - bed(before, id),
+                            .map(|&(at, kg)| match at {
+                                LeafPlace::Bed(id) => {
+                                    // Wet ones are thrown out for those that find no room.
+                                    let had = bed(before, id);
+                                    let thrown = had + kg as f32 - work.full_bed as f32;
+                                    bed(after, id) - had + thrown.max(0.0)
+                                }
                                 LeafPlace::Hut(hut) => cover(after, hut) - cover(before, hut),
                             })
                             .sum();
