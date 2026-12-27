@@ -13,6 +13,7 @@ use crate::household::{home_wood, members};
 use crate::huts::{Hut, Tier, hut_over};
 use crate::leaves::cover_of;
 use crate::nature::trait_factor;
+use crate::staying_dry::dry_roof;
 use crate::store_tiers::store_ml;
 use crate::stores::store_kcal;
 use crate::tidy::settle_stack;
@@ -133,9 +134,11 @@ pub(crate) fn wet_and_dry(state: &mut ValleyState, minute: Minute) {
         let kept = &mut person.kept;
         kept.food_inside = kept.food_inside.min(food);
         kept.wood_inside = kept.wood_inside.min(Kg((wood / 1_000) as i32));
-        let outside = wood - i64::from(kept.wood_inside.0) * 1_000;
+        // What lies under the holes of a roof gets as wet as what lies outside.
+        let wood_inside = i64::from(kept.wood_inside.0) * 1_000;
+        let outside = wood - wood_inside + wood_inside * leaks / 1_000;
         kept.wet_wood = soak(kept.wet_wood, wood, outside, rain, dries, WOOD_HOLDS);
-        let outside = food - kept.food_inside;
+        let outside = food - kept.food_inside + kept.food_inside * leaks / 1_000;
         kept.wet_food = soak(kept.wet_food, food, outside, rain, dries, FOOD_HOLDS);
         let falls_in = rain * leaks / 1_000;
         let bed = soak(
@@ -152,8 +155,8 @@ pub(crate) fn wet_and_dry(state: &mut ValleyState, minute: Minute) {
         let wet = i64::from(skins.soft_wet);
         skins.soft_wet = soak(wet, 1_000, 1_000, falls_on, dries, SKINS_HOLD) as i32;
         skins.inside = skins.inside.min(skins.drying.len());
-        if rain >= WETS {
-            for skin in skins.drying.iter_mut().skip(skins.inside) {
+        for (i, skin) in skins.drying.iter_mut().enumerate() {
+            if (if i < skins.inside { falls_in } else { rain }) >= WETS {
                 skin.dry.0 += SKIN_LOSES_MINUTES;
                 skin.wet += 60;
             }
@@ -238,7 +241,7 @@ fn load(state: &ValleyState, id: usize) -> Option<Load> {
         return None;
     }
     let keeper = &state.foragers[person.household];
-    let hut = hut_over(state, id)?;
+    let hut = dry_roof(state, id)?;
     let inside: i64 = (state.foragers.iter())
         .filter(|p| p.alive && hut_over(state, p.id) == Some(hut))
         .map(|p| litres_inside(config, p))
@@ -506,6 +509,33 @@ mod tests {
         let p = &state.foragers[0];
         assert_eq!((p.kept.wet_wood, p.kept.wet_food), (0, 0));
         assert_eq!((p.skins.drying[1].wet, p.bed_wet), (0, 0));
+    }
+
+    #[test]
+    fn a_bare_frame_keeps_nothing_dry_and_nobody_carries_things_under_it() {
+        let mut state = home();
+        state.foragers[0].nature.work_per_mille.0 = 1_000;
+        roof(&mut state, 1);
+        let whole = state.huts[0].leaves;
+        (state.sky.now.air, state.sky.now.fall) = (1_600, RAIN);
+        carry_in(&mut state, 0, 90);
+        assert_eq!(state.foragers[0].kept.wood_inside, Kg(30));
+        // Under half a cover half of it gets wet.
+        state.huts[0].leaves = Kg(whole.0 / 2);
+        hours(&mut state, RAIN, 20);
+        let kept = state.foragers[0].kept;
+        assert!((13_000..=17_000).contains(&kept.wet_wood), "{kept:?}");
+        state.huts[0].leaves = Kg::ZERO;
+        hours(&mut state, RAIN, 20);
+        let p = &state.foragers[0];
+        assert_eq!((p.kept.wet_wood, p.kept.wet_food), (30_000, 100_000));
+        assert!(p.skins.drying[0].wet > 0);
+        (
+            state.foragers[0].kept.wood_inside,
+            state.foragers[0].kept.food_inside,
+        ) = (Kg::ZERO, 0);
+        state.foragers[0].skins.inside = 0;
+        assert_eq!(bring_in(&state, 0), None);
     }
 
     #[test]

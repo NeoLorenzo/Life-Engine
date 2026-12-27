@@ -59,3 +59,31 @@
   seen as walks between the stack and the roof. Skins dry laced into hoops of withy that lean on a stick, no longer pegged to the
   ground. What is wet is darker. A person's page says what lies inside and what is wet.
 - A test that a wet night without a roof is less comfortable passes without this step too. It only guards what the wish for a roof rests on.
+
+### Wet beds and cold nights
+
+- **Soaked leaves count as missing leaves.** Whoever would sleep warmer on dry ones fetches them as they fetch any bedding, out of what the cold
+  costs them. When the bed is full, the soaked leaves are thrown out for the dry ones and go into the total of rotted leaves. Nothing new
+  decides it. Leaves thrown out are not drawn lying about: they are gone.
+- **The skins of a bed have a wetness of their own.** They are soaked by 1.7 mm, a tenth of what a bed of leaves holds, dry as much sooner, and
+  stay dry while their owner is at home under a roof, who pulls them in.
+- **Not built:** spreading leaves by the fire. It would dry them at most about twice as fast.
+- **Drying and the halved warmth are as they were.** Studies of soaked clothing find a loss of about 30%. No figure was found for leaves under a
+  sleeper, so a half remains an estimate.
+- **Whoever shivers at home in the dark does the warmest thing there.** Before, only a bed of half the usual cover or more was thought of at
+  night. Whoever had less sat up on it, which counts as away from the fire, until they froze. Now they lie down close to the fire, on what bed
+  they have and beside the others there, and keep it fed. Lying there used to be warm without burning any wood; it no longer is.
+- **Rain keeps nobody who shivers from their own fire and bed.** Six people in the first sample froze sitting out of the rain next to 13 to 15 kg
+  of wood. That was a fault of this step.
+- **A bare frame is no roof.** The pictures showed wood carried in, and people sitting out of the rain, under poles without a leaf, and what lay
+  there stayed dry. Now a shelter counts as a way out of the rain, and as a place to carry things to, once it keeps off two thirds of it, as much
+  as the trunk of a tree in leaf. What lies inside gets wet by as much of the cover as is missing, as the bed did already.
+- **Deaths in 72 valleys**, 2 km, 20 founders, 40 days of an 8-day year: 811 without staying dry, 954 with it, 942 with the wet beds mended, 607
+  with the cold nights mended too, 705 once the slower inventions were joined, and 711 with bare frames no longer taken for roofs. So the soaked beds killed mainly by pushing a bed under the
+  half that was asked for at night. A year of 8 days makes a soaked bed last half a year, which overstates it.
+- **Deaths of cold in eight valleys over two years** (`--example inventions`): 28, against 89 with the slower inventions alone and 29 before
+  them. 17 of the 28 were in seed 7. Before the last change it was 18 there, all of them starving.
+- **Open:**
+  - Nearly all who still freeze have no wood left. Some of them are well fed, and could have fetched wood by day before the fire ran out.
+  - A group's fire is still taken to be out of a downpour when one of them has a frame, bare or not.
+  - Two people in seed 20260813 froze on day 11 at about 20 degrees, naked and soaked in the rain, with a fire and wood. That looks too harsh.

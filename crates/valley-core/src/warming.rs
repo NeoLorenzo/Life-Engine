@@ -15,6 +15,7 @@ use crate::huts::hut_over;
 use crate::kin::can_walk;
 use crate::leaves::bed_share;
 use crate::nature::trait_factor;
+use crate::staying_dry::dry_roof;
 use crate::tasks::{ActionReason, TaskKind};
 use crate::units::{Kg, Minute};
 
@@ -112,7 +113,7 @@ pub(crate) fn feel_of(state: &ValleyState, id: usize, minute: Minute) -> Feel {
         bitter: person.heat.open > at_work,
         pouring: rain >= DOWNPOUR,
         tree: leaf_shelter(state, person.position, minute),
-        roof: hut_over(state, id).is_some(),
+        roof: dry_roof(state, id).is_some(),
         fire,
         bed: bed_share(state, id) >= COVERS,
         warmer_at_work: at_hearth(person)

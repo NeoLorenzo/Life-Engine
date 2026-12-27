@@ -81,7 +81,8 @@ pub fn draw_inside(
 
         // The roof is low at the back of all but a house.
         let wood = seat(&wide, if house { -0.6 } else { -0.05 }) * Mat4::from_rotation_y(PI * 0.5);
-        let widest = ((wide.half.x / FIREWOOD_R) as usize).clamp(3, 14);
+        // A little room is left between it and the bed.
+        let widest = ((wide.half.x * 0.85 / FIREWOOD_R) as usize).clamp(3, 14);
         draw_stack(wood, all.wood_kg, widest, hut, all.wet_wood, put);
         let top = stack(all.wood_kg, widest)
             .last()

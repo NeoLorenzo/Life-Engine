@@ -27,7 +27,7 @@ use valley_core::places::CropClass;
 use valley_core::routes::NavMap;
 use valley_core::skills::knows;
 use valley_core::sleep;
-use valley_core::staying_dry::guest_in;
+use valley_core::staying_dry::{dry_roof, guest_in};
 use valley_core::stores::store_kcal;
 use valley_core::tasks::{ActionReason, RoutePath, TaskKind, load_kg, load_of, position_at_map};
 use valley_core::terrain::{DIRT, STONE, Terrain};
@@ -1059,7 +1059,7 @@ pub fn extract_live_snapshot(
                 let in_the_dry = p.task.as_ref().is_some_and(|t| {
                     t.reason == ActionReason::OutOfTheRain && t.kind == TaskKind::Rest
                 });
-                hut_over(state, p.id).filter(|_| in_the_dry && p.position == p.hearth)
+                dry_roof(state, p.id).filter(|_| in_the_dry && p.position == p.hearth)
             }),
             brings_in: p
                 .task

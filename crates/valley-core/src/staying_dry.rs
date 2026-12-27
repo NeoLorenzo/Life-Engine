@@ -8,9 +8,9 @@ use crate::evenings::{company_at, welcome};
 use crate::forager::{TaskChoice, at_hearth};
 use crate::geometry::distance;
 use crate::heat::{SKIN_ML, leaf_shelter, wetting_by_the_fire};
-use crate::huts::hut_over;
+use crate::huts::{Hut, hut_over};
 use crate::kin::{can_walk, carrier_of};
-use crate::leaves::bed_share;
+use crate::leaves::{bed_share, cover_of};
 use crate::nature::trait_factor;
 use crate::tasks::{ActionReason, TaskKind};
 use crate::units::{Minute, PointCm};
@@ -19,6 +19,17 @@ use crate::warming::COVERS;
 
 /// How many can sit where one sleeps. An estimate.
 const SIT_FOR_A_SLEEPER: usize = 2;
+
+/// Whether `hut` keeps off as much rain as the trunk of a tree in leaf does. A frame that is still bare
+/// is no roof.
+fn keeps_dry(state: &ValleyState, hut: &Hut) -> bool {
+    cover_of(&state.config, hut).0 >= 667
+}
+
+/// The shelter that `id` has over them at home, if it keeps them dry.
+pub fn dry_roof(state: &ValleyState, id: usize) -> Option<usize> {
+    hut_over(state, id).filter(|&hut| keeps_dry(state, &state.huts[hut]))
+}
 
 /// Somewhere to get out of the rain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +82,7 @@ fn let_in(state: &ValleyState, id: usize, minute: Minute) -> Option<usize> {
     }
     let near = |at| distance(at, person.position) <= state.config.earshot_cm;
     let mut huts: Vec<_> = (state.huts.iter())
-        .filter(|hut| hut.sleeps > 0 && near(hut.hearth))
+        .filter(|hut| hut.sleeps > 0 && near(hut.hearth) && keeps_dry(state, hut))
         .filter(|hut| {
             let lives = |p: &&Forager| p.alive && p.hut_id == Some(hut.id);
             let there: Vec<usize> = (state.foragers.iter())
@@ -130,10 +141,10 @@ pub(crate) fn refuge_of(state: &ValleyState, id: usize, minute: Minute) -> Optio
         hut: guest_in(state, id),
     };
     if !can_walk(&state.config, person) {
-        let roof = at_hearth(person) && hut_over(state, id).is_some();
+        let roof = at_hearth(person) && dry_roof(state, id).is_some();
         return (roof || here.hut.is_some()).then_some(here);
     }
-    if hut_over(state, id).is_some() {
+    if dry_roof(state, id).is_some() {
         return Some(Refuge {
             at: person.hearth,
             hut: None,

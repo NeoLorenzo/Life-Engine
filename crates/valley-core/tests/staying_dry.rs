@@ -89,6 +89,31 @@ fn people_sit_out_on_a_dry_evening_and_go_under_their_roof_on_a_wet_one() {
 }
 
 #[test]
+fn nobody_goes_out_of_the_rain_under_a_frame_without_leaves() {
+    let mut s = camp(4, evening_with(900, 9_999));
+    // No tree in leaf to sit under either.
+    s.config.leaf_season.start_per_mille.0 = 0;
+    s.config.leaf_season.end_per_mille.0 = 1;
+    let hut = give_shelter(&mut s, 0, 4);
+    // Nobody covers it during the day.
+    for p in &mut s.foragers {
+        forget(p, Skill::LeanTo);
+    }
+    until_dusk(&mut s);
+    s.totals.rotted_leaves += i64::from(s.huts[hut].leaves.0);
+    s.huts[hut].leaves.0 = 0;
+    let mut dry = 0;
+    for _ in 0..24 {
+        run(&mut s, 10);
+        books_balance(&s);
+        dry += (s.foragers.iter().filter_map(|p| p.task.as_ref()))
+            .filter(|t| t.reason == ActionReason::OutOfTheRain)
+            .count();
+    }
+    assert_eq!((s.huts[hut].leaves.0, dry), (0, 0));
+}
+
+#[test]
 fn whoever_has_no_roof_is_let_in_by_a_friend_and_not_by_one_who_bears_a_grudge() {
     let day = evening_with(900, 9_999);
     let went_in = |friends: bool| {

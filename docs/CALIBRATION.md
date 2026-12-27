@@ -1850,7 +1850,9 @@ Constants in `staying_dry.rs` and `damp.rs`. Only two of them lean on something 
 | Drying beside a lit fire | twice as fast | Estimate |
 | Rain that soaks a pile of sticks | 6 mm | Estimate |
 | Rain that wets a heap of nuts | 5 mm | Estimate |
-| Warmth a soaked bed keeps | half | Estimate |
+| Warmth a soaked bed keeps | half | Estimate. Insulation soaked through loses 30% in clothing on a manikin (15 to over 30% in liferafts; an old army report has 3.36 clo falling to 2.26) [191]; whether they count the heat that drying takes was not checked. No figure for leaves under a sleeper was found |
+| Drying of a soaked bed | 17 mm at 0.09 mm an hour at 10 degrees, twice that by a fire: eight days, or four | The rate is the estimate above. By the fire it takes about 0.2 kg of water an hour out of 20 kg, a small part of what a fire of 1 kg of wood an hour gives off |
+| Rain that soaks the skins of a bed | 1.7 mm | Estimate: ten soft skins weigh 1 kg against the 10 kg of leaves they do the work of, and hold as much for their weight. They dry in under a day |
 | Wet wood that goes into boiling off its own water | half | Estimate. By the heat of evaporation alone it would be about 15% at equal weights of wood and water; the rest is smoke and wood that will not catch |
 | Drying that an hour of rain costs a skin | 2 hours | Estimate: that hour, and the one that dries it again |
 | Rain below which things dry | 0.1 mm an hour | Estimate |
@@ -1861,6 +1863,8 @@ Constants in `staying_dry.rs` and `damp.rs`. Only two of them lean on something 
 Measured on seeds 1 to 4 for eight days, person-minutes sat by the fire in rain of 0.5 mm an hour or more: 0 / 0 / 0 / 3,290 before and
 0 / 0 / 0 / 50 after. In rain of 0.1 to 0.5 mm: 0 / 11,740 / 0 / 0 before and 0 / 12,540 / 0 / 0 after, as the fire dries people as fast as
 that wets them. One wet spell in one valley is little to go by.
+
+191. Studies of wet clothing on thermal manikins, read as search summaries only. https://www.sciencedirect.com/science/article/abs/pii/S0360132324011417, https://www.researchgate.net/publication/267605180, https://apps.dtic.mil/sti/tr/pdf/AD0099563.pdf
 
 ## How rarely things are found, 2026-12-26
 
