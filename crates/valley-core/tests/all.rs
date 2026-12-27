@@ -28,6 +28,7 @@ mod homes;
 mod household;
 mod hunting;
 mod influence;
+mod inventions;
 mod leaves;
 mod left_shelters;
 mod mushrooms;

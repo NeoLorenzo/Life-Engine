@@ -55,7 +55,7 @@ const SETTINGS: &[(&str, Clock)] = &[
     ("founder_wood_hours", Learning),
     ("founder_craft_hours", Learning),
     ("skill_rules", Learning),
-    ("trap_idea_per_mille", Learning),
+    ("trap_idea_per_million", Learning),
     ("shelter_seen_per_mille", Learning),
     ("welcome_minutes", Day),
     // Each of their own settings has a line in a list of its own.

@@ -390,7 +390,7 @@ pub fn notice_signs(
             });
             if !state.foragers[id].knows(Skill::Traps) {
                 let nature = &state.foragers[id].nature;
-                let chance = i64::from(state.config.trap_idea_per_mille.0)
+                let chance = i64::from(state.config.trap_idea_per_million)
                     * i64::from(nature.openness_invent.0);
                 let chance = in_a_day(&state.config, chance);
                 let mut rng = RngStream::for_substream(
@@ -400,7 +400,7 @@ pub fn notice_signs(
                         forager_id: id as u32,
                     },
                 );
-                if rng.chance_in(chance.max(0) as u64, 1_000_000) {
+                if rng.chance_in(chance.max(0) as u64, 1_000_000_000) {
                     learn(state, id, Skill::Traps, How::Invented, None, minute, events);
                 }
             }

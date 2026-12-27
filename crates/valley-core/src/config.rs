@@ -438,7 +438,7 @@ pub struct ValleyConfig {
     pub trap_stands_days: i32,
     /// How often somebody who finds the run of a hare hits on the idea of a trap, in a year of 365 days.
     /// Ideas come more readily in a short year, as skill does: see `crate::year`.
-    pub trap_idea_per_mille: PerMille,
+    pub trap_idea_per_million: i32,
     /// How often someone who walks past a closed shelter sees how it is made, by the same rule.
     pub shelter_seen_per_mille: PerMille,
     // Spears & hunting
@@ -1017,7 +1017,7 @@ impl Default for ValleyConfig {
             trap_build_minutes: Minute(6),
             trap_reset_minutes: Minute(2),
             trap_stands_days: 30,
-            trap_idea_per_mille: PerMille(20),
+            trap_idea_per_million: 150,
             shelter_seen_per_mille: PerMille(100),
             pole_minutes: Minute(15),
             spear_minutes: Minute(60),
@@ -2813,7 +2813,12 @@ impl ValleyConfig {
                 5_000,
             ),
             ("trap_wood", self.trap_wood.0, 5, 60),
-            ("trap_idea_per_mille", self.trap_idea_per_mille.0, 0, 1_000),
+            (
+                "trap_idea_per_million",
+                self.trap_idea_per_million,
+                0,
+                1_000_000,
+            ),
             ("pole_minutes", self.pole_minutes.0 as i32, 5, 240),
             ("spear_minutes", self.spear_minutes.0 as i32, 10, 1_440),
             ("stave_minutes", self.stave_minutes.0 as i32, 5, 480),
