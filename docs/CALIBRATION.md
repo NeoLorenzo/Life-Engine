@@ -1639,9 +1639,9 @@ night counts what the fire burns until dark as well as until dawn, by the fire's
 died). By day, whoever had too little wood for the night mostly "feared no frost": naked at 0 °C they could just live by shivering, at
 up to 250 kcal an hour for some 15 hours, and so they fished on for hours, though an armful of sticks takes 10 to 20 minutes.
 Now they weigh the two. By the heat formula a fire saves a naked sleeper of 60 kg about 80 kcal an hour and one in a whole bed 40,
-in frost as at 10 °C. No new number. Camp fires in that frost burn about 90% of the time (45 to 75% in the worst weeks before), about 13
-instead of 38 and 20 instead of 34 froze that winter, and 15 and 5 lived through it instead of 0 and 1. The others mostly starved: that autumn had
-a tenth to a quarter of the nuts of the one before.
+in frost as at 10 °C. No new number. Camp fires in that frost burn about 90% of the time (45 to 75% in the worst weeks before), 14
+instead of 39 and 20 instead of 34 froze that winter, and 15 and 5 lived through it instead of 0 and 1. The others mostly starved: the
+stores that autumn held 28 and 11% of what they had the year before.
 
 *A cape was put off for weeks; mended after these counts*, not counted again. Read from the code: with a deer hide it takes five hours
 at home, four to scrape it and one to cut it, but by day it came after nearly everything, and in the evening whoever shivered and had
