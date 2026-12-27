@@ -379,13 +379,9 @@ pub struct ValleyConfig {
     // Hydrology & fish
     pub river_catchment_m2: i32,
     pub river_depth_cm: Cm,
-    /// Deepest water a child who can wade goes into.
-    pub wade_child_depth_cm: Cm,
-    /// Deepest water a grown-up wades, with a load or without.
-    pub wade_depth_cm: Cm,
-    /// Time a metre takes through water up to `wade_child_depth_cm`, in percent of hard flat ground.
+    /// Time a metre takes through water up to 50 cm deep, in percent of hard flat ground.
     pub wade_shallow_percent: i32,
-    /// The same through deeper water, up to `wade_depth_cm`.
+    /// The same through deeper water.
     pub wade_deep_percent: i32,
     /// How far a walker's middle keeps from the middle of a standing tree.
     pub trunk_clearance_cm: Cm,
@@ -986,8 +982,6 @@ impl Default for ValleyConfig {
 
             river_catchment_m2: 250_000,
             river_depth_cm: Cm(50),
-            wade_child_depth_cm: Cm(50),
-            wade_depth_cm: Cm(100),
             wade_shallow_percent: 200,
             wade_deep_percent: 230,
             trunk_clearance_cm: Cm(60),
@@ -3191,12 +3185,6 @@ impl ValleyConfig {
         }
         if !(0..=150).contains(&self.trunk_clearance_cm.0) {
             errors.push("trunk_clearance_cm must be from 0 to 150".to_string());
-        }
-        if self.wade_child_depth_cm < Cm(0) || self.wade_depth_cm < self.wade_child_depth_cm {
-            errors.push(
-                "wading depths must be non-negative, a child's no more than a grown-up's"
-                    .to_string(),
-            );
         }
         if self.river_catchment_m2 <= 0
             || self.river_depth_cm <= Cm(0)

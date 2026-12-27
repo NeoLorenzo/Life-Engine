@@ -108,7 +108,7 @@ use crate::vessels::{
     dip, drank, fill, fills_first, note_errand, pass_on_bucket, peel_birch, set_down, take_along,
 };
 use crate::view::PlaceKind;
-use crate::wading::{in_water, nearest_shore, wades};
+use crate::wading::{CLOSED, in_water, nearest_shore, wades};
 use crate::warming::fire_drowns;
 use crate::ways::remember_walk;
 use crate::weapons::{
@@ -331,12 +331,9 @@ fn ashore(state: &ValleyState, id: usize) -> Option<TaskChoice> {
     if !can_walk(&state.config, person) || !in_water(&state.nav, person.position) {
         return None;
     }
-    let shore = nearest_shore(
-        &state.nav,
-        &person.memory.knowledge,
-        wades(&person.nature),
-        person.position,
-    )?;
+    let (nav, known) = (&state.nav, &person.memory.knowledge);
+    let shore = nearest_shore(nav, known, wades(&person.nature), person.position)
+        .or_else(|| nearest_shore(nav, known, CLOSED, person.position))?;
     Some(TaskChoice::walk_to(shore, ActionReason::WadingAshore))
 }
 
