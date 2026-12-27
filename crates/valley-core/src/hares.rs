@@ -869,8 +869,18 @@ impl Hare {
         gap(low.x, high.x, place.x).max(gap(low.y, high.y, place.y)) <= reach
     }
 
+    /// Which part of its round it is on at a hundredth of a second: a flight still to come has not
+    /// taken it further yet.
+    fn phase_at(&self, cs: i64) -> u8 {
+        match &self.flight {
+            Some(f) if cs < f.cs => f.old_phase,
+            _ => self.phase,
+        }
+    }
+
     /// Runs off at a hundredth of a second to the next spot of its round, and goes on from there.
     fn flee(&mut self, land: &HareLand, cs: i64, from: PointCm, step: i64) {
+        self.phase = self.phase_at(cs);
         self.flight = Some(Flight {
             cs,
             from,
@@ -890,7 +900,7 @@ impl Hare {
         (pose, step): (Pose, i64),
         round: [u16; ROUND],
     ) {
-        let here = self.spot(self.phase, step);
+        let here = self.spot(self.phase_at(minute.0 * 6_000), step);
         self.round = round;
         self.phase = (-step).rem_euclid(ROUND as i64) as u8;
         self.flight = Some(Flight {
@@ -905,6 +915,7 @@ impl Hare {
 
     /// Leaves the spot it is at to go out of the valley at `edge`.
     fn leave(&mut self, land: &HareLand, minute: Minute, (pose, step): (Pose, i64), edge: PointCm) {
+        self.phase = self.phase_at(minute.0 * 6_000);
         self.flight = Some(Flight {
             cs: minute.0 * 6_000,
             from: pose.point,
@@ -1752,6 +1763,27 @@ pub fn hares_at_midnight(state: &mut ValleyState, minute: Minute) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A hare that is about to run from somebody runs from where it is when a noise startles it first.
+    #[test]
+    fn a_hare_startled_before_it_would_have_run_stays_where_it_was() {
+        let mut state = crate::engine::create_valley(ValleyConfig::default()).unwrap();
+        let config = state.config.clone();
+        let ids: Vec<u32> = state.hares.list.iter().map(|h| h.id).collect();
+        let cs = 12 * 60 * 6_000;
+        let at = |state: &ValleyState, id: u32, cs: i64| {
+            let hare = state.hares.get(id).unwrap();
+            state.hares.pose_cs(&config, hare, cs).point
+        };
+        for id in ids {
+            let (before, soon) = (at(&state, id, cs), at(&state, id, cs + 100));
+            state.hares.startle(&config, id, cs + 12_000);
+            state.hares.startle(&config, id, cs + 24);
+            assert_eq!(at(&state, id, cs), before, "hare {id}");
+            let ran = distance(at(&state, id, cs + 100), soon).0;
+            assert!(ran < 1_500, "hare {id} is {ran} cm off within a second");
+        }
+    }
+
     /// The quick look round misses no hare, not even one that has just been put to flight.
     #[test]
     fn the_hares_near_a_place_are_all_found() {
