@@ -1,17 +1,18 @@
 //! Nobody walks to and fro between two errands without getting anything: what made them set out
 //! still holds when they arrive.
 
-use crate::common::{give_shelter, people, run, spring};
+use crate::common::{give_shelter, people, rebalance, run, spring, teach};
 use valley_core::calendar::year_start_minute;
 use valley_core::camp_care::{CampGround, GROUND_DM2};
 use valley_core::cord::Gear;
 use valley_core::engine::{ValleyEvent, ValleyState};
+use valley_core::food::{FoodKind, FoodLot};
 use valley_core::geometry::distance;
 use valley_core::lore::{Lore, Skill, SkillSet};
 use valley_core::perception::Checked;
 use valley_core::tasks::{ActionReason, TaskKind};
 use valley_core::traps::Trap;
-use valley_core::units::{Cm, Kg, MINUTES_PER_DAY, Minute, PointCm};
+use valley_core::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, PointCm};
 use valley_core::view::PlaceKind;
 
 /// What person 0 did in the next `minutes`, one thing after the other.
@@ -176,4 +177,45 @@ fn whoever_goes_home_to_mend_their_shelter_still_wants_to_when_they_get_there() 
         assert_eq!(turned.count(), 0, "{worn} kg of poles broken: {did:?}");
     }
     assert!(went > 0, "nobody went home to mend");
+}
+
+/// Someone at home in camp with `kcal` of raw deer in their hands and no wood of their own. Whether they
+/// keep away from the four others at the fire, and whether it has wood.
+fn with_a_deer(kcal: i32, quiet: bool, fire: bool) -> ValleyState {
+    let mut s = people(5, spring(), true);
+    give_shelter(&mut s, 0, 1);
+    teach(&mut s.foragers[0], Skill::Hunting);
+    let hearth = s.foragers[0].hearth;
+    s.totals.initial_wood -= taken_by_them(&mut s, PlaceKind::WoodStand, hearth, 10_000);
+    let pile = Kg(if fire { 200 } else { 0 });
+    s.totals.initial_wood += i64::from(pile.0 - s.groups[0].fire_wood.0 - s.foragers[0].wood.0);
+    s.groups[0].fire_wood = pile;
+    s.groups[0].fire_lit = fire;
+    let now = s.minute;
+    let p = &mut s.foragers[0];
+    p.wood = Kg::ZERO;
+    p.stacked = Kg::ZERO;
+    p.nature.traits.extraversion = if quiet { -3_000 } else { 0 };
+    p.carried = vec![FoodLot::new(FoodKind::Venison, Kcal(kcal), now)];
+    rebalance(&mut s);
+    s
+}
+
+#[test]
+fn whoever_goes_for_wood_with_meat_to_cook_is_not_sent_home_with_the_meat() {
+    let mut went = 0;
+    for kcal in [2_000, 10_000, 35_000] {
+        for (quiet, fire) in [(true, true), (true, false), (false, true), (false, false)] {
+            let did = done(&mut with_a_deer(kcal, quiet, fire), 240);
+            for why in [ActionReason::Gathering, ActionReason::FetchingWoodToCook] {
+                went += did.iter().filter(|d| **d == (TaskKind::Walk, why)).count();
+                // At their own fire they may still see the others leave it, and cook.
+                let turned = for_nothing(&did, why, &[ActionReason::Cooking]);
+                assert_eq!(turned, 0, "{kcal}, {quiet}, {fire}: {did:?}");
+            }
+            let cooked = did.iter().any(|d| d.1 == ActionReason::Cooking);
+            assert!(cooked, "{kcal}, {quiet}, {fire}: {did:?}");
+        }
+    }
+    assert!(went > 0, "nobody went for wood");
 }

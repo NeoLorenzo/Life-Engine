@@ -54,6 +54,17 @@ Counted with `examples/turning_back.rs`, 25 days on seeds 1 to 4: minutes walked
 
 As many people are alive after 25 days as before (40, 40, 39, 40), with stores of 5.5, 5.2, 7.3 and 4.5 million kcal.
 
-What is left is mostly hunters who follow deer that move, which is as it should be. One case is not: in seed 4 on day 13 person 3 went for firewood with their hands full of raw meat and was sent home with it 107 times, 392 minutes in all. It was not changed.
+Then wading, swimming, staying dry and slower inventions were joined in, and three more faults were mended:
 
-Another fault came to light and is still open. In the valley of `eight_canonical_founders_survive_thirty_days_with_conservation_invariants` persons 0 and 1 now become a couple on day 28. Person 1 moves to person 0's hearth, where the shelter has room for one, sits beside it in the rain all evening and freezes to death at 21:00, with three neighbours' shelters and their own old one close by. That test fails until it is mended.
+- **Meat from a deer.** In seed 4 on day 13 person 3 went for firewood with raw meat in their hands and was sent home with it 107 times. Whoever held deer meat away from home had to take it home, even if it came from there. Now that holds only until they have been home with it.
+- **Two camps with their fires on one spot.** In seed 3 persons 14 and 28 went to the fire of their camp in the evening, took it for that of the other camp when they got there, and went home, 530 times. Now they look for their own first.
+- **New couples.** In the valley of `eight_canonical_founders_survive_thirty_days_with_conservation_invariants` person 1 moved to the hearth of person 0, where the shelter had room for one, and froze to death beside it. Now a couple lives where there is a place for both. If there is none, each keeps their own roof until one of them has made room. Whoever has no roof moves in at once.
+
+| Seed | 1 | 2 | 3 | 4 | All |
+|---|---|---|---|---|---|
+| Joined, with the couples mended | 1,972 | 1,073 | 2,399 | 2,764 | 8,208 |
+| With all three | 1,972 | 1,073 | 1,306 | 2,764 | 7,115 |
+
+After 25 days 40, 40, 39 and 40 people are alive, with stores of 5.0, 5.2, 6.9 and 5.3 million kcal.
+
+One case is still open: in seed 1 on day 13 person 37 went to and fro 266 times between wood and a nut tree, 534 minutes in all. At the tree, digging roots nearby looks a little better than the nuts, but it takes a fire, so they go for wood; at the wood the nuts look better. The time for the wood is not counted against the roots.

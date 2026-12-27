@@ -287,3 +287,50 @@ fn in_a_whole_valley_only_what_happened_is_told_by_those_who_know_it() {
             .is_none_or(|t| !going(t.reason) || t.kind == TaskKind::Walk)
     }));
 }
+
+/// Two camps can have their fires on one spot.
+#[test]
+fn friends_sit_down_at_the_fire_of_their_camp_though_another_camp_has_its_own_there() {
+    let mut s = camp(5);
+    // The first camp is that of 3 and 4, whom the others do not know.
+    let mut other = s.groups[0].clone();
+    other.id = 1;
+    for (group, ids) in [(&mut s.groups[0], 3..5), (&mut other, 0..3)] {
+        group.hearth_slots = group.hearth_slots[ids.clone()].to_vec();
+        group.given = group.given[ids.clone()].to_vec();
+        group.members = ids.collect();
+        group.fire_wood = Kg(100);
+    }
+    let fire = other.flag;
+    s.groups.push(other);
+    for p in &mut s.foragers {
+        p.group_id = Some(usize::from(p.id < 3));
+        p.memory.known_flags = vec![0, 1];
+        for stranger in (0..5).filter(|o| (o / 3) != (p.id / 3)) {
+            p.ties.remove(&stranger);
+        }
+    }
+    until_dusk(&mut s);
+    for camp in &mut s.groups {
+        camp.fire_lit = true;
+    }
+    for p in &mut s.foragers[..3] {
+        p.nature.traits.extraversion = 2_000;
+    }
+    let went = |e: &ValleyEvent| match e {
+        ValleyEvent::TaskStart(e) => {
+            e.forager_id < 3 && e.task.reason == ActionReason::GoingToTheFire
+        }
+        _ => false,
+    };
+    let (mut times, mut sat) = (0, 0);
+    for _ in 0..180 {
+        times += run(&mut s, 1).iter().filter(|e| went(e)).count();
+        sat = sat.max(sitting_at(&s, fire).iter().filter(|&&id| id < 3).count());
+    }
+    assert_eq!(
+        (times, sat),
+        (3, 3),
+        "times they went, and how many sat there"
+    );
+}

@@ -2272,6 +2272,7 @@ fn wake_up(
         tell_of_deer(state, id, minute, &mut events);
         let hunting = &mut state.foragers[id].hunting;
         hunting.kept = hunting.kept.plus(std::mem::take(&mut hunting.bag));
+        hunting.brings_meat = false;
         take_back(&mut state.foragers[id]);
         put_by(state, id, minute, &mut events);
         set_down(state, id, minute);

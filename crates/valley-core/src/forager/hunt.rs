@@ -87,9 +87,11 @@ pub(super) fn going_on(
         GearStep::Do(step) => Some(*step),
         GearStep::Cannot => None,
     };
-    // A load of meat goes home before anything else.
+    // A load of meat goes home before anything else. Once it is there, they may go out for the wood
+    // or the stone it takes.
     let room = crate::carcass::meat_room(view.config, person);
-    let meat = person.carried.iter().any(|l| l.food == FoodKind::Venison);
+    let meat =
+        person.hunting.brings_meat && person.carried.iter().any(|l| l.food == FoodKind::Venison);
     if let Some(c) = hunt.carcass
         && distance(c.at, here).0 <= 100
         && room > 0

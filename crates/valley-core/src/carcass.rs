@@ -12,7 +12,7 @@ use crate::forager::load_of_forager;
 use crate::geometry::distance;
 use crate::hunting::Way;
 use crate::shots::Missile;
-use crate::tasks::load_kg;
+use crate::tasks::{TaskKind, load_kg};
 use crate::units::{Kcal, Minute, PointCm};
 
 /// Live weight of a grown animal in kg, males and then females, and the share of it that is meat
@@ -281,6 +281,7 @@ pub(crate) fn cut_up(state: &mut ValleyState, id: usize, minutes: i64) -> i64 {
     let person = &mut state.foragers[id];
     person.hunting.bag = person.hunting.bag.plus(bag);
     if kcal > 0 {
+        person.hunting.brings_meat = true;
         person.carried = add_lots(&person.carried, &[meat]);
         state.totals.venison_kcal += kcal;
         state.totals.gathered_kcal += kcal;
@@ -332,6 +333,13 @@ pub(crate) fn faults(state: &ValleyState) -> Vec<String> {
             .for_each(|(a, b)| *a += b);
     }
     for p in &state.foragers {
+        let cooks = p.task.as_ref().is_some_and(|t| t.kind == TaskKind::Cook);
+        if p.hunting.brings_meat && cooks {
+            faults.push(format!(
+                "person {} cooks and has yet to bring meat home",
+                p.id
+            ));
+        }
         let all = p.hunting.bag.plus(p.hunting.kept).all();
         owned.iter_mut().zip(all).for_each(|(a, b)| *a += b);
         owned[0] += i64::from(p.clothes.clean_hides + p.clothes.soft_hides);

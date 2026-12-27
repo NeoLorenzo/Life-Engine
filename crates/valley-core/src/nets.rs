@@ -879,6 +879,7 @@ mod tests {
         state.sets.list.push(WaterSet {
             id: 0,
             owner: 1,
+            maker: 1,
             kind: SetKind::Nooses,
             at,
             body_id,
