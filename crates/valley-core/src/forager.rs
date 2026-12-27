@@ -2762,8 +2762,8 @@ fn food_goal_body(
 
     let full_berries = person.skills.forage_rate;
     let full_nuts = person.finds_fallen(unshelled_per_hour(view.config, person.skills.nut_rate));
-    // Acorns are work for the winter.
-    let full_acorns = if for_store {
+    // Nobody takes bitter acorns from a stranger.
+    let full_acorns = if for_store || !to_pay {
         acorn_rate(view.config, person)
     } else {
         0

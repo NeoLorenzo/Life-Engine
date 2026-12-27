@@ -233,6 +233,24 @@ fn who_knows_how_puts_acorns_by_for_the_winter() {
     );
 }
 
+/// Nothing hangs on the bushes, and acorns lie under every oak.
+#[test]
+fn the_hungry_who_know_how_live_on_acorns_too() {
+    let mut start = in_october(&[Skill::Leaching]);
+    let p = &mut start.foragers[0];
+    p.energy_kcal = Kcal(p.nature.hungry_below_kcal.0 * 9 / 10);
+    p.hungry = true;
+    balance(&mut start);
+    let (mut gathered, mut eaten) = (false, false);
+    hours(start, 38, |s| {
+        let task = s.foragers[0].task.as_ref().map(|task| task.reason);
+        gathered |= task == Some(ActionReason::GatheringAcorns) && s.foragers[0].hungry;
+        eaten |= s.today.eaten.eaten_acorns_kcal > 0;
+    });
+    assert!(gathered, "nobody bent down for them");
+    assert!(eaten, "and ate none");
+}
+
 #[test]
 fn who_does_not_know_how_leaves_acorns_lying() {
     let mut start = in_october(&[]);
