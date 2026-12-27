@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
+use valley_core::bracken::bracken_of_a_clump;
 use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of};
 use valley_core::camp_care::is_care;
 use valley_core::clothes::{Garment, Making};
@@ -19,7 +20,7 @@ use valley_core::growth::{age_milli, age_years};
 use valley_core::hares::Hares;
 use valley_core::household::{day_need_kcal, members, share_kcal};
 use valley_core::huts::{Hut, Tier, hut_over, parts};
-use valley_core::leaves::{bed_parts, leaves_of_a_tree};
+use valley_core::leaves::{bed_owner, bed_parts, leaves_of_a_tree};
 use valley_core::lore::{Learned, Lore, Skill, first_found};
 use valley_core::mesh::{GROUND_AREA, GroundMesh, LAKE_AREA, RIVER_AREA, mesh_height, triangle_at};
 use valley_core::nature::Sex;
@@ -208,6 +209,8 @@ pub struct HutSnap {
     /// How much of it is covered with leaves, 0 to 1, and what a whole cover weighs.
     pub covered: f32,
     pub cover_kg: i32,
+    /// How much of what covers it is bracken, 0 to 1.
+    pub bracken: f32,
     /// Nobody lives there any more.
     pub abandoned: bool,
     pub wear: Wear,
@@ -911,11 +914,19 @@ fn finished_day(state: &ValleyState, d: &DaySummary, before: &MacroDay) -> Macro
     }
 }
 
-/// The tree someone picks leaves from: the nearest that has any, as in the engine's leaves.rs.
+/// The tree someone picks leaves from, or the clump of bracken they pull: the nearest that has any, as
+/// in the engine's leaves.rs.
 fn tree_picked(state: &ValleyState, p: &Forager) -> Option<usize> {
     let task = p.task.as_ref().filter(|t| t.kind == TaskKind::Leaves)?;
     let left = leaves_of_a_tree(&state.config, state.minute);
-    let trees = state.layout.places.plants_from(task.place_id?, p.position);
+    let places = &state.layout.places;
+    let place = task.place_id?;
+    let trees = places.plants_from(place, p.position);
+    if places.kind[place] == valley_core::view::PlaceKind::Bracken {
+        let uncut = bracken_of_a_clump(&state.config, state.minute);
+        let mut clumps = trees.into_iter();
+        return clumps.find(|&c| state.stocks.bracken_left(c, uncut) > 0);
+    }
     trees
         .into_iter()
         .find(|&t| state.stocks.tree(&state.config, t).leaves_left(left) > 0)
@@ -1177,6 +1188,7 @@ pub fn extract_live_snapshot(
             up,
             covered: h.leaves.0 as f32 / h.full_cover(&state.config).0.max(1) as f32,
             cover_kg: h.full_cover(&state.config).0,
+            bracken: h.bracken.0 as f32 / h.leaves.0.max(1) as f32,
             abandoned,
             wear: Wear::of(state, h, up),
             ruin: Ruin::of(state, h),
@@ -1396,8 +1408,10 @@ fn extract_followed_detail(
         wet_ml: p.wet_ml(),
         cold_kcal_per_hour: p.heat.extra,
         bed: {
-            let (leaves, skins) = bed_parts(state, p.id);
-            bed_name(leaves.0 > 0, skins.0 > 0)
+            let (litter, skins) = bed_parts(state, p.id);
+            let bed = &state.foragers[bed_owner(state, p.id)].bed;
+            let ferns = litter.0 > 0 && bed.bracken.0 > 0;
+            bed_name(litter.0 > 0 && bed.bracken < bed.leaves, ferns, skins.0 > 0)
         },
         load_kg: cur_load_kg,
         load_cap_kg: p.nature.load_capacity_kg.0.max(1),
@@ -1475,8 +1489,8 @@ pub fn task_label(task: Option<TaskKind>) -> &'static str {
         Some(TaskKind::Hang) => "Hanging food to dry",
         Some(TaskKind::Trap) => "Working on a trap",
         Some(TaskKind::Skins) => "Working on a skin",
-        Some(TaskKind::Leaves) => "Picking leaves",
-        Some(TaskKind::Lay) => "Laying leaves",
+        Some(TaskKind::Leaves) => "Gathering bedding",
+        Some(TaskKind::Lay) => "Laying bedding",
         Some(TaskKind::Tidy) => "Tidying the camp",
         Some(TaskKind::Store) => "Storing nuts",
         Some(TaskKind::EatStore) => "Eating from store",
@@ -1681,16 +1695,16 @@ pub fn reason_label(reason: Option<ActionReason>) -> &'static str {
             Making::Sew(Garment::Shoes, _) => "Sewing shoes",
             Making::Sew(Garment::Tunic, _) => "Sewing a tunic",
         },
-        Some(ActionReason::GatheringLeaves) => "Picking leaves for a bed or a shelter",
-        Some(ActionReason::TakingLeavesHome) => "Taking leaves home",
+        Some(ActionReason::GatheringLeaves) => "Gathering leaves or bracken for a bed or a shelter",
+        Some(ActionReason::TakingLeavesHome) => "Taking bedding home",
         Some(ActionReason::StackingWood) => "Stacking the wood lying about",
         Some(ActionReason::BringingThingsIn) => "Carrying things in out of the rain",
         Some(ActionReason::GoingToStackWood) => "Going to stack wood lying about",
         Some(ActionReason::ClearingTheCamp) => "Clearing the ground round the fire",
         Some(ActionReason::LayingALog) => "Laying a log to sit on by the fire",
         Some(ActionReason::GoingToCare) => "Going to look after the camp",
-        Some(ActionReason::MakingABed) => "Making a bed of leaves",
-        Some(ActionReason::CoveringTheHut) => "Covering the shelter with leaves",
+        Some(ActionReason::MakingABed) => "Making a bed",
+        Some(ActionReason::CoveringTheHut) => "Covering the shelter",
         Some(ActionReason::CuttingAPole) => "Cutting a pole for a spear",
         Some(ActionReason::MakingASpear) => "Making a spear",
         Some(ActionReason::GoingHomeToMakeASpear) => "Going home to make a spear",

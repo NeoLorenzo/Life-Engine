@@ -43,7 +43,7 @@ fn out_of(at: Mat4) -> Vec3 {
 pub fn whitens(thing: Thing, at: Mat4) -> bool {
     match thing {
         // Leaves are seen from both sides, so the ones laid from inside count too.
-        Thing::Tuft | Thing::Sheet => held(out_of(at).y.abs()) > 0.0,
+        Thing::Tuft | Thing::Thatch | Thing::Sheet => held(out_of(at).y.abs()) > 0.0,
         Thing::Firewood | Thing::Snow => true,
         _ => false,
     }
@@ -66,7 +66,7 @@ pub fn layer(
     fires: impl Iterator<Item = Vec2>,
 ) -> Option<Mat4> {
     let size = match thing {
-        Thing::Tuft => TUFT_M,
+        Thing::Tuft | Thing::Thatch => TUFT_M,
         Thing::Sheet => Vec2::ONE,
         _ => return None,
     };

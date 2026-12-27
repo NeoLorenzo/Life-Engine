@@ -351,6 +351,7 @@ fn in_the_way(
         PlantKind::Berry => (0.5, 0.7, 0.0, 0.7),
         PlantKind::Burdock => (0.8, 0.5, 0.0, 0.5),
         PlantKind::Reedmace => (2.0, 0.7, 0.0, 0.7),
+        PlantKind::Bracken => (1.2, 2.5, 0.0, 2.5),
         PlantKind::WoodPile | PlantKind::Stone | PlantKind::Acorns | PlantKind::Mushrooms => {
             return 0.0;
         }

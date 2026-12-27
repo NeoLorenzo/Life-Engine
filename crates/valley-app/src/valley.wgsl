@@ -22,6 +22,7 @@ struct SceneUniforms {
     air: vec4<f32>,            // x = degrees, y = wind (m/s), z = breaths to draw
     ice: array<vec4<f32>, 16>, // mm on each lake
     breath: array<vec4<f32>, 12>, // xyz = mouth, w = where in a breath
+    bracken: vec4<f32>,        // rgb, w = how far it has grown, and past 1 how far it has fallen
 };
 
 @group(0) @binding(0)
@@ -752,8 +753,10 @@ const STONE: f32 = 6.0;
 const BURDOCK: f32 = 7.0; // and reedmace, 8
 const ACORNS: f32 = 9.0;
 const MUSHROOMS: f32 = 10.0;
+const BRACKEN: f32 = 11.0;
 const HEAPS: f32 = 24.0; // of acorns under one oak
 const CAPS: f32 = 18.0; // mushrooms of a patch
+const STOOLS: f32 = 28.0; // of a clump of bracken
 const SIDE_M: f32 = 0.4;
 const LOGS: f32 = 3.0;
 const STICKS: f32 = 16.0;
@@ -841,16 +844,35 @@ fn ground_rise(in: ModelIn, plant: PlantIn) -> f32 {
     }
     let rise = dot(ground_slope(in, plant), in.pos.xz);
     if (look >= ACORNS) {
-        let each = select(HEAPS, CAPS, look == MUSHROOMS);
+        let each = select(select(HEAPS, CAPS, look == MUSHROOMS), STOOLS, look == BRACKEN);
         return rise + ground_point(plant, 4u + u32(nth / 0.45 * each));
     }
     return rise;
+}
+
+// Width and height of the fronds of bracken at this time of the year.
+fn bracken_size() -> vec2<f32> {
+    let grown = min(u.bracken.w, 1.0);
+    let fallen = max(u.bracken.w - 1.0, 0.0);
+    return vec2<f32>(mix(0.18, 1.0, grown) * mix(1.0, 1.12, fallen), max(grown, 0.02) * mix(1.0, 0.13, fallen));
+}
+
+// As `stool` in wild.rs.
+fn bracken_stool(nth: f32) -> vec3<f32> {
+    let k = f32((u32(nth / 0.45 * STOOLS) * 11u) % u32(STOOLS));
+    let a = k * 2.399963;
+    return vec3<f32>(cos(a), 0.0, sin(a)) * 2.3 * sqrt((k + 0.5) / STOOLS);
 }
 
 fn plant_world(in: ModelIn, plant: PlantIn) -> vec3<f32> {
     let s = sin(plant.place.w);
     let c = cos(plant.place.w);
     var l = in.pos * plant.shape.xyx;
+    if (floor(plant.shape.w) == BRACKEN) {
+        // Every stool grows by itself.
+        let foot = bracken_stool(fract(in.mat_kind));
+        l = (foot + (in.pos - foot) * bracken_size().xyx) * plant.shape.xyx;
+    }
     let stands = l.y;
     l.y = l.y + ground_rise(in, plant);
     let w = plant.place.xyz + vec3<f32>(c * l.x + s * l.z, l.y, c * l.z - s * l.x);
@@ -867,22 +889,29 @@ fn vs_plant(in: ModelIn, plant: PlantIn) -> ModelOut {
     let s = sin(plant.place.w);
     let c = cos(plant.place.w);
     let slope = ground_slope(in, plant) / plant.shape.x;
+    let look = floor(plant.shape.w);
     var n = in.normal / plant.shape.xyx;
+    if (look == BRACKEN) {
+        n = n / bracken_size().xyx;
+    }
     n = n - vec3<f32>(slope.x, 0.0, slope.y) * n.y;
     out.world_pos = plant_world(in, plant);
     out.clip_pos = u.view_proj * vec4<f32>(out.world_pos, 1.0);
     out.normal = normalize(vec3<f32>(c * n.x + s * n.z, n.y, c * n.z - s * n.x));
-    let look = floor(plant.shape.w);
     out.mat_kind = select(in.mat_kind, 0.0, in.mat_kind > 6.5);
     if (look >= BURDOCK) {
         out.mat_kind = floor(in.mat_kind);
     }
     out.foliage = 0.0;
     // Snow slides off the crowns when it thaws, and off what lies on the ground with the rest.
-    out.snowy = select(1.0, smoothstep(2.0, -0.5, u.air.x), in.pos.y > 1.0);
+    out.snowy = select(1.0, smoothstep(2.0, -0.5, u.air.x), in.pos.y > 1.0 && look != BRACKEN);
     var color = in.color;
     let tint = (plant.shape.w - look) / 0.9;
-    if (in.mat_kind > 2.5 && in.mat_kind < 3.5 && look >= FIRST_BUSH) {
+    if (look == BRACKEN) {
+        // Its leaflets are drawn one by one, so nothing is cut out of them.
+        color = color * u.bracken.xyz * (0.88 + 0.24 * tint);
+        out.foliage = 0.45;
+    } else if (in.mat_kind > 2.5 && in.mat_kind < 3.5 && look >= FIRST_BUSH) {
         color = color * u.bush_leaf[select(0u, 1u, look == BERRY)].xyz * (0.92 + 0.16 * tint);
         out.foliage = 1.0;
     } else if (in.mat_kind > 2.5 && in.mat_kind < 3.5) {

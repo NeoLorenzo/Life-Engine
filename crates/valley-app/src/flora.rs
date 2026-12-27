@@ -572,22 +572,6 @@ pub fn grass_tuft() -> ModelMeshData {
     m
 }
 
-pub fn fern() -> ModelMeshData {
-    let mut m = ModelMeshData::default();
-    push_tuft(
-        &mut m,
-        Tuft {
-            blades: 15,
-            height: 0.50,
-            spread: 0.72,
-            width: 0.085,
-            color: WHITE,
-            kind: LEAF,
-        },
-    );
-    m
-}
-
 /// A stump and the logs of the tree that stood on it.
 pub fn felled_tree() -> ModelMeshData {
     let mut m = ModelMeshData::default();

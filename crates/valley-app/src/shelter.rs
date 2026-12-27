@@ -1176,10 +1176,18 @@ pub fn draw_hut(
         let h = |k: usize| hash(hut.builder_id * 47 + i, k);
         let c = mix(LEAVES, [0.50, 0.38, 0.19], h(76));
         let c = shade(c, 0.80 + 0.36 * h(77));
-        put(Thing::Tuft, seat * m, c);
+        let (what, c) = if h(78) < hut.bracken {
+            (
+                Thing::Thatch,
+                shade([0.56, 0.39, 0.18], 0.80 + 0.36 * h(77)),
+            )
+        } else {
+            (Thing::Tuft, c)
+        };
+        put(what, seat * m, c);
         // The same leaves from inside.
         let inside = Mat4::from_rotation_y(PI) * Mat4::from_scale(Vec3::new(1.0, 1.0, 0.5));
-        put(Thing::Tuft, seat * m * inside, shade(c, 0.85));
+        put(what, seat * m * inside, shade(c, 0.85));
     }
 }
 

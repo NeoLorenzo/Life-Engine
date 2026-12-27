@@ -303,16 +303,9 @@ fn push_outside(out: &mut Vec<f32>, mesh: &GroundMesh, half_cm: f32, mean: f32) 
     }
 }
 
-/// Ground cover close to the camera's target. Nothing here may look like something people gather:
-/// sticks and stones are drawn only where the simulation has them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cover {
-    Grass,
-    Fern,
-}
-
+/// A tuft of grass close to the camera's target. Nothing here may look like something people gather:
+/// sticks, stones and ferns are drawn only where the simulation has them.
 pub struct CoverPlant {
-    pub kind: Cover,
     pub pos: Vec3,
     /// Rise of the ground per metre towards +X and +Z.
     pub slope: [f32; 2],
@@ -362,16 +355,16 @@ pub fn ground_cover(
             let ground = nav.ground.get(t).copied().unwrap_or(mesh.ground[t]);
             let lush = value_noise(p / 17.0, 31);
             let r = roll(4);
-            let kind = match ground {
-                STONE if r < 0.20 => Cover::Grass,
-                STONE => continue,
-                _ if r < 0.03 + 0.20 * smoothstep(0.5, 0.8, lush) => Cover::Fern,
-                _ if r < 0.45 + 0.4 * lush => Cover::Grass,
-                _ => continue,
+            let share = if ground == STONE {
+                0.20
+            } else {
+                0.45 + 0.4 * lush
             };
+            if r >= share {
+                continue;
+            }
             let fade = 1.0 - smoothstep(0.7, 1.0, far);
             out.push(CoverPlant {
-                kind,
                 pos: Vec3::new(p.x, surface.height(p.x, p.y), p.y),
                 slope: surface.slope(p.x, p.y, 0.2),
                 yaw: roll(5) * std::f32::consts::TAU,

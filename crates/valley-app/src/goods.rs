@@ -159,6 +159,9 @@ pub enum Thing {
     Hunt(HuntPart),
     Duck(DuckPart),
     Set(SetPart),
+    /// A quarter of the fronds on a bed of bracken, and a bunch of them on a hut.
+    Fronds(usize),
+    Thatch,
     /// Snow on a piece of a roof.
     Snow,
 }
@@ -169,7 +172,7 @@ const SET: usize = DUCK + DUCK_PARTS;
 const DUCK: usize = HUNT + HUNT_PARTS;
 const HUNT: usize = DEER + DEER_PARTS;
 const DEER: usize = NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + NUT_FILL_KG.len();
-const NETTLES: usize = 26;
+const NETTLES: usize = 31;
 
 impl Thing {
     pub fn slot(self) -> usize {
@@ -200,6 +203,8 @@ impl Thing {
             Self::DiggingStick => 23,
             Self::Bucket => 24,
             Self::Water => 25,
+            Self::Thatch => 26,
+            Self::Fronds(quarter) => 27 + quarter,
             Self::Nettles(more, dry) => NETTLES + more + if dry { BUNCHES } else { 0 },
             Self::Nuts(size) => NETTLES + 2 * BUNCHES + size,
             Self::NutFill(size) => NETTLES + 2 * BUNCHES + NUT_HEAP_KG.len() + size,
@@ -232,6 +237,8 @@ pub fn thing_meshes() -> Vec<ModelMeshData> {
     out.extend([meat_mesh(), skin_mesh(false), skin_mesh(true), sheet_mesh()]);
     out.extend([root_bunch(TINTED), digging_stick()]);
     out.extend([bucket_mesh(false), water_mesh(true)]);
+    out.push(crate::wild::bracken_thatch(TUFT_M, TINTED));
+    out.extend((0..4).map(|q| crate::wild::bracken_on_a_bed(q, BED_M, bed_height)));
     for dry in [false, true] {
         out.extend((0..BUNCHES).map(|more| nettles_mesh(more, dry)));
     }
@@ -1273,7 +1280,14 @@ pub fn draw_camps(
             && let Some(bed) = camps.bed(p)
         {
             let at = bed_at(ground, &bed, goods.bed_share);
-            put(Thing::Bed, at, damp(WHITE, goods.wet_bed));
+            let color = damp(WHITE, goods.wet_bed);
+            // What is laid on top hides what is under it. Only a bed without leaves shows none.
+            if goods.bed_bracken < 0.99 {
+                put(Thing::Bed, at, color);
+            }
+            for quarter in 0..quarters(goods.bed_bracken) {
+                put(Thing::Fronds(quarter), at, color);
+            }
         }
         if goods.skins.soft > 0
             && let Some(bed) = camps.bed(p)
@@ -1310,6 +1324,14 @@ pub fn draw_camps(
             }
         }
     }
+}
+
+/// How many of the four parts of the fronds on a bed are there when `share` of it is bracken.
+fn quarters(share: f32) -> usize {
+    if share <= 0.0 {
+        return 0;
+    }
+    ((share * 4.0).round() as usize).clamp(1, 4)
 }
 
 /// How wide and thick a bed is against a full one. Together they give its share of the leaves.
@@ -2153,6 +2175,11 @@ mod tests {
             assert!(s.x <= 1.0);
             assert!(bed_lift(share) < BED_M.y * s.y);
         }
+    }
+
+    #[test]
+    fn a_bed_shows_as_much_bracken_as_it_has() {
+        assert_eq!([0.0, 0.05, 0.5, 0.8, 1.0].map(quarters), [0, 1, 2, 3, 4]);
     }
 
     #[test]

@@ -38,7 +38,7 @@ use crate::ground::Ground;
 use crate::hares::{HareView, coat, draw_hares};
 use crate::hunt::draw_hunt;
 use crate::inspect::Found;
-use crate::landscape::{COVER_RADIUS_M, Cover, Land, ShoreMap, ground_cover};
+use crate::landscape::{COVER_RADIUS_M, Land, ShoreMap, ground_cover};
 use crate::people::{
     Act, Animator, Carrying, Figure, Goal, Motion, PARTS, Part, Tick, asleep_at, chop_reach_m,
     ease, half_lying, lie_down, limp, part_mesh, place_parts, pose_for, roast_turn, spell, step_m,
@@ -48,7 +48,9 @@ use crate::pick::Drawn;
 use crate::plants::{
     PLANT_FLOATS, PlantDraw, PlantKind, PlantView, SHAPE, is_felled, plant_meshes,
 };
-use crate::season::{AtmosphereState, atmosphere_at, group_rgb_f32, visual_hash01, year_fraction};
+use crate::season::{
+    AtmosphereState, atmosphere_at, bracken_at, group_rgb_f32, visual_hash01, year_fraction,
+};
 use crate::sets::{self, SetSnap, draw_sets};
 use crate::shelter::draw_hut;
 use crate::sky_look::{SKY_FLOATS, SkyLook};
@@ -63,7 +65,9 @@ const MSAA_SAMPLES: u32 = 4;
 const SKY_AT: usize = 256;
 const BREATH_AT: usize = SKY_AT + SKY_FLOATS;
 const MAX_BREATHS: usize = 12;
-const UNIFORM_FLOATS: usize = BREATH_AT + 4 * MAX_BREATHS;
+/// The look of bracken after them.
+const BRACKEN_AT: usize = BREATH_AT + 4 * MAX_BREATHS;
+const UNIFORM_FLOATS: usize = BRACKEN_AT + 4;
 /// Below this many degrees breath shows.
 const BREATH_SHOWS: f32 = 7.0;
 /// How far off the camera sees it, in metres.
@@ -77,7 +81,7 @@ const PUFFS: u32 = 6;
 const OPEN_SKY: f32 = -1.25;
 const MAX_CAMPS: usize = 32;
 const SHADOW_MAP_PX: u32 = 4096;
-const MESH_COUNT: usize = 4 + PARTS.len() + THINGS;
+const MESH_COUNT: usize = 3 + PARTS.len() + THINGS;
 
 #[repr(usize)]
 #[derive(Clone, Copy)]
@@ -85,11 +89,10 @@ enum MeshSlot {
     Hearth = 0,
     Flame = 1,
     Grass = 2,
-    Fern = 3,
     /// First of the body parts, in the order of [`PARTS`].
-    Person = 4,
+    Person = 3,
     /// First of the things of a camp, by [`Thing::slot`].
-    Things = 4 + PARTS.len(),
+    Things = 3 + PARTS.len(),
 }
 
 struct GpuMesh {
@@ -411,6 +414,7 @@ impl FrameScratch {
                 PlantKind::Reedmace => 1.95 * size,
                 PlantKind::Acorns => 1.6 * size,
                 PlantKind::Mushrooms => 1.0 * size,
+                PlantKind::Bracken => 1.5 * size,
             };
             let spell = spell(person.task, cycle);
             (goal.pos, goal.facing) = work_spot(plant.pos, reach, person.id, spell);
@@ -1340,7 +1344,6 @@ impl ValleyGpuState {
             ("mesh-hearth", mesh_hearth()),
             ("mesh-flame", mesh_flame()),
             ("mesh-grass", flora::grass_tuft()),
-            ("mesh-fern", flora::fern()),
         ];
         models.extend(PARTS.map(|p| ("mesh-body-part", part_mesh(p))));
         models.extend(thing_meshes().into_iter().map(|m| ("mesh-thing", m)));
@@ -2018,6 +2021,7 @@ pub fn build_frame_data(
     }
 
     uniforms[SKY_AT..BREATH_AT].copy_from_slice(&sky.uniforms());
+    uniforms[BRACKEN_AT..].copy_from_slice(&bracken_at(&world.config, snap.minute));
 
     let (plant_draws, plant_shadow_draws) = world.plants.draws(&PlantView {
         eye,
@@ -2631,15 +2635,11 @@ impl FrameScratch {
         // The same greens and browns as the ground in `valley.wgsl`.
         let winter = Vec3::new(0.50, 0.45, 0.30);
         let (lush, dry) = (Vec3::new(0.36, 0.47, 0.20), Vec3::new(0.55, 0.53, 0.29));
-        let mut sets = [(MeshSlot::Grass, Vec::new()), (MeshSlot::Fern, Vec::new())];
+        let mut tufts = Vec::new();
         let around = Vec2::new(key.1 as f32, key.2 as f32) * 10.0;
         for plant in ground_cover(&world.nav, world.half_cm, around, &clear, &bare) {
             let vary = (plant.yaw * 7.0).fract();
-            let (set, color, size) = match plant.kind {
-                Cover::Grass => (0, mix(lush, dry, vary), plant.scale),
-                Cover::Fern => (1, mix(Vec3::new(0.30, 0.44, 0.17), lush, vary), plant.scale),
-            };
-            let color = mix(winter, color, 0.3 + 0.7 * leaf) * tint;
+            let color = mix(winter, mix(lush, dry, vary), 0.3 + 0.7 * leaf) * tint;
             // Blades grow straight up from sloping ground.
             let [sx, sz] = plant.slope;
             let m = Mat4::from_cols(
@@ -2648,13 +2648,13 @@ impl FrameScratch {
                 Vec4::new(0.0, sz, 1.0, 0.0),
                 (plant.pos - Vec3::Y * 0.02).extend(1.0),
             ) * Mat4::from_scale_rotation_translation(
-                Vec3::splat(size),
+                Vec3::splat(plant.scale),
                 Quat::from_rotation_y(plant.yaw),
                 Vec3::ZERO,
             );
-            push_instance(&mut sets[set].1, m, color.to_array(), -1.0);
+            push_instance(&mut tufts, m, color.to_array(), -1.0);
         }
-        self.cover = sets.into();
+        self.cover = vec![(MeshSlot::Grass, tufts)];
     }
 }
 
@@ -4787,6 +4787,28 @@ mod tests {
             ("carry-net", 0, |s, n| {
                 goes(s, n, |r| r == R::GoingToSet(SetKind::Net))
             }),
+            ("pull-bracken", 0, |s, n| {
+                let pulls = |p: &&PersonSnap| {
+                    let task = s.foragers[p.id].task.as_ref();
+                    !p.walking
+                        && task.is_some_and(|t| {
+                            t.kind == TaskKind::Leaves
+                                && s.minute.0 > t.start_minute.0
+                                && t.place_id.is_some_and(|id| {
+                                    s.layout.places.kind[id] == PlaceKind::Bracken
+                                })
+                        })
+                };
+                let p = n.persons.iter().find(pulls)?;
+                let at = plan(Vec3::from_array(p.world_pos));
+                Some((Some(p.id), at, (0.6, 4.4, 0.35, 0.9)))
+            }),
+            ("carry-bracken", 0, |s, n| {
+                let carries = |p: &&PersonSnap| p.walking && s.foragers[p.id].bracken.0 > 2;
+                let p = n.persons.iter().find(carries)?;
+                let at = plan(Vec3::from_array(p.world_pos));
+                Some((Some(p.id), at, (0.8, 4.0, 0.2, 0.9)))
+            }),
             ("set", 0, |s, n| busy(s, n, |r| matches!(r, R::Setting(_)))),
             ("empty", 0, |s, n| {
                 busy(s, n, |r| matches!(r, R::Emptying(_)))
@@ -5371,6 +5393,7 @@ mod tests {
             up: 0.0,
             covered: 1.0,
             cover_kg: hut_leaves(config, sleeps.max(1)).0,
+            bracken: 0.0,
             abandoned: false,
             wear: Wear::default(),
             ruin: None,
@@ -5727,6 +5750,62 @@ mod tests {
         image::save_buffer(&path, &all, WIDTH, HEIGHT, image::ColorType::Rgba8).expect("saved");
     }
 
+    /// The same patch of bracken through the year, uncut and half cut, saved as
+    /// `target/pictures/deer-bracken-*.png`. Only the date is moved, and the fronds cut, for the picture.
+    /// `cargo test --release -p valley-app bracken_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "pictures to look at; needs a graphics card"]
+    fn bracken_pictures() {
+        use valley_core::bracken::bracken_of_a_clump;
+        use valley_core::calendar::run_day_of;
+        use valley_core::view::PlaceKind;
+        let cfg = RunSettings::default().to_valley_config().expect("valid");
+        let half_cm = cfg.valley_size_cm.0 as f32 * 0.5;
+        let mut state = create_valley_with_shore(cfg, true).expect("valley");
+        let bed = take_bed(&mut state);
+        let mut world = extract_static_world(1, &state, bed);
+        let mut seen = PlantsSeen::new(&state);
+        let history = &mut HistoryCache::default();
+        let mut studio = Studio::new(&mut world);
+        let places = Arc::clone(&state.layout.places);
+        let id = (0..places.count)
+            .filter(|&id| places.kind[id] == PlaceKind::Bracken)
+            .max_by_key(|&id| places.plant_count(id))
+            .expect("bracken");
+        let clump = places.plant_point(places.plants(id).nth(4).expect("a clump"));
+        let at = Vec2::new(clump.x.0 as f32 - half_cm, clump.y.0 as f32 - half_cm) * 0.01;
+        for (name, per_mille, cut) in [
+            ("may", 150, 0),
+            ("summer", 400, 0),
+            ("summer-cut", 400, 60),
+            ("autumn", 665, 0),
+            ("winter", 850, 0),
+            ("winter-cut", 850, 60),
+        ] {
+            let days = i64::from(state.config.days_per_year);
+            let day = run_day_of(&state.config, 1, days * per_mille / 1_000);
+            state.minute = Minute(day * 1_440 + 13 * 60);
+            let each = bracken_of_a_clump(&state.config, state.minute).0;
+            state.stocks.bracken_cut = places
+                .plants(id)
+                .filter(|_| cut > 0)
+                .map(|clump| (clump as u32, each * cut / 100))
+                .collect();
+            let mut snap = extract_live_snapshot(&state, half_cm, None, 0.0, history, &mut seen);
+            snap.persons.clear();
+            for &(index, state) in &snap.plant_changes {
+                world.plants.set_state(index as usize, state);
+            }
+            for (view, how) in [
+                ("near", (5.0, 0.28, 0.8, 40.0)),
+                ("wide", (24.0, 0.32, 0.8, 45.0)),
+            ] {
+                let name = format!("bracken-{name}-{view}");
+                deer_shot(&mut studio, &mut world, &snap, at, how, 0.0, &name);
+            }
+        }
+    }
+
     /// Pictures of each kind of bed, empty and slept on, saved as `target/pictures/beds-*.png`.
     /// `cargo test --release -p valley-app bed_pictures -- --ignored --nocapture`
     #[test]
@@ -5756,14 +5835,17 @@ mod tests {
         let mut studio = Studio::new(&mut world);
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
         std::fs::create_dir_all(&dir).expect("folder");
-        for (name, kg, soft, wet) in [
-            ("ground", 0, 0, 0.0),
-            ("leaves", 10, 0, 0.0),
-            ("few-hides", 0, 4, 0.0),
-            ("hides", 0, 10, 0.0),
-            ("both-few", 10, 4, 0.0),
-            ("both", 10, 10, 0.0),
-            ("both-few-wet", 10, 4, 1.0),
+        for (name, kg, bracken, soft, wet) in [
+            ("ground", 0, 0.0, 0, 0.0),
+            ("leaves", 10, 0.0, 0, 0.0),
+            ("bracken", 10, 1.0, 0, 0.0),
+            ("bracken-half", 10, 0.5, 0, 0.0),
+            ("bracken-few", 4, 1.0, 0, 0.0),
+            ("few-hides", 0, 0.0, 4, 0.0),
+            ("hides", 0, 0.0, 10, 0.0),
+            ("both-few", 10, 0.0, 4, 0.0),
+            ("both", 10, 0.0, 10, 0.0),
+            ("both-few-wet", 10, 0.0, 4, 1.0),
         ] {
             for (how, task) in [("empty", TaskKind::Rest), ("asleep", TaskKind::Sleep)] {
                 let p = &mut snap.persons[i];
@@ -5775,6 +5857,7 @@ mod tests {
                 p.goods = Goods {
                     bed_kg: kg,
                     bed_share: kg as f32 / 10.0,
+                    bed_bracken: bracken,
                     wet_bed: wet,
                     wet_bed_skins: wet,
                     ..Goods::default()

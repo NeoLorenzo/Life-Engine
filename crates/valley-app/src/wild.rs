@@ -5,7 +5,7 @@
 
 use std::f32::consts::TAU;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 use crate::flora::{LEAF, Tuft, push_tuft, push_vertex, share_of};
 use crate::geometry::{MODEL_FLOATS_PER_VERT, ModelMeshData};
@@ -19,6 +19,8 @@ pub const REEDS: usize = 10;
 pub const ACORNS: usize = 24;
 /// Mushrooms of one patch.
 pub const CAPS: usize = 18;
+/// Where fronds come up in a clump of bracken.
+pub const STOOLS: usize = 28;
 
 const WITHERED: [f32; 3] = [0.43, 0.32, 0.20];
 const STRAW: [f32; 3] = [0.66, 0.56, 0.35];
@@ -123,6 +125,206 @@ pub fn mushrooms() -> ModelMeshData {
         );
         let high = wide * (0.38 + 0.35 * h(6));
         m.push_blob(top, wide, high, wide, 10, 6, brown, share);
+    }
+    m
+}
+
+/// Where one stool of a clump of bracken comes up. They are pulled from the last to the first, here
+/// and there in the clump, so that it gets thinner. `bracken_stool` in `valley.wgsl` has the same.
+pub fn stool(i: usize) -> Vec3 {
+    let k = (i * 11) % STOOLS;
+    let a = k as f32 * 2.399_963;
+    let out = 2.3 * ((k as f32 + 0.5) / STOOLS as f32).sqrt();
+    Vec3::new(a.cos(), 0.0, a.sin()) * out
+}
+
+/// One frond of bracken: its stalk runs along `way` from 0 to 1, and from `bare` on it carries
+/// leaflets on both sides, the longest first. `up` is the side it turns to the light.
+pub fn push_frond(
+    m: &mut ModelMeshData,
+    way: impl Fn(f32) -> Vec3,
+    up: Vec3,
+    bare: f32,
+    half: f32,
+    color: [f32; 3],
+    kind: f32,
+) {
+    const PAIRS: usize = 9;
+    let stalk = [color[0] * 0.95, color[1] * 0.85, color[2] * 0.70];
+    let across = (way(1.0) - way(0.0)).cross(up).normalize_or(Vec3::X);
+    // Two sides of a thin stalk, and the rib between the leaflets.
+    for (a, b) in [(0.0, bare), (bare, 0.97)] {
+        let (from, to) = (way(a), way(b));
+        for (p, c) in [
+            (from - across * 0.007, stalk),
+            (to, stalk),
+            (from + across * 0.007, stalk),
+        ] {
+            push_vertex(m, p, up, c, kind);
+        }
+    }
+    for i in 0..PAIRS {
+        let t = i as f32 / PAIRS as f32;
+        let at = bare + (1.0 - bare) * t;
+        let step = (1.0 - bare) / PAIRS as f32;
+        let (a, b) = (way(at), way((at + step * 1.05).min(1.0)));
+        let along = b - a;
+        let long = half * (1.0 - t).powf(0.85);
+        let shade = color.map(|c| c * (0.86 + 0.20 * t));
+        for side in [-1.0, 1.0] {
+            let out = across * side;
+            let tip = a.lerp(b, 0.5) + out * long + along * 0.9 - up * long * 0.22;
+            let n = (up + out * 0.25).normalize();
+            for p in [a, tip, b] {
+                push_vertex(m, p, n, shade, kind);
+            }
+        }
+    }
+}
+
+/// How the fronds of a stool stand: which way, how tall and how far each arches over.
+fn standing_fronds(i: usize, of: usize) -> impl Iterator<Item = (Vec3, f32, f32)> {
+    (0..of).map(move |k| {
+        let h = |n: u32| visual_hash01((i * 13 + k) as u32 * 211 + n);
+        let a = (k as f32 + 0.8 * h(1)) / of as f32 * TAU + i as f32;
+        let tall = 1.02 + 0.32 * h(2);
+        (Vec3::new(a.cos(), 0.0, a.sin()), tall, 0.52 + 0.26 * h(3))
+    })
+}
+
+/// A clump of bracken at the end of summer: fronds arching out from every stool, their leaflets
+/// spread to the light. Its height and colour through the year are given by the shader.
+pub fn bracken_clump() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    for i in 0..STOOLS {
+        let (foot, kind) = (stool(i), LEAF + share_of(i, STOOLS));
+        for (k, (out, tall, reach)) in standing_fronds(i, 4).enumerate() {
+            let way = |t: f32| {
+                let up = tall * (1.75 * t - 0.80 * t * t) / 0.957 - 0.05 * (1.0 - t);
+                foot + out * reach * tall * t.powf(1.7) + Vec3::Y * up
+            };
+            let up = (Vec3::Y + out * 0.7).normalize();
+            let light = 0.82 + 0.30 * visual_hash01((i * 7 + k) as u32 * 61);
+            push_frond(&mut m, way, up, 0.42, 0.36, [light; 3], kind);
+        }
+    }
+    m
+}
+
+/// The same too far off to show leaflets: three broad fronds to a stool.
+pub fn bracken_far() -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    for i in 0..STOOLS {
+        let (foot, kind) = (stool(i), LEAF + share_of(i, STOOLS));
+        for (out, tall, reach) in standing_fronds(i, 3) {
+            let across = out.cross(Vec3::Y) * 0.38;
+            let low = foot + out * 0.10 + Vec3::Y * tall * 0.30;
+            let wide = foot + out * reach * 0.45 + Vec3::Y * tall * 0.86;
+            let tip = foot + out * reach * 1.25 + Vec3::Y * tall * 0.93;
+            let n = (Vec3::Y + out * 0.5).normalize();
+            for (p, c) in [
+                (low, 0.60),
+                (wide - across, 0.90),
+                (wide + across, 0.90),
+                (wide - across, 0.90),
+                (tip, 1.0),
+                (wide + across, 0.90),
+            ] {
+                push_vertex(&mut m, p, n, [c; 3], kind);
+            }
+        }
+    }
+    m
+}
+
+/// The colours of pulled bracken, green and brown.
+const PULLED: [f32; 3] = [0.34, 0.47, 0.17];
+const DEAD: [f32; 3] = [0.52, 0.33, 0.15];
+
+/// An armful of pulled bracken lying along x, as heavy as a bundle of leaves.
+pub fn bracken_sheaf(brown: bool) -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    let color = if brown { DEAD } else { PULLED };
+    for i in 0..46_usize {
+        let h = |k: u32| visual_hash01(i as u32 * 307 + k);
+        let a = i as f32 * 2.399_963;
+        let r = ((i as f32 + 0.5) / 46.0).sqrt();
+        let round = Vec3::new(0.0, a.sin() * 0.17 * r, a.cos() * 0.17 * r);
+        // Most lie with their stalks to one side.
+        let turn = if h(1) < 0.75 { 1.0 } else { -1.0 };
+        let long = 0.95 + 0.30 * h(2);
+        let foot = Vec3::new(-turn * (0.44 + 0.12 * h(3)), 0.12, 0.02) + round * 0.75;
+        let spray = round * 0.8 + Vec3::new(0.0, h(4) - 0.5, h(5) - 0.5) * 0.12;
+        let way = |t: f32| {
+            let sag = Vec3::Y * 0.10 * (2.0 * t - 1.0).powi(2);
+            foot + Vec3::X * turn * long * t + spray * t - sag
+        };
+        let up = (round + Vec3::Y * 0.04).normalize_or(Vec3::Y);
+        let shade = color.map(|c| c * (0.75 + 0.45 * h(6)));
+        push_frond(&mut m, way, up, 0.35, 0.20, shade, 0.0);
+    }
+    m
+}
+
+/// Fronds to a bunch on a roof, and those of a quarter of a bed.
+const ON_A_ROOF: usize = 9;
+const ON_A_BED: usize = 26;
+
+/// Bracken hanging down a roof as a bunch of leafy twigs does, in the colour of the instance.
+pub fn bracken_thatch(size: Vec2, tinted: f32) -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    for i in 0..ON_A_ROOF {
+        let h = |k: u32| visual_hash01(i as u32 * 401 + k);
+        let x = ((i as f32 + 0.5) / ON_A_ROOF as f32 - 0.5) * size.x * 1.1;
+        let top = Vec3::new(x, size.y * (0.95 + 0.20 * h(1)), 0.030 + 0.030 * h(2));
+        let side = (h(3) - 0.5) * 0.16;
+        let long = size.y * (1.05 + 0.25 * h(4));
+        let way = |t: f32| top + Vec3::new(side * t, -long * t, 0.05 * t);
+        push_frond(
+            &mut m,
+            way,
+            Vec3::Z,
+            0.12,
+            0.17,
+            [0.75 + 0.45 * h(5); 3],
+            tinted,
+        );
+    }
+    m
+}
+
+/// A quarter of the fronds of a full bed of bracken, lying on a heap that is `high` at a point of
+/// the plan from -1 to 1. `half` is half its length, height and width.
+pub fn bracken_on_a_bed(quarter: usize, half: Vec3, high: impl Fn(Vec2) -> f32) -> ModelMeshData {
+    let mut m = ModelMeshData::default();
+    for i in 0..ON_A_BED {
+        let n = i * 4 + quarter;
+        let h = |k: u32| visual_hash01(n as u32 * 503 + k);
+        let r = ((n as f32 + 0.5) / (4 * ON_A_BED) as f32).sqrt() * 0.95;
+        let middle = Vec2::from_angle(n as f32 * 2.399_963) * r * Vec2::new(half.x, half.z);
+        let turn = if h(1) < 0.5 {
+            0.0
+        } else {
+            std::f32::consts::PI
+        };
+        let dir = Vec2::from_angle(turn + 0.5 * std::f32::consts::PI + 1.1 * (h(2) - 0.5));
+        let long = 0.62 + 0.24 * h(3);
+        let way = |t: f32| {
+            let p = middle * 0.8 + dir * long * (t - 0.55);
+            let up = high(p / Vec2::new(half.x, half.z)).max(0.0);
+            Vec3::new(p.x, up + 0.012 + 0.020 * h(4), p.y)
+        };
+        let green = h(5);
+        let c = [0.56 - 0.12 * green, 0.38 + 0.05 * green, 0.17];
+        push_frond(
+            &mut m,
+            way,
+            Vec3::Y,
+            0.22,
+            0.17,
+            c.map(|c| c * (0.78 + 0.40 * h(6))),
+            0.0,
+        );
     }
     m
 }

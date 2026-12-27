@@ -83,8 +83,10 @@ pub enum Part {
     /// The green twig fish are strung on by the gills, and halves of hare by the leg.
     Twig,
     OneFish,
-    /// A full bundle of leaves, `LEAF_BUNDLE_KG`.
+    /// A full bundle of leaves, `LEAF_BUNDLE_KG`, and as much bracken, green and brown.
     Leaves,
+    Bracken,
+    DeadBracken,
     OneHalf,
     /// The same off the fire.
     RoastFish,
@@ -160,7 +162,7 @@ pub enum Part {
     GaiterOfHare,
     ShoeOfHare,
 }
-pub const PARTS: [Part; 68] = [
+pub const PARTS: [Part; 70] = [
     Part::Torso,
     Part::Head,
     Part::UpperArm,
@@ -180,6 +182,8 @@ pub const PARTS: [Part; 68] = [
     Part::Twig,
     Part::OneFish,
     Part::Leaves,
+    Part::Bracken,
+    Part::DeadBracken,
     Part::OneHalf,
     Part::RoastFish,
     Part::RoastHalf,
@@ -504,6 +508,9 @@ pub struct Carrying {
     /// Rubs a skin soft.
     pub rubbing: bool,
     pub leaves_kg: f32,
+    /// How much of that is bracken, from 0 to 1, and whether bracken is dead now.
+    pub bracken: f32,
+    pub dead_bracken: bool,
     pub stone: bool,
     /// Cooks on a spit, not on a stick in the hand.
     pub spit: bool,
@@ -511,6 +518,8 @@ pub struct Carrying {
     pub low: bool,
     /// The leaves they take have fallen.
     pub fallen: bool,
+    /// What they take for bedding is bracken.
+    pub pulls_bracken: bool,
     pub axe: bool,
     pub spear: bool,
     pub strap: bool,
@@ -1074,6 +1083,20 @@ fn stripping(c: f32) -> Pose {
         ..STANDING
     };
     p.hand(0, l.0, l.1).hand(1, r.0, r.1)
+}
+
+/// Pulling bracken: stooped, both hands close round a few stalks above the ground, and the back pulls
+/// them out as it straightens.
+fn pulling_bracken(c: f32) -> Pose {
+    let up = pulse(c, 0.30, 0.95);
+    let p = Pose {
+        lean: 0.85 - 0.55 * up,
+        head_pitch: 0.10,
+        arm_out: [0.08, 0.08],
+        ..STANDING
+    };
+    p.hand(0, 0.46 - 0.10 * up, 0.46 + 0.42 * up)
+        .hand(1, 0.50 - 0.10 * up, 0.40 + 0.42 * up)
 }
 
 /// Where the hands are on `long` metres of strip that are fast at `up`: just below, and once it is
@@ -1664,6 +1687,7 @@ fn pose_in_fair_weather(task: Option<TaskKind>, m: Motion, id: usize, with: &Car
         Some(TaskKind::Tidy) if m.pause => putting_down(c),
         Some(TaskKind::Tidy) => gathering(c),
         Some(TaskKind::Lay) => laying_leaves(c),
+        Some(TaskKind::Leaves) if with.pulls_bracken => pulling_bracken(c),
         Some(TaskKind::Leaves) if with.fallen => laying_leaves(c),
         Some(TaskKind::Leaves) => stripping(c),
         Some(TaskKind::EatStore) => eating(c),
@@ -2129,7 +2153,12 @@ fn loads(
         } else {
             root * Mat4::from_translation((left.w_axis + right.w_axis).truncate() * 0.5) * turn
         };
-        put(Part::Leaves, seat * Mat4::from_scale(Vec3::splat(size)));
+        let what = match (with.bracken > 0.5, with.dead_bracken) {
+            (false, _) => Part::Leaves,
+            (true, false) => Part::Bracken,
+            (true, true) => Part::DeadBracken,
+        };
+        put(what, seat * Mat4::from_scale(Vec3::splat(size)));
     }
     if !with.strung.is_empty() && task != Some(TaskKind::Cook) {
         // From the left hand while they fish or hang them up. On the way from whichever is free, or
@@ -3461,6 +3490,9 @@ pub fn part_mesh(part: Part) -> ModelMeshData {
                 * Mat4::from_rotation_z(PI * 0.5)
                 * Mat4::from_rotation_x(-PI * 0.5);
             m.push_mesh(&skin_mesh(true), hang, FUR);
+        }
+        Part::Bracken | Part::DeadBracken => {
+            m = crate::wild::bracken_sheaf(part == Part::DeadBracken);
         }
         Part::Leaves => {
             m.push_blob(

@@ -155,6 +155,16 @@ fn leaves(kg: f32) -> String {
     format!("{} of leaves (about {n})", kilos(kg))
 }
 
+/// `kg` of what people lie on or under, `bracken` of it from 0 to 1.
+fn litter(kg: f32, bracken: f32) -> String {
+    let ferns = kg * bracken;
+    match (kg - ferns > 0.05 || ferns <= 0.05, ferns > 0.05) {
+        (true, true) => format!("{} and {} of bracken", leaves(kg - ferns), kilos(ferns)),
+        (false, true) => format!("{} of bracken", kilos(ferns)),
+        _ => leaves(kg),
+    }
+}
+
 impl Scene<'_> {
     fn person(&self, id: usize) -> Option<&PersonSnap> {
         self.snap.persons.iter().find(|p| p.id == id)
@@ -669,17 +679,20 @@ impl Scene<'_> {
                 let g = self.goods(id)?;
                 let full = self.world.bed_leaves_max as f32;
                 let kg = g.bed_share * full;
-                line("Leaves", leaves(kg));
-                line("Leaves in a full bed", kilos(full));
+                let heap = litter(kg, g.bed_bracken);
+                line("Bedding", heap.clone());
+                line("A full bed", kilos(full));
                 let hides = count(g.skins.soft, "hide", "hides");
                 line("Soft hides", hides.clone());
                 line("Belongs to", of(id));
                 let short = match (kg > 0.0, g.skins.soft > 0) {
-                    (true, true) => format!("{} under {hides}", leaves(kg)),
+                    (true, true) => format!("{heap} under {hides}"),
                     (false, true) => hides,
-                    _ => leaves(kg),
+                    _ => heap,
                 };
-                (bed_name(kg > 0.0, g.skins.soft > 0), short)
+                let ferns = kg * g.bed_bracken;
+                let name = bed_name(kg - ferns > 0.05, ferns > 0.05, g.skins.soft > 0);
+                (name, short)
             }
             Found::Hut(i) => {
                 let hut = self.snap.huts.get(i)?;
@@ -691,7 +704,7 @@ impl Scene<'_> {
                 if hut.sleeps > 0 {
                     line("Room for", sleepers(hut.sleeps));
                     line("Sleep here", count(under, "person", "people"));
-                    line("Cover", leaves(share * hut.cover_kg as f32));
+                    line("Cover", litter(share * hut.cover_kg as f32, hut.bracken));
                     line("Covered", format!("{:.0}%", share * 100.0));
                     let inside = Inside::of(self.snap, &self.works.goods, i);
                     if inside.wood_kg > 0 {
@@ -870,7 +883,15 @@ impl Scene<'_> {
 }
 
 /// What someone lies on.
-pub fn bed_name(leaves: bool, hides: bool) -> &'static str {
+pub fn bed_name(leaves: bool, bracken: bool, hides: bool) -> &'static str {
+    if bracken {
+        return match (leaves, hides) {
+            (false, false) => "Bed of bracken",
+            (true, false) => "Bed of leaves and bracken",
+            (false, true) => "Hides over bracken",
+            (true, true) => "Hides over leaves and bracken",
+        };
+    }
     match (leaves, hides) {
         (false, false) => "Bare ground",
         (true, false) => "Bed of leaves",
@@ -967,6 +988,10 @@ mod tests {
         assert_eq!(kilos(2.34), "2.3 kg");
         assert_eq!(leaves(8.0), "8 kg of leaves (about 8,000)");
         assert_eq!(leaves(0.4), "0.4 kg of leaves (about 400)");
+        assert_eq!(litter(8.0, 1.0), "8 kg of bracken");
+        let both = "2 kg of leaves (about 2,000) and 6 kg of bracken";
+        assert_eq!(litter(8.0, 0.75), both);
+        assert_eq!(litter(8.0, 0.0), leaves(8.0));
         assert_eq!(count(1, "stick", "sticks"), "1 stick");
     }
 
@@ -1075,14 +1100,17 @@ mod tests {
                 }
                 Found::Bed(id) => {
                     let p = &state.foragers[id];
-                    let kg = p.bed.leaves.0;
+                    let ferns = p.bed.bracken.0;
+                    let kg = p.bed.leaves.0 - ferns;
                     let starts = if kg > 0 {
                         format!("{kg} kg of leaves")
+                    } else if ferns > 0 {
+                        format!("{ferns} kg of bracken")
                     } else {
                         count(p.skins.soft as usize, "hide", "hides")
                     };
                     assert!(facts.short.starts_with(&starts), "{facts:?}");
-                    assert_eq!(facts.title, bed_name(kg > 0, p.skins.soft > 0));
+                    assert_eq!(facts.title, bed_name(kg > 0, ferns > 0, p.skins.soft > 0));
                 }
                 _ => {}
             }

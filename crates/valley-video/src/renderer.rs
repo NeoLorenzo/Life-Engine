@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
+use valley_core::bracken::{bracken_of_a_clump, look_of};
 use valley_core::calendar::{day_of, day_of_year, is_daylight, season_of, year_of};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
@@ -507,6 +508,10 @@ impl ValleyRenderer {
         let stone_paint = solid_paint(116, 114, 110, 175);
         let root_paint = solid_paint(112, 132, 74, 150);
         let acorn_paint = solid_paint(150, 104, 44, 150);
+        let green_fern_paint = solid_paint(96, 134, 62, 120);
+        let brown_fern_paint = solid_paint(146, 98, 52, 120);
+        let uncut = bracken_of_a_clump(&state.config, state.minute);
+        let ferns_are_brown = look_of(&state.config, state.minute).1.0 >= 0;
 
         for id in 0..places.count {
             let (px, py) = layout.to_px(places.x[id], places.y[id]);
@@ -564,6 +569,23 @@ impl ValleyRenderer {
                     let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
                     if frac > 0.02 {
                         fill_circle(pixmap, px, py, (0.5 * scale).max(0.4), &acorn_paint);
+                    }
+                }
+                PlaceKind::Bracken => {
+                    // As large as the ground its fronds cover.
+                    let all = places.plant_count(id) as i32 * state.config.bracken.clump_kg.0;
+                    let holds = places.plant_count(id) as i32 * uncut.0
+                        - state.stocks.bracken_gone(places, id, uncut);
+                    let frac = (holds as f32 / all.max(1) as f32).clamp(0.0, 1.0);
+                    let clumps = places.plant_count(id) as f32;
+                    let r = (2.5 * scale * (clumps * frac).sqrt()).max(0.4);
+                    let paint = if ferns_are_brown {
+                        &brown_fern_paint
+                    } else {
+                        &green_fern_paint
+                    };
+                    if frac > 0.02 {
+                        fill_circle(pixmap, px, py, r, paint);
                     }
                 }
                 PlaceKind::StoneOutcrop => {

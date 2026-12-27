@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use glam::{Vec2, Vec3};
+use valley_core::bracken::{bracken_of_a_clump, look_of};
 use valley_core::clothes::{Garment, Making, put_on};
 use valley_core::cooking::Structure;
 use valley_core::engine::{Forager, PlantShare, ValleyState, task_takes};
@@ -47,6 +48,8 @@ pub struct Work {
     pub kcal_per_kg: f32,
     /// The leaves within reach are on the ground by now.
     pub fallen: bool,
+    /// It is bracken they take for bedding.
+    pub bracken: bool,
     /// Leaves laid, where they go.
     pub lays: Vec<(LeafPlace, i32)>,
     pub full_bed: i32,
@@ -129,7 +132,11 @@ impl Work {
                     state.layout.places.kind[task.place_id.filter(|_| !takes.is_empty())?];
                 let food = food_of(place).unwrap_or(FoodKind::Nuts);
                 Self {
+                    bracken: place == PlaceKind::Bracken,
                     full: match (kind, place) {
+                        (TaskKind::Leaves, PlaceKind::Bracken) => {
+                            bracken_of_a_clump(config, task.end_minute).0.max(1)
+                        }
                         (TaskKind::Leaves, _) => config.leaf_kg_per_year.0,
                         (TaskKind::Strip, PlaceKind::BerryThicket) => config.nettles_per_bush,
                         (TaskKind::Strip, _) => config.bark_cm_per_tree.0,
@@ -198,6 +205,8 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
             ) && t.kind == TaskKind::Skins
         }),
         leaves_kg: load.leaves.0 as f32,
+        bracken: p.bracken.0 as f32 / p.leaves.0.max(1) as f32,
+        dead_bracken: look_of(config, state.minute).1.0 >= 0,
         stone: p.stone > 0,
         spit: goods.cooking.as_ref().is_some_and(|c| c.on_spit),
         low: matches!(
@@ -213,6 +222,7 @@ pub fn carrying_of(state: &ValleyState, p: &Forager, goods: &Goods) -> Carrying 
         digs: doing(ActionReason::DiggingAGrave) || doing(ActionReason::CoveringTheDead),
         child: false,
         fallen: false,
+        pulls_bracken: false,
         axe: p.axe.is_some(),
         spear: p.spear.is_some(),
         strap: p.gear.strap.is_some(),
@@ -498,6 +508,9 @@ impl Works {
                     // It is made of the strips and fibre lying there.
                     goods.tied_m = (goods.tied_m - doing.with.twisted_m).max(0.0).ceil();
                 }
+            }
+            Some(TaskKind::Leaves) if work.bracken => {
+                self.pull(world, p, work, share as f32, &mut doing);
             }
             Some(TaskKind::Leaves) => self.strip(world, work, share as f32, &mut doing),
             Some(TaskKind::Pick | TaskKind::Nuts | TaskKind::Store) => {
@@ -870,6 +883,46 @@ impl Works {
         }
     }
 
+    /// Bracken is pulled stool by stool, here and there in a clump.
+    fn pull(
+        &mut self,
+        world: &StaticWorld,
+        p: &PersonSnap,
+        work: &Work,
+        share: f32,
+        doing: &mut Doing,
+    ) {
+        let all: i32 = work.takes.iter().map(|s| s.takes).sum();
+        let mut left = all as f32 * share;
+        let had = doing.with.leaves_kg;
+        doing.with.bracken = (had * doing.with.bracken + left) / (had + left).max(0.01);
+        doing.with.leaves_kg += left;
+        doing.with.pulls_bracken = true;
+        for take in &work.takes {
+            let done = left.min(take.takes as f32);
+            left -= done;
+            let Some(clump) = world.plants.get(take.plant) else {
+                continue;
+            };
+            let full = work.full.max(1) as f32;
+            let now = (take.holds as f32 - done) / full;
+            if done > 0.0 {
+                let state = stock((now * 1_000.0) as i32, 1_000);
+                self.plants.insert(take.plant, state);
+            }
+            doing.plant = Some(take.plant);
+            let percent = (now * 100.0).clamp(0.0, 100.0) as u8;
+            let next = flora::fruit_left(percent, wild::STOOLS).saturating_sub(1);
+            let stool = wild::stool(next);
+            let at = on_plan(clump, Vec2::new(stool.x, stool.z));
+            let out = (at - plan(clump.pos)).normalize_or(Vec2::Y);
+            doing.stand = Some((at + out * 0.52 * p.height_cm as f32 / 170.0, -out));
+            if done < take.takes as f32 {
+                break;
+            }
+        }
+    }
+
     /// Leaves come off one shoot after another, all the way round.
     fn strip(&mut self, world: &StaticWorld, work: &Work, share: f32, doing: &mut Doing) {
         let all: i32 = work.takes.iter().map(|s| s.takes).sum();
@@ -927,6 +980,8 @@ impl Works {
                         let had = goods.bed_kg as f32;
                         // In a full bed they take the place of wet ones.
                         let has = (had + done).min(full.max(had));
+                        let ferns = had * goods.bed_bracken + done * doing.with.bracken;
+                        goods.bed_bracken = (ferns / (had + done).max(0.01)).clamp(0.0, 1.0);
                         let water = had * goods.wet_bed - (had + done - has);
                         goods.wet_bed = (water / has.max(1.0)).clamp(0.0, 1.0);
                         goods.bed_share = has / full;
@@ -1029,6 +1084,7 @@ mod tests {
     use crate::plants::PlantsSeen;
     use crate::settings::RunSettings;
     use crate::snapshot::{HistoryCache, extract_live_snapshot, extract_static_world, take_bed};
+    use std::collections::BTreeSet;
     use std::sync::{Arc, OnceLock};
     use valley_core::engine::{
         ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
@@ -1113,6 +1169,8 @@ mod tests {
     #[test]
     fn a_task_ends_as_the_engine_settles_it() {
         let mut checked: BTreeMap<String, usize> = BTreeMap::new();
+        // Those who had company at it, now or earlier.
+        let mut crossed: BTreeSet<(usize, i64)> = BTreeSet::new();
         watch(|works, world, camps, before, after| {
             let end = after.minute;
             works.update(world, before, camps, end as f64 - 1e-4, 1.0);
@@ -1130,11 +1188,14 @@ mod tests {
                                 < 1.0
                             || o.plant.is_some() && o.plant == p.plant)
                 };
+                if before.persons.iter().any(|o| same(&o)) {
+                    crossed.insert((p.id, work.start));
+                }
                 let settled = after.persons.iter().find(|o| o.id == p.id);
                 let (Some(settled), true) = (settled, work.end == end) else {
                     continue;
                 };
-                if before.persons.iter().any(|o| same(&o)) {
+                if crossed.contains(&(p.id, work.start)) {
                     continue;
                 }
                 let shown = &works.of(p.id).expect("shown").with;

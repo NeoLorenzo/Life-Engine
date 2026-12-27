@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use glam::{Vec2, Vec3, Vec4};
+use valley_core::bracken::bracken_of_a_clump;
 use valley_core::config::ValleyConfig;
 use valley_core::engine::ValleyState;
 use valley_core::mesh::mesh_height;
@@ -41,11 +42,13 @@ pub enum PlantKind {
     /// The ground under an oak, where its acorns lie.
     Acorns,
     Mushrooms,
+    /// The ferns of a square of 5 m.
+    Bracken,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlantState {
-    /// Food, wood or stone left, in percent. Anything above nothing is at least 1.
+    /// Food, wood, bracken or stone left, in percent. Anything above nothing is at least 1.
     Stock(u8),
     /// A tree that has not been felled.
     Standing,
@@ -96,6 +99,7 @@ pub fn drawn_plants(state: &ValleyState, half_cm: f32) -> impl Iterator<Item = D
             PlaceKind::Reedmace => PlantKind::Reedmace,
             PlaceKind::Oak => PlantKind::Acorns,
             PlaceKind::Mushrooms => PlantKind::Mushrooms,
+            PlaceKind::Bracken => PlantKind::Bracken,
         };
         places.plants(id).map(move |plant| at(plant, kind))
     });
@@ -157,6 +161,15 @@ fn pile_state(config: &ValleyConfig, tree: &TreeState) -> PlantState {
     stock(tree.wood, config.tree_wood_kg.0)
 }
 
+/// What a clump of bracken has left of what an uncut one holds at this time of the year.
+fn clump_state(state: &ValleyState, clump: usize) -> PlantState {
+    let uncut = bracken_of_a_clump(&state.config, state.minute);
+    if uncut.0 <= 0 {
+        return PlantState::Stock(100);
+    }
+    stock(state.stocks.bracken_left(clump, uncut), uncut.0)
+}
+
 /// The indices of all plants of one kind, which follow each other.
 fn all_of(state: &ValleyState, kind: PlaceKind) -> Range<usize> {
     let places = &state.layout.places;
@@ -179,6 +192,7 @@ pub fn plant_states(state: &ValleyState) -> impl Iterator<Item = PlantState> {
     let standing = tree_states(state).map(move |tree| standing_state(config, &tree));
     let stones = all_of(state, PlaceKind::StoneOutcrop)
         .map(move |s| stock(i32::from(!stocks.taken_stones.contains(&(s as u32))), 1));
+    let bracken = all_of(state, PlaceKind::Bracken).map(move |clump| clump_state(state, clump));
     let piles = tree_states(state).map(move |tree| pile_state(config, &tree));
     food(PlaceKind::BerryThicket)
         .chain(food(PlaceKind::HazelThicket))
@@ -188,6 +202,7 @@ pub fn plant_states(state: &ValleyState) -> impl Iterator<Item = PlantState> {
         .chain(food(PlaceKind::Mushrooms))
         .chain(standing)
         .chain(stones)
+        .chain(bracken)
         .chain(piles)
 }
 
@@ -196,7 +211,7 @@ pub struct PlantsSeen {
     states: Vec<PlantState>,
     /// Food on each bush.
     food: Vec<i32>,
-    /// Trees that were used, and stones that were taken.
+    /// Trees that were used, stones that were taken and bracken that was cut.
     used: Vec<u32>,
     /// By tree: cm of strip that were off it, and in which minute the last of them came off.
     peeled: BTreeMap<usize, Vec<(i32, i64)>>,
@@ -261,6 +276,7 @@ impl PlantsSeen {
             }
         }
         let trees = all_of(state, PlaceKind::WoodStand);
+        let bracken = all_of(state, PlaceKind::Bracken);
         let plants = state.layout.places.plant_x.len();
         let used = used_plants(state);
         for &plant in self.used.iter().chain(&used) {
@@ -269,6 +285,8 @@ impl PlantsSeen {
                 let tree = stocks.tree(config, at);
                 now(at, standing_state(config, &tree));
                 now(plants + at - trees.start, pile_state(config, &tree));
+            } else if bracken.contains(&at) {
+                now(at, clump_state(state, at));
             } else {
                 now(
                     at,
@@ -284,7 +302,8 @@ impl PlantsSeen {
 fn used_plants(state: &ValleyState) -> Vec<u32> {
     let stocks = &state.stocks;
     let trees = stocks.trees.keys();
-    trees.chain(&stocks.taken_stones).copied().collect()
+    let others = stocks.taken_stones.iter().chain(stocks.bracken_cut.keys());
+    trees.chain(others).copied().collect()
 }
 
 /// Side of a culling chunk.
@@ -294,7 +313,7 @@ const NEAR_M: f32 = 110.0;
 const MID_M: f32 = 900.0;
 
 /// How a plant looks. The engine has no tree species, so a tree's is only for variety.
-const LOOKS: usize = 11;
+const LOOKS: usize = 12;
 const TREE_LOOKS: usize = 3;
 const HAZEL: usize = 3;
 const BERRY: usize = 4;
@@ -304,6 +323,7 @@ const BURDOCK: usize = 7;
 const REEDMACE: usize = 8;
 const ACORNS: usize = 9;
 const MUSHROOMS: usize = 10;
+const BRACKEN: usize = 11;
 
 /// Meshes of each look from near to far, as indices into [`plant_meshes`].
 const MODELS: [[usize; 3]; LOOKS] = [
@@ -318,6 +338,7 @@ const MODELS: [[usize; 3]; LOOKS] = [
     [18, 19, 19],
     [20, 20, 20],
     [21, 21, 21],
+    [22, 23, 23],
 ];
 const FELLED_MODEL: usize = 15;
 
@@ -335,6 +356,7 @@ const REACH_M: [f32; LOOKS] = [
     1_200.0,
     60.0,
     90.0,
+    600.0,
 ];
 
 /// What a camera can see and what its sun shades.
@@ -374,6 +396,8 @@ pub fn plant_meshes() -> Vec<ModelMeshData> {
         wild::reedmace_far(),
         wild::acorns_on_the_ground(),
         wild::mushrooms(),
+        wild::bracken_clump(),
+        wild::bracken_far(),
     ]
 }
 
@@ -430,6 +454,7 @@ fn look_of(plant: &DrawnPlant) -> usize {
         PlantKind::Reedmace => REEDMACE,
         PlantKind::Acorns => ACORNS,
         PlantKind::Mushrooms => MUSHROOMS,
+        PlantKind::Bracken => BRACKEN,
     }
 }
 
@@ -437,7 +462,8 @@ fn look_of(plant: &DrawnPlant) -> usize {
 const SIDE_M: f32 = 0.4;
 
 /// Points of each look's mesh that rest on the ground: both ends of every log and stick, and the
-/// four sides of what hugs the ground, then every heap of acorns and every mushroom. Hazel and standing trees are upright, with their feet sunk.
+/// four sides of what hugs the ground, then every heap of acorns, every
+/// mushroom and every stool of bracken. Hazel and standing trees are upright, with their feet sunk.
 fn ground_points() -> [Vec<Vec2>; LOOKS] {
     let ends = |wood: &[flora::Lying]| wood.iter().flat_map(|w| w.ends).collect::<Vec<_>>();
     let sides = || [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].map(|d| d * SIDE_M);
@@ -450,6 +476,7 @@ fn ground_points() -> [Vec<Vec2>; LOOKS] {
         BERRY | STONE | BURDOCK => sides().to_vec(),
         ACORNS => spread(&(0..wild::ACORNS).map(wild::acorns).collect::<Vec<_>>()),
         MUSHROOMS => spread(&(0..wild::CAPS).map(wild::cap).collect::<Vec<_>>()),
+        BRACKEN => spread(&(0..wild::STOOLS).map(wild::stool).collect::<Vec<_>>()),
         WOOD_PILE => ends(&flora::sticks()),
         _ => ends(&flora::logs()),
     })
@@ -502,7 +529,7 @@ fn ground_words(
         let (px, pz) = spot(*p);
         *rise = ground.height(px, pz) - y;
     }
-    if ![BERRY, STONE, BURDOCK, ACORNS, MUSHROOMS].contains(&look) {
+    if ![BERRY, STONE, BURDOCK, ACORNS, MUSHROOMS, BRACKEN].contains(&look) {
         for (ends, p) in rises
             .as_chunks_mut::<2>()
             .0
@@ -520,7 +547,7 @@ fn ground_words(
             }
         }
     }
-    if look == ACORNS || look == MUSHROOMS {
+    if [ACORNS, MUSHROOMS, BRACKEN].contains(&look) {
         // They lie further out than the slope is read: for each, how far off that slope it lies.
         for i in 4..points.len() {
             let p = points[i];
@@ -936,6 +963,7 @@ mod tests {
                 PlaceKind::Reedmace => PlantKind::Reedmace,
                 PlaceKind::Oak => PlantKind::Acorns,
                 PlaceKind::Mushrooms => PlantKind::Mushrooms,
+                PlaceKind::Bracken => PlantKind::Bracken,
             };
             for i in places.plants(id) {
                 let foot = (places.plant_x[i], places.plant_y[i]);
@@ -1025,6 +1053,34 @@ mod tests {
             seen.changes(&state);
             assert!(plant_states(&state).eq(seen.states.iter().copied()));
         }
+    }
+
+    #[test]
+    fn bracken_shows_what_the_simulation_has_left_of_it() {
+        let mut state = small_valley();
+        let clumps = all_of(&state, PlaceKind::Bracken);
+        assert!(clumps.len() > 100, "{} clumps", clumps.len());
+        let mut seen = PlantsSeen::new(&state);
+        let uncut = bracken_of_a_clump(&state.config, state.minute).0;
+        for (clump, cut) in [(clumps.start, uncut), (clumps.end - 1, uncut / 2)] {
+            state.stocks.bracken_cut.insert(clump as u32, cut);
+        }
+        let changes = seen.changes(&state);
+        assert_eq!(changes.len(), 2, "{changes:?}");
+        assert_eq!(changes[0], (clumps.start as u32, PlantState::Stock(0)));
+        assert_eq!(changes[1].0 as usize, clumps.end - 1);
+        let PlantState::Stock(half) = changes[1].1 else {
+            panic!("{changes:?}");
+        };
+        assert!((45..=60).contains(&half), "{half}%");
+        assert!(plant_states(&state).eq(seen.states.iter().copied()));
+        // Half as many stools stand in it.
+        let stools = flora::fruit_left(half, wild::STOOLS);
+        assert!(stools.abs_diff(wild::STOOLS / 2) <= 3, "{stools}");
+        // New fronds come up in the whole of both.
+        state.stocks.bracken_cut.clear();
+        let changes = seen.changes(&state);
+        assert!(changes.len() == 2 && changes.iter().all(|c| c.1 == PlantState::Stock(100)));
     }
 
     #[test]
@@ -1158,11 +1214,12 @@ mod tests {
                     point(2 * piece + usize::from(kind >= 8.0))
                 }
             }
-        } else if [BERRY, STONE, ACORNS, MUSHROOMS].contains(&look) {
+        } else if [BERRY, STONE, ACORNS, MUSHROOMS, BRACKEN].contains(&look) {
             let side = |v: f32, i: usize| point(i + usize::from(v <= 0.0)) * v.abs() / SIDE_M;
             let own = match look {
                 ACORNS => point(4 + (kind.fract() / 0.45 * wild::ACORNS as f32) as usize),
                 MUSHROOMS => point(4 + (kind.fract() / 0.45 * wild::CAPS as f32) as usize),
+                BRACKEN => point(4 + (kind.fract() / 0.45 * wild::STOOLS as f32) as usize),
                 _ => 0.0,
             };
             side(v[0], 0) + side(v[2], 2) + own
@@ -1193,6 +1250,7 @@ mod tests {
             ("stone", flora::loose_stone()),
             ("acorns", wild::acorns_on_the_ground()),
             ("mushrooms", wild::mushrooms()),
+            ("bracken", wild::bracken_clump()),
         ];
         for floats in instances
             .as_chunks::<PLANT_FLOATS>()
@@ -1206,6 +1264,7 @@ mod tests {
                 STONE => &meshes[2],
                 ACORNS => &meshes[3],
                 MUSHROOMS => &meshes[4],
+                BRACKEN => &meshes[5],
                 _ => &meshes[0],
             };
             // The lowest vertex of each end, in the order of the pieces.
@@ -1227,7 +1286,7 @@ mod tests {
             }
             let ends: Vec<Vec3> = lowest.values().map(|low| low.1).collect();
             // Wood lies between its two ends. Every heap of acorns and every cap lies by itself.
-            let apart = matches!(*name, "acorns" | "mushrooms");
+            let apart = matches!(*name, "acorns" | "mushrooms" | "bracken");
             for piece in ends.chunks(if apart { 1 } else { 2 }) {
                 let gap = (0..=16)
                     .map(|k| piece[0].lerp(piece[piece.len() - 1], k as f32 / 16.0))

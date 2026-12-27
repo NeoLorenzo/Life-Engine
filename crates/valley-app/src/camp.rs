@@ -164,8 +164,9 @@ pub struct Goods {
     pub hanging: Vec<Hung>,
     pub skins: SkinPiles,
     pub bed_kg: i32,
-    /// Their bed against a full one.
+    /// Their bed against a full one, and how much of it is bracken, both from 0 to 1.
     pub bed_share: f32,
+    pub bed_bracken: f32,
     /// What they are putting up, and how much of the work is done.
     pub building: Option<(Structure, f32)>,
     /// How much is done of the next tier of the store and of the rack someone of the household is
@@ -294,6 +295,7 @@ impl Goods {
             },
             bed_kg,
             bed_share: bed_kg as f32 / config.bed_leaves.0.max(1) as f32,
+            bed_bracken: share(i64::from(p.bed.bracken.0), i64::from(p.bed.leaves.0)),
             building,
             store_begun: None,
             rack_begun: None,

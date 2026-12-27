@@ -6,10 +6,11 @@
 use std::f32::consts::PI;
 
 use glam::Vec3;
+use valley_core::bracken::look_of;
 use valley_core::calendar::arrival_day;
 use valley_core::config::ValleyConfig;
 use valley_core::places::CropClass;
-use valley_core::units::MINUTES_PER_DAY;
+use valley_core::units::{MINUTES_PER_DAY, Minute};
 
 /// Mesolithic northern Europe latitude (North Sea plain / Star Carr).
 pub const LATITUDE_DEG: f32 = 56.0;
@@ -312,6 +313,23 @@ pub fn foliage_at(palette: LeafPalette, fraction: f32) -> FoliageState {
     }
 }
 
+/// What the shader needs to know of bracken: its colour, then how far its fronds have grown, from 0
+/// to 1, and once they are dead 1 and how far they have fallen, up to 2.
+pub fn bracken_at(config: &ValleyConfig, minute: i64) -> [f32; 4] {
+    const YOUNG: [f32; 3] = rgb_u32(0x86_b0_48);
+    const GREEN: [f32; 3] = rgb_u32(0x55_80_34);
+    const TURNED: [f32; 3] = rgb_u32(0x8c_5a_2c);
+    const OLD: [f32; 3] = rgb_u32(0x70_4c_30);
+    let (grown, brown) = look_of(config, Minute(minute));
+    let (grown, brown) = (grown.0 as f32 / 1_000.0, brown.0 as f32);
+    let green = lerp3(YOUNG, GREEN, smoothstep(0.2, 1.0, grown));
+    // The first ones turn before the frosts, and all lie flat by the middle of winter.
+    let turned = lerp3(green, TURNED, smoothstep(-60.0, 10.0, brown));
+    let fallen = smoothstep(10.0, 110.0, brown);
+    let [r, g, b] = lerp3(turned, OLD, smoothstep(40.0, 300.0, brown));
+    [r, g, b, grown + fallen]
+}
+
 /// RGB multiplier for grass across the year (fresh spring flush, muted autumn/winter).
 pub fn grass_tint(fraction: f32) -> [f32; 3] {
     let leaf = foliage_at(HAZEL, fraction).cover;
@@ -389,6 +407,7 @@ pub fn visual_hash01(value: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use valley_core::calendar::run_day_of;
 
     #[test]
     fn the_sun_drawn_rises_and_sets_when_the_engine_says() {
@@ -404,6 +423,27 @@ mod tests {
         }
         assert!((17.0..17.6).contains(&day_length_hours(0.25)));
         assert!((6.4..7.0).contains(&day_length_hours(0.75)));
+    }
+
+    #[test]
+    fn bracken_is_green_in_summer_brown_in_late_autumn_flat_in_winter_and_new_in_spring() {
+        let config = ValleyConfig::default();
+        let days = f64::from(config.days_per_year);
+        let at = |share: f64| {
+            let day = run_day_of(&config, 1, (share * days) as i64);
+            bracken_at(&config, day * MINUTES_PER_DAY)
+        };
+        let is_green = |c: [f32; 4]| c[1] > c[0];
+        let (may, august, november, february) = (at(0.15), at(0.40), at(0.66), at(0.90));
+        assert!(is_green(may) && may[3] > 0.05 && may[3] < 0.5, "{may:?}");
+        assert!(is_green(august) && august[3] == 1.0, "{august:?}");
+        assert!(!is_green(november) && november[3] < 1.3, "{november:?}");
+        assert!(!is_green(february) && february[3] == 2.0, "{february:?}");
+        assert_eq!(
+            at(0.02)[3],
+            2.0,
+            "last year's still lies there at the equinox"
+        );
     }
 
     #[test]
