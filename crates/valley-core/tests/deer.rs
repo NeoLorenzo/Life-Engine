@@ -315,33 +315,33 @@ fn no_deer_stands_in_deep_water_in_a_plant_or_in_a_hut() {
                 .0 >= 40
             })
     };
-    for _ in 0..12 {
-        go_on(&mut s, &mut workspace, 1);
+    // Looked at as it happens: a deer remembers only where it last set out from, not the times before.
+    let ends = s.minute.0 + 12 * 1_440;
+    while s.minute.0 < ends {
+        let minute = s.minute.0 + 7;
+        advance_valley_with_cache(&mut s, Minute(minute), &mut workspace);
         huts = huts.max(s.huts.len());
-        // The last hour is settled: nobody's walk can change it any more.
-        for minute in (s.minute.0 - 1_440..s.minute.0).step_by(7) {
-            for deer in &s.deer.list {
-                let pose = s.deer.pose(deer, minute * 60);
-                let here = pose.point;
-                let depth = water_depth_cm(&s, here);
-                // They wade on their way, up to the chest, and do everything else on land.
-                let most = match (pose.doing, deer.species) {
-                    (Doing::Walking | Doing::Trotting | Doing::Running, Species::Red) => 80,
-                    (Doing::Walking | Doing::Trotting | Doing::Running, Species::Roe) => 40,
-                    _ => 0,
-                };
-                assert!(
-                    depth <= most,
-                    "deer {} {:?} in {depth} cm of water",
-                    deer.id,
-                    pose.doing
-                );
-                assert!(clear(here), "deer {} in a plant at {here:?}", deer.id);
-                let standing = |h: &&Hut| h.stands() && h.begun_minute.0 < minute;
-                for hut in s.huts.iter().filter(standing) {
-                    let off = distance(hut.position, here).0;
-                    assert!(off > 400, "deer {} {off} cm from a hut", deer.id);
-                }
+        for deer in &s.deer.list {
+            let pose = s.deer.pose(deer, minute * 60);
+            let here = pose.point;
+            let depth = water_depth_cm(&s, here);
+            // They wade on their way, up to the chest, and do everything else on land.
+            let most = match (pose.doing, deer.species) {
+                (Doing::Walking | Doing::Trotting | Doing::Running, Species::Red) => 80,
+                (Doing::Walking | Doing::Trotting | Doing::Running, Species::Roe) => 40,
+                _ => 0,
+            };
+            assert!(
+                depth <= most,
+                "deer {} {:?} in {depth} cm of water",
+                deer.id,
+                pose.doing
+            );
+            assert!(clear(here), "deer {} in a plant at {here:?}", deer.id);
+            let standing = |h: &&Hut| h.stands() && h.begun_minute.0 < minute;
+            for hut in s.huts.iter().filter(standing) {
+                let off = distance(hut.position, here).0;
+                assert!(off > 400, "deer {} {off} cm from a hut", deer.id);
             }
         }
     }
