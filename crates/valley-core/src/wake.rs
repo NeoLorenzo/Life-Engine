@@ -383,6 +383,7 @@ fn schedule_task(
     {
         state.foragers[id].axe = Some(spare);
     }
+    state.foragers[id].under = crate::staying_dry::goes_under(state, id, &choice, minute);
     if let Some(trip) = choice.set_trip {
         state.foragers[id].trip = trip;
     }
@@ -1002,6 +1003,7 @@ fn schedule_task(
                     lit: person.warm,
                 }));
             }
+            crate::damp::burn_wet(state, id, burned, None);
         }
     }
 
@@ -1338,7 +1340,12 @@ fn credit_task(
         care_for(state, id, task, elapsed, minute, events);
     } else if task.kind == TaskKind::Tidy {
         let rate = i64::from(task.production_per_hour);
-        stack_wood(state, id, (rate * elapsed).div_euclid(60) as i32);
+        let kg = (rate * elapsed).div_euclid(60) as i32;
+        if task.reason == ActionReason::BringingThingsIn {
+            crate::damp::carry_in(state, id, kg);
+        } else {
+            stack_wood(state, id, kg);
+        }
     }
     if task.kind == TaskKind::Leaves
         && let Some(pid) = task.place_id
@@ -2810,6 +2817,7 @@ fn wake_up(
         ) {
             state.today.fire_given_by_id[id] += i64::from(fed.wood.0);
             work_off(state, id, fed.wood);
+            crate::damp::burn_wet(state, id, fed.wood, Some(gid));
             if record {
                 events.push(ValleyEvent::FeedFire(fed));
             }

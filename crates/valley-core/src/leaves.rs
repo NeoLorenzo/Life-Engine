@@ -109,16 +109,20 @@ pub fn leaf_load(config: &ValleyConfig, nature: &PersonNature) -> Kg {
     Kg(config.leaf_load.0.min(nature.load_capacity_kg.0))
 }
 
-/// Leaves in the bed `id` lies on at home, or skins that do the work of them.
-fn bed_of(state: &ValleyState, id: usize) -> Kg {
-    let owner = &state.foragers[bed_owner(state, id)];
-    leaves_in(owner, state.foragers[id].hearth) + owner.skins.as_leaves(&state.config)
+/// Grams of dry leaves that keep a sleeper as warm as the bed of `owner` at `hearth`. What is soaked
+/// keeps in half the warmth. Skins lie on top and are taken off to dry, so they have a wetness of
+/// their own.
+fn warm_grams(config: &ValleyConfig, owner: &Forager, hearth: PointCm) -> i64 {
+    let warm = |kg: Kg, wet: i32| i64::from(kg.0) * (2_000 - i64::from(wet)) / 2;
+    warm(leaves_in(owner, hearth), owner.bed_wet)
+        + warm(owner.skins.as_leaves(config), owner.skins.soft_wet)
 }
 
 /// The bed `id` has at home, against a whole one, in per mille.
 pub(crate) fn bed_share(state: &ValleyState, id: usize) -> i64 {
     let whole = i64::from(state.config.bed_leaves.0).max(1);
-    (i64::from(bed_of(state, id).0) * 1_000 / whole).min(1_000)
+    let owner = &state.foragers[bed_owner(state, id)];
+    (warm_grams(&state.config, owner, state.foragers[id].hearth) / whole).min(1_000)
 }
 
 fn leaves_in(owner: &Forager, hearth: PointCm) -> Kg {
@@ -135,10 +139,7 @@ fn bed_owner(state: &ValleyState, id: usize) -> usize {
     if can_walk(&state.config, person) {
         return id;
     }
-    let good = |&pid: &usize| {
-        let owner = &state.foragers[pid];
-        leaves_in(owner, person.hearth) + owner.skins.as_leaves(&state.config)
-    };
+    let good = |&pid: &usize| warm_grams(&state.config, &state.foragers[pid], person.hearth);
     let parents = parents_at_hearth(&state.foragers, person);
     std::iter::once(id)
         .chain(parents)
@@ -195,10 +196,9 @@ pub(crate) fn night_rate(
         rate -= (open - inside) * cover_of(config, hut).0 / 1_000;
     }
     if kind == TaskKind::Sleep {
-        let bed = if home { bed_of(state, id).0 } else { 0 };
-        let bare = (config.bed_leaves.0 - bed).clamp(0, config.bed_leaves.0);
+        let bare = 1_000 - if home { bed_share(state, id) } else { 0 };
         let extra = for_body(config, &person.nature, config.bare_ground_kcal_per_hour);
-        rate += (extra * i64::from(bare) / i64::from(config.bed_leaves.0)) as i32;
+        rate += (extra * bare / 1_000) as i32;
     }
     Kcal(rate)
 }
@@ -226,14 +226,36 @@ fn nights_missed(missing: i32, days: i32) -> i64 {
     i64::from(days) * i64::from(missing) * i64::from(missing + 1) / 2
 }
 
-/// Leaves in kg that the bed of `who` lacks, and how many of those would keep them warmer. Soft
-/// skins keep the cold of the ground out as well as leaves do, but are not as soft to lie on.
-fn bed_lacks(state: &ValleyState, who: usize) -> (i32, i32) {
+/// Whole kg of `leaves` that are soaked, in a bed that is so wet.
+const fn soaked(leaves: Kg, wet: i32) -> i32 {
+    leaves.0 * wet / 1_000
+}
+
+/// What the bed of someone lacks, in kg of dry leaves.
+struct Lacks {
+    /// Those it has room for, once the soaked ones are thrown out.
+    missing: i32,
+    /// The warmth it lacks, as the leaves that would give it.
+    colder: i32,
+    /// Those of the missing that have to go in to make up for it: one in the place of a soaked one
+    /// adds only half of what it gives.
+    to_warm: i32,
+}
+
+/// Soft skins keep the cold of the ground out as well as leaves do, but are not as soft to lie on.
+fn bed_lacks(state: &ValleyState, who: usize) -> Lacks {
     let full = state.config.bed_leaves.0;
     let sleeper = &state.foragers[who];
-    let leaves = leaves_in(sleeper, sleeper.hearth).0;
-    let warm = bed_of(state, who).0;
-    ((full - leaves).max(0), (full - warm).max(0))
+    let leaves = leaves_in(sleeper, sleeper.hearth);
+    let room = (full - leaves.0).max(0);
+    let missing = (full - leaves.0 + soaked(leaves, sleeper.bed_wet)).max(0);
+    let warm = warm_grams(&state.config, sleeper, sleeper.hearth);
+    let colder = ((i64::from(full) * 1_000 - warm).max(0) / 1_000) as i32;
+    Lacks {
+        missing,
+        colder,
+        to_warm: (colder.min(room) + 2 * (colder - room).max(0)).min(missing),
+    }
 }
 
 /// Where the leaves `id` brings go, in order, and how many kg each place has room for: the beds that
@@ -244,8 +266,8 @@ fn leaves_go(state: &ValleyState, id: usize) -> Vec<(LeafPlace, i32)> {
         .chain(children_at_home(&state.foragers, person))
         .filter(|&who| can_walk(&state.config, &state.foragers[who]))
         .map(|who| {
-            let (missing, colder) = bed_lacks(state, who);
-            (who, colder.min(missing), missing - colder.min(missing))
+            let lacks = bed_lacks(state, who);
+            (who, lacks.to_warm, lacks.missing - lacks.to_warm)
         })
         .collect();
     let mut cold: Vec<_> = beds.iter().map(|b| (LeafPlace::Bed(b.0), b.1)).collect();
@@ -280,8 +302,11 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
         if !can_walk(config, sleeper) {
             return;
         }
-        let (missing, colder) = bed_lacks(state, who);
-        let cold_need = colder.min(missing);
+        let Lacks {
+            missing,
+            colder,
+            to_warm: cold_need,
+        } = bed_lacks(state, who);
         let soft_need = missing - cold_need;
         if cold_need > best_cold.0 {
             best_cold = (cold_need, Some(LeafPlace::Bed(who)));
@@ -368,7 +393,8 @@ pub(crate) fn bedding_of(state: &ValleyState, id: usize) -> Bedding {
     found
 }
 
-/// Lays up to `kg` of the leaves `id` carries where they are most needed.
+/// Lays up to `kg` of the leaves `id` carries where they are most needed. Where a bed is full, they
+/// throw out soaked ones for them.
 pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
     let mut left = kg.min(state.foragers[id].leaves.0);
     for (place, room) in leaves_go(state, id) {
@@ -377,8 +403,10 @@ pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
         }
         let pile = match place {
             LeafPlace::Bed(who) => {
-                let hearth = state.foragers[who].hearth;
-                let bed = &mut state.foragers[who].bed;
+                let full = state.config.bed_leaves.0;
+                let sleeper = &mut state.foragers[who];
+                let hearth = sleeper.hearth;
+                let bed = &mut sleeper.bed;
                 if bed.at != hearth {
                     state.totals.rotted_leaves += i64::from(bed.leaves.0);
                     *bed = Bed {
@@ -386,6 +414,12 @@ pub(crate) fn lay_leaves(state: &mut ValleyState, id: usize, kg: i32) {
                         leaves: Kg::ZERO,
                     };
                 }
+                let whole = bed.leaves.0 + left.min(room);
+                let thrown = (whole - full).clamp(0, soaked(bed.leaves, sleeper.bed_wet));
+                let water = bed.leaves.0 * sleeper.bed_wet - thrown * 1_000;
+                sleeper.bed_wet = water / (whole - thrown).max(1);
+                bed.leaves.0 -= thrown;
+                state.totals.rotted_leaves += i64::from(thrown);
                 &mut bed.leaves
             }
             LeafPlace::Hut(hut) => &mut state.huts[hut].leaves,
@@ -492,6 +526,30 @@ mod tests {
         let winter = leaves_of_a_tree(&c, at(&c, 860));
         assert!(winter > Kg::ZERO && winter < c.leaf_kg_per_year);
         assert!(leaves_of_a_tree(&c, at(&c, 990)) <= Kg(1));
+    }
+
+    #[test]
+    fn dry_leaves_take_the_place_of_soaked_ones() {
+        let mut state = crate::engine::create_valley(ValleyConfig::flat_land()).expect("land");
+        let whole = state.config.bed_leaves;
+        let lay = |state: &mut ValleyState, leaves: Kg, wet: i32| {
+            state.totals.rotted_leaves = 0;
+            let p = &mut state.foragers[0];
+            p.hut_id = None;
+            (p.bed.at, p.bed.leaves, p.bed_wet, p.leaves) = (p.hearth, leaves, wet, Kg(5));
+            lay_leaves(state, 0, 5);
+            let p = &state.foragers[0];
+            let thrown = state.totals.rotted_leaves as i32;
+            assert_eq!(p.bed.leaves.0 + p.leaves.0 + thrown, leaves.0 + 5);
+            (p.bed.leaves, p.bed_wet, thrown)
+        };
+        assert_eq!(lay(&mut state, whole, 1_000), (whole, 500, 5));
+        assert_eq!(lay(&mut state, whole, 300), (whole, 0, 3));
+        assert_eq!(lay(&mut state, whole, 0), (whole, 0, 0));
+        // Nobody throws out what they have nothing better for.
+        assert_eq!(lay(&mut state, Kg(5), 1_000), (whole, 500, 0));
+        state.foragers[0].bed.at = PointCm::default();
+        assert_eq!(bedding_of(&state, 0).missing, whole, "none at home");
     }
 
     #[test]

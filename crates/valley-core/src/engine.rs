@@ -754,6 +754,8 @@ pub struct Forager {
     pub stone: i32,
     /// The shelter they have a place in.
     pub hut_id: Option<usize>,
+    /// Whose shelter they have gone into out of the rain.
+    pub under: Option<usize>,
     /// Whose shelter they said they would work on.
     pub helps: Option<Help>,
     pub axe: Option<Axe>,
@@ -822,6 +824,10 @@ pub struct Forager {
     pub leaves: Kg,
     /// The bed they lie on at home.
     pub bed: Bed,
+    /// How wet it is, in per mille.
+    pub bed_wet: i32,
+    /// What of the stock of their household is wet, and what lies under their roof.
+    pub kept: crate::damp::Kept,
     pub fire_given: i64,
     pub warm_by_fire_minutes: i64,
     pub swap_totals: SwapTotals,
@@ -1598,6 +1604,10 @@ impl ValleyState {
         .with_feel(crate::warming::feel_of(self, id, minute))
         .with_evening(crate::evenings::evening_of(self, id, minute))
         .with_tempting(crate::swimming::tempting(self, id, minute))
+        .with_rain(
+            crate::staying_dry::refuge_of(self, id, minute),
+            crate::damp::bring_in(self, id),
+        )
         .with_hearsay(crate::tales::Hearsay::of(&self.config, person))
         .with_help_near(crate::asking::help_near(self, id, minute))
     }
@@ -3077,6 +3087,11 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         combined_h.write_i32(p.larder.tier as i32);
         combined_h.write_i32(p.leaves.0);
         combined_h.write_i32(p.bed.leaves.0);
+        combined_h.write_i32(p.bed_wet);
+        for amount in p.kept.amounts() {
+            combined_h.write_i64(amount);
+        }
+        combined_h.write_opt_i64(p.under.map(|hut| hut as i64));
         combined_h.write_i32(p.stacked.0);
         let gear = &p.gear;
         combined_h.write_i32(gear.flakes);

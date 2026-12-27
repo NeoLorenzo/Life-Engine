@@ -186,6 +186,8 @@ pub enum ActionReason {
     MakingABed,
     CoveringTheHut,
     StackingWood,
+    /// Carrying what lies outside under their roof before the rain gets at it.
+    BringingThingsIn,
     GoingToStackWood,
     /// Clearing plants and rubbish from the ground round the fire they live by.
     ClearingTheCamp,

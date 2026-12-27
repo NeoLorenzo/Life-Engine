@@ -55,7 +55,7 @@ const SETTINGS: &[(&str, Clock)] = &[
     ("founder_wood_hours", Learning),
     ("founder_craft_hours", Learning),
     ("skill_rules", Learning),
-    ("trap_idea_per_mille", Learning),
+    ("trap_idea_per_million", Learning),
     ("shelter_seen_per_mille", Learning),
     ("welcome_minutes", Day),
     // Each of their own settings has a line in a list of its own.
@@ -274,6 +274,7 @@ const TIME_WORDS: &[&str] = &[
 const CONSTANTS: &[(&str, &str, Clock)] = &[
     ("acorns.rs", "LEAST_MINUTES", Day),
     ("asking.rs", "SETS_OUT_FROM", Day),
+    ("damp.rs", "SKIN_LOSES_MINUTES", Day),
     ("ducks.rs", "STAY_SECONDS", Day),
     ("ducks.rs", "SWIM_CM_PER_SECOND", Day),
     ("ducks.rs", "FLY_CM_PER_SECOND", Day),

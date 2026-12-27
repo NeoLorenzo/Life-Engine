@@ -350,6 +350,9 @@ const fn rule(idea_per_million: i32, seen: i32, shown: i32) -> SkillRule {
 }
 
 /// One rule for each skill, in the order of [`Skill::ALL`]. See `docs/CALIBRATION.md`, step 19.10.
+/// What founders bring keeps the rates of that step. The others are new to everybody: in a year of all
+/// that suggests it, a plain one occurs to one person in 40 and a harder one to one in 100. That chance
+/// is spread over how often its occasion comes in a year: see `docs/DELTA_SPEC_INVENTIONS.md`.
 pub const SKILL_RULES: [SkillRule; Skill::COUNT] = [
     rule(0, 0, 0),           // Fire: everybody has it from the start
     rule(20_000, 300, 200),  // FishSpear: for each hour of fishing by hand
@@ -357,37 +360,37 @@ pub const SKILL_RULES: [SkillRule; Skill::COUNT] = [
     rule(2_000, 200, 100),   // Flakes: for each outcrop passed, and each day's nuts cracked
     rule(5_000, 300, 200),   // Bark: for each load of sticks
     rule(2_000, 200, 100),   // Cord: for each load of sticks, and each time they peel bark
-    rule(10_000, 200, 100),  // Tray: for each time their hands were full of food
-    rule(10_000, 300, 200),  // Strap: for each time their arms were full of wood
-    rule(20_000, 300, 200),  // Rack: for each time fish of theirs went bad, and ten hours at a spit
-    rule(20_000, 600, 300), // Floor: for each night the damp took stored food, or the heap was full
-    rule(20_000, 600, 300), // Crib: for each night the floor was full
-    rule(1_000, 100, 50),   // FlakedAxe: for each load of sticks
-    rule(0, 100, 50),       // TranchetAxe: comes from work on axes
-    rule(0, 100, 50),       // GroundAxe: comes from work on axes
+    rule(75, 200, 100),      // Tray: for each time their hands were full of food
+    rule(140, 300, 200),     // Strap: for each time their arms were full of wood
+    rule(4_000, 300, 200),   // Rack: for each time fish of theirs went bad, and ten hours at a spit
+    rule(350, 600, 300), // Floor: for each night the damp took stored food, or the heap was full
+    rule(830, 600, 300), // Crib: for each night the floor was full
+    rule(35, 100, 50),   // FlakedAxe: for each load of sticks
+    rule(0, 100, 50),    // TranchetAxe: comes from work on axes
+    rule(0, 100, 50),    // GroundAxe: comes from work on axes
     rule(200_000, 600, 400), // LeanTo: for each night in the open
-    rule(50_000, 200, 100), // BarkHut: for each time they peel bark, and each bad night under a lean-to
-    rule(100_000, 100, 50), // PostHouse: for each stretch of work on an axe or with one
-    rule(0, 300, 100),      // Traps: comes from the runs of hares
+    rule(14, 200, 100), // BarkHut: for each time they peel bark, and each bad night under a lean-to
+    rule(100, 100, 50), // PostHouse: for each stretch of work on an axe or with one
+    rule(0, 300, 100),  // Traps: comes from the runs of hares
     rule(20_000, 200, 100), // SoftSkins: for each time they brought home a raw skin
     rule(10_000, 300, 200), // Spear: for each hour of work on wood
-    rule(200_000, 300, 200), // Hunting: for each time they came on deer
-    rule(10_000, 100, 50),  // Bow: for each hour of work on wood or cord
-    rule(100_000, 200, 100), // Arrows: the same, once they know of the bow
-    rule(0, 300, 0),        // Shooting: comes from trying a bow, and nobody learns it from talk
+    rule(60, 300, 200), // Hunting: for each time they came on deer
+    rule(35, 100, 50),  // Bow: for each hour of work on wood or cord
+    rule(200, 200, 100), // Arrows: the same, once they know of the bow
+    rule(0, 300, 0),    // Shooting: comes from trying a bow, and nobody learns it from talk
     rule(20_000, 300, 200), // DiggingStick: for each hour of digging with the hands
-    rule(1_000, 300, 200),  // Leaching: for each time they come past acorns on the ground
+    rule(50, 300, 200), // Leaching: for each time they come past acorns on the ground
     rule(50_000, 300, 200), // Mushrooms: for each meal of them, and five times that if it made them ill
-    rule(3_000, 200, 100),  // Baskets: for each hour of fishing
-    rule(3_000, 100, 50),   // Nets: for each hour of twisting cord, by those who fish
-    rule(1_000, 300, 200),  // Nooses: for each time they come past ducks
+    rule(70, 200, 100),     // Baskets: for each hour of fishing
+    rule(200, 100, 50),     // Nets: for each hour of twisting cord, by those who fish
+    rule(45, 300, 200),     // Nooses: for each time they come past ducks
     rule(200_000, 600, 400), // Cape: for each cold night with a hide at hand
-    rule(50_000, 300, 200), // Awl: for each hour of work on skins with bone at hand
-    rule(100_000, 300, 200), // Sinew: for each deer cut up
-    rule(5_000, 200, 100),  // Leggings: for each cold hour out of doors
-    rule(5_000, 200, 100),  // Shoes: for each hour of walking in the cold
-    rule(10_000, 200, 100), // Needle: for each hour of sewing
-    rule(2_000, 200, 100),  // Tunic: for each cold hour of work out of doors
+    rule(1_500, 300, 200),  // Awl: for each hour of work on skins with bone at hand
+    rule(5_700, 300, 200),  // Sinew: for each deer cut up
+    rule(40, 200, 100),     // Leggings: for each cold hour out of doors
+    rule(60, 200, 100),     // Shoes: for each hour of walking in the cold
+    rule(1_800, 200, 100),  // Needle: for each hour of sewing
+    rule(45, 200, 100),     // Tunic: for each cold hour of work out of doors
     rule(10_000, 200, 100), // Bucket: for each time they went out for nothing but water
 ];
 
@@ -837,7 +840,7 @@ pub(crate) fn after_eating(
 }
 
 /// What there is to learn from watching `person` at `task`.
-fn shown_by(state: &ValleyState, person: &Forager, task: &TaskRecord) -> Option<Skill> {
+pub fn shown_by(state: &ValleyState, person: &Forager, task: &TaskRecord) -> Option<Skill> {
     let skill = match task.kind {
         TaskKind::Fish if person.spears_fish() => Skill::FishSpear,
         TaskKind::Cook if task.production_per_hour > by_hand_per_hour(&state.config) => Skill::Spit,

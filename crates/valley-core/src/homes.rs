@@ -1436,6 +1436,8 @@ fn pack_stocks(
         let wood = std::mem::replace(&mut state.foragers[id].wood, Kg::ZERO);
         state.foragers[id].trip_wood = Kg::ZERO;
         state.foragers[id].stacked = Kg::ZERO;
+        state.foragers[id].kept = crate::damp::Kept::default();
+        state.foragers[id].skins.inside = 0;
         state.foragers[id].short_of_wood = false;
         match from {
             Some(gid) => {

@@ -478,7 +478,7 @@ Sources added for step 19.4:
 | Young hares moving on | They look one run further on about once a week and move where there is more room | Without it, land emptied by traps never filled again | Estimate |
 | `trap_wood`, `trap_build_minutes`, `trap_reset_minutes`, `trap_stands_days` | 15 kg, 6 minutes, 2 minutes, 30 days (work was 30 and 5; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | A bundle that kills a hare, on three sticks | Estimate |
 | `trap_catch_per_mille` | 3% of the hares that come along the run trip the trap | A hare notices a new thing on its path | Estimate |
-| `trap_kill_per_mille`, `trap_idea_per_mille` | 75% killed at once; 2% have the idea when they find a run | | Estimate |
+| `trap_kill_per_mille`, `trap_idea_per_million` | 75% killed at once; 150 in a million have the idea when they find a run (was 2%; see [how rarely things are found](#how-rarely-things-are-found-2026-12-26)) | | Estimate |
 | `hare_keeps_warm_hours`, `hare_keeps_cold_hours` | 1 day and 4 days | Raw meat | Estimate |
 | `skin_hare_minutes`, `scrape_minutes`, `skin_dry_days`, `soften_minutes` | 8 minutes, 20 minutes, 2 days, 1 hour (the first two were 15 and 30; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | A small, thin skin. Skinning uses as many minutes of a flake's edge (step 19.6) | Estimate |
 | `skin_keeps_warm_hours`, `skin_keeps_cold_hours` | 2 days and 8 days | A fresh skin that nobody scraped | Estimate |
@@ -1866,3 +1866,43 @@ Swimming for fun, in `swimming.rs` and `heat.rs`. No source was found on how oft
 195. German Environment Agency, bathing temperatures as an indicator for tourism. https://www.umweltbundesamt.de/en/monitoring-on-das/cluster/tourism-industry/tou-i-1/indicator
 196. Bathers at Lake Balaton and the warmth of its water. https://www.mdpi.com/2073-4433/16/4/387
 197. The warmth of lakes in Poland in the bathing season. https://apcz.umk.pl/BOGPGS/article/view/15726
+
+## Staying dry, 2026-12-26
+
+Constants in `staying_dry.rs` and `damp.rs`. Only two of them lean on something published; the rest are marked as estimates.
+
+| What | Number | From |
+| --- | --- | --- |
+| Rain that soaks a bed through | 17 mm | Litter of spruce, beech and oak holds about 2 l a kg of dry leaves (abstracts on forest litter in the Alps, seen as search results and not read in full; another study gives 1.4 to 4.2). 10 kg on 1.2 m² |
+| Drying of soaked firewood | 6 mm of water at 0.04 mm an hour at 0 degrees, 0.12 at 16: two to six days | "A couple of days to a week" for seasoned wood that was rained on, on firewood sellers' pages. The mm are an estimate |
+| Drying beside a lit fire | twice as fast | Estimate |
+| Rain that soaks a pile of sticks | 6 mm | Estimate |
+| Rain that wets a heap of nuts | 5 mm | Estimate |
+| Warmth a soaked bed keeps | half | Estimate. Insulation soaked through loses 30% in clothing on a manikin (15 to over 30% in liferafts; an old army report has 3.36 clo falling to 2.26) [200]; whether they count the heat that drying takes was not checked. No figure for leaves under a sleeper was found |
+| Drying of a soaked bed | 17 mm at 0.09 mm an hour at 10 degrees, twice that by a fire: eight days, or four | The rate is the estimate above. By the fire it takes about 0.2 kg of water an hour out of 20 kg, a small part of what a fire of 1 kg of wood an hour gives off |
+| Rain that soaks the skins of a bed | 1.7 mm | Estimate: ten soft skins weigh 1 kg against the 10 kg of leaves they do the work of, and hold as much for their weight. They dry in under a day |
+| Wet wood that goes into boiling off its own water | half | Estimate. By the heat of evaporation alone it would be about 15% at equal weights of wood and water; the rest is smoke and wood that will not catch |
+| Drying that an hour of rain costs a skin | 2 hours | Estimate: that hour, and the one that dries it again |
+| Rain below which things dry | 0.1 mm an hour | Estimate |
+| Room under a roof | the floor beside the beds, 0.5 m high; 3 l a kg of sticks, 5 l a skin in its hoop | Estimate |
+| People who sit where one sleeps | 2 | Estimate |
+| Water that bothers as much as the best company pleases | 150 ml an hour more than dries | What skin holds, in Step 19.16's weather; the comparison is an estimate |
+
+Measured on seeds 1 to 4 for eight days, person-minutes sat by the fire in rain of 0.5 mm an hour or more: 0 / 0 / 0 / 3,290 before and
+0 / 0 / 0 / 50 after. In rain of 0.1 to 0.5 mm: 0 / 11,740 / 0 / 0 before and 0 / 12,540 / 0 / 0 after, as the fire dries people as fast as
+that wets them. One wet spell in one valley is little to go by.
+
+200. Studies of wet clothing on thermal manikins, read as search summaries only. https://www.sciencedirect.com/science/article/abs/pii/S0360132324011417, https://www.researchgate.net/publication/267605180, https://apps.dtic.mil/sti/tr/pdf/AD0099563.pdf
+
+## How rarely things are found, 2026-12-26
+
+These replace the rates of ideas in step 19.10 and the later steps for everything founders do not bring. The rates, how often each occasion comes and the measurements are in [DELTA_SPEC_INVENTIONS.md](DELTA_SPEC_INVENTIONS.md).
+
+| What | Value | Source | Quality |
+|---|---|---|---|
+| A plain thing | One person in 40 thinks of it in a year of all that suggests it | About 2% of British adults a year make or change any product for themselves [198] | Estimate, over ten times that for all things together, as the owner wants them found within a few years |
+| A harder thing | One in 100 | None | Estimate |
+| Copying against finding | Seen and shown rates unchanged, 5% to 60% an hour | 8% of children of 4 to 5 think of a hook, nearly all make one once shown [199] | Direction sourced |
+
+198. von Hippel, de Jong and Flowers, 2012, abstract. https://dspace.mit.edu/handle/1721.1/76350
+199. Review citing Cutting et al., 2011. https://pmc.ncbi.nlm.nih.gov/articles/PMC4027417
