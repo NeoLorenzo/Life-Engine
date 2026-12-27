@@ -1838,3 +1838,20 @@ here is an estimate.
 | Settling in | People put up with 14 times as much on day 1, twice as much on day 7, and the usual from day 14 | Rubbish is left lying in stays up to a week or two |
 | A log | 12 kg, 2 m, two people, 5 minutes, 3 years | 11 cm thick at 600 kg a m³ |
 | Bare ground under a sitter | Half of what it costs a sleeper | About half as much of them touches it |
+
+## Berries against roots, 2026-12-27
+
+No number changed. [The spec](DELTA_SPEC_BERRIES.md) has what the choices were worth.
+
+| Setting | Value | Real world | Quality |
+|---|---|---|---|
+| `berry_kcal_per_hour` | 1,200 at a full bush, about 2 kg | Best huckleberry patch 2.3 kg an hour [6]; bilberries by hand 0.225 kg, up to 0.3 in a good spot [189]; berries in general 0.2 to 0.5 kg, 110 to 300 kcal [190]; huckleberries from 1 US gallon in 4 hours to 1.5 in one [191] | Generous end. [189] is one picker, [190] names no source |
+| Burdock with a stick | 1,200 | Bitterroot 1,237 [155]; roots of the Great Basin from tens to about 3,000 by kind [192]; burdock is called slow, its root breaks [193] | Estimate, not measured for burdock. Cleaning is not in it |
+| `root_kcal_per_kg` | 720 | Counts all carbohydrate at 4 kcal a gram; inulin gives about 1.5 [194] | May be too high; how much of burdock is inulin was found in secondary sources only |
+
+189. One picker's bilberries by hand and with a comb. https://atomicshrimp.com/post/2012/06/29/Bilberries-And-The-Test-Run-Of-The-Berry-Picker
+190. A guide to food on camping trips. https://fanvancouver.com/explore/camping-bc/survival/food/
+191. Huckleberry pickers in a newspaper of Idaho. https://www.eastidahonews.com/?p=549584
+192. Return rates of roots in the Great Basin. https://par.nsf.gov/servlets/purl/10385438 (read as extracted text, its columns out of line)
+193. Digging burdock. https://henriettes-herb.com/comment/196
+194. Roberfroid, 1999: caloric value of inulin. https://www.farm.ucl.ac.be/Full-texts-FARM/Roberfroid-1999-4.pdf
