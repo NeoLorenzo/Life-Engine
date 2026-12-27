@@ -32,4 +32,28 @@ People fetched a stone for flakes one at a time, whenever they needed one. Now t
 - **Piles are small:** up to 5 stones on the days looked at.
 - **Minutes a day** of a person for stones are under one, before and after. Food did not change beyond what any two runs differ by: 40, 40, 39 and 40 alive both times, stores of 5.0, 4.9, 7.0 and 5.0 million kcal before and 6.2, 4.4, 6.6 and 5.0 after.
 - **Drawn:** a heap by the store, and stones lying where people left them (`SHOTS=stones,stones-left`, `camp_pictures`). In the hand one stone is drawn, however many they carry.
-- **A fault that was there before:** now and then somebody walks to and fro for hours between a stone and a nut tree and gets neither. It accounts for 457 of the minutes before and 571 of those after. It looks as if building a shelter pays from one of the two places and not from the other, because the way for wood is counted from where they stand. That was read in the code, not traced, and not changed.
+- **A fault that was there before, now fixed:** somebody walked to and fro for hours between a stone and a nut tree and got neither. See below.
+
+## Walking to and fro
+
+People choose anew at the end of every walk. Where a choice was reckoned or seen differently from the two ends of a way, they turned round at each. Four such faults were traced and fixed at their cause; nobody is made to stick to a choice.
+
+| Who | What flipped | Now |
+|---|---|---|
+| Seed 2, day 12, person 18 | By a trap it paid to go round the traps, so they went for a stone to skin with. At the stone the traps were too far to pay. The way to the stone had not been counted | It is counted before they set out |
+| Seed 1, day 9, person 20 | At home they saw their loose sticks and went to clear the ground round the camp's fire. At the fire they saw none of those sticks and went home | The sticks are seen from the camp's fire as well |
+| Seed 2, day 13, person 8 | They found somebody else's nooses at their spot and struck it off. On the way back they saw ducks there and thought of it again | They remember for 30 days that it is taken, or until they see that it is free |
+| Seed 1, day 16, person 6, and three more | Mending the shelter paid at a nut tree and not at home, as every way for wood was counted from where they stood: 4 minutes from the tree, 15 from home | It is counted from home, where the wood goes, for building a shelter too |
+
+Counted with `examples/turning_back.rs`, 25 days on seeds 1 to 4: minutes walked for an errand that was dropped for another and then taken up again, with nothing got in between.
+
+| Seed | 1 | 2 | 3 | 4 | All |
+|---|---|---|---|---|---|
+| Before | 12,102 | 17,532 | 8,641 | 11,255 | 49,530 |
+| After | 1,320 | 1,662 | 1,758 | 1,960 | 6,700 |
+
+As many people are alive after 25 days as before (40, 40, 39, 40), with stores of 5.5, 5.2, 7.3 and 4.5 million kcal.
+
+What is left is mostly hunters who follow deer that move, which is as it should be. One case is not: in seed 4 on day 13 person 3 went for firewood with their hands full of raw meat and was sent home with it 107 times, 392 minutes in all. It was not changed.
+
+Another fault came to light and is still open. In the valley of `eight_canonical_founders_survive_thirty_days_with_conservation_invariants` persons 0 and 1 now become a couple on day 28. Person 1 moves to person 0's hearth, where the shelter has room for one, sits beside it in the rain all evening and freezes to death at 21:00, with three neighbours' shelters and their own old one close by. That test fails until it is mended.

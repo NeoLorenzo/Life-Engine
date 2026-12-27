@@ -3118,6 +3118,11 @@ pub fn valley_digest(state: &ValleyState) -> ValleyDigest {
         person.skins.digest(&mut |v| combined_h.write_i64(v));
         person.clothes.digest(&mut |v| combined_h.write_i64(v));
         person.lore.digest(&mut |v| combined_h.write_i64(v));
+        for spot in &person.setting.taken {
+            combined_h.write_i32(spot.at.x.0);
+            combined_h.write_i32(spot.at.y.0);
+            combined_h.write_i64(spot.minute.0);
+        }
         combined_h.write_opt_i64(person.spear.map(|s| s.used));
         combined_h.write_opt_i64(person.digging_stick.map(|s| s.used));
         let past = person.mushrooms;

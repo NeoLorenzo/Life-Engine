@@ -224,6 +224,8 @@ pub struct Spot {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Setting {
     pub spots: Vec<Spot>,
+    /// Where they found that somebody else had set the same, and when.
+    pub taken: Vec<Spot>,
     /// Baskets, square metres of net and rows of nooses they have made and not set yet.
     pub ready: [i32; 3],
     /// Minutes of work done on the next of each.
@@ -254,8 +256,12 @@ impl Setting {
 
     fn remember(&mut self, spot: Spot) {
         let near = |s: &Spot| s.ducks == spot.ducks && distance_sq(s.at, spot.at) < APART_CM.pow(2);
-        self.spots
-            .retain(|s| !near(s) && spot.minute.0 - s.minute.0 < SPOT_DAYS * MINUTES_PER_DAY);
+        let fresh = |s: &Spot| spot.minute.0 - s.minute.0 < SPOT_DAYS * MINUTES_PER_DAY;
+        self.taken.retain(fresh);
+        if self.taken.iter().any(near) {
+            return;
+        }
+        self.spots.retain(|s| !near(s) && fresh(s));
         let of_kind = self.spots.iter().filter(|s| s.ducks == spot.ducks).count();
         if of_kind >= MAX_SPOTS
             && let Some(i) = self.spots.iter().position(|s| s.ducks == spot.ducks)
@@ -488,6 +494,16 @@ pub(crate) fn set_faults(state: &ValleyState) -> Vec<String> {
             faults.push(format!("{missing} of {kind:?} went missing"));
         }
     }
+    for person in &state.foragers {
+        let Setting { spots, taken, .. } = &person.setting;
+        let known = |s: &Spot| taken.iter().any(|t| (t.at, t.ducks) == (s.at, s.ducks));
+        if spots.iter().any(known) {
+            faults.push(format!(
+                "person {} would set where they know it is taken",
+                person.id
+            ));
+        }
+    }
     if state.sets.ducks != state.ducks.caught {
         faults.push("ducks were caught by nothing".to_string());
     }
@@ -591,7 +607,7 @@ pub(crate) fn fished_at(
 }
 
 /// Someone at a spot they had in mind sees whether somebody else has set the same there.
-pub(crate) fn look_at_spot(state: &mut ValleyState, id: usize) {
+pub(crate) fn look_at_spot(state: &mut ValleyState, id: usize, minute: Minute) {
     let here = state.foragers[id].position;
     let others = &state.sets.list;
     let taken = |ducks: bool| {
@@ -602,10 +618,12 @@ pub(crate) fn look_at_spot(state: &mut ValleyState, id: usize) {
         })
     };
     let (fish, ducks) = (taken(false), taken(true));
-    state.foragers[id]
-        .setting
-        .spots
-        .retain(|s| s.at != here || !(if s.ducks { ducks } else { fish }));
+    let gone = |s: &Spot| s.at == here && if s.ducks { ducks } else { fish };
+    let Setting { spots, taken, .. } = &mut state.foragers[id].setting;
+    taken.retain(|s| s.at != here || gone(s));
+    let found = spots.iter().filter(|s| gone(s));
+    taken.extend(found.map(|&s| Spot { minute, ..s }));
+    spots.retain(|s| !gone(s));
 }
 
 /// Whether `spot` is one for `kind`, and none of their own of that kind stands there.
@@ -815,5 +833,52 @@ pub(crate) fn pass_on_sets(state: &mut ValleyState, id: usize, heir: Option<usiz
         if set.owner == id {
             set.owner = heir;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::create_valley;
+
+    #[test]
+    fn whoever_found_a_spot_taken_does_not_think_of_it_again_when_they_see_ducks_there() {
+        let mut state = create_valley(ValleyConfig::flat_land()).expect("test land");
+        let (id, minute, body_id) = (0, state.minute, 1);
+        let at = state.foragers[id].hearth;
+        let everything = crate::lore::Lore::arriving_with(
+            (Skill::ALL.into_iter()).fold(Default::default(), crate::lore::SkillSet::with),
+            minute,
+        );
+        state.foragers[id].lore = everything;
+        state.foragers[id].position = at;
+        let sees = |state: &mut ValleyState, minute| {
+            saw_ducks(state, id, at, body_id, minute, &mut Vec::new());
+            state.foragers[id].setting.spots.len()
+        };
+        assert_eq!(sees(&mut state, minute), 1);
+        state.sets.list.push(WaterSet {
+            id: 0,
+            owner: 1,
+            kind: SetKind::Nooses,
+            at,
+            body_id,
+            checked: minute,
+            m2: 1,
+            worn: 0,
+            holds: Vec::new(),
+        });
+        look_at_spot(&mut state, id, minute);
+        assert_eq!(
+            sees(&mut state, minute),
+            0,
+            "somebody else's nooses are there"
+        );
+        // Once those are gone they may see so, or think of trying again.
+        let later = Minute(minute.0 + SPOT_DAYS * MINUTES_PER_DAY);
+        assert_eq!(sees(&mut state.clone(), later), 1);
+        state.sets.list.clear();
+        look_at_spot(&mut state, id, minute);
+        assert_eq!(sees(&mut state, minute), 1);
     }
 }

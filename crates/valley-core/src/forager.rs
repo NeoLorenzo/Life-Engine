@@ -3308,6 +3308,22 @@ fn nearest_stand(
     .map(|(id, _)| (id, minutes))
 }
 
+/// Minutes from home to the nearest trees where they expect fallen wood, and back. It is the same
+/// wherever they think of it.
+fn way_for_wood(view: &ForagerView<'_>, speed: i32) -> Option<i64> {
+    let (places, person) = (view.places, view.person);
+    let (id, _) = nearest_known(
+        places,
+        &person.memory,
+        person.hearth,
+        PlaceKind::WoodStand,
+        i64::from(person.nature.exploring_range_cm.0),
+        |id, _| expected_wood(view, id) > 0,
+    )?;
+    let trees = PointCm::new(Cm(places.x[id]), Cm(places.y[id]));
+    Some(2 * estimate_minutes(view.config, person.hearth, trees, speed, 0).0)
+}
+
 /// Food someone could find in an hour at this time of year, if they went for it instead.
 pub(crate) fn food_per_hour(config: &ValleyConfig, skills: &DerivedSkills, minute: Minute) -> i32 {
     let day = day_of_year(config, minute);
@@ -3489,7 +3505,15 @@ fn trap_round(
     let fresh_nights = i64::from(keeps / 24).max(1);
     let worth = trap_night_worth(view);
     let home = walk(person.position, person.hearth);
-    let (mut here, mut minutes, mut food) = (person.position, 0, 0);
+    // Whoever has nothing to skin with goes by a stone first, and that way counts as well.
+    let step = match gear_step(view, Job::SkinHares, speed, kcache, shared, first_tri) {
+        GearStep::Ready => None,
+        GearStep::Do(step) => Some(*step),
+        GearStep::Cannot => return None,
+    };
+    let from = step.as_ref().and_then(|s| s.target);
+    let from = from.unwrap_or(person.position);
+    let (mut here, mut minutes, mut food) = (from, walk(person.position, from), 0);
     let mut first = None;
     while let Some(i) = (0..due.len()).min_by_key(|&i| (distance_sq(due[i].at, here), i)) {
         let trap = due.swap_remove(i);
@@ -3501,11 +3525,10 @@ fn trap_round(
             if !can_visit(view, first, speed, &mut shared.height_cache) {
                 return None;
             }
-            return match gear_step(view, Job::SkinHares, speed, kcache, shared, first_tri) {
-                GearStep::Ready => Some(TaskChoice::walk_to(first, ActionReason::CheckingTraps)),
-                GearStep::Do(step) => Some(*step),
-                GearStep::Cannot => None,
-            };
+            return step.or(Some(TaskChoice::walk_to(
+                first,
+                ActionReason::CheckingTraps,
+            )));
         }
     }
     None
@@ -3642,7 +3665,7 @@ fn shelter_work(
     if !pays(work) {
         return None;
     }
-    let (_, trip) = nearest_stand(
+    nearest_stand(
         view,
         PlaceKind::WoodStand,
         speed,
@@ -3651,6 +3674,7 @@ fn shelter_work(
         shared,
         first_tri,
     )?;
+    let trip = way_for_wood(view, speed)?;
     let load = stick_load(config, person).0;
     let loads = |kg: Kg, load: i32| ceil_div(i128::from(kg.0), i128::from(load.max(1)));
     let trips = loads(roof.poles, load) + loads(roof.leaves, leaf_load(config, &person.nature).0);
@@ -3785,7 +3809,7 @@ fn better_work(
         return None;
     }
     let trees = PlaceKind::WoodStand;
-    let (_, trip) = nearest_stand(
+    nearest_stand(
         view,
         trees,
         speed,
@@ -3794,6 +3818,7 @@ fn better_work(
         shared,
         first_tri,
     )?;
+    let trip = way_for_wood(view, speed)?;
     let load = stick_load(config, person).0;
     let loads = |amount: i32, load: i32| ceil_div(i128::from(amount), i128::from(load.max(1)));
     let trips = loads(roof.poles.0, load)

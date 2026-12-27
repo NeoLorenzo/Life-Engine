@@ -2272,7 +2272,7 @@ fn wake_up(
             legs.remove(0);
         }
         look_at_traps(state, id, minute);
-        look_at_spot(state, id);
+        look_at_spot(state, id, minute);
     }
     let reads = |t: &crate::tasks::TaskRecord| {
         matches!(
