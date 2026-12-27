@@ -1635,6 +1635,14 @@ colder weeks, after 6 to 16 hours of their last day "warming up", two of them wi
 now fetches wood by day, with or without a bed; before, a bed was enough to lie down in. And the wood they want before a freezing
 night counts what the fire burns until dark as well as until dawn, by the fire's own rate.
 
+**A night of shivering has its price** (day 208 to 234 of seeds 3 and 20260813, where in the third winter everybody or all but one
+died). By day, whoever had too little wood for the night mostly "feared no frost": naked at 0 °C they could just live by shivering, at
+up to 250 kcal an hour for some 15 hours, and so they fished on for hours, though an armful of sticks takes 10 to 20 minutes.
+Now they weigh the two. By the heat formula a fire saves a naked sleeper of 60 kg about 80 kcal an hour and one in a whole bed 40,
+in frost as at 10 °C. No new number. Camp fires in that frost burn about 90% of the time (45 to 75% in the worst weeks before), 14
+instead of 39 and 20 instead of 34 froze that winter, and 15 and 5 lived through it instead of 0 and 1. The others mostly starved: the
+stores that autumn held 28 and 11% of what they had the year before.
+
 *A cape was put off for weeks; mended after these counts*, not counted again. Read from the code: with a deer hide it takes five hours
 at home, four to scrape it and one to cut it, but by day it came after nearly everything, and in the evening whoever shivered and had
 a bed lay down instead. Now whoever would freeze in the night, has more than a quarter of their fat and can make a cape does so after

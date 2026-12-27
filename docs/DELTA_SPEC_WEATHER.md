@@ -135,6 +135,9 @@ The weighing of minutes and food stays as it is; weather only changes the prices
 - Whoever would freeze in a night like the last ones without a fire sees to bed and roof before they eat, as long
   as a quarter of their fat is left. They reckon with being as wet as they are now, so that whoever is soaked at dusk
   fetches wood for a night they could bear dry.
+- Anybody, thin or with children too, fetches wood for a fire that would go out in the night before they look for food,
+  if the armful saves them more food than they could find in the time it takes: what a night of shivering costs them,
+  by their own bed, clothes and roof, less what it costs by a fire. Children who are hungrier than they are come first.
 - Whoever is chilled through in their sleep wakes, and nobody drops off while they are: on wet ground without a bed
   they lose more lying than sitting up.
 - Whoever goes on cooling in bed or by the fire faster than they would at work gets up and works.
