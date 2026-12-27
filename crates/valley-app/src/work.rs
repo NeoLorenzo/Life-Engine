@@ -314,7 +314,7 @@ struct Step {
 
 #[derive(Debug, Clone)]
 struct Plan {
-    key: (i64, i64),
+    key: (i64, i64, Vec<PlantShare>),
     steps: Vec<Step>,
 }
 
@@ -396,7 +396,7 @@ impl Works {
                     p.id == *id
                         && p.work
                             .as_ref()
-                            .is_some_and(|w| (w.start, w.end) == plan.key)
+                            .is_some_and(|w| (w.start, w.end) == (plan.key.0, plan.key.1))
                 };
                 snap.persons.iter().any(is)
             });
@@ -450,7 +450,8 @@ impl Works {
         };
         match p.task {
             Some(TaskKind::Gather | TaskKind::Tidy) => {
-                let key = (work.start, work.end);
+                // Somebody else may take some of what they were going for.
+                let key = (work.start, work.end, work.takes.clone());
                 if self.plans.get(&p.id).is_none_or(|plan| plan.key != key) {
                     let steps = self.steps(world, snap, camps, p, work);
                     self.plans.insert(p.id, Plan { key, steps });

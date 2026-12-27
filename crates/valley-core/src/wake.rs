@@ -43,7 +43,7 @@ use crate::forager::{
     TaskChoice, VISIT_MINUTES, at_hearth, decide_task_with_workspace, forager_load_kg, next_hungry,
     nut_room_kcal, route_for_scratch, stones_on_the_way, walk_speed, water_from_home,
 };
-use crate::gathering::{from_water, landings, settle_on_fruit, settle_picked};
+use crate::gathering::{from_water, landed_by, landings, settle_on_fruit, settle_picked};
 use crate::geometry::distance_sq;
 use crate::hares::{flush_cm, pass_quietly};
 use crate::heat::{feel_the_air, look_ahead};
@@ -1195,18 +1195,16 @@ fn credit_task(
                 .get_in(&state.nav, pid)
                 .expect("known bank must exist")
                 .body_id;
+            // One lot for each, so that a fish stays one fish until it is eaten.
+            got = (landed_by(state, id, task, minute).into_iter())
+                .map(|fish| FoodLot::new(FoodKind::Fish, fish.kcal, fish.minute))
+                .collect();
+            let caught = carried_kcal(&got);
             let fish = state
                 .fish
                 .iter_mut()
                 .find(|b| b.body_id == body_id)
                 .expect("fish body must exist");
-            let rate = task.production_per_hour;
-            let landed = landings(&state.config, id, rate, task.start_minute, minute);
-            // One lot for each, so that a fish stays one fish until it is eaten.
-            got = from_water(landed, fish.stock)
-                .map(|fish| FoodLot::new(FoodKind::Fish, fish.kcal, fish.minute))
-                .collect();
-            let caught = carried_kcal(&got);
             fish.stock -= caught;
             fish.caught += caught;
             state.fish_kcal -= caught;
