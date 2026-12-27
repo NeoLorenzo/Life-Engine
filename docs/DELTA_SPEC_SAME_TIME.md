@@ -274,7 +274,7 @@ A row says "kept" where nothing changes.
 | `forage_`, `wood_`, `craft_half_hours`, `experience_half_years`, `founder_*_hours` | × 365 / D | kept | Mastery at the same age |
 | `invent_per_million_per_hour` | × 365 / D | kept | |
 | `skill_rules`: ideas (`idea_per_million`) | an hour, night or occasion | × 365 / D | As with the line above |
-| `skill_rules`: seen and shown (`seen_`, `shown_per_mille`), `trap_idea_per_mille`, `shelter_seen_per_mille` | an hour or occasion | × 365 / D | Known by the same age |
+| `skill_rules`: seen and shown (`seen_`, `shown_per_mille`), `trap_idea_per_million`, `shelter_seen_per_mille` | an hour or occasion | × 365 / D | Known by the same age |
 | Familiarity: minutes together, and `tie_fade_per_million_per_day` | a day | kept | Decided by the owner on 2026-12-24. People live their hours together by the day. A casual friend takes about 50 hours together and a close one 200 (Hall 2018), and the owner sees those days pass. Counted by the year, couples formed after two or three days and 44 hours. What fades must keep to the same clock as what grows, or two people who spend an hour a day together would end up a quarter as close |
 | `pair_familiarity_minutes` 168 h, `welcome_minutes` | minutes | kept | Marks on that scale |
 | `help_watch_days`, `help_again_days`, `guest_days` | day | kept | Going hungry and being fed go by the day |

@@ -84,7 +84,7 @@ fn nobody_does_what_they_do_not_know() {
     for rule in &mut config.skill_rules {
         rule.idea_per_million = 0;
     }
-    config.trap_idea_per_mille = PerMille(0);
+    config.trap_idea_per_million = 0;
     let mut s = settle(config);
     s.state.record_events = false;
     s.advance_days(12);
@@ -172,7 +172,7 @@ fn new_spear(config: ValleyConfig) {
 fn the_hungry_fish_by_hand_even_when_it_is_slow() {
     let mut config = with_fire_alone().sized(Cm(300_000));
     config.founders = 1;
-    config.trap_idea_per_mille = PerMille(0);
+    config.trap_idea_per_million = 0;
     // Fish is all there is to eat.
     config.berry_kcal_per_year = Kcal::ZERO;
     config.hazel_kcal_per_year = Kcal::ZERO;
