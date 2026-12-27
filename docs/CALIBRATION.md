@@ -1898,12 +1898,12 @@ that wets them. One wet spell in one valley is little to go by.
 
 | What | Number | From |
 | --- | --- | --- |
-| Heat that drying takes from the body | 0.58 kcal a ml, times (air and cover) / (flesh, air and cover) | In Gagge's two-node model evaporation is taken from the skin, and heat reaches the skin through the flesh [201] |
-| How long a naked man lasts | 1.8, 2.5, 4.1 and 9 hours at -30, -20, -10 and 0 degrees in air that moves 1 km an hour, over a day at 10 | Tikuisis 1995, read as a search summary only [202]. A test holds the valley to within a factor of two of it |
+| Heat that drying takes from the body | 0.58 kcal a ml, times (air and cover) / (flesh, air and cover) | In Gagge's two-node model evaporation is taken from the skin, and heat reaches the skin through the flesh [208] |
+| How long a naked man lasts | 1.8, 2.5, 4.1 and 9 hours at -30, -20, -10 and 0 degrees in air that moves 1 km an hour, over a day at 10 | Tikuisis 1995, read as a search summary only [209]. A test holds the valley to within a factor of two of it |
 | Shivering below a fifth of the fat | 150 kcal an hour against 250 | Estimate, no source |
 
-201. Code of pythermalcomfort, Gagge's two-node model. https://pythermalcomfort.readthedocs.io/en/latest/_modules/pythermalcomfort/models/two_nodes_gagge.html
-202. Tikuisis, 1995. Predicting survival time for cold exposure. https://pubmed.ncbi.nlm.nih.gov/8530210/
+208. Code of pythermalcomfort, Gagge's two-node model. https://pythermalcomfort.readthedocs.io/en/latest/_modules/pythermalcomfort/models/two_nodes_gagge.html
+209. Tikuisis, 1995. Predicting survival time for cold exposure. https://pubmed.ncbi.nlm.nih.gov/8530210/
 
 ## How rarely things are found, 2026-12-26
 

@@ -88,7 +88,7 @@ at 27 °C, the measured limit of comfort for the naked [8], and 192 kcal, 3.2 ti
 |---|---|---|
 | Wind at the body | leaves 1 / (0.61 + 0.19 √v) clo of still air, v in cm/s; people stir 0.2 m/s themselves | [14] |
 | Sun | up to +10 °C under a clear sky with the sun overhead, less as it sinks or clouds over | *estimate* |
-| Wet | 0.58 kcal for each ml that dries, 80 to 250 ml an hour by wind, taken from the skin: the body gives the part that the air and cover are of all that keeps it warm; naked skin holds 150 ml | physics; two-node model, CALIBRATION [201] |
+| Wet | 0.58 kcal for each ml that dries, 80 to 250 ml an hour by wind, taken from the skin: the body gives the part that the air and cover are of all that keeps it warm; naked skin holds 150 ml | physics; two-node model, CALIBRATION [208] |
 | Work | the heat of work counts; only what is missing costs food | |
 | A lit fire near by | +10 °C on whoever lies or sits by it, less in wind (half at 6 m/s) | *estimate*; measured: enough for naked sleepers to rest in balance on windless nights [10] |
 | Roof | no rain; wind × 0.4 (lean-to), 0.1 (bark hut), 0 (post house); air +2, +4, +5 °C from the people inside; with fire, bark hut and post house +5 more | *estimate* |
