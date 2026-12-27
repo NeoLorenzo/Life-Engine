@@ -477,7 +477,7 @@ Sources added for step 19.4:
 | Young hares moving on | They look one run further on about once a week and move where there is more room | Without it, land emptied by traps never filled again | Estimate |
 | `trap_wood`, `trap_build_minutes`, `trap_reset_minutes`, `trap_stands_days` | 15 kg, 6 minutes, 2 minutes, 30 days (work was 30 and 5; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | A bundle that kills a hare, on three sticks | Estimate |
 | `trap_catch_per_mille` | 3% of the hares that come along the run trip the trap | A hare notices a new thing on its path | Estimate |
-| `trap_kill_per_mille`, `trap_idea_per_mille` | 75% killed at once; 2% have the idea when they find a run | | Estimate |
+| `trap_kill_per_mille`, `trap_idea_per_million` | 75% killed at once; 150 in a million have the idea when they find a run (was 2%; see [how rarely things are found](#how-rarely-things-are-found-2026-12-26)) | | Estimate |
 | `hare_keeps_warm_hours`, `hare_keeps_cold_hours` | 1 day and 4 days | Raw meat | Estimate |
 | `skin_hare_minutes`, `scrape_minutes`, `skin_dry_days`, `soften_minutes` | 8 minutes, 20 minutes, 2 days, 1 hour (the first two were 15 and 30; see [true times of handwork](#true-times-of-handwork-2026-12-26)) | A small, thin skin. Skinning uses as many minutes of a flake's edge (step 19.6) | Estimate |
 | `skin_keeps_warm_hours`, `skin_keeps_cold_hours` | 2 days and 8 days | A fresh skin that nobody scraped | Estimate |
@@ -1838,3 +1838,16 @@ here is an estimate.
 | Settling in | People put up with 14 times as much on day 1, twice as much on day 7, and the usual from day 14 | Rubbish is left lying in stays up to a week or two |
 | A log | 12 kg, 2 m, two people, 5 minutes, 3 years | 11 cm thick at 600 kg a m³ |
 | Bare ground under a sitter | Half of what it costs a sleeper | About half as much of them touches it |
+
+## How rarely things are found, 2026-12-26
+
+These replace the rates of ideas in step 19.10 and the later steps for everything founders do not bring. The rates, how often each occasion comes and the measurements are in [DELTA_SPEC_INVENTIONS.md](DELTA_SPEC_INVENTIONS.md).
+
+| What | Value | Source | Quality |
+|---|---|---|---|
+| A plain thing | One person in 40 thinks of it in a year of all that suggests it | About 2% of British adults a year make or change any product for themselves [189] | Estimate, over ten times that for all things together, as the owner wants them found within a few years |
+| A harder thing | One in 100 | None | Estimate |
+| Copying against finding | Seen and shown rates unchanged, 5% to 60% an hour | 8% of children of 4 to 5 think of a hook, nearly all make one once shown [190] | Direction sourced |
+
+189. von Hippel, de Jong and Flowers, 2012, abstract. https://dspace.mit.edu/handle/1721.1/76350
+190. Review citing Cutting et al., 2011. https://pmc.ncbi.nlm.nih.gov/articles/PMC4027417
