@@ -325,7 +325,7 @@ pub(crate) fn world_wake_with_workspace(
         let previous = task
             .rate_changes
             .last()
-            .map_or_else(|| task.energy_per_hour, |c| c.energy_per_hour);
+            .map_or(task.energy_per_hour, |c| c.energy_per_hour);
         let warmth = warmth_at(daylight, fire, sheltered);
         let felt = task.rate_changes.last().map_or(task.warmth, |c| c.warmth);
         if rate != previous || (state.config.weather && warmth != felt) {
