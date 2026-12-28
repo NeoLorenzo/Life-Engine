@@ -200,7 +200,8 @@ fn the_hungry_fish_by_hand_even_when_it_is_slow() {
 fn whoever_learned_from_someone_learned_from_one_who_knew() {
     let mut s = settle(ValleyConfig::default());
     s.state.record_events = false;
-    s.advance_days(20);
+    // The founders know the early skills. The first new ones come after some weeks.
+    s.advance_days(30);
     let s = s.state;
     let mut learned = 0;
     for p in &s.foragers {
