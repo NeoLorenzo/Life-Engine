@@ -4,6 +4,7 @@
 use valley_core::config::ValleyConfig;
 use valley_core::cooking::Structure;
 use valley_core::huts::hut_minutes;
+use valley_core::units::Minute;
 use valley_core::weapons::Craft;
 
 /// What is built of sticks, with the sticks and the ties that are drawn of it.
@@ -65,4 +66,17 @@ fn a_net_is_knotted_as_fast_as_a_maker_of_nets_knots() {
 fn nobody_picks_leaves_many_times_faster_than_growers_do() {
     let kg = ValleyConfig::default().leaf_kg_per_hour.0;
     assert!((30..=60).contains(&kg), "{kg} kg an hour");
+}
+
+#[test]
+fn work_done_a_minute_at_a_time_adds_up_to_the_same() {
+    use valley_core::cooking::done_at;
+    for pace in [37, 99, 140] {
+        let minutes = (500..700).map(|m| done_at(Minute(m), Minute(m + 1), pace));
+        assert_eq!(
+            minutes.sum::<i64>(),
+            done_at(Minute(500), Minute(700), pace)
+        );
+        assert_eq!(done_at(Minute(500), Minute(700), pace), i64::from(pace) * 2);
+    }
 }

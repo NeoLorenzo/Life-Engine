@@ -10,9 +10,20 @@ use crate::units::{Minute, PerMille};
 use crate::year::REAL_DAYS;
 
 pub const SECONDS_PER_HOUR: i64 = 3_600;
+/// Picking and digging: berries, nuts, acorns, mushrooms, roots and eggs.
 pub const FORAGE: usize = 0;
 pub const WOOD: usize = 1;
-pub const TECHNIQUE: usize = 2;
+pub const FISH: usize = 2;
+pub const HUNT: usize = 3;
+pub const TRAP: usize = 4;
+pub const BUILD: usize = 5;
+pub const TECHNIQUE: usize = 6;
+
+/// Kinds of food work that help each other: all of them take knowing the land and its seasons.
+const FOOD_WORK: [usize; 3] = [FORAGE, FISH, HUNT];
+/// Work with sticks and cord. Working stone and wood into axes helps with it, and not the other way
+/// round.
+const STICK_WORK: [usize; 2] = [TRAP, BUILD];
 
 const TECHNIQUE_NAMES: [&str; 3] = ["flaked", "tranchet", "ground"];
 
@@ -21,7 +32,26 @@ const TECHNIQUE_NAMES: [&str; 3] = ["flaked", "tranchet", "ground"];
 pub struct TaskSeconds {
     pub forage: i64,
     pub gather: i64,
+    pub fish: i64,
+    pub hunt: i64,
+    pub trap: i64,
+    pub build: i64,
     pub make: i64,
+}
+
+impl TaskSeconds {
+    /// The seconds of the kind of work in `slot`, any axe technique being making.
+    pub const fn of_mut(&mut self, slot: usize) -> &mut i64 {
+        match slot {
+            FORAGE => &mut self.forage,
+            WOOD => &mut self.gather,
+            FISH => &mut self.fish,
+            HUNT => &mut self.hunt,
+            TRAP => &mut self.trap,
+            BUILD => &mut self.build,
+            _ => &mut self.make,
+        }
+    }
 }
 
 #[inline]
@@ -29,11 +59,15 @@ pub const fn no_task_seconds() -> TaskSeconds {
     TaskSeconds {
         forage: 0,
         gather: 0,
+        fish: 0,
+        hunt: 0,
+        trap: 0,
+        build: 0,
         make: 0,
     }
 }
 
-/// Experience seconds and carry-over remainders for foraging, wood, and each axe technique.
+/// Experience seconds and carry-over remainders for each kind of work and each axe technique.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExperienceState {
     pub experience: Vec<i64>,
@@ -46,12 +80,18 @@ pub struct ExperienceState {
 pub struct DerivedSkills {
     pub forage_skill: i32,
     pub wood_skill: i32,
+    pub fish_skill: i32,
+    pub hunt_skill: i32,
+    pub trap_skill: i32,
+    pub build_skill: i32,
     pub craft_skill: i32,
     pub proficiency: Vec<i32>,
     pub forage_rate: i32,
     pub nut_rate: i32,
     pub fish_rate: i32,
     pub wood_rate: i32,
+    /// Minutes' worth of building they do in a hundred minutes.
+    pub build_pace: i32,
 }
 
 /// How a person acquired the idea of an axe technique.
@@ -152,6 +192,21 @@ pub fn proficiency_of(config: &ValleyConfig, experience: &[i64], technique: usiz
     skill_of(config, own + transferred, config.craft_half_hours)
 }
 
+/// Experience that counts in one kind of work of `group`: its own, plus `transfer_per_mille` of the
+/// others and of `besides`.
+fn with_related(
+    config: &ValleyConfig,
+    experience: &[i64],
+    group: &[usize],
+    slot: usize,
+    besides: i64,
+) -> i64 {
+    let own = experience[slot];
+    let others = group.iter().map(|&s| experience[s]).sum::<i64>() - own + besides;
+    let helps = i128::from(config.transfer_per_mille.0) * i128::from(others);
+    own + helps.div_euclid(1_000) as i64
+}
+
 /// Derives skills, proficiencies, and age-scaled hourly rates from experience and ideas.
 pub fn skills_of(
     config: &ValleyConfig,
@@ -160,12 +215,22 @@ pub fn skills_of(
     spears_fish: bool,
     work: PerMille,
 ) -> DerivedSkills {
-    let forage_skill = skill_of(config, experience[FORAGE], config.forage_half_hours);
+    let food = |slot| {
+        let seconds = with_related(config, experience, &FOOD_WORK, slot, 0);
+        skill_of(config, seconds, config.forage_half_hours)
+    };
+    let sticks = |slot| {
+        let axes = general_craft(experience);
+        let seconds = with_related(config, experience, &STICK_WORK, slot, axes);
+        skill_of(config, seconds, config.craft_half_hours)
+    };
+    let (forage_skill, fish_skill, hunt_skill) = (food(FORAGE), food(FISH), food(HUNT));
+    let (trap_skill, build_skill) = (sticks(TRAP), sticks(BUILD));
     let wood_skill = skill_of(config, experience[WOOD], config.wood_half_hours);
     let craft_skill = skill_of(config, general_craft(experience), config.craft_half_hours);
     let work_i = i128::from(work.0);
-    let forage = |base: i32| {
-        ((i128::from(base) * i128::from(forage_skill) * work_i).div_euclid(100_000)) as i32
+    let rate = |base: i32, skill: i32| {
+        ((i128::from(base) * i128::from(skill) * work_i).div_euclid(100_000)) as i32
     };
     let proficiency = (0..config.axe_techniques.len())
         .map(|technique| {
@@ -179,17 +244,24 @@ pub fn skills_of(
     DerivedSkills {
         forage_skill,
         wood_skill,
+        fish_skill,
+        hunt_skill,
+        trap_skill,
+        build_skill,
         craft_skill,
         proficiency,
-        forage_rate: forage(config.berry_kcal_per_hour.0),
-        nut_rate: forage(config.nut_kcal_per_hour.0),
-        fish_rate: forage(if spears_fish {
-            config.fish_kcal_per_hour.0
-        } else {
-            config.hand_fish_kcal_per_hour.0
-        }),
-        wood_rate: ((i128::from(config.wood_per_hour.0) * i128::from(wood_skill) * work_i)
-            .div_euclid(100_000)) as i32,
+        forage_rate: rate(config.berry_kcal_per_hour.0, forage_skill),
+        nut_rate: rate(config.nut_kcal_per_hour.0, forage_skill),
+        fish_rate: rate(
+            if spears_fish {
+                config.fish_kcal_per_hour.0
+            } else {
+                config.hand_fish_kcal_per_hour.0
+            },
+            fish_skill,
+        ),
+        wood_rate: rate(config.wood_per_hour.0, wood_skill),
+        build_pace: rate(100, build_skill).max(1),
     }
 }
 
@@ -200,6 +272,9 @@ pub const fn learn_of(config: &ValleyConfig, talents: Talents) -> Talents {
         forage: trait_factor(config.talent_rule, talents.forage),
         wood: trait_factor(config.talent_rule, talents.wood),
         craft: trait_factor(config.talent_rule, talents.craft),
+        fish: trait_factor(config.talent_rule, talents.fish),
+        hunt: trait_factor(config.talent_rule, talents.hunt),
+        build: trait_factor(config.talent_rule, talents.build),
     }
 }
 
@@ -212,12 +287,13 @@ pub fn fade_per_million(config: &ValleyConfig) -> i64 {
 
 #[inline]
 const fn learn_at(learn: Talents, slot: usize) -> i32 {
-    if slot == FORAGE {
-        learn.forage
-    } else if slot == WOOD {
-        learn.wood
-    } else {
-        learn.craft
+    match slot {
+        FORAGE => learn.forage,
+        WOOD => learn.wood,
+        FISH => learn.fish,
+        HUNT => learn.hunt,
+        TRAP | BUILD => learn.build,
+        _ => learn.craft,
     }
 }
 
@@ -253,15 +329,21 @@ pub fn experience_day(
     }
 }
 
-/// Starting experience for a founder scaled by their own learning rates and known techniques.
+/// Starting experience for a founder scaled by their own learning rates and known techniques. They
+/// have spent as long on picking as on fishing and on hunting, and have never set a trap.
 pub fn founder_experience(config: &ValleyConfig, learn: Talents, known: u32) -> ExperienceState {
     let hours = |value: i32, per_mille: i32| -> i64 {
         ((i128::from(value) * i128::from(SECONDS_PER_HOUR) * i128::from(per_mille))
             .div_euclid(1_000)) as i64
     };
     let mut experience = Vec::with_capacity(TECHNIQUE + config.axe_techniques.len());
-    experience.push(hours(config.founder_forage_hours, learn.forage));
+    let each_food = config.founder_forage_hours / FOOD_WORK.len() as i32;
+    experience.push(hours(each_food, learn.forage));
     experience.push(hours(config.founder_wood_hours, learn.wood));
+    experience.push(hours(each_food, learn.fish));
+    experience.push(hours(each_food, learn.hunt));
+    experience.push(0);
+    experience.push(hours(config.founder_build_hours, learn.build));
     for technique in 0..config.axe_techniques.len() {
         experience.push(if knows(known, technique) {
             hours(config.founder_craft_hours, learn.craft)
@@ -277,11 +359,11 @@ pub fn founder_experience(config: &ValleyConfig, learn: Talents, known: u32) -> 
     }
 }
 
-/// Seconds worked today ordered by experience slot (`forage`, `gather`, then each technique).
+/// Seconds worked today ordered by experience slot, the axe techniques last.
 pub fn worked_today(seconds_today: TaskSeconds, craft_today: &[i64]) -> Vec<i64> {
     let mut out = Vec::with_capacity(TECHNIQUE + craft_today.len());
-    out.push(seconds_today.forage);
-    out.push(seconds_today.gather);
+    let mut seconds = seconds_today;
+    out.extend((0..TECHNIQUE).map(|slot| *seconds.of_mut(slot)));
     out.extend_from_slice(craft_today);
     out
 }
@@ -489,6 +571,14 @@ pub fn skill_violations(
             person.skills.forage_skill == expected.forage_skill,
         ),
         ("woodSkill", person.skills.wood_skill == expected.wood_skill),
+        ("fishSkill", person.skills.fish_skill == expected.fish_skill),
+        ("huntSkill", person.skills.hunt_skill == expected.hunt_skill),
+        ("trapSkill", person.skills.trap_skill == expected.trap_skill),
+        (
+            "buildSkill",
+            person.skills.build_skill == expected.build_skill,
+        ),
+        ("buildPace", person.skills.build_pace == expected.build_pace),
         (
             "craftSkill",
             person.skills.craft_skill == expected.craft_skill,
@@ -576,6 +666,7 @@ pub fn skill_config_errors(config: &ValleyConfig) -> Vec<String> {
         ("founder_forage_hours", config.founder_forage_hours),
         ("founder_wood_hours", config.founder_wood_hours),
         ("founder_craft_hours", config.founder_craft_hours),
+        ("founder_build_hours", config.founder_build_hours),
     ] {
         if val < 0 {
             errors.push(format!("{name} must not be negative"));
@@ -652,18 +743,75 @@ mod tests {
     use crate::nature::{BodyDraw, Personality, Sex, derive_nature};
     use crate::units::{Cm, Kg};
 
-    const NONE: [i64; 5] = [0, 0, 0, 0, 0];
+    const SLOTS: usize = TECHNIQUE + 3;
+    const NONE: [i64; SLOTS] = [0; SLOTS];
     const AVG: Talents = Talents {
         forage: 1_000,
         wood: 1_000,
         craft: 1_000,
+        fish: 1_000,
+        hunt: 1_000,
+        build: 1_000,
     };
 
-    fn fresh(experience: [i64; 5]) -> ExperienceState {
+    fn only(slot: usize, hours: i64) -> [i64; SLOTS] {
+        let mut experience = NONE;
+        experience[slot] = hours * SECONDS_PER_HOUR;
+        experience
+    }
+
+    #[test]
+    fn practice_in_one_kind_of_food_work_helps_the_others_a_little() {
+        let c = ValleyConfig::default();
+        let skills = |e: [i64; SLOTS]| skills_of(&c, &e, 0, true, PerMille(1_000));
+        let (new, fisher) = (skills(NONE), skills(only(FISH, 8_000)));
+        assert!(fisher.fish_skill > fisher.forage_skill);
+        assert!(fisher.forage_skill > new.forage_skill);
+        assert_eq!(fisher.forage_skill, fisher.hunt_skill);
+        assert_eq!(fisher.wood_skill, new.wood_skill);
+        assert_eq!(fisher.build_skill, new.build_skill);
+        assert!(fisher.fish_rate > new.fish_rate && fisher.nut_rate > new.nut_rate);
+        let builder = skills(only(BUILD, 300));
+        assert_eq!(builder.build_skill, 100);
+        assert_eq!(builder.build_pace, 100);
+        assert!(builder.trap_skill > new.trap_skill && builder.trap_skill < 100);
+        assert_eq!(builder.craft_skill, new.craft_skill);
+    }
+
+    #[test]
+    fn whoever_does_a_bit_of_everything_is_as_good_as_with_one_skill_for_all_food_work() {
+        let c = ValleyConfig::default();
+        let start = founder_experience(&c, AVG, 1);
+        let founder = skills_of(&c, &start.experience, 1, true, PerMille(1_000));
+        let whole = i64::from(c.founder_forage_hours) * SECONDS_PER_HOUR;
+        let before = skill_of(&c, whole, 16_000);
+        for skill in [
+            founder.forage_skill,
+            founder.fish_skill,
+            founder.hunt_skill,
+            founder.build_skill,
+        ] {
+            assert!((skill - before).abs() <= 2, "{skill} and not {before}");
+        }
+        assert!(founder.trap_skill < founder.build_skill);
+    }
+
+    #[test]
+    fn every_kind_of_work_counts_as_practice_in_that_kind_only() {
+        for slot in 0..TECHNIQUE {
+            let mut seconds = no_task_seconds();
+            *seconds.of_mut(slot) += 60;
+            let worked = worked_today(seconds, &[0, 0, 0]);
+            let expected: Vec<i64> = (0..SLOTS).map(|s| if s == slot { 60 } else { 0 }).collect();
+            assert_eq!(worked, expected);
+        }
+    }
+
+    fn fresh(experience: [i64; SLOTS]) -> ExperienceState {
         ExperienceState {
             experience: experience.to_vec(),
-            fade_remainder: vec![0; 5],
-            gain_remainder: vec![0; 5],
+            fade_remainder: vec![0; SLOTS],
+            gain_remainder: vec![0; SLOTS],
         }
     }
 
@@ -692,7 +840,11 @@ mod tests {
                 days_per_year: dpy,
                 ..base.clone()
             };
-            let mut state = fresh([1_000_000_000, 0, 0, 0, 0]);
+            let mut state = fresh({
+                let mut much = NONE;
+                much[FORAGE] = 1_000_000_000;
+                much
+            });
             for _ in 0..(10 * dpy) {
                 state = experience_day(&c, &state, &NONE, AVG);
             }
@@ -704,7 +856,7 @@ mod tests {
     #[test]
     fn anchors_experience_to_year_scales_by_talent_and_transfers_craft() {
         let c = ValleyConfig::default();
-        let worked = [SECONDS_PER_HOUR, 0, 0, 0, 0];
+        let worked = only(FORAGE, 1);
         let gain = |dpy: i32, learn: Talents| {
             let cfg = ValleyConfig {
                 days_per_year: dpy,
@@ -722,6 +874,9 @@ mod tests {
                 forage: 1_000,
                 wood: 0,
                 craft: 0,
+                fish: 0,
+                hunt: 0,
+                build: 0,
             },
         );
         assert_eq!(talented.forage, 1_250);
@@ -731,10 +886,9 @@ mod tests {
             (founder_experience(&c, AVG, 1).experience[0] * 5) / 4
         );
 
-        let hours = 200 * SECONDS_PER_HOUR;
-        let from_ground = proficiency_of(&c, &[0, 0, 0, 0, hours], 1);
+        let from_ground = proficiency_of(&c, &only(TECHNIQUE + 2, 200), 1);
         assert!(from_ground > proficiency_of(&c, &NONE, 1));
-        assert!(from_ground < proficiency_of(&c, &[0, 0, 0, hours, 0], 1));
+        assert!(from_ground < proficiency_of(&c, &only(TECHNIQUE + 1, 200), 1));
     }
 
     #[test]
@@ -746,7 +900,7 @@ mod tests {
 
         let mut sure = c.clone();
         sure.invent_per_million_per_hour = 1_000_000;
-        let exp = [0i64; 5];
+        let exp = [0i64; SLOTS];
         let mut ideas = 1u32;
         let mut prof = vec![50, 0, 0];
         let events = invent_after(
@@ -842,6 +996,9 @@ mod tests {
             forage: 0,
             wood: 0,
             craft: 0,
+            fish: 0,
+            hunt: 0,
+            build: 0,
         };
         let start = founder_experience(&c, learn_of(&c, talents), 1);
         let mut person = SkillState {

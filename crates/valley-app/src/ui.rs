@@ -1315,34 +1315,13 @@ impl ValleyApp {
 
         ui.add_space(6.0);
         card(ui, |ui| {
-            ui.label(RichText::new("Practice & Tools").strong().color(INK_MAIN));
-            kv_row(
-                ui,
-                "Foraging",
-                &format!(
-                    "{} (talent {:+.1})",
-                    d.forage_skill,
-                    d.forage_talent as f32 / 1000.0
-                ),
-            );
-            kv_row(
-                ui,
-                "Wood",
-                &format!(
-                    "{} (talent {:+.1})",
-                    d.wood_skill,
-                    d.wood_talent as f32 / 1000.0
-                ),
-            );
-            kv_row(
-                ui,
-                "Craft",
-                &format!(
-                    "{} (talent {:+.1})",
-                    d.craft_skill,
-                    d.craft_talent as f32 / 1000.0
-                ),
-            );
+            ui.label(RichText::new("Work & Tools").strong().color(INK_MAIN));
+            let mostly = d.mostly.as_deref().unwrap_or("nothing yet");
+            kv_row(ui, "Lately", mostly);
+            for (name, skill, talent) in d.skills {
+                let talent = talent as f32 / 1_000.0;
+                kv_row(ui, name, &format!("{skill} (talent {talent:+.1})"));
+            }
             let axe_txt = if d.has_axe {
                 format!(
                     "Axe ({} logs left){}",

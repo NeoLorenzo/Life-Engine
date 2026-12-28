@@ -54,6 +54,7 @@ const SETTINGS: &[(&str, Clock)] = &[
     ("founder_forage_hours", Learning),
     ("founder_wood_hours", Learning),
     ("founder_craft_hours", Learning),
+    ("founder_build_hours", Learning),
     ("skill_rules", Learning),
     ("trap_idea_per_million", Learning),
     ("shelter_seen_per_mille", Learning),

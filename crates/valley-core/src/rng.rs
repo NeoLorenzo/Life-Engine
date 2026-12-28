@@ -12,6 +12,7 @@ const BODY_STREAM_SALT: u32 = 0x424f_4459;
 const TRAITS_STREAM_SALT: u32 = 0x5452_4149;
 const AXE_STREAM_SALT: u32 = 0x4158_4553;
 const TALENT_STREAM_SALT: u32 = 0x5441_4c45;
+const WORK_TALENT_STREAM_SALT: u32 = 0x574b_5441;
 const INVENT_STREAM_SALT: u32 = 0x494e_5645;
 const ATTEMPT_STREAM_SALT: u32 = 0x4154_544d;
 const HARVEST_STREAM_SALT: u32 = 0x4841_5256;
@@ -142,6 +143,8 @@ pub enum StreamKind {
         forager_id: u32,
     },
     Talent,
+    /// Talents for fishing, hunting and building.
+    WorkTalent,
     Invent {
         minute: Minute,
         forager_id: u32,
@@ -293,6 +296,7 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
             mix_seed(root ^ AXE_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
         }
         StreamKind::Talent => mix_seed(root ^ TALENT_STREAM_SALT),
+        StreamKind::WorkTalent => mix_seed(root ^ WORK_TALENT_STREAM_SALT),
         StreamKind::Invent { minute, forager_id } => {
             mix_seed(root ^ INVENT_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
         }

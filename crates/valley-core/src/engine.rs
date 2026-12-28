@@ -948,6 +948,12 @@ impl Forager {
         self.skills = ss.skills;
     }
 
+    /// Counts `minutes` of the kind of work in `slot` of their experience.
+    pub(crate) fn has_worked(&mut self, slot: usize, minutes: i64) {
+        *self.seconds_today.of_mut(slot) += minutes * 60;
+        *self.seconds_worked.of_mut(slot) += minutes * 60;
+    }
+
     /// Whether they are at work on a house, which takes an axe.
     pub(crate) fn wants_an_axe(&self) -> bool {
         matches!(
@@ -1596,6 +1602,7 @@ impl ValleyState {
             household.wood_target,
             household.others_build,
         )
+        .with_partner(crate::couples::partner_seen(self, id, minute))
         .with_children_first(children_first)
         .with_firelight(firelight)
         .with_child_errand(self.child_errand(id, minute))

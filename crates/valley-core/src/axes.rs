@@ -1044,7 +1044,7 @@ mod tests {
             nature,
             known,
             ideas: known,
-            experience: vec![0; 5],
+            experience: vec![0; crate::skills::TECHNIQUE + 3],
             proficiency: prof.to_vec(),
             stone: 0,
             wood: Kg(24),

@@ -298,3 +298,9 @@ turns it off.
   The frozen are mostly naked. Clothes hardly help, since hides are scarce.
 - `cargo run --release -p valley-cli --example weather_toll -- [calm] 90 1 2 3` counts who dies and of what.
 - Left out: see the end of the spec.
+
+### Roles
+
+A skill for each kind of work, and couples who divide theirs ([spec](docs/DELTA_SPEC_ROLES_AND_DEALS.md)). Nobody has a role
+stored on them: the viewer's `roles.rs` reads it off the hours of the last 20 days. Lasting deals come next, then group
+work, chiefs and fights.

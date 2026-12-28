@@ -36,6 +36,7 @@ mod people;
 mod pick;
 mod plants;
 mod renderer;
+mod roles;
 mod ruin;
 mod season;
 mod sets;

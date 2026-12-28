@@ -15,6 +15,7 @@ use valley_core::units::{MINUTES_PER_DAY, Minute};
 use crate::feed::{News, Reporter};
 use crate::groups::{GroupTold, tell};
 use crate::plants::PlantsSeen;
+use crate::roles::Roles;
 use crate::settings::RunSettings;
 use crate::snapshot::{
     HistoryCache, LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world, take_bed,
@@ -115,6 +116,7 @@ struct ActiveSim {
     plants_seen: PlantsSeen,
     reporter: Reporter,
     stories: Stories,
+    roles: Roles,
 }
 
 impl ActiveSim {
@@ -122,6 +124,24 @@ impl ActiveSim {
         advance_valley_with_cache(&mut self.state, target, &mut self.workspace);
         self.reporter.read(&self.state, self.half_cm);
         self.stories.read(&self.state);
+        for event in &self.state.last_interval {
+            self.roles.note(event);
+        }
+    }
+
+    fn picture(&mut self, followed_id: Option<usize>, days_per_sec: f64) -> LiveSnapshot {
+        let mut snap = extract_live_snapshot(
+            &self.state,
+            self.half_cm,
+            followed_id,
+            days_per_sec,
+            &mut self.history,
+            &mut self.plants_seen,
+        );
+        if let Some(followed) = &mut snap.followed {
+            followed.mostly = self.roles.mostly(followed.id);
+        }
+        snap
     }
 
     fn send_story(&self, asked: Asked, msg_tx: &Sender<SimMessage>) {
@@ -166,6 +186,7 @@ fn build_sim(run_id: u64, settings: RunSettings) -> Result<(ActiveSim, StaticWor
             plants_seen,
             reporter,
             stories,
+            roles: Roles::default(),
         },
         world,
     ))
@@ -184,14 +205,7 @@ fn load_run(
     )));
     match build_sim(id, settings) {
         Ok((mut active, world)) => {
-            let snap = extract_live_snapshot(
-                &active.state,
-                active.half_cm,
-                followed_id,
-                0.0,
-                &mut active.history,
-                &mut active.plants_seen,
-            );
+            let snap = active.picture(followed_id, 0.0);
             let _ = msg_tx.send(SimMessage::WorldReady {
                 world: Box::new(world),
                 snapshot: Box::new(snap),
@@ -350,14 +364,7 @@ fn sim_worker_loop(
             }
             let wall = t0.elapsed().as_secs_f64().max(1e-6);
             ewma_days_per_sec = f64::from(days) / wall;
-            let snap = extract_live_snapshot(
-                &active.state,
-                active.half_cm,
-                followed_id,
-                ewma_days_per_sec,
-                &mut active.history,
-                &mut active.plants_seen,
-            );
+            let snap = active.picture(followed_id, ewma_days_per_sec);
             let _ = msg_tx.send(SimMessage::News(active.reporter.take()));
             active.send_story(asked, &msg_tx);
             active.send_groups(&msg_tx);
@@ -402,14 +409,7 @@ fn sim_worker_loop(
 
         let should_emit = emit_now || (!paused && last_emit.elapsed() >= Duration::from_millis(33));
         if should_emit && let Some(active) = sim.as_mut() {
-            let snap = extract_live_snapshot(
-                &active.state,
-                active.half_cm,
-                followed_id,
-                ewma_days_per_sec,
-                &mut active.history,
-                &mut active.plants_seen,
-            );
+            let snap = active.picture(followed_id, ewma_days_per_sec);
             let _ = msg_tx.send(SimMessage::News(active.reporter.take()));
             // Nobody reads a story again thirty times a second.
             if emit_now || last_story.elapsed() >= Duration::from_millis(250) {

@@ -1,8 +1,10 @@
 //! Where partners of one camp live together, and whether there is a place there for whoever moves in.
 
 use crate::engine::ValleyState;
+use crate::forager::{Partner, food_per_hour};
 use crate::huts::{hut_over, settle_places};
 use crate::kin::{can_walk, children_at_home};
+use crate::mushrooms::is_ill;
 use crate::units::Minute;
 use crate::wake::address;
 
@@ -15,6 +17,23 @@ struct Couple {
     movers: Vec<usize>,
     /// Whether all of them would have a place there.
     fits: bool,
+}
+
+/// How well the partner of `id` works, if the two share a stock and nothing keeps the partner from
+/// work for the household: hunger, illness or a child's years.
+pub(crate) fn partner_seen(state: &ValleyState, id: usize, minute: Minute) -> Option<Partner> {
+    let me = &state.foragers[id];
+    let other = &state.foragers[me.partner_id?];
+    let able = other.alive
+        && other.household == me.household
+        && other.nature.work_per_mille.0 >= 1_000
+        && !other.hungry
+        && !is_ill(other, minute);
+    able.then(|| Partner {
+        food: food_per_hour(&state.config, &other.skills, minute),
+        wood: other.skills.wood_rate,
+        building: other.skills.build_pace,
+    })
 }
 
 /// `id` and their partner, if they live at two hearths of one camp. Whoever has the smaller shelter

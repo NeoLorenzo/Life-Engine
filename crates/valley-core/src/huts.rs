@@ -4,7 +4,7 @@
 
 use crate::comfort::{of_a_better_roof, of_a_first_roof};
 use crate::config::ValleyConfig;
-use crate::cooking::{BuiltEvent, QUIET, Structure};
+use crate::cooking::{BuiltEvent, QUIET, Structure, at_pace, done_at};
 use crate::cord::{Gear, Job, gear_minutes, tie_up};
 use crate::couples::wait_for_a_place;
 use crate::engine::{Forager, ValleyEvent, ValleyState};
@@ -572,7 +572,7 @@ fn others_at_work(
 /// since they began is counted.
 pub(crate) fn ready_minutes(state: &ValleyState, hut: usize, id: usize, minute: Minute) -> i64 {
     let done: i64 = others_at_work(state, hut, id)
-        .map(|(_, since)| minute.0 - since.0)
+        .map(|(o, since)| done_at(since, minute, state.foragers[o].skills.build_pace))
         .sum();
     (state.huts[hut].workable(&state.config) - done).max(0)
 }
@@ -914,9 +914,13 @@ pub(crate) fn begin_work(
         bring_parts(state, id, hut);
         hut
     };
-    let hands = 1 + others_at_work(state, hut, id).count() as i64;
+    let pace = |p: usize| state.foragers[p].skills.build_pace;
+    let together = pace(id)
+        + others_at_work(state, hut, id)
+            .map(|(o, _)| pace(o))
+            .sum::<i32>();
     let ready = ready_minutes(state, hut, id, minute);
-    Some((hut, ceil_div(i128::from(ready), i128::from(hands)).max(1)))
+    Some((hut, at_pace(ready, together)))
 }
 
 /// Credits what `id` did in `minutes` at the frame of `hut`, and pays them if they were promised
@@ -934,9 +938,11 @@ pub(crate) fn work_on_frame(
         thank(state, id, help, minutes, minute, events);
     }
     work_teaches(state, id, hut, minute, events);
+    let since = Minute(minute.0 - minutes);
+    let done = done_at(since, minute, state.foragers[id].skills.build_pace);
     let left = state.huts[hut].workable(&state.config).max(0);
     let frame = &mut state.huts[hut];
-    frame.worked_minutes += minutes.min(left);
+    frame.worked_minutes += done.min(left);
     if frame.unfinished() && frame.worked_minutes >= frame.frame_minutes(&state.config) {
         frame.sleeps = frame.planned;
         frame.worked_minutes = 0;

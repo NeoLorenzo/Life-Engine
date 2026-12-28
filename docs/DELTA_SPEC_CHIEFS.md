@@ -1,4 +1,4 @@
-# Chiefs and the plan for the day (approved by the owner 2026-12-28, not to be built yet)
+# Chiefs and the plan for the day (approved by the owner 2026-12-28, to be built after roles, deals and group work)
 
 Some people speak up, make a plan for the camp and tell others what to do. Others go along, grumble, refuse or leave. Whoever is followed for long is what the viewer calls a chief. The owner asked for this on 2026-12-28, together with [roles and lasting deals](DELTA_SPEC_ROLES_AND_DEALS.md), which comes first.
 

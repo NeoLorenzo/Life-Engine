@@ -72,12 +72,15 @@ impl Draws {
     }
 }
 
-/// Born talent z-scores for foraging, wood, and craft.
+/// Born talent z-scores for picking, wood, axes, fishing, hunting, and building with sticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Talents {
     pub forage: i32,
     pub wood: i32,
     pub craft: i32,
+    pub fish: i32,
+    pub hunt: i32,
+    pub build: i32,
 }
 
 /// Drawn founder talents and known axe technique bitmask (`1` = flaked, `2` = tranchet, `4` = ground).
@@ -90,6 +93,7 @@ pub struct FounderTalent {
 /// Draws every founder's talents and starting axe techniques from the `Talent` stream.
 pub fn draw_talents(config: &ValleyConfig) -> Vec<FounderTalent> {
     let mut draws = NatureDraws::new(derive_stream_seed(config.seed, StreamKind::Talent));
+    let mut more = NatureDraws::new(derive_stream_seed(config.seed, StreamKind::WorkTalent));
     let count = config.founders.max(0) as usize;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
@@ -97,6 +101,9 @@ pub fn draw_talents(config: &ValleyConfig) -> Vec<FounderTalent> {
             forage: draws.normal(),
             wood: draws.normal(),
             craft: draws.normal(),
+            fish: more.normal(),
+            hunt: more.normal(),
+            build: more.normal(),
         };
         let tranchet = draws.int(1_000) < config.founder_tranchet_per_mille.0;
         let ground = draws.int(1_000) < config.founder_ground_per_mille.0;
@@ -1086,6 +1093,7 @@ mod tests {
                             forage,
                             wood,
                             craft,
+                            ..talents[idx].talents
                         },
                         known,
                     },

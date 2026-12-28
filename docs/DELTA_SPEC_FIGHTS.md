@@ -1,4 +1,4 @@
-# Strength, quarrels and fights (talked through with the owner 2026-12-28, not to be built yet)
+# Strength, quarrels and fights (approved by the owner 2026-12-28, to be built after chiefs)
 
 The owner decided on 2026-12-28 that quarrels may turn into fights, and that fights may, rarely, kill. This ends the "not yet" of 2026-12-23. It is built last, after [chiefs](DELTA_SPEC_CHIEFS.md) and after arguments and walking out, so that fighting is never the only way to settle something.
 

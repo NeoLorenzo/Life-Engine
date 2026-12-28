@@ -546,6 +546,19 @@ pub(crate) fn begin_building(state: &mut ValleyState, id: usize, what: Structure
     });
 }
 
+/// Minutes it takes to do `work` minutes' worth of building at `pace` in a hundred.
+pub(crate) fn at_pace(work: i64, pace: i32) -> i64 {
+    let pace = i64::from(pace.max(1));
+    ((work * 100 + pace - 1) / pace).max(1)
+}
+
+/// How many minutes' worth of building is done from `since` until `now` at `pace` in a hundred.
+/// Counted from the clock, so that however often the work is broken off, nothing of it is lost.
+pub fn done_at(since: Minute, now: Minute, pace: i32) -> i64 {
+    let by = |minute: Minute| (minute.0 * i64::from(pace)).div_euclid(100);
+    by(now) - by(since)
+}
+
 /// Credits `minutes` of work on what `id` is building, and puts it up once that is enough.
 pub(crate) fn work_on_building(
     state: &mut ValleyState,
@@ -555,7 +568,8 @@ pub(crate) fn work_on_building(
 ) -> Option<BuiltEvent> {
     let person = &mut state.foragers[id];
     let mut building = person.building?;
-    building.worked_minutes += minutes;
+    let since = Minute(minute.0 - minutes);
+    building.worked_minutes += done_at(since, minute, person.skills.build_pace);
     if building.worked_minutes < building.what.minutes(&state.config) {
         person.building = Some(building);
         return None;

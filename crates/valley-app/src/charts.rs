@@ -558,14 +558,18 @@ const SKILL_MIN: f32 = 50.0;
 const SKILL_MAX: f32 = 150.0;
 
 type Skill = (&'static str, Color32, fn(&SkillPoint) -> f32);
-const SKILLS: [Skill; 3] = [
-    ("Foraging", BLUE, |s| s.forage),
+const SKILLS: [Skill; 7] = [
+    ("Picking", BLUE, |s| s.forage),
+    ("Fishing", TEAL, |s| s.fish),
+    ("Hunting", PINK, |s| s.hunt),
+    ("Trapping", VIOLET, |s| s.trap),
+    ("Building", AMBER, |s| s.build),
     ("Wood", ORANGE, |s| s.wood),
-    ("Craft", GREEN, |s| s.craft),
+    ("Axes", GREEN, |s| s.craft),
 ];
 
 /// Height (0 bottom, 1 top) of a skill on its strip. Each skill stands alone, so a person can be
-/// high on all three or low on all three.
+/// high on all of them or low on all of them.
 fn skill_height(value: f32) -> f32 {
     ((value - SKILL_MIN) / (SKILL_MAX - SKILL_MIN)).clamp(0.0, 1.0)
 }
@@ -604,7 +608,7 @@ fn skill_strips(
         ui,
         size,
         "Skills",
-        "one dot a person in each column",
+        "one dot a person in each column, with the median",
         |ui, left| {
             let (rect, resp) = ui.allocate_exact_size(left, Sense::click());
             let painter = ui.painter_at(rect);
@@ -619,9 +623,9 @@ fn skill_strips(
                 let at = Pos2::new(plot.left() - 6.0, y);
                 painter.text(at, Align2::RIGHT_CENTER, label, small.clone(), INK_MUTED);
             }
-            let col_w = plot.width() / 3.0;
+            let col_w = plot.width() / SKILLS.len() as f32;
             let people = &snap.skill_points;
-            let mut dots = vec![[Pos2::ZERO; 3]; people.len()];
+            let mut dots = vec![[Pos2::ZERO; SKILLS.len()]; people.len()];
             for (k, (name, _, get)) in SKILLS.iter().enumerate() {
                 let cx = plot.left() + col_w * (k as f32 + 0.5);
                 let heights: Vec<f32> = people
@@ -639,7 +643,7 @@ fn skill_strips(
                 painter.text(
                     Pos2::new(cx, rect.bottom() - 8.0),
                     Align2::CENTER_CENTER,
-                    format!("{name}, median {median:.0}"),
+                    format!("{name} {median:.0}"),
                     small.clone(),
                     INK_MAIN,
                 );
@@ -654,7 +658,7 @@ fn skill_strips(
                     painter.circle(pos, DOT, Color32::from_rgb(r, g, b), edge);
                 }
             }
-            // One person's three skills, joined, for the followed and the hovered person.
+            // One person's skills, joined, for the followed and the hovered person.
             let hovered = resp.hover_pos().and_then(|at| nearest_dot(&dots, at));
             let followed = people.iter().position(|s| Some(s.id) == followed_id);
             for (who, color) in [(followed, SELECTED), (hovered, Color32::WHITE)] {
@@ -670,13 +674,12 @@ fn skill_strips(
                 if resp.clicked() {
                     picked = Some(s.id);
                 }
+                let each = SKILLS.map(|(name, _, get)| format!("{name} {:.0}", get(s)));
                 resp.on_hover_text_at_pointer(format!(
-                    "Forager {}, {:.0} years\nForaging {:.0}, wood {:.0}, craft {:.0}\nClick to follow",
+                    "Forager {}, {:.0} years\n{}\nClick to follow",
                     s.id + 1,
                     s.age_years,
-                    s.forage,
-                    s.wood,
-                    s.craft
+                    each.join("\n"),
                 ));
             }
         },
@@ -684,7 +687,7 @@ fn skill_strips(
     picked
 }
 
-fn nearest_dot(dots: &[[Pos2; 3]], at: Pos2) -> Option<usize> {
+fn nearest_dot(dots: &[[Pos2; SKILLS.len()]], at: Pos2) -> Option<usize> {
     dots.iter()
         .enumerate()
         .flat_map(|(i, ps)| ps.iter().map(move |p| (i, p.distance_sq(at))))

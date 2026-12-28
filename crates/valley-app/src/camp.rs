@@ -10,7 +10,7 @@ use std::f32::consts::{PI, TAU};
 use glam::{Vec2, Vec3};
 use valley_core::carcass::Remains;
 use valley_core::config::ValleyConfig;
-use valley_core::cooking::{Structure, by_hand_per_hour};
+use valley_core::cooking::{Structure, by_hand_per_hour, done_at};
 use valley_core::damp::WETS;
 use valley_core::engine::{Forager, ValleyState};
 use valley_core::food::{FoodKind, FoodLot, kcal_per_kg_of};
@@ -237,7 +237,9 @@ impl Goods {
             .collect();
         let doing = |kind: TaskKind| p.task.as_ref().filter(|t| t.kind == kind);
         let building = p.building.filter(|b| b.at == p.hearth).map(|b| {
-            let now = doing(TaskKind::Build).map_or(0, |t| (minute.0 - t.start_minute.0).max(0));
+            let now = doing(TaskKind::Build).map_or(0, |t| {
+                done_at(t.start_minute.min(minute), minute, p.skills.build_pace)
+            });
             let share = (b.worked_minutes + now) as f32 / b.what.minutes(config).max(1) as f32;
             (b.what, share.min(1.0))
         });

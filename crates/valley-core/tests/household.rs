@@ -529,7 +529,9 @@ fn a_grown_child_who_moves_away_leaves_the_rest_to_their_parents() {
     // They took what they could carry, which is less than their share, and no firewood.
     let took = carried_kcal(&child.carried) + food(child);
     assert!(took > 0 && took < nuts.into());
-    assert_eq!(sum(&next, &[0, 1], food), i64::from(nuts) - took);
+    let eaten = |s: &ValleyState| s.today.eaten.eaten_nuts_kcal + s.today.eaten.eaten_store_kcal;
+    let ate = eaten(&next) - eaten(&s);
+    assert_eq!(sum(&next, &[0, 1], food), i64::from(nuts) - took - ate);
     assert_eq!(next.totals.spoiled_kcal, s.totals.spoiled_kcal);
     assert!(
         sum(&next, &[0, 1], |p| i64::from(
@@ -570,4 +572,52 @@ fn nobody_burns_the_wood_their_partner_means_to_keep() {
     let next = step_valley(&s, Minute(MORNING + 1));
     assert_eq!(sum(&next, &[0, 1], home_wood), 30);
     assert_eq!(next.groups[0].fire_wood, Kg(500));
+}
+
+/// A couple with firewood for tonight but not enough beside it, and with food still to fetch for the
+/// store. They fetch food equally fast, and the first gathers wood at `wood` in a hundred of the
+/// pace of the second. Returns what each sets out to do.
+fn couple_short_of_wood(wood: i32, partners: bool) -> [(TaskKind, ActionReason); 2] {
+    let mut s = camp(2);
+    if partners {
+        pair(&mut s, 0, 1);
+        at_hearth_of(&mut s, 1, 0);
+    }
+    let skills = s.foragers[1].skills.clone();
+    for id in 0..2 {
+        s.foragers[id].skills = skills.clone();
+        if id == 0 || !partners {
+            give(&mut s, id, 200_000, 10, 10);
+            build(&mut s, id, 1, true);
+        }
+    }
+    s.foragers[0].skills.wood_rate = skills.wood_rate * wood / 100;
+    let next = step_valley(&s, Minute(MORNING + 1));
+    [0, 1].map(|id| {
+        let task = next.foragers[id].task.as_ref().expect("at something");
+        (task.kind, task.reason)
+    })
+}
+
+/// Whether somebody is out for firewood or on their way home with it.
+fn fetches_wood((kind, reason): (TaskKind, ActionReason)) -> bool {
+    kind == TaskKind::Gather || reason == ActionReason::TakingALoadHome
+}
+
+fn fetches_food((_, reason): (TaskKind, ActionReason)) -> bool {
+    reason == ActionReason::GatheringNutsForTheStore
+}
+
+#[test]
+fn a_couple_leaves_the_firewood_to_whoever_gives_up_less_food_for_it() {
+    let alone = couple_short_of_wood(50, false);
+    assert!(alone.into_iter().all(fetches_wood), "{alone:?}");
+    let slow_first = couple_short_of_wood(50, true);
+    assert!(fetches_food(slow_first[0]), "{slow_first:?}");
+    assert!(fetches_wood(slow_first[1]), "{slow_first:?}");
+    let fast_first = couple_short_of_wood(200, true);
+    assert!(fetches_wood(fast_first[0]), "{fast_first:?}");
+    assert!(fetches_food(fast_first[1]), "{fast_first:?}");
+    let alike = couple_short_of_wood(100, true);
+    assert!(alike.into_iter().all(fetches_wood), "{alike:?}");
 }
