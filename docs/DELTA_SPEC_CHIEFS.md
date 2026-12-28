@@ -1,4 +1,4 @@
-# Chiefs and the plan for the day (proposed 2026-12-28, waiting for the owner)
+# Chiefs and the plan for the day (approved by the owner 2026-12-28, not to be built yet)
 
 Some people speak up, make a plan for the camp and tell others what to do. Others go along, grumble, refuse or leave. Whoever is followed for long is what the viewer calls a chief. The owner asked for this on 2026-12-28, together with [roles and lasting deals](DELTA_SPEC_ROLES_AND_DEALS.md), which comes first.
 
@@ -94,7 +94,7 @@ If chiefs turn out not to help, that is reported. It is not a reason for a bonus
 
 ## Explicitly Left Out
 
-- blows, injuries and killing: pressure and shouting only, as the owner said "not yet" to conflict
+- blows, injuries and killing, which have [their own plan](DELTA_SPEC_FIGHTS.md) and are built last
 - chiefs taking a bigger share, tribute, and a title that passes to a child
 - right and wrong, which belongs to morality
 - several camps under one chief
@@ -106,7 +106,8 @@ If chiefs turn out not to help, that is reported. It is not a reason for a bonus
 3. **Bigger work together:** hunting drives and building with several people.
 4. **The quick mind, plans, answers and chiefs.**
 5. **Arguments and walking out.**
-6. Later, each with its own plan: tribes (camps that belong together through kin, visits and gatherings), then morality.
+6. **Strength and fights** ([plan](DELTA_SPEC_FIGHTS.md)).
+7. Later, each with its own plan: tribes (camps that belong together through kin, visits and gatherings), then morality.
 
 Each part is checked and goes into the app before the next.
 
