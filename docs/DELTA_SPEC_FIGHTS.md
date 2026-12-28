@@ -30,6 +30,15 @@ At each step both weigh what is at stake, how strong the other looks and who is 
 
 **What follows:** the injured cannot work, and their household feels it. Kin of the hurt and the dead hold a grudge. Those who saw it think differently of both. Somebody who hits may be feared, but people leave them or stand together against them. Somebody who parts others gains respect.
 
+## Revenge
+
+Allowed by the owner on 2026-12-28. Close kin and partners of somebody killed may go after the killer.
+
+- **Who:** those who blame the killer, because they saw it or were told. Hearsay can be wrong, so the wrong person may be blamed.
+- **Whether:** each weighs the grudge against the danger, as in any quarrel. Being close to the dead, disagreeable, strong or backed by others makes it likelier. Many never act.
+- **How it ends:** the grudge fades like others, the killer moves away, or they are killed in turn, which can start the next round.
+- **The risk:** a feud may empty a small camp. That is reported, and nothing in the code stops it. It counts as a fault only if people act senselessly, such as attacking when they expect to lose everything.
+
 ## What it is checked against
 
 - Quarrels are common, injuries uncommon and killings rare.
