@@ -10,7 +10,7 @@ use valley_core::engine::{ValleyState, ValleyWorkspace, advance_valley_with_cach
 use valley_core::geometry::distance;
 use valley_core::huts::Hut;
 use valley_core::invariants::check_valley_invariants;
-use valley_core::lore::{Skill, SkillSet};
+use valley_core::lore::{BROUGHT, Skill, SkillSet};
 use valley_core::mesh::{mesh_height, plane_height, triangle_at, walkable_at};
 use valley_core::outside::OutsideRules;
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
@@ -554,7 +554,8 @@ fn the_same_seed_gives_the_same_deer() {
 }
 
 #[test]
-fn deer_change_nothing_for_people_yet() {
+fn deer_change_nothing_for_people_who_do_not_hunt() {
+    let without_hunting: Vec<Skill> = BROUGHT.iter().filter(|&s| s != Skill::Hunting).collect();
     let run = |per_km2: i32| {
         let mut s = create_valley(ValleyConfig {
             red_deer_per_km2: per_km2,
@@ -564,6 +565,7 @@ fn deer_change_nothing_for_people_yet() {
                 roe_deer_per_10_km2: 10 * per_km2,
                 ..OutsideRules::default()
             },
+            founder_skills: SkillSet::of(&without_hunting),
             ..ValleyConfig::default()
         })
         .expect("create valley");

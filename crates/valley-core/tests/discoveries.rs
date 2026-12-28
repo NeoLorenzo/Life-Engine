@@ -22,7 +22,7 @@ fn people_arrive_knowing_how_to_survive() {
         assert_eq!(p.lore.known_set(), BROUGHT);
         assert_eq!(p.lore.learned(Skill::LeanTo).unwrap().how, How::Start);
         assert!(p.knows(Skill::FishSpear) && p.knows(Skill::Cord));
-        assert!(!p.knows(Skill::Traps) && !p.knows(Skill::Hunting));
+        assert!(p.knows(Skill::Hunting) && !p.knows(Skill::Traps));
         assert_eq!((p.ideas(), p.known()), (0, 0));
     }
 }

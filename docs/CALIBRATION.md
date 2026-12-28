@@ -1639,9 +1639,23 @@ night counts what the fire burns until dark as well as until dawn, by the fire's
 died). By day, whoever had too little wood for the night mostly "feared no frost": naked at 0 °C they could just live by shivering, at
 up to 250 kcal an hour for some 15 hours, and so they fished on for hours, though an armful of sticks takes 10 to 20 minutes.
 Now they weigh the two. By the heat formula a fire saves a naked sleeper of 60 kg about 80 kcal an hour and one in a whole bed 40,
-in frost as at 10 °C. No new number. Camp fires in that frost burn about 90% of the time (45 to 75% in the worst weeks before), 14
-instead of 39 and 20 instead of 34 froze that winter, and 15 and 5 lived through it instead of 0 and 1. The others mostly starved: the
-stores that autumn held 28 and 11% of what they had the year before.
+in frost as at 10 °C. No new number. Camp fires in that frost burned about 90% of the time (45 to 75% in the worst weeks before), and 14
+instead of 39 and 20 instead of 34 froze that winter. These counts are from before people carried that wood home ahead of looking for
+food; since then 3 and 0 people live through that winter, so the rule does not save such valleys. Over twelve valleys of three years it
+makes no clear difference: 387 alive without it and 383 with it, 254 and 269 dead. Most of the others starve: the stores that autumn
+held 28 and 11% of what they had the year before.
+
+**Founders who know how to hunt** (Lorenzo, 2026-12-28). While hunting had to be found, nobody in these two valleys hunted for a single
+day in ten years. One run each of ten years, seeds 3 and 20260813:
+
+| | Hunting to be found | Founders know it |
+|---|---|---|
+| Alive after year 3 | 3 and 0 | 23 and 3 |
+| Alive after year 10 | 4 and 0 | 20 and 1 |
+| Deer killed in ten years | 0 and 0 | 65 and 13 |
+| Venison in the food | none | 4.0 and 0.3% |
+
+Single valleys swing widely, so what this does for survival is not settled by two.
 
 *A cape was put off for weeks; mended after these counts*, not counted again. Read from the code: with a deer hide it takes five hours
 at home, four to scrape it and one to cut it, but by day it came after nearly everything, and in the evening whoever shivered and had

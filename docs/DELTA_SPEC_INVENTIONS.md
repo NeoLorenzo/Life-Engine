@@ -44,7 +44,7 @@ What changes is only the rates. They now start from the person: **how many peopl
 
 The occasions were counted in four valleys over two years with the old rates and again with rates near the new ones. They depend on how people live, so they are good to about a factor of two. The floor and the acorns were set lower after a second look: their occasions are counted only for those who do not know them yet, which had made them look rarer than they are.
 
-Unchanged: what is seen and shown, telling mushrooms apart (few eat any), the better axes (they come from work on axes), and what founders bring. Shooting is practice, not an idea: whoever has a bow and arrows gets the hang of it.
+Unchanged: what is seen and shown, telling mushrooms apart (few eat any), the better axes (they come from work on axes), and what founders bring (since 2026-12-28 also hunting, whose rate in the table now matters only to those born here and to founders without it). Shooting is practice, not an idea: whoever has a bow and arrows gets the hang of it.
 
 ## What is known
 

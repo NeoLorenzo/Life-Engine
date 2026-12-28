@@ -3,7 +3,7 @@
 use crate::shared_land::create_valley;
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{ValleyRunner, ValleyState};
-use valley_core::lore::{BROUGHT, How, Lore, Skill};
+use valley_core::lore::{BROUGHT, How, Lore, Skill, SkillSet};
 use valley_core::units::Minute;
 
 fn after(config: ValleyConfig, days: i64, change: impl FnOnce(&mut ValleyState)) -> ValleyState {
@@ -41,9 +41,11 @@ fn few_find_the_same_thing_on_their_own() {
 /// matter of who hunts with whom, so it takes more than one valley to tell.
 #[test]
 fn what_one_person_knows_passes_on() {
+    let without_hunting: Vec<Skill> = BROUGHT.iter().filter(|&s| s != Skill::Hunting).collect();
     let taught = |seed: u32| {
         let mut config = ValleyConfig {
             seed,
+            founder_skills: SkillSet::of(&without_hunting),
             ..ValleyConfig::default()
         };
         config
@@ -51,8 +53,7 @@ fn what_one_person_knows_passes_on() {
             .iter_mut()
             .for_each(|r| r.idea_per_million = 0);
         let s = after(config, 30, |s| {
-            let known = BROUGHT.with(Skill::Hunting);
-            s.foragers[0].lore = Lore::arriving_with(known, Minute(0));
+            s.foragers[0].lore = Lore::arriving_with(BROUGHT, Minute(0));
         });
         let (know, alone) = who_knows(&s, Skill::Hunting);
         assert_eq!(alone, 0);

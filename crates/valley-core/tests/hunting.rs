@@ -88,10 +88,10 @@ fn stones(s: &mut ValleyState, id: usize) {
 }
 
 #[test]
-fn founders_can_make_a_spear_but_have_none_and_have_never_hunted() {
+fn founders_know_how_to_hunt_but_have_no_spear_yet() {
     let s = meadow(8);
     for p in &s.foragers {
-        assert!(p.knows(Skill::Spear) && !p.knows(Skill::Hunting));
+        assert!(p.knows(Skill::Spear) && p.knows(Skill::Hunting));
         assert_eq!((p.weapons.spears, p.weapons.poles), (0, 0));
     }
 }
@@ -829,7 +829,7 @@ fn bows_break_in_the_end() {
     assert_eq!(broken(&s), [""; 0]);
 }
 
-/// Ten years of people who start out able to make a spear and have never hunted: how many deer they
+/// Ten years of people who arrive knowing how to make a spear and hunt with it: how many deer they
 /// kill, what that gives them, how often they hit from how far, and how the herds do. People may hunt
 /// a herd until none are left (the owner's choice, 25 December 2026).
 /// `cargo test --release -p valley-core --test all ten_years -- --ignored --nocapture`

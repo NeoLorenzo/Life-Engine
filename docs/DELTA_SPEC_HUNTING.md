@@ -1,7 +1,8 @@
 # Step 19.15: Hunting with spears, then with bows
 
 Asked for by the owner: people hunt deer on foot with spears, then with basic bows and arrows, and
-hares with both. All of it is learned. Sources and numbers are in `docs/CALIBRATION.md`.
+hares with both. Founders arrive knowing the spear and how to hunt with it (Lorenzo, 2026-12-28); bows
+are found, and whoever is born here learns all of it. Sources and numbers are in `docs/CALIBRATION.md`.
 
 - **Mechanism & Why:** Deer are the largest store of food in the valley and nobody can use it. People
   who hit on the idea make a spear, look for deer, creep up on them or wait by their ways, and throw.

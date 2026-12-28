@@ -288,6 +288,7 @@ pub const BROUGHT: SkillSet = SkillSet::of(&[
     Skill::DiggingStick,
     Skill::FishSpear,
     Skill::Spear,
+    Skill::Hunting,
     Skill::LeanTo,
     Skill::SoftSkins,
     Skill::Cape,
