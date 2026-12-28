@@ -425,7 +425,7 @@ impl ValleyRenderer {
         if let Some(shore) = &water.shore {
             let mut pb = PathBuilder::new();
             for patch in shore.patches.values() {
-                for tri in patch.water.as_slice().as_chunks::<9>().0 {
+                for tri in patch.water.as_chunks::<9>().0 {
                     let (x0, y0) = layout.to_px(tri[0], tri[1]);
                     let (x1, y1) = layout.to_px(tri[3], tri[4]);
                     let (x2, y2) = layout.to_px(tri[6], tri[7]);
