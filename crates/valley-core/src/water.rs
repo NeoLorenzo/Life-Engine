@@ -31,6 +31,7 @@ pub struct WaterGrid {
     pub cells: usize,
     pub cell_cm: Cm,
     pub bed: Vec<i32>,
+    /// Height each cell would fill to before spilling over; the water surface where `body` is wet.
     pub level: Vec<i32>,
     pub parent: Vec<i32>,
     pub rank: Vec<i32>,
@@ -58,6 +59,12 @@ impl WaterGrid {
             bodies: Vec::new(),
         }
     }
+
+    /// Whether this cell is the floor of a pool that has dried up: a hollow with no water in it.
+    #[inline]
+    pub fn is_dry_pan(&self, cell: usize) -> bool {
+        self.body[cell] < 0 && self.level[cell] > self.bed[cell]
+    }
 }
 
 /// Validation failure when constructing a [`WaterGrid`].
@@ -70,10 +77,12 @@ impl core::fmt::Display for WaterError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct HeapItem {
-    priority: i64,
-    id: u32,
+/// A priority with the ID below it, so that one comparison settles both.
+type HeapItem = i128;
+
+#[inline]
+fn heap_item(priority: i64, id: u32) -> HeapItem {
+    i128::from(priority) << 32 | i128::from(id)
 }
 
 /// Stable integer-priority binary min-heap keyed by `(priority, id)`, shared by drainage and route search.
@@ -101,7 +110,7 @@ impl CellHeap {
 
     #[inline]
     pub fn min_priority(&self) -> Option<i64> {
-        self.items.first().map(|it| it.priority)
+        self.items.first().map(|&it| (it >> 32) as i64)
     }
 
     #[inline]
@@ -110,7 +119,7 @@ impl CellHeap {
     }
 
     pub fn reprioritize(&mut self, mut priority_of: impl FnMut(u32) -> Option<i64>) {
-        let unique: BTreeSet<u32> = self.items.iter().map(|it| it.id).collect();
+        let unique: BTreeSet<u32> = self.items.iter().map(|&it| it as u32).collect();
         self.clear();
         for id in unique {
             if let Some(priority) = priority_of(id) {
@@ -121,18 +130,19 @@ impl CellHeap {
 
     #[inline]
     pub fn push(&mut self, id: u32, priority: i64) {
+        let item = heap_item(priority, id);
         let mut i = self.items.len();
-        self.items.push(HeapItem { priority, id });
+        self.items.push(item);
         while i > 0 {
-            let p = (i - 1) >> 1;
+            let p = (i - 1) >> 2;
             let parent = self.items[p];
-            if priority > parent.priority || (priority == parent.priority && id >= parent.id) {
+            if item >= parent {
                 break;
             }
             self.items[i] = parent;
             i = p;
         }
-        self.items[i] = HeapItem { priority, id };
+        self.items[i] = item;
     }
 
     #[inline]
@@ -145,32 +155,128 @@ impl CellHeap {
     #[inline]
     pub fn pop_id(&mut self) -> u32 {
         assert!(!self.items.is_empty(), "cannot pop an empty cell heap");
-        let first = self.items[0].id;
+        let first = self.items[0] as u32;
         let last = self.items.pop().expect("non-empty heap");
-        let count = self.items.len();
+        let items = self.items.as_mut_slice();
+        let count = items.len();
         if count > 0 {
             let mut i = 0usize;
-            while 2 * i + 1 < count {
-                let mut child = 2 * i + 1;
-                let mut best = self.items[child];
-                if child + 1 < count {
-                    let right = self.items[child + 1];
-                    if right.priority < best.priority
-                        || (right.priority == best.priority && right.id < best.id)
-                    {
-                        child += 1;
-                        best = right;
-                    }
-                }
-                if best.priority > last.priority
-                    || (best.priority == last.priority && best.id >= last.id)
-                {
+            loop {
+                let c0 = (i << 2) + 1;
+                if c0 >= count {
                     break;
                 }
-                self.items[i] = best;
+                let mut child = c0;
+                let mut best = items[c0];
+                let end = (c0 + 4).min(count);
+                let mut c = c0 + 1;
+                while c < end {
+                    let v = items[c];
+                    if v < best {
+                        best = v;
+                        child = c;
+                    }
+                    c += 1;
+                }
+                if best >= last {
+                    break;
+                }
+                items[i] = best;
                 i = child;
             }
-            self.items[i] = last;
+            items[i] = last;
+        }
+        first
+    }
+}
+
+/// Compact 4-ary min-heap packing non-negative 43-bit `priority` and 21-bit `id` into one `u64`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FastHeap {
+    items: Vec<u64>,
+}
+
+impl FastHeap {
+    pub(crate) const ID_BITS: u32 = 21;
+    pub(crate) const MAX_ID: usize = (1usize << Self::ID_BITS) - 1;
+    pub(crate) const ID_MASK: u64 = Self::MAX_ID as u64;
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, id: u32, priority: i64) {
+        let item = ((priority as u64) << Self::ID_BITS) | u64::from(id);
+        let mut i = self.items.len();
+        self.items.push(item);
+        while i > 0 {
+            let p = (i - 1) >> 2;
+            let parent = self.items[p];
+            if item >= parent {
+                break;
+            }
+            self.items[i] = parent;
+            i = p;
+        }
+        self.items[i] = item;
+    }
+
+    #[inline]
+    pub(crate) fn pop_id(&mut self) -> u32 {
+        let first = (self.items[0] & Self::ID_MASK) as u32;
+        let last = self.items.pop().expect("non-empty fast heap");
+        let items = self.items.as_mut_slice();
+        let count = items.len();
+        if count > 0 {
+            let mut i = 0usize;
+            loop {
+                let c0 = (i << 2) + 1;
+                if c0 >= count {
+                    break;
+                }
+                let mut child = c0;
+                let mut best = items[c0];
+                if c0 + 3 < count {
+                    let v1 = items[c0 + 1];
+                    let v2 = items[c0 + 2];
+                    let v3 = items[c0 + 3];
+                    if v1 < best {
+                        best = v1;
+                        child = c0 + 1;
+                    }
+                    if v2 < best {
+                        best = v2;
+                        child = c0 + 2;
+                    }
+                    if v3 < best {
+                        best = v3;
+                        child = c0 + 3;
+                    }
+                } else {
+                    let mut c = c0 + 1;
+                    while c < count {
+                        let v = items[c];
+                        if v < best {
+                            best = v;
+                            child = c;
+                        }
+                        c += 1;
+                    }
+                }
+                if best >= last {
+                    break;
+                }
+                items[i] = best;
+                i = child;
+            }
+            items[i] = last;
         }
         first
     }
@@ -394,6 +500,43 @@ pub fn derive_water(
     })
 }
 
+/// Dries up lakes smaller than `min_area_m2`, leaving their hollows as [`WaterGrid::is_dry_pan`].
+///
+/// `area2` is twice each body's surface in cm², as its banks measure it. A lake that a river runs
+/// into or out of never dries. Two lakes never lie side by side: drainage gives such cells one level
+/// and so one lake, and lakes that meet at a corner keep their own levels.
+pub fn dry_small_pools(grid: &mut WaterGrid, area2: &[i128], min_area_m2: i64) {
+    let on_river = |lake: &WaterBody| {
+        lake.cells.iter().any(|&cell| {
+            cardinal_cells(grid.cells, cell)
+                .as_slice()
+                .iter()
+                .any(|&next| {
+                    usize::try_from(grid.body[next])
+                        .is_ok_and(|b| grid.bodies[b].kind == WaterBodyKind::River)
+                })
+        })
+    };
+    let mut kept = grid
+        .bodies
+        .iter()
+        .zip(area2)
+        .map(|(body, &area)| {
+            area >= 20_000 * i128::from(min_area_m2)
+                || body.kind == WaterBodyKind::River
+                || on_river(body)
+        })
+        .collect::<Vec<_>>()
+        .into_iter();
+    grid.bodies.retain(|_| kept.next() == Some(true));
+    grid.body.fill(-1);
+    for (index, body) in grid.bodies.iter().enumerate() {
+        for &cell in &body.cells {
+            grid.body[cell] = index as i32;
+        }
+    }
+}
+
 /// Independent structural checks for an immutable [`WaterGrid`].
 pub fn water_violations(grid: &WaterGrid) -> Vec<String> {
     let mut errors = match &grid.shore {
@@ -547,6 +690,35 @@ mod tests {
                 .iter()
                 .any(|e| e == "Invalid downstream edge 12")
         );
+    }
+
+    #[test]
+    fn small_lakes_dry_into_pans_unless_a_river_meets_them() {
+        let heights = [
+            10, 10, 10, 10, 10, 10, 2, 2, 2, 10, 10, 2, 0, 2, 5, 10, 2, 2, 2, 10, 10, 10, 10, 10,
+            10,
+        ];
+        let lake = derive_water(5, Cm(500), &heights, 100_000, Cm(50)).expect("valid grid");
+        let area2 = [225 * 20_000];
+        let mut kept = lake.clone();
+        dry_small_pools(&mut kept, &area2, 225);
+        assert_eq!(kept, lake);
+
+        let mut dried = lake.clone();
+        dry_small_pools(&mut dried, &area2, 226);
+        assert!(dried.bodies.is_empty());
+        assert_eq!(dried.bed, lake.bed);
+        for cell in 0..25 {
+            assert!(dried.body[cell] < 0);
+            assert_eq!(dried.is_dry_pan(cell), lake.body[cell] >= 0);
+        }
+        assert!(water_violations(&dried).is_empty());
+
+        let fed = derive_water(5, Cm(500), &heights, 250, Cm(50)).expect("valid grid");
+        assert_eq!(fed.bodies.len(), 2);
+        let mut still = fed.clone();
+        dry_small_pools(&mut still, &[225 * 20_000, 25 * 20_000], 1_000);
+        assert_eq!(still, fed);
     }
 
     #[test]

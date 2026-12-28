@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# Keeps Valley.exe on the owner's desktop up to date, in the background.
+sh "$(git rev-parse --show-toplevel)/scripts/update-desktop-app.sh" >/dev/null 2>&1 </dev/null &

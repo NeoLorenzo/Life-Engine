@@ -12,6 +12,8 @@ use core::cmp::Ordering;
 pub enum WakePhase {
     World = 0,
     Person = 1,
+    /// Spears and arrows let go in this minute, once everybody has acted.
+    Shots = 2,
 }
 
 /// Wake-up trigger categories in canonical Life 19 tie-breaking priority.
@@ -23,6 +25,9 @@ pub enum WakeKind {
     Threshold = 2,
     Arrival = 3,
     Address = 4,
+    /// A deer that was hit is dead.
+    Dies = 5,
+    Shots = 6,
 }
 
 /// One scheduled discrete wake-up entry.

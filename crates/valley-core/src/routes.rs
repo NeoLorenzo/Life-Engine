@@ -9,7 +9,7 @@ use crate::banks::{cross_xy, point_segment_dist_sq_le};
 pub use crate::body::TIME_UNITS_PER_MINUTE;
 use crate::body::{BodyRoute, BodyRouteSegment};
 use crate::config::ValleyConfig;
-use crate::geometry::{distance, distance_sq};
+use crate::geometry::{distance, distance_sq, isqrt_u64};
 use crate::layout::ValleyLayout;
 use crate::mesh::{
     ChunkLinks, GROUND_AREA, GroundMesh, MeshSettings, NEAR_CM, build_chunk_links, build_mesh,
@@ -20,11 +20,12 @@ use crate::nature::PersonNature;
 use crate::tasks::{RoutePath, RoutePathSegment, speed_for_load};
 use crate::terrain::{Terrain, terrain_percent_of};
 use crate::units::{Cm, Kcal, Kg, Minute, PointCm};
-use crate::water::CellHeap;
+use crate::wading::{LAND, wade_depths, water_ground};
+use crate::water::{CellHeap, FastHeap};
 
 /// Integer fixed-point multiplier used inside A* Euclidean distance steps (`1/2048 cm` precision
 /// when applied to half-centimetre coordinates).
-const ASTAR_SCALE: i128 = 1_024;
+pub(crate) const ASTAR_SCALE: i128 = 1_024;
 /// Fixed-point denominator for exact clamped edge intersection cuts.
 const CUT_SCALE: i128 = 1_000_000_000;
 /// Maximum cached whole-centimetre ground lookup entries before clearing.
@@ -50,12 +51,19 @@ pub struct NavMap {
     pub chunk_cells: usize,
     /// Ground class of each triangle, from the layout's ground (outcrops included) at its centroid.
     pub ground: Vec<u8>,
+    /// How deep the water on each triangle is, in cm: [`crate::wading::LAND`] to [`crate::wading::CLOSED`].
+    pub wade: Vec<u8>,
     pub access_banks: Vec<BankMemory>,
     pub bank_chunks: Vec<Vec<BankMemory>>,
     /// Dense slot index into `access_banks` aligned with `bank_chunks`.
     pub bank_chunk_slots: Vec<Vec<u32>>,
     /// Dense slot index in `access_banks` for shore half-edge `3 * t + e`, or `-1`.
     pub bank_slot_by_halfedge: Vec<i32>,
+    /// Fishing spot of each bank in `access_banks`: one for each water in each chunk, or
+    /// `u32::MAX` where the water is too small for fish.
+    pub bank_spots: Vec<u32>,
+    /// Deepest water near each bank in `access_banks`, in cm: [`crate::swimming::off_banks`].
+    pub off_banks: Vec<u8>,
     pub bank_index: BankIndex,
     pub body_grid: BodyGrid,
     pub links: ChunkLinks,
@@ -74,6 +82,8 @@ pub struct NavMap {
     pub opp_edge: Vec<u8>,
     /// Exact `scaled_dist_ceil` between midpoint pairs `(0,1), (0,2), (1,2)` of each triangle.
     pub tri_mid_step: Vec<u32>,
+    /// Each triangle as the search for a ford looks at it.
+    pub(crate) fords: Vec<crate::wading::FordTriangle>,
 }
 
 /// Bitset of seen triangles plus lazily allocated chunk completion flags.
@@ -180,6 +190,22 @@ pub struct Route {
 }
 
 impl Route {
+    /// A route of these pieces, with their time and energy added up.
+    pub(crate) fn of(segments: Vec<RouteSegment>) -> Self {
+        let time_units: i64 = segments.iter().map(|s| s.time_units).sum();
+        let energy: i128 = segments
+            .iter()
+            .map(|s| i128::from(s.energy_per_hour.0) * i128::from(s.time_units))
+            .sum();
+        let per_min = i128::from(TIME_UNITS_PER_MINUTE);
+        Self {
+            segments,
+            time_units,
+            minutes: Minute(((i128::from(time_units) + per_min - 1).div_euclid(per_min)) as i64),
+            kcal: Kcal((energy.div_euclid(60 * per_min)) as i32),
+        }
+    }
+
     pub fn empty() -> Self {
         Self::default()
     }
@@ -226,10 +252,13 @@ pub struct CorridorPlan {
     pub plan: PlanKind,
 }
 
-/// Connected components of known walkable triangles (union-find) plus frontier triangles.
+/// Connected components of known land and water that can be waded (union-find), plus the land
+/// triangles at the edge of what is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Components {
     pub revision: u64,
+    /// Deepest water that joins them.
+    pub wade: u8,
     pub parent: Vec<i32>,
     pub frontier: BTreeSet<usize>,
     /// Packed membership bitset matching `frontier` so `carry_components` skips redundant BTreeSet ops.
@@ -267,36 +296,47 @@ pub struct PieceFilter<'a> {
     pub id: i32,
 }
 
-/// Reusable integer search arrays (SoA) shared by triangle A* and coarse piece-chain A*.
-/// Separate `seen`/`closed` arrays keep inner-loop rejection checks densely packed in L1 cache.
+/// What a search has found out about one triangle, or one piece of known ground. All of it is looked
+/// at together, so it lies together.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SearchNode {
+    pub(crate) cost: i64,
+    /// Where the search for a ford enters the triangle, in half centimetres.
+    pub(crate) point: (i32, i32),
+    pub(crate) parent: i32,
+    pub(crate) seen: u32,
+    pub(crate) closed: u32,
+    in_edge: u8,
+}
+
+const UNSEEN: SearchNode = SearchNode {
+    cost: 0,
+    point: (0, 0),
+    parent: -1,
+    seen: 0,
+    closed: 0,
+    in_edge: 3,
+};
+
+/// Reusable integer search nodes shared by triangle A* and coarse piece-chain A*.
 #[derive(Debug, Clone, Default)]
 pub struct SearchBuffers {
-    costs: Vec<i64>,
-    parents: Vec<i32>,
-    in_edge: Vec<u8>,
-    seen: Vec<u32>,
-    closed: Vec<u32>,
-    heap: CellHeap,
+    pub(crate) nodes: Vec<SearchNode>,
+    pub(crate) heap: CellHeap,
+    pub(crate) fast_heap: FastHeap,
     stamp: u32,
 }
 
 impl SearchBuffers {
-    fn prepare(&mut self, count: usize) -> u32 {
-        if self.costs.len() != count {
-            self.costs.resize(count, 0);
-            self.parents.resize(count, -1);
-            self.in_edge.resize(count, 3);
-            self.seen.resize(count, 0);
-            self.closed.resize(count, 0);
-            self.stamp = 0;
-        }
-        if self.stamp == u32::MAX {
-            self.seen.fill(0);
-            self.closed.fill(0);
+    pub(crate) fn prepare(&mut self, count: usize) -> u32 {
+        if self.nodes.len() != count || self.stamp == u32::MAX {
+            self.nodes.clear();
+            self.nodes.resize(count, UNSEEN);
             self.stamp = 0;
         }
         self.stamp += 1;
         self.heap.clear();
+        self.fast_heap.clear();
         self.stamp
     }
 }
@@ -330,7 +370,6 @@ pub struct SharedNavScratch {
     pub(crate) carry_stamp: Vec<u32>,
     pub(crate) carry_stamp_val: u32,
     pub(crate) route_entries: Vec<crate::perception::RouteChunkEntry>,
-    pub(crate) food_ties: Vec<crate::forager::FoodTieCandidate>,
     /// Bounded cache of exact in-chunk A* corridors for `fully_known` chunks (immutable across all agents).
     pub(crate) full_chunk_corridors: BTreeMap<FullChunkCorridorKey, Vec<usize>>,
 }
@@ -397,9 +436,7 @@ pub struct KnowledgeCache {
     pub views_revision: u64,
     pub views_seen: BTreeSet<(i32, i32, i32)>,
     pub bank_query: crate::bank_search::BankQueryCache,
-    pub(crate) known_food_rev: u64,
-    pub(crate) known_food_grid: Vec<u16>,
-    pub(crate) known_food_cells: Vec<crate::forager::KnownFoodCell>,
+    pub(crate) found_ways: crate::wading::FoundWays,
     /// Fallback scratch used only by standalone callers that omit a [`SharedNavScratch`].
     pub(crate) local_scratch: Option<Box<SharedNavScratch>>,
 }
@@ -481,27 +518,37 @@ fn scaled_dist_sq(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> u128 {
 
 #[inline]
 fn isqrt_ceil_u64(n: u64) -> u64 {
-    let root = n.isqrt();
+    let root = isqrt_u64(n);
     if root * root == n { root } else { root + 1 }
 }
 
 #[inline]
-fn scaled_dist_floor(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
-    let dx = (bx2 - ax2).wrapping_mul(ASTAR_SCALE as i64);
-    let dy = (by2 - ay2).wrapping_mul(ASTAR_SCALE as i64);
-    if (bx2 - ax2).unsigned_abs() < 2_900_000 && (by2 - ay2).unsigned_abs() < 2_900_000 {
+pub(crate) fn scaled_dist_floor(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
+    let raw_dx = bx2 - ax2;
+    let raw_dy = by2 - ay2;
+    if raw_dx == 0 && raw_dy == 0 {
+        return 0;
+    }
+    let dx = raw_dx.wrapping_mul(ASTAR_SCALE as i64);
+    let dy = raw_dy.wrapping_mul(ASTAR_SCALE as i64);
+    if raw_dx.unsigned_abs() < 2_900_000 && raw_dy.unsigned_abs() < 2_900_000 {
         let sq = (dx as u64).wrapping_mul(dx as u64) + (dy as u64).wrapping_mul(dy as u64);
-        sq.isqrt() as i64
+        isqrt_u64(sq) as i64
     } else {
         scaled_dist_sq(ax2, ay2, bx2, by2).isqrt() as i64
     }
 }
 
 #[inline]
-fn scaled_dist_ceil(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
-    let dx = (bx2 - ax2).wrapping_mul(ASTAR_SCALE as i64);
-    let dy = (by2 - ay2).wrapping_mul(ASTAR_SCALE as i64);
-    if (bx2 - ax2).unsigned_abs() < 2_900_000 && (by2 - ay2).unsigned_abs() < 2_900_000 {
+pub(crate) fn scaled_dist_ceil(ax2: i64, ay2: i64, bx2: i64, by2: i64) -> i64 {
+    let raw_dx = bx2 - ax2;
+    let raw_dy = by2 - ay2;
+    if raw_dx == 0 && raw_dy == 0 {
+        return 0;
+    }
+    let dx = raw_dx.wrapping_mul(ASTAR_SCALE as i64);
+    let dy = raw_dy.wrapping_mul(ASTAR_SCALE as i64);
+    if raw_dx.unsigned_abs() < 2_900_000 && raw_dy.unsigned_abs() < 2_900_000 {
         let sq = (dx as u64).wrapping_mul(dx as u64) + (dy as u64).wrapping_mul(dy as u64);
         isqrt_ceil_u64(sq) as i64
     } else {
@@ -658,6 +705,22 @@ pub fn walkable_triangle(
         return mesh_walkable_tri(mesh, p);
     }
     let know = knowledge.expect("checked Some");
+    lowest_at(mesh, p, |t| mesh.area[t] == GROUND_AREA && knows(know, t))
+}
+
+/// Lowest-numbered known triangle within `wade`'s reach holding `p`, else the lowest within
+/// [`NEAR_CM`]. On the line where a ford turns too deep, `p` is also on water nobody crosses.
+pub fn wadeable_triangle(
+    nav: &NavMap,
+    knowledge: &Knowledge,
+    wade: u8,
+    p: PointCm,
+) -> Option<usize> {
+    lowest_at(&nav.mesh, p, |t| nav.wade[t] <= wade && knows(knowledge, t))
+}
+
+/// Lowest-numbered triangle that is `ok` and holds `p`, else the lowest within [`NEAR_CM`].
+fn lowest_at(mesh: &GroundMesh, p: PointCm, ok: impl Fn(usize) -> bool) -> Option<usize> {
     let bc = mesh.bucket_cm.0;
     let b_max = mesh.buckets as i32 - 1;
     let by0 = (p.y.0 - NEAR_CM).div_euclid(bc).max(0);
@@ -674,7 +737,7 @@ pub fn walkable_triangle(
             let e = mesh.bucket_start[bucket + 1] as usize;
             for &t_i32 in &mesh.bucket_triangles[s..e] {
                 let t = t_i32 as usize;
-                if best.is_some_and(|b| t >= b) || mesh.area[t] != GROUND_AREA || !knows(know, t) {
+                if best.is_some_and(|b| t >= b) || !ok(t) {
                     continue;
                 }
                 if triangle_distance_zero(mesh, t, p.x.0, p.y.0) {
@@ -782,6 +845,18 @@ pub fn route_triangle_scratch(
     }
 }
 
+/// Known triangle someone at `point` stands on: land if there is any, else water they can wade.
+pub fn standing_triangle_scratch(
+    nav: &NavMap,
+    knowledge: &Knowledge,
+    wade: u8,
+    point: PointCm,
+    shared: &mut SharedNavScratch,
+) -> Option<usize> {
+    route_triangle_scratch(nav, knowledge, point, None, shared)
+        .or_else(|| wadeable_triangle(nav, knowledge, wade, point))
+}
+
 /// Cached variant of [`route_triangle`] reusing `cache`'s local fallback ground cache.
 pub fn route_triangle_cached(
     nav: &NavMap,
@@ -814,6 +889,16 @@ fn compute_slots(mesh: &GroundMesh) -> Vec<i32> {
         }
     }
     slots
+}
+
+/// Where people stand to drink or fish: the points of [`NavMap::access_banks`].
+pub(crate) fn bank_points(
+    config: &ValleyConfig,
+    terrain: &Terrain,
+    mesh: &GroundMesh,
+) -> Vec<PointCm> {
+    let (banks, ..) = build_access_banks(config, terrain, mesh, config.valley_size_cm, 1);
+    banks.into_iter().map(|b| b.point).collect()
 }
 
 fn build_access_banks(
@@ -914,6 +999,35 @@ fn build_access_banks(
     )
 }
 
+/// Numbers the [`NavMap::bank_spots`].
+fn build_bank_spots(
+    config: &ValleyConfig,
+    bank_index: &BankIndex,
+    bank_chunks: &[Vec<BankMemory>],
+    bank_chunk_slots: &[Vec<u32>],
+) -> Vec<u32> {
+    let mut spots = vec![u32::MAX; bank_chunks.iter().map(Vec::len).sum()];
+    let mut next = 0;
+    for (banks, slots) in bank_chunks.iter().zip(bank_chunk_slots) {
+        let mut waters: BTreeMap<i32, u32> = BTreeMap::new();
+        for (bank, &slot) in banks.iter().zip(slots) {
+            let too_small = bank_index
+                .body_boxes
+                .binary_search_by_key(&bank.body_id, |b| b.id)
+                .is_ok_and(|i| {
+                    bank_index.body_boxes[i].area_m2 < i64::from(config.fish_min_area_m2)
+                });
+            if !too_small {
+                spots[slot as usize] = *waters.entry(bank.body_id).or_insert_with(|| {
+                    next += 1;
+                    next - 1
+                });
+            }
+        }
+    }
+    spots
+}
+
 /// Builds a [`NavMap`] from an existing mesh, ground classes, and chunk links without rebuilding the mesh.
 pub fn build_nav_from_mesh(
     config: &ValleyConfig,
@@ -925,10 +1039,22 @@ pub fn build_nav_from_mesh(
     let chunk_cm = config.chunk_cm;
     let chunk_cells = mesh.chunk_cells;
     let slots = compute_slots(&mesh);
+    let wade = wade_depths(terrain, &mesh);
+    let fords = crate::wading::ford_triangles(&mesh, &wade);
     let (access_banks, bank_chunks, bank_chunk_slots, bank_slot_by_halfedge) =
         build_access_banks(config, terrain, &mesh, chunk_cm, chunk_cells);
-    let bank_index = index_banks_with_slots(&access_banks, &mesh, &bank_slot_by_halfedge);
-    let body_grid = build_body_grid(&bank_index);
+    let mut bank_index = index_banks_with_slots(&access_banks, &mesh, &bank_slot_by_halfedge);
+    for body in &terrain.water.bodies {
+        if let Ok(idx) = bank_index
+            .body_boxes
+            .binary_search_by_key(&body.id, |b| b.id)
+        {
+            bank_index.body_boxes[idx].area_m2 = body.area_m2;
+        }
+    }
+    let body_grid = build_body_grid(&bank_index, i64::from(config.fish_min_area_m2));
+    let bank_spots = build_bank_spots(config, &bank_index, &bank_chunks, &bank_chunk_slots);
+    let off_banks = crate::swimming::off_banks(terrain, &mesh, &access_banks);
     let mut min_s_by_halfedge = vec![0u32; mesh.triangles * 3];
     let mut edge_mx2 = vec![0i32; mesh.triangles * 3];
     let mut edge_my2 = vec![0i32; mesh.triangles * 3];
@@ -984,10 +1110,13 @@ pub fn build_nav_from_mesh(
         chunk_cm,
         chunk_cells,
         ground,
+        wade,
         access_banks,
         bank_chunks,
         bank_chunk_slots,
         bank_slot_by_halfedge,
+        bank_spots,
+        off_banks,
         bank_index,
         body_grid,
         links,
@@ -999,6 +1128,7 @@ pub fn build_nav_from_mesh(
         edge_my2,
         opp_edge,
         tri_mid_step,
+        fords,
     }
 }
 
@@ -1199,12 +1329,23 @@ pub fn estimate_minutes(
     speed_cm_per_minute: i32,
     climb_cm: i32,
 ) -> Minute {
-    let dist = i128::from(distance(from, to).0);
-    let speed = i128::from(speed_cm_per_minute.max(1));
-    let horiz = (dist + speed - 1).div_euclid(speed);
-    let climb = i128::from(config.climb_minutes_per_metre.0) * i128::from(climb_cm.max(0));
-    let vert = (climb + 99).div_euclid(100);
-    Minute((horiz + vert) as i64)
+    Minute((estimate_milli_minutes(config, from, to, speed_cm_per_minute, climb_cm) + 999) / 1_000)
+}
+
+/// The same estimate in thousandths of a minute. Whole minutes make everything within 75 m equally
+/// near, so choosing between places needs the finer figure.
+#[inline]
+pub fn estimate_milli_minutes(
+    config: &ValleyConfig,
+    from: PointCm,
+    to: PointCm,
+    speed_cm_per_minute: i32,
+    climb_cm: i32,
+) -> i64 {
+    let dist = i64::from(distance(from, to).0) * 1_000;
+    let speed = i64::from(speed_cm_per_minute.max(1));
+    let climb = config.climb_minutes_per_metre.0 * i64::from(climb_cm.max(0)) * 10;
+    (dist + speed - 1) / speed + climb
 }
 
 /// Walking speed in cm/s under `load_kg`, delegating to [`crate::tasks::speed_for_load`].
@@ -1326,15 +1467,11 @@ fn corridor_of_half_inner<const FILTERED: bool>(
     buffers: &mut SearchBuffers,
 ) -> Option<Vec<usize>> {
     let stamp = buffers.prepare(mesh.triangles);
-    let costs = &mut buffers.costs;
-    let parents = &mut buffers.parents;
-    let in_edge = &mut buffers.in_edge;
-    let seen = &mut buffers.seen;
-    let closed = &mut buffers.closed;
-    seen[first] = stamp;
-    costs[first] = 0;
-    parents[first] = -1;
-    in_edge[first] = 3;
+    let nodes = buffers.nodes.as_mut_slice();
+    nodes[first] = SearchNode {
+        seen: stamp,
+        ..UNSEEN
+    };
     let heap = &mut buffers.heap;
     heap.push(
         first as u32,
@@ -1348,15 +1485,16 @@ fn corridor_of_half_inner<const FILTERED: bool>(
 
     while !heap.is_empty() {
         let t = heap.pop_id() as usize;
-        if closed[t] == stamp {
+        let node = &mut nodes[t];
+        if node.closed == stamp {
             continue;
         }
-        closed[t] = stamp;
+        node.closed = stamp;
         if t == last {
             break;
         }
-        let base_cost = costs[t];
-        let e_in = in_edge[t] as usize;
+        let base_cost = node.cost;
+        let e_in = node.in_edge as usize;
         let tri_base = 3 * t;
         for e in 0..3 {
             let next_i32 = mesh.tn[tri_base + e];
@@ -1364,7 +1502,7 @@ fn corridor_of_half_inner<const FILTERED: bool>(
                 continue;
             }
             let next = next_i32 as usize;
-            if closed[next] == stamp || ((know_bytes[next >> 3] >> (next & 7)) & 1) == 0 {
+            if ((know_bytes[next >> 3] >> (next & 7)) & 1) == 0 || nodes[next].closed == stamp {
                 continue;
             }
             if mesh.area[next] != GROUND_AREA {
@@ -1416,26 +1554,27 @@ fn corridor_of_half_inner<const FILTERED: bool>(
                 (mx2, my2, step, ne)
             };
             let cost = base_cost.saturating_add(step);
-            if seen[next] != stamp
-                || cost < costs[next]
-                || (cost == costs[next] && (t as i32) < parents[next])
+            let node = &mut nodes[next];
+            if node.seen != stamp
+                || cost < node.cost
+                || (cost == node.cost && (t as i32) < node.parent)
             {
-                seen[next] = stamp;
-                costs[next] = cost;
-                parents[next] = t as i32;
-                in_edge[next] = next_in_edge;
+                node.seen = stamp;
+                node.cost = cost;
+                node.parent = t as i32;
+                node.in_edge = next_in_edge;
                 let h = scaled_dist_floor(mx2, my2, to_x2, to_y2);
                 heap.push(next as u32, cost.saturating_add(h));
             }
         }
     }
 
-    if closed[last] != stamp {
+    if nodes[last].closed != stamp {
         return None;
     }
     let mut corridor = vec![last];
     while *corridor.last().expect("non-empty") != first {
-        let prev = parents[*corridor.last().expect("non-empty")];
+        let prev = nodes[*corridor.last().expect("non-empty")].parent;
         corridor.push(prev as usize);
     }
     corridor.reverse();
@@ -1939,30 +2078,28 @@ fn piece_chain_inner(
 
     let buffers = &mut shared.search_buffers;
     let stamp = buffers.prepare(mesh.triangles);
-    let costs = &mut buffers.costs;
-    let parents = &mut buffers.parents;
-    let seen = &mut buffers.seen;
-    let closed = &mut buffers.closed;
+    let nodes = buffers.nodes.as_mut_slice();
     let heap = &mut buffers.heap;
     let from_u = from as usize;
     let to_u = to as usize;
     let goal = mesh.chunk[to_u] as usize;
-    seen[from_u] = stamp;
-    costs[from_u] = 0;
-    parents[from_u] = -1;
+    nodes[from_u] = SearchNode {
+        seen: stamp,
+        ..UNSEEN
+    };
     heap.push(from as u32, gap_floor(mesh.chunk[from_u] as usize, goal));
 
     while !heap.is_empty() {
         let p = heap.pop_id() as usize;
-        if closed[p] == stamp {
+        if nodes[p].closed == stamp {
             continue;
         }
-        closed[p] = stamp;
+        nodes[p].closed = stamp;
         if p == to_u {
             break;
         }
         let c = mesh.chunk[p] as usize;
-        let base_cost = costs[p];
+        let base_cost = nodes[p].cost;
         if pieces.chunk_edges[c].is_none() {
             if pieces.chunks[c].is_none() {
                 pieces.chunks[c] = Some(compute_chunk_pieces(mesh, slots, knowledge, c));
@@ -2008,32 +2145,31 @@ fn piece_chain_inner(
                 break;
             }
             let q_u = q as usize;
-            if closed[q_u] == stamp {
+            let node = &mut nodes[q_u];
+            if node.closed == stamp {
                 continue;
             }
             let n = n_u16 as usize;
             let cost = base_cost.saturating_add(gap_ceil(c, n));
-            if seen[q_u] != stamp
-                || cost < costs[q_u]
-                || (cost == costs[q_u] && p_i32 < parents[q_u])
+            if node.seen != stamp || cost < node.cost || (cost == node.cost && p_i32 < node.parent)
             {
-                seen[q_u] = stamp;
-                costs[q_u] = cost;
-                parents[q_u] = p_i32;
+                node.seen = stamp;
+                node.cost = cost;
+                node.parent = p_i32;
                 let h = gap_floor(n, goal);
                 heap.push(q as u32, cost.saturating_add(h));
             }
         }
     }
 
-    if closed[to_u] != stamp {
+    if nodes[to_u].closed != stamp {
         return None;
     }
     let mut chain = Vec::new();
     let mut cur = to;
     while cur >= 0 {
         chain.push(cur as usize);
-        cur = parents[cur as usize];
+        cur = nodes[cur as usize].parent;
     }
     chain.reverse();
     Some(chain)
@@ -2070,9 +2206,38 @@ pub(crate) fn line_corridor_half(
     if !triangle_contains_half(mesh, first, from) {
         return None;
     }
+    let there = |t: usize| triangle_contains_half(mesh, t, to);
+    line_triangles_half(mesh, first, from, to, open, there).filter(|c| c[c.len() - 1] == last)
+}
+
+/// [`line_corridor`] to whichever triangle `to` lies in. Either end may lie a centimetre outside its
+/// triangle, as rounded points on a walk do.
+pub(crate) fn line_triangles(
+    mesh: &GroundMesh,
+    first: usize,
+    from: PointCm,
+    to: PointCm,
+    open: impl Fn(usize) -> bool,
+) -> Option<Vec<usize>> {
+    let half = PointHalfCm::from_cm;
+    let at_end = |t: usize| triangle_distance_sq_le(mesh, t, to.x.0, to.y.0, 2);
+    if !triangle_distance_sq_le(mesh, first, from.x.0, from.y.0, 2) {
+        return None;
+    }
+    line_triangles_half(mesh, first, half(from), half(to), open, at_end)
+}
+
+fn line_triangles_half(
+    mesh: &GroundMesh,
+    first: usize,
+    from: PointHalfCm,
+    to: PointHalfCm,
+    open: impl Fn(usize) -> bool,
+    at_end: impl Fn(usize) -> bool,
+) -> Option<Vec<usize>> {
     let mut corridor = vec![first];
     let mut t = first;
-    while !triangle_contains_half(mesh, t, to) {
+    while !at_end(t) {
         // Leaving a CCW triangle across edge a -> b: a lies right of the line (< 0) and b left (> 0).
         let mut next: i32 = -1;
         for e in 0..3 {
@@ -2109,7 +2274,7 @@ pub(crate) fn line_corridor_half(
         corridor.push(next_u);
         t = next_u;
     }
-    (t == last).then_some(corridor)
+    Some(corridor)
 }
 
 fn shared_midpoint_half(mesh: &GroundMesh, t: usize, u: usize) -> PointHalfCm {
@@ -2337,7 +2502,7 @@ fn plan_corridor_inner(
     cache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
 ) -> Option<CorridorPlan> {
-    let comp = known_components_ref(nav, knowledge, cache);
+    let comp = known_components_ref(nav, knowledge, LAND, cache);
     let c_first = comp.component_of(first);
     if c_first != comp.component_of(last) || c_first < 0 {
         return None;
@@ -2350,13 +2515,29 @@ fn plan_corridor_inner(
             plan: PlanKind::Straight,
         });
     }
-    let chain = piece_chain_scratch(nav, knowledge, first, last, cache, shared)?;
-    let corridor =
-        steered_corridor_scratch(nav, knowledge, &chain, first, last, from, to, cache, shared);
+    let corridor = dry_corridor_scratch(nav, knowledge, first, last, from, to, cache, shared)?;
     Some(CorridorPlan {
         corridor,
         plan: PlanKind::Steered,
     })
+}
+
+/// The way round on known land, or `None` where water or unseen ground cuts it off.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn dry_corridor_scratch(
+    nav: &NavMap,
+    knowledge: &Knowledge,
+    first: usize,
+    last: usize,
+    from: PointCm,
+    to: PointCm,
+    cache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+) -> Option<Vec<usize>> {
+    let chain = piece_chain_scratch(nav, knowledge, first, last, cache, shared)?;
+    Some(steered_corridor_scratch(
+        nav, knowledge, &chain, first, last, from, to, cache, shared,
+    ))
 }
 
 /// Shortest route over everything the person knows (without a coarse piece plan).
@@ -2412,7 +2593,7 @@ pub fn known_route_with_rates(
         return Some(Route::empty());
     }
     let (c_first, c_last) = {
-        let comp = known_components_ref(nav, knowledge, kcache);
+        let comp = known_components_ref(nav, knowledge, LAND, kcache);
         (comp.component_of(first), comp.component_of(last))
     };
     if c_first != c_last {
@@ -2468,7 +2649,23 @@ pub fn corridor_route_with_rates_scratch(
     to: PointCm,
     shared: &mut SharedNavScratch,
 ) -> Route {
-    corridor_route_with_rates_inner(nav, config, rates, load_kg, corridor, from, to, shared)
+    let speed = loaded_speed(config, load_kg);
+    corridor_route_with_speed_inner(nav, config, rates, speed, corridor, from, to, shared)
+}
+
+/// Funnel-smoothed, slope-timed route along `corridor` with a precomputed walking `speed` (cm/s).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn corridor_route_with_speed_scratch(
+    nav: &NavMap,
+    config: &ValleyConfig,
+    rates: WalkEnergyRates,
+    speed: i32,
+    corridor: &[usize],
+    from: PointCm,
+    to: PointCm,
+    shared: &mut SharedNavScratch,
+) -> Route {
+    corridor_route_with_speed_inner(nav, config, rates, speed, corridor, from, to, shared)
 }
 
 /// Funnel-smoothed, slope-timed route along `corridor` using explicit walking energy rates.
@@ -2495,11 +2692,11 @@ pub fn corridor_route_with_rates(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn corridor_route_with_rates_inner(
+fn corridor_route_with_speed_inner(
     nav: &NavMap,
     config: &ValleyConfig,
     rates: WalkEnergyRates,
-    load_kg: Kg,
+    speed: i32,
     corridor: &[usize],
     from: PointCm,
     to: PointCm,
@@ -2526,52 +2723,55 @@ fn corridor_route_with_rates_inner(
         &shared.funnel_path,
         &mut shared.cut_pieces,
     );
-    let speed = loaded_speed(config, load_kg);
-    let mut segments = Vec::with_capacity(shared.cut_pieces.len());
-    let mut time_units = 0i64;
-    let mut energy = 0i128;
+    Route::of(
+        shared
+            .cut_pieces
+            .iter()
+            .filter_map(|&piece| segment_on(nav, config, rates, speed, piece))
+            .collect(),
+    )
+}
 
-    for &piece in &shared.cut_pieces {
-        let dx = i64::from(piece.x1) - i64::from(piece.x0);
-        let dy = i64::from(piece.y1) - i64::from(piece.y0);
-        let length_cm = Cm(((dx * dx + dy * dy) as u64).isqrt() as i32);
-        if length_cm.0 == 0 {
-            continue;
-        }
-        let rise = triangle_rise(mesh, piece.triangle, piece.x0, piece.y0, piece.x1, piece.y1);
-        let (slope, uphill) = slope_class(rise, length_cm);
-        let ground = nav.ground[piece.triangle];
-        let duration = segment_time_units(config, length_cm, slope, uphill, ground, speed);
-        let energy_per_hour = segment_energy_rate_for(rates, slope, uphill);
-        let kcal = Kcal(
-            ((i64::from(energy_per_hour.0) * duration).div_euclid(60 * TIME_UNITS_PER_MINUTE))
-                as i32,
-        );
-        segments.push(RouteSegment {
-            x0: piece.x0,
-            y0: piece.y0,
-            x1: piece.x1,
-            y1: piece.y1,
-            triangle: piece.triangle,
-            length_cm,
-            slope,
-            uphill,
-            ground,
-            time_units: duration,
-            kcal,
-            energy_per_hour,
-        });
-        time_units += duration;
-        energy += i128::from(energy_per_hour.0) * i128::from(duration);
+/// The time and energy of one straight piece of a walk at `speed`, or `None` for no length.
+pub(crate) fn segment_on(
+    nav: &NavMap,
+    config: &ValleyConfig,
+    rates: WalkEnergyRates,
+    speed: i32,
+    piece: CutPiece,
+) -> Option<RouteSegment> {
+    let mesh = &nav.mesh;
+    let dx = i64::from(piece.x1) - i64::from(piece.x0);
+    let dy = i64::from(piece.y1) - i64::from(piece.y0);
+    let length_cm = Cm(isqrt_u64((dx * dx + dy * dy) as u64) as i32);
+    if length_cm.0 == 0 {
+        return None;
     }
-
-    let per_min = i128::from(TIME_UNITS_PER_MINUTE);
-    Route {
-        segments,
-        time_units,
-        minutes: Minute(((i128::from(time_units) + per_min - 1).div_euclid(per_min)) as i64),
-        kcal: Kcal((energy.div_euclid(60 * per_min)) as i32),
-    }
+    let rise = triangle_rise(mesh, piece.triangle, piece.x0, piece.y0, piece.x1, piece.y1);
+    let (slope, uphill) = slope_class(rise, length_cm);
+    let ground = match nav.wade[piece.triangle] {
+        LAND => nav.ground[piece.triangle],
+        deep => water_ground(deep),
+    };
+    let duration = segment_time_units(config, length_cm, slope, uphill, ground, speed);
+    let energy_per_hour = segment_energy_rate_for(rates, slope, uphill);
+    let kcal = Kcal(
+        ((i64::from(energy_per_hour.0) * duration).div_euclid(60 * TIME_UNITS_PER_MINUTE)) as i32,
+    );
+    Some(RouteSegment {
+        x0: piece.x0,
+        y0: piece.y0,
+        x1: piece.x1,
+        y1: piece.y1,
+        triangle: piece.triangle,
+        length_cm,
+        slope,
+        uphill,
+        ground,
+        time_units: duration,
+        kcal,
+        energy_per_hour,
+    })
 }
 
 /// Pure-integer position along `route` after `elapsed_time_units`, rounding half toward `+inf`.
@@ -2633,18 +2833,15 @@ fn touches_unknown(mesh: &GroundMesh, knowledge: &Knowledge, t: usize) -> bool {
     false
 }
 
-pub(crate) fn compute_components_pub(nav: &NavMap, knowledge: &Knowledge) -> Components {
-    compute_components(nav, knowledge)
-}
-
-fn compute_components(nav: &NavMap, knowledge: &Knowledge) -> Components {
+fn compute_components(nav: &NavMap, knowledge: &Knowledge, wade: u8) -> Components {
     let mesh = &nav.mesh;
+    let open = |t: usize| nav.wade[t] <= wade && knows(knowledge, t);
     let mut parent = vec![-1i32; mesh.triangles];
     let mut frontier = BTreeSet::new();
     let mut frontier_bits = vec![0u8; knowledge_bytes(mesh.triangles)];
     let mut todo = Vec::new();
     for root in 0..mesh.triangles {
-        if parent[root] >= 0 || mesh.area[root] != GROUND_AREA || !knows(knowledge, root) {
+        if parent[root] >= 0 || !open(root) {
             continue;
         }
         parent[root] = root as i32;
@@ -2654,7 +2851,7 @@ fn compute_components(nav: &NavMap, knowledge: &Knowledge) -> Components {
         while idx < todo.len() {
             let t = todo[idx];
             idx += 1;
-            if touches_unknown(mesh, knowledge, t) {
+            if nav.wade[t] == LAND && touches_unknown(mesh, knowledge, t) {
                 frontier.insert(t);
                 frontier_bits[t >> 3] |= 1u8 << (t & 7);
             }
@@ -2664,7 +2861,7 @@ fn compute_components(nav: &NavMap, knowledge: &Knowledge) -> Components {
                     continue;
                 }
                 let next = next_i32 as usize;
-                if parent[next] >= 0 || mesh.area[next] != GROUND_AREA || !knows(knowledge, next) {
+                if parent[next] >= 0 || !open(next) {
                     continue;
                 }
                 parent[next] = root as i32;
@@ -2674,24 +2871,27 @@ fn compute_components(nav: &NavMap, knowledge: &Knowledge) -> Components {
     }
     Components {
         revision: knowledge.revision,
+        wade,
         parent,
         frontier,
         frontier_bits,
     }
 }
 
-/// Borrows the cached [`Components`] for `knowledge`, rebuilding only when its revision changed.
+/// Borrows the cached [`Components`] for `knowledge` and someone who wades as deep as `wade`,
+/// rebuilding only when either changed.
 pub fn known_components_ref<'a>(
     nav: &NavMap,
     knowledge: &Knowledge,
+    wade: u8,
     cache: &'a mut KnowledgeCache,
 ) -> &'a Components {
     let needs_build = cache
         .components
         .as_ref()
-        .is_none_or(|saved| saved.revision != knowledge.revision);
+        .is_none_or(|saved| saved.revision != knowledge.revision || saved.wade != wade);
     if needs_build {
-        let built = compute_components(nav, knowledge);
+        let built = compute_components(nav, knowledge, wade);
         cache.components = Some(built);
     }
     cache.components.as_ref().expect("initialized above")
@@ -2701,9 +2901,10 @@ pub fn known_components_ref<'a>(
 pub fn known_components(
     nav: &NavMap,
     knowledge: &Knowledge,
+    wade: u8,
     cache: &mut KnowledgeCache,
 ) -> Components {
-    known_components_ref(nav, knowledge, cache).clone()
+    known_components_ref(nav, knowledge, wade, cache).clone()
 }
 
 /// Incrementally updates cached components after `added` triangles are learnt.
@@ -2736,7 +2937,7 @@ pub fn carry_components_scratch(
     }
     let mesh = &nav.mesh;
     for &t in added {
-        if mesh.area[t] == GROUND_AREA {
+        if nav.wade[t] <= saved.wade {
             saved.parent[t] = t as i32;
         }
     }
@@ -2771,7 +2972,7 @@ pub fn carry_components_scratch(
             return;
         }
         stamps[t] = stamp;
-        if parent[t] < 0 {
+        if parent[t] < 0 || nav.wade[t] != LAND {
             return;
         }
         let byte = &mut frontier_bits[t >> 3];
@@ -2816,6 +3017,7 @@ pub fn carry_components_scratch(
 pub fn nearest_frontier_scratch(
     nav: &NavMap,
     knowledge: &Knowledge,
+    wade: u8,
     from: PointCm,
     cache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
@@ -2824,8 +3026,24 @@ pub fn nearest_frontier_scratch(
     if let Some(&saved) = cache.frontier_cache.get(&key) {
         return saved;
     }
-    let first = route_triangle_scratch(nav, knowledge, from, None, shared)?;
-    let components = known_components_ref(nav, knowledge, cache);
+    let best = frontier_toward(nav, knowledge, wade, from, from, cache, shared)?;
+    cache.frontier_cache.insert(key, best);
+    best
+}
+
+/// The edge of what they know nearest to `toward` that they can reach from `from`. The outer
+/// `None` if they stand nowhere.
+pub fn frontier_toward(
+    nav: &NavMap,
+    knowledge: &Knowledge,
+    wade: u8,
+    from: PointCm,
+    toward: PointCm,
+    cache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+) -> Option<Option<PointCm>> {
+    let first = standing_triangle_scratch(nav, knowledge, wade, from, shared)?;
+    let components = known_components_ref(nav, knowledge, wade, cache);
     let label = components.component_of(first);
     let mut best: Option<PointCm> = None;
     let mut best_sq = u64::MAX;
@@ -2835,26 +3053,26 @@ pub fn nearest_frontier_scratch(
             continue;
         }
         let p = triangle_point(&nav.mesh, t);
-        let sq = distance_sq(p, from);
-        if sq > 0 && (sq < best_sq || (sq == best_sq && t < best_id)) {
+        let sq = distance_sq(p, toward);
+        if p != from && (sq < best_sq || (sq == best_sq && t < best_id)) {
             best_sq = sq;
             best_id = t;
             best = Some(p);
         }
     }
-    cache.frontier_cache.insert(key, best);
-    best
+    Some(best)
 }
 
 /// Nearest reachable known walkable triangle adjacent to an unknown triangle.
 pub fn nearest_frontier(
     nav: &NavMap,
     knowledge: &Knowledge,
+    wade: u8,
     from: PointCm,
     cache: &mut KnowledgeCache,
 ) -> Option<PointCm> {
     let mut local = cache.local_scratch.take().unwrap_or_default();
-    let res = nearest_frontier_scratch(nav, knowledge, from, cache, &mut local);
+    let res = nearest_frontier_scratch(nav, knowledge, wade, from, cache, &mut local);
     cache.local_scratch = Some(local);
     res
 }

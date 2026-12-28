@@ -2,13 +2,14 @@
 
 use std::path::Path;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
+use valley_core::bracken::{bracken_of_a_clump, look_of};
 use valley_core::calendar::{day_of, day_of_year, is_daylight, season_of, year_of};
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
     ValleyState, ValleyWorkspace, advance_valley_with_cache, create_valley_with_shore,
 };
 use valley_core::growth::{age_milli, age_years};
-use valley_core::places::capacity_of;
+use valley_core::places::PATCH_CM;
 use valley_core::stores::store_kcal;
 use valley_core::tasks::TaskKind;
 use valley_core::terrain::{DIRT, STONE, Terrain};
@@ -40,7 +41,7 @@ impl Default for RenderConfig {
             days_per_year: 90,
             founders: 40,
             scattered: true,
-            world_km: 4,
+            world_km: 7,
             width: 1280,
             height: 720,
             fps: 30,
@@ -89,17 +90,14 @@ impl RenderConfig {
             .checked_mul(100_000)
             .and_then(|v| i32::try_from(v).ok())
             .ok_or_else(|| VideoError::InvalidConfig("world_km overflows coordinates".into()))?;
-        let mut cfg = ValleyConfig {
+        let cfg = ValleyConfig {
             seed: self.seed,
             days_per_year: self.days_per_year,
             founders: self.founders,
             scattered: self.scattered,
-            valley_size_cm: Cm(size_cm),
             ..ValleyConfig::default()
-        };
-        if cfg.start_area_cm > cfg.valley_size_cm {
-            cfg.start_area_cm = cfg.valley_size_cm;
         }
+        .sized(Cm(size_cm));
         cfg.validate()
             .map_err(|errs| VideoError::InvalidConfig(errs.join("; ")))?;
         Ok(cfg)
@@ -150,15 +148,33 @@ impl MapLayout {
     }
 }
 
-const GROUP_PALETTE: [(u8, u8, u8); 8] = [
-    (176, 82, 45),  // terracotta
-    (42, 118, 128), // deep teal
-    (138, 72, 112), // muted plum
-    (172, 128, 38), // warm ochre
-    (68, 124, 68),  // moss green
-    (62, 92, 152),  // slate cobalt
-    (158, 56, 62),  // oxide rust
-    (112, 96, 68),  // umber bronze
+/// One colour for each group, repeating after 24: a copy of `GROUP_PALETTE` in the viewer app's
+/// `season.rs`, where a test keeps the two the same.
+pub const GROUP_PALETTE: [[u8; 3]; 24] = [
+    [251, 144, 106], // terracotta
+    [215, 121, 186], // raspberry
+    [63, 225, 191],  // mint
+    [88, 139, 224],  // cobalt
+    [140, 123, 218], // violet
+    [186, 120, 109], // brick
+    [185, 209, 98],  // lime
+    [190, 189, 250], // lilac
+    [22, 165, 110],  // fern
+    [80, 150, 182],  // slate
+    [232, 187, 135], // sand
+    [252, 137, 157], // rose
+    [197, 119, 15],  // rust
+    [19, 220, 246],  // cyan
+    [236, 165, 252], // orchid
+    [121, 154, 45],  // moss
+    [160, 124, 176], // plum
+    [157, 212, 167], // sage
+    [137, 207, 241], // ice
+    [152, 141, 78],  // khaki
+    [241, 174, 199], // blossom
+    [212, 172, 50],  // ochre
+    [64, 190, 253],  // sky
+    [4, 161, 155],   // teal
 ];
 
 fn solid_paint(r: u8, g: u8, b: u8, a: u8) -> Paint<'static> {
@@ -175,6 +191,13 @@ fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, radius: f32, paint: &Paint
     if let Some(path) = PathBuilder::from_circle(cx, cy, radius) {
         pixmap.fill_path(&path, paint, FillRule::Winding, Transform::identity(), None);
     }
+}
+
+/// Fills a box that may be smaller than two pixels. `Pixmap::fill_rect` asserts in debug builds when
+/// such a box covers no whole pixel across.
+fn fill_box(pixmap: &mut Pixmap, rect: Rect, paint: &Paint<'_>) {
+    let path = PathBuilder::from_rect(rect);
+    pixmap.fill_path(&path, paint, FillRule::Winding, Transform::identity(), None);
 }
 
 fn stroke_circle(
@@ -469,27 +492,34 @@ impl ValleyRenderer {
             pixmap.fill_rect(rect, &night_paint, Transform::identity(), None);
         }
 
-        // 1. Places scaled by live stock.
+        // 1. Places scaled by live stock. Nearly every patch has some, so the marks stay small.
         let places = &state.layout.places;
-        let berry_cap = capacity_of(&state.config, PlaceKind::BerryThicket).max(1) as f32;
-        let hazel_cap = capacity_of(&state.config, PlaceKind::HazelThicket).max(1) as f32;
-        let wood_cap = capacity_of(&state.config, PlaceKind::WoodStand).max(1) as f32;
-        let stone_cap = capacity_of(&state.config, PlaceKind::StoneOutcrop).max(1) as f32;
+        // Logs in a patch of dense woodland: half as many again as the average patch.
+        let patch_hectares = (PATCH_CM as f32 / 10_000.0).powi(2);
+        let dense_logs = (state.config.trees_per_hectare * state.config.logs_per_tree).max(1)
+            as f32
+            * patch_hectares
+            * 1.5;
 
         let bush_base = solid_paint(112, 134, 96, 82);
         let berry_full = solid_paint(168, 52, 76, 175);
         let hazel_base = solid_paint(134, 122, 82, 82);
         let hazel_full = solid_paint(184, 124, 48, 175);
-        let wood_paint = solid_paint(58, 92, 54, 135);
-        let log_ring = solid_paint(108, 74, 42, 145);
         let stone_paint = solid_paint(116, 114, 110, 175);
+        let root_paint = solid_paint(112, 132, 74, 150);
+        let acorn_paint = solid_paint(150, 104, 44, 150);
+        let green_fern_paint = solid_paint(96, 134, 62, 120);
+        let brown_fern_paint = solid_paint(146, 98, 52, 120);
+        let uncut = bracken_of_a_clump(&state.config, state.minute);
+        let ferns_are_brown = look_of(&state.config, state.minute).1.0 >= 0;
 
         for id in 0..places.count {
             let (px, py) = layout.to_px(places.x[id], places.y[id]);
+            let full = places.capacity(&state.config, id).max(1) as f32;
             match places.kind[id] {
                 PlaceKind::BerryThicket => {
-                    let frac = (state.food_stock[id].max(0) as f32 / berry_cap).clamp(0.0, 1.0);
-                    let r_base = (1.7 * scale).max(1.1);
+                    let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
+                    let r_base = (0.8 * scale).max(0.6);
                     fill_circle(pixmap, px, py, r_base, &bush_base);
                     if frac > 0.02 {
                         fill_circle(
@@ -502,8 +532,8 @@ impl ValleyRenderer {
                     }
                 }
                 PlaceKind::HazelThicket => {
-                    let frac = (state.food_stock[id].max(0) as f32 / hazel_cap).clamp(0.0, 1.0);
-                    let r_base = (1.7 * scale).max(1.1);
+                    let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
+                    let r_base = (0.8 * scale).max(0.6);
                     fill_circle(pixmap, px, py, r_base, &hazel_base);
                     if frac > 0.02 {
                         fill_circle(
@@ -516,20 +546,55 @@ impl ValleyRenderer {
                     }
                 }
                 PlaceKind::WoodStand => {
-                    let frac = (state.wood_stock[id].max(0) as f32 / wood_cap).clamp(0.0, 1.0);
-                    let r = (1.5 + 2.1 * frac.sqrt()) * scale;
-                    fill_circle(pixmap, px, py, r.max(1.2), &wood_paint);
-                    if state.log_stock[id] > 0 {
-                        stroke_circle(pixmap, px, py, r.max(1.2) + 0.7, 0.8, &log_ring);
+                    // Woodland lies over the whole patch, thinner where trees have been felled.
+                    let col = (places.patch[id] as usize % places.patches) as i32;
+                    let row = (places.patch[id] as usize / places.patches) as i32;
+                    let (x0, y0) = layout.to_px(col * PATCH_CM, row * PATCH_CM);
+                    let (x1, y1) = layout.to_px((col + 1) * PATCH_CM, (row + 1) * PATCH_CM);
+                    let density = state.stocks.log_stock[id] as f32 / dense_logs;
+                    let alpha = (density.clamp(0.0, 1.0) * 120.0) as u8;
+                    if let Some(rect) =
+                        Rect::from_ltrb(x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1))
+                    {
+                        let paint = solid_paint(58, 92, 54, alpha);
+                        fill_box(pixmap, rect, &paint);
+                    }
+                }
+                PlaceKind::Burdock | PlaceKind::Reedmace => {
+                    let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
+                    let r = (0.8 * scale).max(0.6) * (0.45 + 0.70 * frac.sqrt());
+                    fill_circle(pixmap, px, py, r, &root_paint);
+                }
+                PlaceKind::Oak | PlaceKind::Mushrooms => {
+                    let frac = (state.stocks.food_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
+                    if frac > 0.02 {
+                        fill_circle(pixmap, px, py, (0.5 * scale).max(0.4), &acorn_paint);
+                    }
+                }
+                PlaceKind::Bracken => {
+                    // As large as the ground its fronds cover.
+                    let all = places.plant_count(id) * state.config.bracken.clump_kg.0;
+                    let holds = places.plant_count(id) * uncut.0
+                        - state.stocks.bracken_gone(places, id, uncut);
+                    let frac = (holds as f32 / all.max(1) as f32).clamp(0.0, 1.0);
+                    let clumps = places.plant_count(id) as f32;
+                    let r = (2.5 * scale * (clumps * frac).sqrt()).max(0.4);
+                    let paint = if ferns_are_brown {
+                        &brown_fern_paint
+                    } else {
+                        &green_fern_paint
+                    };
+                    if frac > 0.02 {
+                        fill_circle(pixmap, px, py, r, paint);
                     }
                 }
                 PlaceKind::StoneOutcrop => {
-                    let frac = (state.stone_stock[id].max(0) as f32 / stone_cap).clamp(0.0, 1.0);
-                    let half = ((1.3 + 1.6 * frac.sqrt()) * scale).max(1.1);
+                    let frac = (state.stocks.stone_stock[id].max(0) as f32 / full).clamp(0.0, 1.0);
+                    let half = (0.5 * frac.sqrt() * scale).max(0.3);
                     if let Some(rect) =
                         Rect::from_xywh(px - half, py - half, half * 2.0, half * 2.0)
                     {
-                        pixmap.fill_rect(rect, &stone_paint, Transform::identity(), None);
+                        fill_box(pixmap, rect, &stone_paint);
                     }
                 }
             }
@@ -607,7 +672,7 @@ impl ValleyRenderer {
                 let mut pb = PathBuilder::new();
                 pb.push_rect(rect);
                 if let Some(path) = pb.finish() {
-                    if h.logs >= state.config.hut_logs {
+                    if h.sleeps > 0 {
                         huts_whole += 1;
                         pixmap.fill_path(
                             &path,
@@ -691,8 +756,8 @@ impl ValleyRenderer {
             };
             fill_circle(pixmap, x, y, r + 1.0, &halo_paint);
             if let Some(gid) = p.group_id {
-                let rgb = GROUP_PALETTE[gid % GROUP_PALETTE.len()];
-                let paint = solid_paint(rgb.0, rgb.1, rgb.2, 255);
+                let [r8, g8, b8] = GROUP_PALETTE[gid % GROUP_PALETTE.len()];
+                let paint = solid_paint(r8, g8, b8, 255);
                 fill_circle(pixmap, x, y, r, &paint);
             } else {
                 fill_circle(pixmap, x, y, r, &loner_paint);
@@ -846,12 +911,12 @@ fn draw_static_legend(pixmap: &mut Pixmap, layout: &MapLayout) {
     let items: [([u8; 3], &str, bool); 9] = [
         ([168, 52, 76], "BERRIES", false),
         ([184, 124, 48], "HAZEL NUTS", false),
-        ([58, 92, 54], "WOOD STAND", false),
+        ([58, 92, 54], "WOODLAND", false),
         ([116, 114, 110], "STONE", true),
         ([238, 108, 28], "LIT FIRE", false),
-        ([136, 88, 52], "HUT", true),
+        ([136, 88, 52], "SHELTER", true),
         ([212, 168, 46], "NUT STORE", false),
-        ([176, 82, 45], "GROUP MEMBER", false),
+        (GROUP_PALETTE[0], "GROUP MEMBER", false),
         ([36, 32, 28], "LONER", false),
     ];
 
@@ -893,7 +958,7 @@ fn draw_right_panel(
     y += row_step;
     draw_text(pixmap, x, y, scale, &format!("GROUPS {groups}"), ink);
     y += row_step;
-    draw_text(pixmap, x, y, scale, &format!("HUTS {huts_whole}"), ink);
+    draw_text(pixmap, x, y, scale, &format!("SHELTERS {huts_whole}"), ink);
     y += row_step;
     if huts_building > 0 {
         draw_text(pixmap, x, y, scale, &format!("BUILD {huts_building}"), ink);

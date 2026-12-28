@@ -27,8 +27,11 @@ Run all checks before finishing any change:
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --release --workspace
+cargo test --release -p valley-core --test all -- --ignored   # the long ones the line above leaves out
 ```
+
+The tests of `valley-core` are one program, `tests/all.rs`, which builds each land once and shares it. List a new test file there, and start valleys with `crate::shared_land::create_valley`. While working on something, run only its own file: `cargo test --release -p valley-core --test all hares::`.
 
 ## Working Through Step 20+
 
@@ -37,6 +40,10 @@ The owner directs the simulation and does not write code. Explain design trade-o
 1. **Delta spec first.** Write a short spec using [docs/DELTA_SPEC_TEMPLATE.md](docs/DELTA_SPEC_TEMPLATE.md) and get owner approval before coding.
 2. **Implement deterministically.** Keep `valley-core` pure, integer-only, `&LocalView`-bounded, and covered by invariants and unit tests.
 3. **Verify & report.** Run `cargo fmt --check`, `cargo clippy`, and `cargo test`, plus `valley-video` smoke render when visual output changes.
+
+## The Owner's Desktop App
+
+The `Life Engine` shortcut on the owner's desktop must always start the latest valley. It runs `play.ps1`, which builds first if anything changed. The `post-commit` and `post-merge` hooks already do that build in the background with `scripts/update-desktop-app.sh`, only in the main checkout, so it usually starts at once. After merging, check that `target/desktop-app/log.txt` ends with the new commit. Build unfinished features in a worktree, so the desktop never gets half of one.
 
 ## Git Rules (Enforced by `.githooks/`)
 

@@ -1,15 +1,12 @@
 //! Stone axe making, technique selection, tree felling/cutting, wear, valuation, and axe trade
 //! ported from `archive/ts-browser-life19:src/valley/axes.ts`.
 
-use std::collections::BTreeMap;
-
-use crate::calendar::minute_of_day;
 use crate::config::ValleyConfig;
-use crate::food::{FoodLot, add_lots, carried_kcal, take_oldest};
-use crate::geometry::distance;
-use crate::huts::{Hut, wants_logs};
+use crate::food::{FoodLot, add_lots, ready_kcal, take_oldest};
+use crate::geometry::{distance, distance_sq_xy, isqrt_u64};
 use crate::nature::{PersonNature, person_config};
-use crate::places::PlaceTable;
+use crate::perception::PersonMemory;
+use crate::places::{LogCut, PlaceStocks, PlaceTable};
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::skills::{
     IdeaEvent, IdeaSource, SECONDS_PER_HOUR, gain_idea, has_idea, knows, success_of,
@@ -85,17 +82,6 @@ pub struct AxeWorldTotals {
 pub struct AxeDayTotals {
     pub attempts_by_technique: [i64; 3],
     pub breaks_by_technique: [i64; 3],
-}
-
-/// Outcome of [`plan_hut`] for a member choosing shelter/axe work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HutPlan {
-    Make,
-    Cut { tree_id: usize },
-    Stone { stone_id: usize },
-    AwaitAxe,
-    BuyFood,
-    AwaitSale,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,8 +207,8 @@ pub struct AxeActor {
     pub position: PointCm,
     pub hearth: PointCm,
     pub group_id: Option<usize>,
-    pub hut_id: Option<usize>,
-    pub parent_huts: Vec<(Option<usize>, PointCm)>,
+    /// They have a use for one. Nothing people build now takes logs, so nobody does.
+    pub needs_axe: bool,
     pub nature: PersonNature,
     pub known: u32,
     pub ideas: u32,
@@ -239,22 +225,12 @@ pub struct AxeActor {
     pub heard_ask: Option<HeardAsk>,
     pub energy_kcal: Kcal,
     pub carried: Vec<FoodLot>,
-    pub known_places: Vec<i64>,
-    pub place_stock: Vec<i32>,
-    pub place_logs: Vec<i32>,
+    /// How far the nearest stone they know of lies from their hearth.
+    pub nearest_stone_cm: Option<i32>,
     pub seconds_today_make: i64,
     pub seconds_worked_make: i64,
     pub craft_today: Vec<i64>,
     pub axe_totals: AxeTotals,
-}
-
-/// Stand wood, log stock, and felling timestamps updated by [`cut_at`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StandState {
-    pub log_stock: Vec<i32>,
-    pub wood_stock: Vec<i32>,
-    pub felled_minute: Vec<Option<Minute>>,
-    pub log_regrowth: BTreeMap<usize, Vec<Minute>>,
 }
 
 /// Seconds of work to make an axe by `technique` at `proficiency`, rounded up.
@@ -350,18 +326,26 @@ pub fn offer_of(config: &ValleyConfig, actor: &AxeActor) -> (i64, i32) {
 
 /// What an axe cutting `logs` logs is worth to `actor` at their own making cost per log.
 pub fn worth_to(config: &ValleyConfig, actor: &AxeActor, logs: i32) -> i64 {
-    let technique = best_technique(config, actor.known, &actor.proficiency, 0);
-    let ask = i128::from(ask_for(
-        config,
-        &actor.nature,
-        &actor.proficiency,
-        technique,
-    ));
-    let expected = i128::from(expected_logs(
-        config,
-        technique,
-        actor.proficiency[technique],
-    ));
+    worth_of(config, &actor.nature, actor.known, &actor.proficiency, logs)
+}
+
+/// The same for someone of `nature`. Whoever has never made an axe takes it that they would be as
+/// slow at it as any beginner.
+fn worth_of(
+    config: &ValleyConfig,
+    nature: &PersonNature,
+    known: u32,
+    proficiency: &[i32],
+    logs: i32,
+) -> i64 {
+    let technique = best_technique(config, known, proficiency, 0);
+    let skill = if known == 0 {
+        proficiency[technique].max(config.skill_floor_percent)
+    } else {
+        proficiency[technique]
+    };
+    let ask = i128::from(ask_of(&person_config(config, nature), technique, skill));
+    let expected = i128::from(expected_logs(config, technique, skill));
     ((ask * i128::from(logs)).div_euclid(expected)) as i64
 }
 
@@ -371,19 +355,10 @@ pub const fn log_cut(config: &ValleyConfig) -> i64 {
     6_000 * config.log_chop_minutes.0
 }
 
-/// Whether a member wants logs and holds no axe, spare axe, or axe in progress.
+/// Whether someone has a use for an axe and holds no axe, spare axe, or axe in progress.
 #[inline]
-pub fn needs_axe(config: &ValleyConfig, huts: &[Hut], actor: &AxeActor) -> bool {
-    wants_logs(
-        config,
-        huts,
-        actor.group_id,
-        actor.hut_id,
-        actor.hearth,
-        &actor.parent_huts,
-    ) && actor.axe.is_none()
-        && actor.spare_axe.is_none()
-        && actor.making.is_none()
+pub fn needs_axe(actor: &AxeActor) -> bool {
+    actor.needs_axe && actor.axe.is_none() && actor.spare_axe.is_none() && actor.making.is_none()
 }
 
 /// Remembered ask still within `terms_memory_hours` and strictly worth more than its price.
@@ -401,246 +376,71 @@ pub const fn sale_price(ask: i64, worth: i64) -> i64 {
     (ask + worth).div_euclid(2)
 }
 
-/// Borrowed projection for zero-allocation `plan_hut_ref` inside `local_view_of`.
-pub struct AxeActorRef<'a> {
-    pub position: PointCm,
-    pub hearth: PointCm,
-    pub group_id: Option<usize>,
-    pub hut_id: Option<usize>,
-    pub parent_huts: &'a [(Option<usize>, PointCm)],
-    pub nature: &'a PersonNature,
-    pub known: u32,
-    pub proficiency: &'a [i32],
-    pub stone: i32,
-    pub wood: Kg,
-    pub axe: Option<Axe>,
-    pub making: Option<AxeMaking>,
-    pub promised: bool,
-    pub heard_ask: Option<HeardAsk>,
-    pub carried: &'a [FoodLot],
-    pub known_places: &'a [i64],
-    pub place_stock: &'a [i32],
-    pub place_logs: &'a [i32],
+/// How far from `from` a place can lie when going there and on to `home` may take `both_cm` in all.
+/// Never too small, and negative when no place can be near enough.
+pub fn farthest_on_the_way(from: PointCm, home: PointCm, both_cm: i64) -> i64 {
+    let direct = i64::from(distance(from, home).0);
+    if both_cm < 0 || direct > both_cm + 2 {
+        -1
+    } else {
+        (both_cm + direct + 4) / 2
+    }
 }
 
-/// Rules 7 to 10 for choosing hut/axe work using borrowed slices (zero heap cloning).
-#[allow(clippy::too_many_arguments)]
-pub fn plan_hut_ref(
-    config: &ValleyConfig,
+/// The nearest known place of `kind` that `accept` takes, given its id and distance, with that
+/// distance in cm. Of two equally near, the lower id. `accept` must take none beyond `farthest_cm`.
+pub fn nearest_known(
     places: &PlaceTable,
-    wood_stand_ids: Option<&[u32]>,
-    outcrop_ids: Option<&[u32]>,
-    huts: &[Hut],
-    actor: &AxeActorRef<'_>,
-    minute: Minute,
-    walk_speed_cm_s: i32,
-) -> Option<HutPlan> {
-    let need_logs = wants_logs(
-        config,
-        huts,
-        actor.group_id,
-        actor.hut_id,
-        actor.hearth,
-        actor.parent_huts,
-    );
-    if let Some(making) = actor.making {
-        return if !making.practice || (need_logs && actor.axe.is_none()) {
-            Some(HutPlan::Make)
-        } else {
-            None
-        };
-    }
-
-    let speed_per_min = i128::from((walk_speed_cm_s * 60).max(1));
-    let remaining_min = i128::from(config.dusk_hour) * 60
-        - i128::from(actor.nature.dusk_margin_minutes.0)
-        - i128::from(minute_of_day(minute));
-
-    let eval_id = |id: usize,
-                   target_kind: PlaceKind,
-                   fallen: bool,
-                   best: &mut Option<usize>,
-                   best_dist: &mut i32| {
-        if actor.known_places[id] < 0 || places.kind[id] != target_kind {
-            return;
-        }
-        let remembered = if target_kind == PlaceKind::WoodStand {
-            actor.place_logs[id]
-        } else {
-            actor.place_stock[id]
-        };
-        let amount = if remembered < 0 {
-            if target_kind == PlaceKind::WoodStand {
-                config.stand_logs
-            } else {
-                config.outcrop_stones
-            }
-        } else {
-            remembered
-        };
-        if amount <= 0
-            || (target_kind == PlaceKind::WoodStand && (amount < config.stand_logs) != fallen)
-        {
-            return;
-        }
-        let point = PointCm::new(
-            crate::units::Cm(places.x[id]),
-            crate::units::Cm(places.y[id]),
-        );
-        let cm = distance(actor.position, point).0;
-        if cm >= *best_dist {
-            return;
-        }
-        let total_cm = i128::from(cm) + i128::from(distance(point, actor.hearth).0);
-        if total_cm > (remaining_min - 1) * speed_per_min {
-            return;
-        }
-        *best = Some(id);
-        *best_dist = cm;
-    };
-
-    let nearest = |target_kind: PlaceKind, fallen: bool| -> Option<usize> {
-        let mut best: Option<usize> = None;
-        let mut best_dist = i32::MAX;
-        let subset = if target_kind == PlaceKind::WoodStand {
-            wood_stand_ids
-        } else {
-            outcrop_ids
-        };
-        if let Some(ids) = subset {
-            for &id in ids {
-                eval_id(id as usize, target_kind, fallen, &mut best, &mut best_dist);
-            }
-        } else {
-            for id in 0..places.count {
-                eval_id(id, target_kind, fallen, &mut best, &mut best_dist);
-            }
-        }
-        best
-    };
-
-    if need_logs && actor.axe.is_some() {
-        let stand =
-            nearest(PlaceKind::WoodStand, true).or_else(|| nearest(PlaceKind::WoodStand, false));
-        if let Some(tree_id) = stand {
-            return Some(HutPlan::Cut { tree_id });
-        }
-    }
-
-    let lacks_axe = need_logs && actor.axe.is_none();
-    if lacks_axe
-        && let Some(heard) = actor.heard_ask
-        && config.axe_trade
-        && minute.0 - heard.minute.0 <= 60 * i64::from(config.terms_memory_hours)
-    {
-        let technique = best_technique(config, actor.known, actor.proficiency, 0);
-        let ask = i128::from(ask_for(config, actor.nature, actor.proficiency, technique));
-        let expected = i128::from(expected_logs(
-            config,
-            technique,
-            actor.proficiency[technique],
-        ));
-        let worth = ((ask * i128::from(heard.logs)).div_euclid(expected)) as i64;
-        if worth > heard.price {
-            if !heard.ready {
-                return Some(HutPlan::AwaitAxe);
-            }
-            let price = sale_price(heard.price, worth);
-            return Some(if carried_kcal(actor.carried) < price {
-                HutPlan::BuyFood
-            } else {
-                HutPlan::AwaitSale
-            });
-        }
-    }
-
-    if !lacks_axe && !actor.promised {
+    memory: &PersonMemory,
+    from: PointCm,
+    kind: PlaceKind,
+    farthest_cm: i64,
+    mut accept: impl FnMut(usize, i32) -> bool,
+) -> Option<(usize, i32)> {
+    let mut best: Option<(usize, i32)> = None;
+    let mut limit_cm = farthest_cm;
+    // Everything whose squared distance reaches this lies beyond the limit.
+    let mut beyond_sq = ((limit_cm + 1).max(0) as u64).saturating_pow(2);
+    if memory.known_places[kind as usize] == 0 {
         return None;
     }
-    if actor.stone < 1 {
-        return nearest(PlaceKind::StoneOutcrop, false).map(|stone_id| HutPlan::Stone { stone_id });
-    }
-    (actor.wood.0 >= config.axe_wood.0).then_some(HutPlan::Make)
+    places.patches_outwards(from.x.0, from.y.0, |floor, patch| {
+        if floor > limit_cm {
+            return false;
+        }
+        if memory.known_patches[patch] {
+            for id in places.places_of(patch, kind) {
+                let sq = distance_sq_xy(from.x.0, from.y.0, places.x[id], places.y[id]);
+                if sq >= beyond_sq {
+                    continue;
+                }
+                let cm = isqrt_u64(sq) as i32;
+                if best.is_none_or(|(b, d)| (cm, id) < (d, b)) && accept(id, cm) {
+                    best = Some((id, cm));
+                    limit_cm = i64::from(cm);
+                    beyond_sq = ((limit_cm + 1) as u64).pow(2);
+                }
+            }
+        }
+        true
+    });
+    best
 }
 
-/// Rules 7 to 10 for choosing hut/axe work for a member with no higher-priority need.
-pub fn plan_hut(
-    config: &ValleyConfig,
-    places: &PlaceTable,
-    huts: &[Hut],
-    actor: &AxeActor,
-    minute: Minute,
-    walk_speed_cm_s: i32,
-) -> Option<HutPlan> {
-    plan_hut_ref(
-        config,
-        places,
-        None,
-        None,
-        huts,
-        &AxeActorRef {
-            position: actor.position,
-            hearth: actor.hearth,
-            group_id: actor.group_id,
-            hut_id: actor.hut_id,
-            parent_huts: &actor.parent_huts,
-            nature: &actor.nature,
-            known: actor.known,
-            proficiency: &actor.proficiency,
-            stone: actor.stone,
-            wood: actor.wood,
-            axe: actor.axe,
-            making: actor.making,
-            promised: actor.promised,
-            heard_ask: actor.heard_ask,
-            carried: &actor.carried,
-            known_places: &actor.known_places,
-            place_stock: &actor.place_stock,
-            place_logs: &actor.place_logs,
-        },
-        minute,
-        walk_speed_cm_s,
-    )
-}
-
-/// Round-trip walking seconds to fetch a stone from the nearest known non-empty outcrop.
-pub fn stone_fetch_seconds(config: &ValleyConfig, places: &PlaceTable, actor: &AxeActor) -> i64 {
+/// Round-trip walking seconds to fetch a stone from the nearest one they know of.
+pub fn stone_fetch_seconds(actor: &AxeActor) -> i64 {
     if actor.stone > 1 {
         return 0;
     }
-    let mut best: Option<i32> = None;
-    for id in 0..places.count {
-        if actor.known_places[id] < 0
-            || places.kind[id] != PlaceKind::StoneOutcrop
-            || actor.place_stock[id] == 0
-        {
-            continue;
-        }
-        let d = distance(
-            actor.hearth,
-            PointCm::new(
-                crate::units::Cm(places.x[id]),
-                crate::units::Cm(places.y[id]),
-            ),
-        )
-        .0;
-        best = Some(match best {
-            Some(prev) if prev <= d => prev,
-            _ => d,
-        });
-    }
-    match best {
-        None => 0,
-        Some(dist) => {
-            let speed = i128::from(actor.nature.walk_cm_per_second.0.max(1));
-            let _ = config;
-            ((2 * i128::from(dist) + speed - 1).div_euclid(speed)) as i64
-        }
-    }
+    actor.nearest_stone_cm.map_or(0, |dist| {
+        let speed = i128::from(actor.nature.walks().0);
+        ((2 * i128::from(dist) + speed - 1).div_euclid(speed)) as i64
+    })
 }
 
 /// Technique to practice: first untried idea, otherwise the best known technique including stone walk.
-pub fn practice_technique(config: &ValleyConfig, places: &PlaceTable, actor: &AxeActor) -> usize {
+/// Only someone with an idea of an axe practises.
+pub fn practice_technique(config: &ValleyConfig, actor: &AxeActor) -> usize {
     for t in 0..config.axe_techniques.len() {
         if has_idea(actor.ideas, t) && !knows(actor.known, t) {
             return t;
@@ -650,7 +450,7 @@ pub fn practice_technique(config: &ValleyConfig, places: &PlaceTable, actor: &Ax
         config,
         actor.known,
         &actor.proficiency,
-        stone_fetch_seconds(config, places, actor),
+        stone_fetch_seconds(actor),
     )
 }
 
@@ -697,21 +497,19 @@ pub struct AxeBook {
 /// Begins an axe at the hearth, committing one stone and `axe_wood` and drawing its attempt outcome.
 pub fn begin_axe(
     config: &ValleyConfig,
-    places: &PlaceTable,
-    huts: &[Hut],
     book: &mut AxeBook,
     actor: &mut AxeActor,
     minute: Minute,
     practice: bool,
 ) {
     let technique = if practice {
-        practice_technique(config, places, actor)
+        practice_technique(config, actor)
     } else {
         best_technique(
             config,
             actor.known,
             &actor.proficiency,
-            stone_fetch_seconds(config, places, actor),
+            stone_fetch_seconds(actor),
         )
     };
     let proficiency = actor.proficiency[technique];
@@ -721,14 +519,7 @@ pub fn begin_axe(
     book.world.axe_wood += i64::from(config.axe_wood.0);
     book.day.attempts_by_technique[technique] += 1;
     let attempt = attempt_of(config, actor.id, technique, proficiency, minute);
-    let need_own = wants_logs(
-        config,
-        huts,
-        actor.group_id,
-        actor.hut_id,
-        actor.hearth,
-        &actor.parent_huts,
-    ) && actor.axe.is_none();
+    let need_own = actor.needs_axe && actor.axe.is_none();
     actor.making = Some(AxeMaking {
         technique,
         worked: 0,
@@ -884,13 +675,16 @@ pub fn work_axe(
     }
 }
 
-/// Applies `seconds` of chopping at `tree_id`, felling standing trees, dropping crown wood, and wearing the axe.
+/// Applies `seconds` of chopping among the trees of `place_id`, felling one when none lies there,
+/// and wearing the axe.
+#[allow(clippy::too_many_arguments)]
 pub fn cut_at(
     config: &ValleyConfig,
-    stands: &mut StandState,
+    places: &PlaceTable,
+    stocks: &mut PlaceStocks,
     world_totals: &mut AxeWorldTotals,
     actor: &mut AxeActor,
-    tree_id: usize,
+    place_id: usize,
     seconds: i64,
     minute: Minute,
 ) -> CutResult {
@@ -900,7 +694,7 @@ pub fn cut_at(
             worn: None,
         };
     };
-    if stands.log_stock[tree_id] <= 0 {
+    if stocks.log_stock[place_id] <= 0 {
         return CutResult {
             cut: None,
             worn: None,
@@ -915,21 +709,11 @@ pub fn cut_at(
         };
     }
     actor.chop_remainder -= cut_needed;
-    let felled = stands.log_stock[tree_id] % config.logs_per_tree == 0;
+    let LogCut { tree, felled } = stocks
+        .cut_log(config, places, place_id, actor.position, minute)
+        .expect("a place with logs has a tree to cut");
     if felled {
-        stands.felled_minute[tree_id] = Some(minute);
-        stands.wood_stock[tree_id] += config.fell_wood.0;
         world_totals.fellen_wood += i64::from(config.fell_wood.0);
-    }
-    stands.log_stock[tree_id] -= 1;
-    if stands.log_stock[tree_id] % config.logs_per_tree == 0 {
-        let felled_at = stands.felled_minute[tree_id].expect("felled timestamp set");
-        stands
-            .log_regrowth
-            .entry(tree_id)
-            .or_default()
-            .push(felled_at);
-        stands.felled_minute[tree_id] = None;
     }
     actor.log = 1;
     world_totals.logs_cut += 1;
@@ -941,11 +725,11 @@ pub fn cut_at(
     let cut = Some(CutEvent {
         minute,
         forager_id: actor.id,
-        tree_id,
+        tree_id: tree,
         axe_id: axe.id,
         quality: axe.quality,
         axe_logs_left: used.logs_left,
-        tree_logs_after: stands.log_stock[tree_id],
+        tree_logs_after: stocks.tree(config, tree).logs,
         felled,
     });
     let worn = if used.logs_left > 0 {
@@ -1017,7 +801,7 @@ fn try_sale(
         actors[seller_idx].energy_kcal,
         &actors[seller_idx].carried,
     );
-    if carried_kcal(&actors[buyer_idx].carried) < price || seller_room < price {
+    if ready_kcal(&actors[buyer_idx].carried) < price || seller_room < price {
         return Vec::new();
     }
 
@@ -1072,7 +856,6 @@ fn try_sale(
 /// standing within talking distance.
 pub fn exchange_axes(
     config: &ValleyConfig,
-    huts: &[Hut],
     world_totals: &mut AxeWorldTotals,
     actors: &mut [AxeActor],
     trader_idx: usize,
@@ -1122,7 +905,7 @@ pub fn exchange_axes(
             hear_ask(&mut actors[other_idx], announced);
         }
         for &other_idx in &near {
-            if !needs_axe(config, huts, &actors[other_idx]) {
+            if !needs_axe(&actors[other_idx]) {
                 continue;
             }
             let sale = try_sale(config, world_totals, actors, trader_idx, other_idx, minute);
@@ -1145,7 +928,7 @@ pub fn exchange_axes(
         }
     }
 
-    if !needs_axe(config, huts, &actors[trader_idx]) {
+    if !needs_axe(&actors[trader_idx]) {
         return events;
     }
 
@@ -1158,14 +941,9 @@ pub fn exchange_axes(
             .copied()
             .filter(|&idx| {
                 let other = &actors[idx];
-                !wants_logs(
-                    config,
-                    huts,
-                    other.group_id,
-                    other.hut_id,
-                    other.hearth,
-                    &other.parent_huts,
-                ) && other.making.is_none()
+                other.known != 0
+                    && !other.needs_axe
+                    && other.making.is_none()
                     && !other.promised
                     && other.spare_axe.is_none()
             })
@@ -1237,9 +1015,9 @@ pub fn exchange_axes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::FoodKind;
+    use crate::food::{FoodKind, carried_kcal};
     use crate::nature::{BodyDraw, Personality, Sex, derive_nature};
-    use crate::places::build_places;
+    use crate::places::{build_places, fallen_wood};
     use crate::units::Cm;
 
     fn actor(id: usize, cfg: &ValleyConfig, known: u32, prof: [i32; 3]) -> AxeActor {
@@ -1262,8 +1040,7 @@ mod tests {
             position: pos,
             hearth: pos,
             group_id: Some(0),
-            hut_id: None,
-            parent_huts: Vec::new(),
+            needs_axe: true,
             nature,
             known,
             ideas: known,
@@ -1280,24 +1057,11 @@ mod tests {
             heard_ask: None,
             energy_kcal: Kcal(60_000),
             carried: Vec::new(),
-            known_places: vec![0; 2],
-            place_stock: vec![60; 2],
-            place_logs: vec![36; 2],
+            nearest_stone_cm: None,
             seconds_today_make: 0,
             seconds_worked_make: 0,
             craft_today: vec![0; 3],
             axe_totals: AxeTotals::default(),
-        }
-    }
-
-    fn whole_hut(id: usize, builder: usize, pos: PointCm, cfg: &ValleyConfig) -> Hut {
-        Hut {
-            id,
-            builder_id: builder,
-            position: pos,
-            logs: cfg.hut_logs,
-            begun_minute: Minute::ZERO,
-            abandoned_minute: None,
         }
     }
 
@@ -1330,14 +1094,12 @@ mod tests {
     #[test]
     fn begin_work_break_dismantle_and_learn_preserve_resources() {
         let c = ValleyConfig::flat_land();
-        let places = build_places(&c, [&[], &[], &[], &[]]);
-        let huts = [];
         let mut book = AxeBook::default();
         let mut p = actor(0, &c, 1, [100, 50, 0]);
         p.ideas = 3; // has idea of tranchet (1), does not know it yet
         p.stone = 1;
 
-        begin_axe(&c, &places, &huts, &mut book, &mut p, Minute(600), true);
+        begin_axe(&c, &mut book, &mut p, Minute(600), true);
         let making = p.making.expect("making");
         assert_eq!(making.technique, 1);
         assert!(making.practice);
@@ -1373,7 +1135,7 @@ mod tests {
         p.axe = Some(held);
         p.spare_axe = Some(Axe { id: 91, ..held });
         let before = book.world;
-        begin_axe(&c, &places, &huts, &mut book, &mut p, Minute(800), true);
+        begin_axe(&c, &mut book, &mut p, Minute(800), true);
         let m2 = p.making.unwrap();
         p.making = Some(AxeMaking { break_at: -1, ..m2 });
         let res = work_axe(&c, &mut book, &mut p, m2.needed, Minute(900));
@@ -1388,54 +1150,63 @@ mod tests {
     }
 
     #[test]
-    fn cuts_logs_fells_whole_trees_records_regrowth_and_wears_out_axe() {
+    fn cuts_up_one_tree_before_felling_the_next_and_wears_out_the_axe() {
         let c = ValleyConfig::flat_land();
-        let mut stands = StandState {
-            log_stock: vec![36],
-            wood_stock: vec![300],
-            felled_minute: vec![None],
-            log_regrowth: BTreeMap::new(),
-        };
         let mut totals = AxeWorldTotals::default();
         let mut p = actor(0, &c, 1, [100, 0, 0]);
-        p.axe = Some(Axe {
-            id: 0,
+        let (x, y) = (p.position.x.0, p.position.y.0);
+        let trees = [
+            PointCm::new(Cm(x + 900), Cm(y)),
+            PointCm::new(Cm(x + 300), Cm(y)),
+        ];
+        let places = build_places(
+            c.valley_size_cm,
+            [&[], &[], &trees, &[]],
+            Vec::new(),
+            &|_, _| Some(0),
+        );
+        let mut stocks = PlaceStocks::untouched(&c, &places);
+        let fresh = |id| Axe {
+            id,
             technique: 0,
             quality: 100,
             logs_left: 2,
             maker_id: 0,
             made_minute: Minute::ZERO,
-        });
-
-        let c1 = cut_at(&c, &mut stands, &mut totals, &mut p, 0, 1_800, Minute(600));
-        assert!(c1.cut.unwrap().felled);
-        assert_eq!(stands.log_stock[0], 35);
-        assert_eq!(stands.wood_stock[0], 310);
-        assert_eq!(p.axe.unwrap().logs_left, 1);
-
-        p.log = 0;
-        let c2 = cut_at(&c, &mut stands, &mut totals, &mut p, 0, 1_800, Minute(630));
-        assert!(c2.worn.is_some());
-        assert!(p.axe.is_none());
-        assert_eq!(p.chop_remainder, 0);
-
-        p.log = 0;
-        p.axe = Some(Axe {
-            id: 1,
-            technique: 0,
-            quality: 100,
-            logs_left: 2,
-            maker_id: 0,
-            made_minute: Minute(630),
-        });
-        cut_at(&c, &mut stands, &mut totals, &mut p, 0, 1_800, Minute(660));
-        p.log = 0;
-        let c4 = cut_at(&c, &mut stands, &mut totals, &mut p, 0, 1_800, Minute(690));
-        assert!(c4.cut.unwrap().felled);
-        assert_eq!(stands.log_regrowth.get(&0), Some(&vec![Minute(600)]));
-        assert_eq!(stands.felled_minute[0], Some(Minute(690)));
-        assert_eq!(stands.log_stock[0], 32);
-        assert_eq!(stands.wood_stock[0], 320);
+        };
+        p.axe = Some(fresh(0));
+        let mut felled = Vec::new();
+        for i in 0..4 {
+            p.log = 0;
+            let minute = Minute(600 + 30 * i);
+            let done = cut_at(
+                &c,
+                &places,
+                &mut stocks,
+                &mut totals,
+                &mut p,
+                0,
+                1_800,
+                minute,
+            );
+            let cut = done.cut.expect("a log");
+            felled.push((cut.tree_id, cut.felled));
+            if i == 1 {
+                assert!(done.worn.is_some());
+                assert!(p.axe.is_none());
+                assert_eq!(p.chop_remainder, 0);
+                p.axe = Some(fresh(1));
+            }
+        }
+        // The nearer tree gives all three of its logs before the other is felled.
+        assert_eq!(felled, [(1, true), (1, false), (1, false), (0, true)]);
+        assert_eq!(stocks.log_stock[0], 2);
+        assert_eq!(
+            stocks.wood_stock[0],
+            2 * (fallen_wood(&c).0 + c.fell_wood.0)
+        );
+        assert_eq!(stocks.tree(&c, 1).logs, 0);
+        assert_eq!(stocks.tree(&c, 1).felled, Some(Minute(600)));
     }
 
     #[test]
@@ -1444,7 +1215,7 @@ mod tests {
         let mut totals = AxeWorldTotals::default();
         let mut seller = actor(0, &c, 4, [0, 0, 150]);
         let mut buyer = actor(1, &c, 2, [0, 60, 0]);
-        seller.hut_id = Some(0);
+        seller.needs_axe = false;
         seller.spare_axe = Some(Axe {
             id: 0,
             technique: 2,
@@ -1454,9 +1225,8 @@ mod tests {
             made_minute: Minute::ZERO,
         });
         buyer.carried = vec![FoodLot::new(FoodKind::Nuts, Kcal(10_000), Minute::ZERO)];
-        let huts = [whole_hut(0, 0, seller.hearth, &c)];
         let mut actors = [seller, buyer];
-        let events = exchange_axes(&c, &huts, &mut totals, &mut actors, 1, Minute::ZERO);
+        let events = exchange_axes(&c, &mut totals, &mut actors, 1, Minute::ZERO);
         let sale = events.iter().find_map(|e| match e {
             AxeExchangeEvent::Sale(s) => Some(*s),
             _ => None,
@@ -1476,14 +1246,10 @@ mod tests {
         let b0 = actor(0, &c, 1, [50, 0, 0]);
         let mut m1 = actor(1, &c, 1, [100, 0, 0]);
         let mut m2 = actor(2, &c, 1, [150, 0, 0]);
-        m1.hut_id = Some(0);
-        m2.hut_id = Some(1);
-        let huts2 = [
-            whole_hut(0, 1, m1.hearth, &c),
-            whole_hut(1, 2, m2.hearth, &c),
-        ];
+        m1.needs_axe = false;
+        m2.needs_axe = false;
         let mut trio = [b0, m1, m2];
-        let evs = exchange_axes(&c, &huts2, &mut totals, &mut trio, 0, Minute(600));
+        let evs = exchange_axes(&c, &mut totals, &mut trio, 0, Minute(600));
         assert!(matches!(
             evs.first(),
             Some(AxeExchangeEvent::Promise(p)) if p.promiser_id == 2 && p.asker_id == 0

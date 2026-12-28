@@ -1,6 +1,7 @@
 use clap::{ArgAction, Parser, Subcommand};
 use rayon::prelude::*;
 use std::time::{Duration, Instant};
+use valley_core::calendar::is_warm_half;
 use valley_core::config::ValleyConfig;
 use valley_core::engine::{
     DeathCause, ValleyDigest, ValleyState, ValleyWorkspace, advance_valley_with_cache,
@@ -8,9 +9,12 @@ use valley_core::engine::{
 };
 use valley_core::growth::{age_milli, age_years};
 use valley_core::invariants::{check_interval_invariants, check_valley_invariants};
+use valley_core::lore::Skill;
 use valley_core::rng::{mix_seed, normalize_seed};
+use valley_core::shots::Missile;
 use valley_core::stores::store_kcal;
 use valley_core::units::{Cm, MINUTES_PER_DAY, Minute};
+use valley_core::weapons::Tally;
 
 #[derive(Parser)]
 #[command(name = "valley-cli", about = "Native CLI for Life-Engine (Life 19)")]
@@ -28,7 +32,7 @@ enum Command {
         #[arg(long, default_value_t = 90)]
         days_per_year: i32,
         /// World edge length in kilometres (ignored when --world-size-m is set).
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 7)]
         world_km: u32,
         /// World edge length in metres (overrides --world-km).
         #[arg(long)]
@@ -64,7 +68,7 @@ enum Command {
         seed: u32,
         #[arg(long, default_value_t = 90)]
         days_per_year: i32,
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 7)]
         world_km: u32,
         #[arg(long)]
         world_size_m: Option<u32>,
@@ -101,7 +105,7 @@ enum Command {
             action = ArgAction::Set
         )]
         scattered: bool,
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 7)]
         world_km: u32,
         #[arg(long)]
         world_size_m: Option<u32>,
@@ -128,6 +132,7 @@ struct DeathBreakdown {
     dehydration: usize,
     both: usize,
     illness: usize,
+    cold: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,8 +155,127 @@ struct RunSummary {
     huts_active: usize,
     stored_kcal: i64,
     axes_made: usize,
+    trapping: TrappingFigures,
+    hunting: HuntingFigures,
     wake_ups: i64,
     digest: ValleyDigest,
+}
+
+/// How people's traps did, beside the hares there are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct TrappingFigures {
+    hares: usize,
+    traps: usize,
+    trappers: usize,
+    nights: i64,
+    trapped: i64,
+    skinned: i64,
+    rotted: i64,
+    /// Skins soft enough to sleep on, among the living.
+    soft_skins: i64,
+    hare_kcal: i64,
+    /// Food eaten in the cold half of the year, and how much of it was hare.
+    winter_kcal: i64,
+    winter_hare_kcal: i64,
+}
+
+/// How hunting went, beside the deer there are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct HuntingFigures {
+    /// Red deer and roe alive, and killed by people.
+    alive: [usize; 2],
+    killed: [i64; 2],
+    /// The living who know how to hunt deer.
+    hunters: usize,
+    spears: Tally,
+    arrows: Tally,
+    bows: Tally,
+    /// The living who have ever shot with a bow.
+    archers: usize,
+    hares_hit: i64,
+    /// Food that was on the deer that fell, and what of it was cut off.
+    fell_kcal: i64,
+    cut_kcal: i64,
+    /// Food eaten, and how much of it was venison.
+    eaten_kcal: i64,
+    venison_kcal: i64,
+}
+
+fn hunting_figures(state: &ValleyState) -> HuntingFigures {
+    let mut figures = HuntingFigures {
+        killed: state.deer.killed,
+        hunters: state
+            .foragers
+            .iter()
+            .filter(|p| p.alive && p.knows(Skill::Hunting))
+            .count(),
+        spears: *state.arms.of(Missile::Spear),
+        arrows: *state.arms.of(Missile::Arrow),
+        bows: state.arms.bows,
+        archers: state
+            .foragers
+            .iter()
+            .filter(|p| p.alive && p.knows(Skill::Shooting))
+            .count(),
+        hares_hit: state.arms.hares_hit,
+        fell_kcal: state.carcasses.fell,
+        cut_kcal: state.carcasses.cut,
+        ..HuntingFigures::default()
+    };
+    for deer in &state.deer.list {
+        figures.alive[deer.species as usize] += 1;
+    }
+    for summary in &state.days {
+        let e = &summary.eaten;
+        figures.venison_kcal += e.eaten_venison_kcal;
+        figures.eaten_kcal += e.eaten_berries_kcal
+            + e.eaten_nuts_kcal
+            + e.eaten_fish_kcal
+            + e.eaten_hare_kcal
+            + e.eaten_venison_kcal
+            + e.eaten_roots_kcal
+            + e.eaten_acorns_kcal
+            + e.eaten_mushrooms_kcal
+            + e.eaten_ducks_kcal
+            + e.eaten_eggs_kcal;
+    }
+    figures
+}
+
+fn trapping_figures(state: &ValleyState) -> TrappingFigures {
+    let mut figures = TrappingFigures {
+        hares: state.hares.list.len(),
+        traps: state.traps.list.len(),
+        trappers: state
+            .foragers
+            .iter()
+            .filter(|p| p.alive && p.knows(valley_core::lore::Skill::Traps))
+            .count(),
+        nights: state.traps.nights,
+        trapped: state.traps.trapped,
+        skinned: state.traps.skinned,
+        rotted: state.traps.rotted,
+        soft_skins: state
+            .foragers
+            .iter()
+            .filter(|p| p.alive)
+            .map(|p| i64::from(p.skins.soft))
+            .sum(),
+        hare_kcal: state.totals.hare_kcal,
+        ..TrappingFigures::default()
+    };
+    for (day, summary) in state.days.iter().enumerate() {
+        if !is_warm_half(&state.config, Minute(day as i64 * MINUTES_PER_DAY)) {
+            let e = &summary.eaten;
+            let hare = e.eaten_hare_kcal;
+            figures.winter_hare_kcal += hare;
+            figures.winter_kcal +=
+                e.eaten_berries_kcal + e.eaten_nuts_kcal + e.eaten_fish_kcal + hare;
+            figures.winter_kcal += e.eaten_venison_kcal + e.eaten_roots_kcal + e.eaten_acorns_kcal;
+            figures.winter_kcal += e.eaten_mushrooms_kcal + e.eaten_ducks_kcal + e.eaten_eggs_kcal;
+        }
+    }
+    figures
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,17 +310,14 @@ fn build_config(params: SimParams) -> Result<ValleyConfig, String> {
             params.world_size_m
         )
     })?;
-    let mut cfg = ValleyConfig {
+    let cfg = ValleyConfig {
         seed: params.seed,
         days_per_year: params.days_per_year,
         founders: params.founders,
         scattered: params.scattered,
-        valley_size_cm: Cm(valley_cm_i32),
         ..ValleyConfig::default()
-    };
-    if cfg.start_area_cm > cfg.valley_size_cm {
-        cfg.start_area_cm = cfg.valley_size_cm;
     }
+    .sized(Cm(valley_cm_i32));
     cfg.validate().map_err(|e| e.join("; "))?;
     Ok(cfg)
 }
@@ -229,6 +350,8 @@ fn summarize_state(
                 deaths.both += 1;
             } else if p.death_causes.contains(&DeathCause::Illness) {
                 deaths.illness += 1;
+            } else if p.death_causes.contains(&DeathCause::Cold) {
+                deaths.cold += 1;
             } else if p.death_causes.contains(&DeathCause::Starvation) {
                 deaths.starvation += 1;
             } else if p.death_causes.contains(&DeathCause::Dehydration) {
@@ -246,12 +369,12 @@ fn summarize_state(
     let huts_active = state
         .huts
         .iter()
-        .filter(|h| h.abandoned_minute.is_none())
+        .filter(|h| h.stands() && h.abandoned_minute.is_none())
         .count();
     let huts_whole = state
         .huts
         .iter()
-        .filter(|h| h.abandoned_minute.is_none() && h.logs >= state.config.hut_logs)
+        .filter(|h| h.abandoned_minute.is_none() && h.sleeps > 0)
         .count();
     let digest = valley_digest(state);
 
@@ -274,6 +397,8 @@ fn summarize_state(
         huts_active,
         stored_kcal,
         axes_made: state.totals.axes_made,
+        trapping: trapping_figures(state),
+        hunting: hunting_figures(state),
         wake_ups: state.totals.wake_ups,
         digest,
     }
@@ -367,9 +492,18 @@ fn format_run_json(summary: &RunSummary) -> String {
             "\"ms_per_day\":{:.3},\"days_per_sec\":{:.3},\"years_per_sec\":{:.4},",
             "\"wake_ups\":{},\"wake_ups_per_sec\":{:.1},",
             "\"alive\":{},\"under_15\":{},\"births\":{},",
-            "\"deaths\":{{\"total\":{},\"starvation\":{},\"dehydration\":{},\"both\":{},\"illness\":{}}},",
+            "\"deaths\":{{\"total\":{},\"starvation\":{},\"dehydration\":{},\"both\":{},\"illness\":{},\"cold\":{}}},",
             "\"groups\":{},\"huts_whole\":{},\"huts_active\":{},",
             "\"stored_kcal\":{},\"axes_made\":{},",
+            "\"hares\":{},\"traps\":{},\"trappers\":{},\"trap_nights\":{},",
+            "\"trapped\":{},\"skinned\":{},\"rotted\":{},\"soft_skins\":{},\"hare_kcal\":{},",
+            "\"winter_kcal\":{},\"winter_hare_kcal\":{},",
+            "\"red_deer\":{},\"roe_deer\":{},\"red_killed\":{},\"roe_killed\":{},",
+            "\"hunters\":{},\"spears_made\":{},\"spears_broken\":{},\"spears_lost\":{},",
+            "\"throws\":{},\"throws_at_animals\":{},\"throws_hit\":{},\"hares_hit\":{},",
+            "\"archers\":{},\"bows_made\":{},\"bows_broken\":{},\"arrows_made\":{},\"arrows_broken\":{},",
+            "\"arrows_lost\":{},\"shots\":{},\"shots_at_animals\":{},\"shots_hit\":{},",
+            "\"fell_kcal\":{},\"cut_kcal\":{},\"eaten_kcal\":{},\"venison_kcal\":{},",
             "\"digest\":{{\"days\":\"0x{:016x}\",\"totals\":\"0x{:016x}\",\"combined\":\"0x{:016x}\"}}",
             "}}"
         ),
@@ -395,11 +529,48 @@ fn format_run_json(summary: &RunSummary) -> String {
         summary.deaths.dehydration,
         summary.deaths.both,
         summary.deaths.illness,
+        summary.deaths.cold,
         summary.groups,
         summary.huts_whole,
         summary.huts_active,
         summary.stored_kcal,
         summary.axes_made,
+        summary.trapping.hares,
+        summary.trapping.traps,
+        summary.trapping.trappers,
+        summary.trapping.nights,
+        summary.trapping.trapped,
+        summary.trapping.skinned,
+        summary.trapping.rotted,
+        summary.trapping.soft_skins,
+        summary.trapping.hare_kcal,
+        summary.trapping.winter_kcal,
+        summary.trapping.winter_hare_kcal,
+        summary.hunting.alive[0],
+        summary.hunting.alive[1],
+        summary.hunting.killed[0],
+        summary.hunting.killed[1],
+        summary.hunting.hunters,
+        summary.hunting.spears.made,
+        summary.hunting.spears.broken,
+        summary.hunting.spears.lost,
+        summary.hunting.spears.thrown,
+        summary.hunting.spears.at_animals,
+        summary.hunting.spears.hits,
+        summary.hunting.hares_hit,
+        summary.hunting.archers,
+        summary.hunting.bows.made,
+        summary.hunting.bows.broken,
+        summary.hunting.arrows.made,
+        summary.hunting.arrows.broken,
+        summary.hunting.arrows.lost,
+        summary.hunting.arrows.thrown,
+        summary.hunting.arrows.at_animals,
+        summary.hunting.arrows.hits,
+        summary.hunting.fell_kcal,
+        summary.hunting.cut_kcal,
+        summary.hunting.eaten_kcal,
+        summary.hunting.venison_kcal,
         summary.digest.days,
         summary.digest.totals,
         summary.digest.combined,
@@ -422,7 +593,7 @@ fn print_run_human(summary: &RunSummary) {
         summary.total_elapsed, summary.init_elapsed, summary.sim_elapsed,
     );
     println!(
-        "  people:   alive={} (under_15={}) | births={} | deaths={} (starvation={}, dehydration={}, both={}, illness={})",
+        "  people:   alive={} (under_15={}) | births={} | deaths={} (starvation={}, dehydration={}, both={}, illness={}, cold={})",
         summary.alive,
         summary.under_15,
         summary.births,
@@ -431,6 +602,7 @@ fn print_run_human(summary: &RunSummary) {
         summary.deaths.dehydration,
         summary.deaths.both,
         summary.deaths.illness,
+        summary.deaths.cold,
     );
     println!(
         "  society:  groups={} | huts_whole={} (active={}) | stored_kcal={} | axes_made={}",
@@ -439,6 +611,54 @@ fn print_run_human(summary: &RunSummary) {
         summary.huts_active,
         summary.stored_kcal,
         summary.axes_made,
+    );
+    let t = summary.trapping;
+    println!(
+        "  hares:    {} alive | traps={} known to {} people | trapped={} in {} trap nights \
+         | skinned={} rotted={} soft_skins={} | {} of {} winter kcal eaten were hare",
+        t.hares,
+        t.traps,
+        t.trappers,
+        t.trapped,
+        t.nights,
+        t.skinned,
+        t.rotted,
+        t.soft_skins,
+        t.winter_hare_kcal,
+        t.winter_kcal,
+    );
+    let h = summary.hunting;
+    println!(
+        "  deer:     red={} roe={} | killed: red={} roe={} by {} who know how | spears: made={} \
+         broken={} lost={} | throws={}, {} of {} at animals hit, {} of them hares \
+         | {} of {} kcal eaten were venison",
+        h.alive[0],
+        h.alive[1],
+        h.killed[0],
+        h.killed[1],
+        h.hunters,
+        h.spears.made,
+        h.spears.broken,
+        h.spears.lost,
+        h.spears.thrown,
+        h.spears.hits,
+        h.spears.at_animals,
+        h.hares_hit,
+        h.venison_kcal,
+        h.eaten_kcal,
+    );
+    println!(
+        "  bows:     {} have shot | bows: made={} broken={} | arrows: made={} broken={} lost={} \
+         | shots={}, {} of {} at animals hit",
+        h.archers,
+        h.bows.made,
+        h.bows.broken,
+        h.arrows.made,
+        h.arrows.broken,
+        h.arrows.lost,
+        h.arrows.thrown,
+        h.arrows.hits,
+        h.arrows.at_animals,
     );
     println!(
         "  engine:   wake_ups={} | digest=0x{:016x} (days=0x{:016x}, totals=0x{:016x})",
@@ -696,12 +916,12 @@ mod tests {
     fn run_and_json_summary_work_on_short_simulation() {
         let params = short_params(20_260_813);
         let default_cfg = build_config(SimParams {
-            world_size_m: 4_000,
+            world_size_m: 7_000,
             founders: 40,
             ..params
         })
-        .expect("default 4km config validates");
-        assert_eq!(default_cfg.valley_size_cm, Cm(400_000));
+        .expect("default 7km config validates");
+        assert_eq!(default_cfg.valley_size_cm, Cm(700_000));
 
         let summary =
             execute_simulation_with_config(params, flat_config(params.seed, params.days_per_year))

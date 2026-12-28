@@ -12,7 +12,7 @@ Agents may act only on what they plausibly know: their own body/memory state, wh
 
 ## 3. Complexity Must Be Earned; Detail Stops Where Decisions Stop
 
-Add a mechanism only when you can name the emergent behaviour impossible without it. Model things to the resolution at which someone decides about them (a thicket, not a bush; a herd, not a deer). Order-of-magnitude numbers grounded in real sources beat fragile formulas.
+Add a mechanism only when you can name the emergent behaviour impossible without it. Model things to the resolution at which someone decides about them (a patch of land, not a bush; a herd, not a deer), and keep what is inside it real: whatever is drawn exists in the engine and can be used. Order-of-magnitude numbers grounded in real sources beat fragile formulas.
 
 ## 4. No Hidden Stabilizers
 

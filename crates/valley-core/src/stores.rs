@@ -3,12 +3,12 @@
 
 use crate::calendar::days_to_window;
 use crate::config::ValleyConfig;
-use crate::food::{FoodKind, FoodLot, carried_kcal, spoil, take_oldest};
+use crate::food::{FoodLot, carried_kcal, spoil, take_oldest};
 use crate::growth::{age_milli, day_need};
-use crate::nature::trait_factor;
+use crate::nature::{Personality, trait_factor};
 use crate::units::{Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
 
-/// Event emitted when carried nut lots are deposited into a person's hearth store.
+/// Event emitted when lots that keep are deposited into a person's hearth store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredEvent {
     pub minute: Minute,
@@ -33,27 +33,53 @@ pub struct DependentChild {
     pub work_per_mille: PerMille,
 }
 
+/// Food a person of `weight_kg` plans for one day from a store.
+#[inline]
+pub fn day_kcal(config: &ValleyConfig, weight_kg: Kg) -> i64 {
+    (i64::from(config.store_kcal_per_day.0) * i64::from(weight_kg.0))
+        .div_euclid(i64::from(config.reference_body_kg.0))
+}
+
 /// Total kilocalories held in a person's store.
 #[inline]
 pub fn store_kcal(store: &[FoodLot]) -> i64 {
     carried_kcal(store)
 }
 
-/// Food a person plans to store from `minute` until the next berry season, scaled by body weight,
+/// Nuts in their shells, in kcal, that someone who gathers and cracks `nut_rate` in an hour gathers
+/// for the store. Those are cracked when they are eaten.
+pub(crate) fn unshelled_per_hour(config: &ValleyConfig, nut_rate: i32) -> i32 {
+    let whole = i64::from(config.nut_kcal_per_hour.0);
+    let cracks = i64::from(config.store_kcal_per_hour.0);
+    (i64::from(nut_rate) * cracks / (cracks - whole).max(1)) as i32
+}
+
+/// Nuts, in kcal, that the same person cracks in an hour beside a bush. That takes as long at a thin
+/// bush as at a full one.
+pub(crate) fn cracked_per_hour(config: &ValleyConfig, nut_rate: i32) -> i32 {
+    let whole = i64::from(config.nut_kcal_per_hour.0).max(1);
+    (i64::from(nut_rate) * i64::from(config.store_kcal_per_hour.0) / whole) as i32
+}
+
+/// Food a person plans to store from `minute` until the next berry season, plus a share of a year
+/// kept against a bad harvest that grows with neuroticism (`reserve_days`), scaled by body weight,
 /// conscientiousness, and optional family daily kcal need (`family_kcal`):
-/// `floor(days_to_berries * f_C * (store_kcal_per_day * weight_kg + family * reference_body_kg) / (reference_body_kg * 1_000))`.
+/// `floor((days_to_berries + reserve_days) * f_C * (store_kcal_per_day * weight_kg + family * reference_body_kg) / (reference_body_kg * 1_000))`.
 pub fn store_target(
     config: &ValleyConfig,
     weight_kg: Kg,
-    conscientiousness: i32,
+    traits: &Personality,
     minute: Minute,
     family_kcal: i64,
 ) -> i64 {
     let plans = i128::from(trait_factor(
         config.conscientiousness_rule,
-        conscientiousness,
+        traits.conscientiousness,
     ));
-    let days = i128::from(days_to_window(config, config.berry_season, minute));
+    let reserve_days = (i64::from(trait_factor(config.bad_year_rule, traits.neuroticism))
+        * i64::from(config.days_per_year))
+    .div_euclid(1_000);
+    let days = i128::from(days_to_window(config, config.berry_season, minute) + reserve_days);
     let ref_kg = i128::from(config.reference_body_kg.0);
     let num = days
         * plans
@@ -91,22 +117,8 @@ pub fn family_day_kcal(
     total
 }
 
-/// A person's seasonal store target including infants and pregnancy.
-#[inline]
-pub fn family_store_target(
-    config: &ValleyConfig,
-    weight_kg: Kg,
-    conscientiousness: i32,
-    pregnant: bool,
-    children_at_home: &[DependentChild],
-    minute: Minute,
-) -> i64 {
-    let family = family_day_kcal(config, pregnant, children_at_home, minute, true, true);
-    store_target(config, weight_kg, conscientiousness, minute, family)
-}
-
-/// Moves every carried nut lot into `store` (kept sorted oldest-first by `harvest_tick`).
-/// Returns `None` when no nuts are carried.
+/// Moves the carried food that keeps into `store` (kept sorted oldest-first by `harvest_tick`).
+/// Returns `None` when there is none to put in.
 pub fn put_into_store(
     forager_id: usize,
     position: PointCm,
@@ -114,19 +126,16 @@ pub fn put_into_store(
     store: &mut Vec<FoodLot>,
     minute: Minute,
 ) -> Option<StoredEvent> {
-    if !carried.iter().any(|lot| lot.food == FoodKind::Nuts) {
+    let mut deposited = Vec::new();
+    carried.retain(|lot| {
+        if lot.food.keeps() {
+            deposited.push(FoodLot::new(lot.food, lot.kcal, lot.harvest_tick));
+        }
+        !lot.food.keeps()
+    });
+    if deposited.is_empty() {
         return None;
     }
-    let mut deposited = Vec::new();
-    let mut kept = Vec::with_capacity(carried.len());
-    for lot in carried.drain(..) {
-        if lot.food == FoodKind::Nuts {
-            deposited.push(FoodLot::new(lot.food, lot.kcal, lot.harvest_tick));
-        } else {
-            kept.push(lot);
-        }
-    }
-    *carried = kept;
     store.extend_from_slice(&deposited);
     store.sort_by_key(|lot| lot.harvest_tick);
     let total = store_kcal(store);
@@ -183,10 +192,26 @@ pub const fn last_midnight(minute: Minute) -> Minute {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::food::{FoodKind, shelf_life_of};
     use crate::units::{Cm, Kcal};
 
     const NUT_DAY: i64 = 12;
     const LEAN_DAY: i64 = 40;
+
+    #[test]
+    fn anxious_people_store_more_against_a_bad_year() {
+        let c = ValleyConfig::default();
+        let target = |neuroticism| {
+            let traits = Personality {
+                neuroticism,
+                ..Personality::default()
+            };
+            let minute = Minute::from_days(NUT_DAY);
+            store_target(&c, c.reference_body_kg, &traits, minute, 0)
+        };
+        assert!(target(1_000) > target(0));
+        assert!(target(0) > target(-1_000));
+    }
 
     #[test]
     fn store_target_scales_with_days_weight_and_conscientiousness() {
@@ -195,12 +220,28 @@ mod tests {
         let nut_min = Minute::from_days(NUT_DAY);
         let lean_min = Minute::from_days(LEAN_DAY);
 
-        let avg_lean = store_target(&c, ref_kg, 0, lean_min, 0);
-        assert!(store_target(&c, ref_kg, 0, nut_min, 0) > avg_lean);
+        // Calm enough to keep nothing against a bad year, so only the season counts here.
+        let calm = Personality {
+            neuroticism: -1_000,
+            ..Personality::default()
+        };
+        let careful = Personality {
+            conscientiousness: 1_000,
+            ..calm
+        };
+        let careless = Personality {
+            conscientiousness: -3_000,
+            ..calm
+        };
+        let avg_lean = store_target(&c, ref_kg, &calm, lean_min, 0);
+        assert!(store_target(&c, ref_kg, &calm, nut_min, 0) > avg_lean);
         assert_eq!(avg_lean, i64::from(c.store_kcal_per_day.0) * 50);
-        assert!(store_target(&c, Kg(80), 0, lean_min, 0) > avg_lean);
-        assert!(store_target(&c, ref_kg, 1_000, lean_min, 0) > avg_lean);
-        assert_eq!(store_target(&c, ref_kg, -3_000, lean_min, 0), avg_lean / 2);
+        assert!(store_target(&c, Kg(80), &calm, lean_min, 0) > avg_lean);
+        assert!(store_target(&c, ref_kg, &careful, lean_min, 0) > avg_lean);
+        assert_eq!(
+            store_target(&c, ref_kg, &careless, lean_min, 0),
+            avg_lean / 2
+        );
     }
 
     #[test]
@@ -224,10 +265,16 @@ mod tests {
         let no_preg = family_day_kcal(&c, true, &children, minute, false, false);
         assert!(with_all > no_babies);
         assert_eq!(no_babies - no_preg, i64::from(c.pregnancy_kcal_per_day.0));
-        assert!(
-            family_store_target(&c, c.reference_body_kg, 0, true, &children, minute)
-                > store_target(&c, c.reference_body_kg, 0, minute, 0)
-        );
+        let target = |family| {
+            store_target(
+                &c,
+                c.reference_body_kg,
+                &Personality::default(),
+                minute,
+                family,
+            )
+        };
+        assert!(target(with_all) > target(0));
     }
 
     #[test]
@@ -253,7 +300,7 @@ mod tests {
         assert!(taken.lots.iter().all(|lot| lot.from_store));
         assert_eq!(store_kcal(&store), 2_500);
 
-        let spoils_at = Minute(20 + i64::from(c.nut_shelf_life_hours) * 60);
+        let spoils_at = Minute(20 + i64::from(shelf_life_of(&c, FoodKind::Nuts)) * 60);
         assert_eq!(spoil_store(&c, &mut store, spoils_at), 2_500);
         assert!(store.is_empty());
         assert_eq!(last_midnight(Minute(1_445)), Minute(1_440));

@@ -28,6 +28,26 @@ pub fn gini_coefficient(values: &[f64]) -> f64 {
     (weighted_sum / (n * sum)).clamp(0.0, 1.0)
 }
 
+/// Lorenz curve in percent: the poorest x% of people hold y% of the total.
+pub fn lorenz_points(values: &[f64]) -> Vec<[f64; 2]> {
+    let mut sorted: Vec<f64> = values.iter().map(|v| v.max(0.0)).collect();
+    sorted.sort_by(f64::total_cmp);
+    let sum: f64 = sorted.iter().sum();
+    let mut out = vec![[0.0, 0.0]];
+    if sum <= 0.0 {
+        return out;
+    }
+    let mut held = 0.0;
+    for (i, v) in sorted.iter().enumerate() {
+        held += v;
+        out.push([
+            100.0 * (i + 1) as f64 / sorted.len() as f64,
+            100.0 * held / sum,
+        ]);
+    }
+    out
+}
+
 /// Group/camp concentration metrics computed from member counts per active group.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct GroupConcentration {
@@ -115,6 +135,15 @@ mod tests {
         let one_camp = group_concentration(&[40], 0);
         assert!((one_camp.top_group_share - 1.0).abs() < 1e-9);
         assert!((one_camp.hhi - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn lorenz_curve_runs_from_poorest_to_everyone() {
+        assert_eq!(
+            lorenz_points(&[3.0, 1.0]),
+            [[0.0, 0.0], [50.0, 25.0], [100.0, 100.0]]
+        );
+        assert_eq!(lorenz_points(&[0.0, 0.0]), [[0.0, 0.0]]);
     }
 
     #[test]

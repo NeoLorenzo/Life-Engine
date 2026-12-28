@@ -17,6 +17,16 @@ pub const fn warmth_of(fire: bool, hut: bool) -> Warmth {
     }
 }
 
+/// Warmth level of someone asleep or sitting up: only the night is cold.
+#[inline]
+pub const fn warmth_at(daylight: bool, fire: bool, hut: bool) -> Warmth {
+    if daylight {
+        Warmth::FireAndHut
+    } else {
+        warmth_of(fire, hut)
+    }
+}
+
 /// Tends an ungrouped person's personal fire at the start of each clock hour.
 /// Returns the firewood burned this hour (`Kg::ZERO` if already tended this hour, wood does not
 /// matter, or personal wood is insufficient).

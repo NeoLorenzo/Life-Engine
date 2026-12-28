@@ -4,8 +4,14 @@
 //! alongside `(min, max, default)` bounds so generic tests verify ranges and scaling
 //! across `days_per_year = 8, 90, 365`.
 
+use crate::ducks::DuckRules;
 use crate::geometry::{isqrt_u64, ring_of};
+use crate::lore::{ASSUMED, BROUGHT, SKILL_RULES, Skill, SkillRule, SkillSet};
+use crate::nets::NetRules;
+use crate::outside::OutsideRules;
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PerMille};
+use crate::wild_foods::WildFoods;
+use crate::year::{days_by_year, share_of_year};
 
 /// Exact !Kung Siler mean yearly mortality hazards per million for ages `0..=110`
 /// (Gurven & Kaplan 2007, Table 2; `b1 = 0.913`), sourced in `docs/CALIBRATION.md`.
@@ -51,8 +57,18 @@ pub enum TimingScale {
     MilliYearsToDays,
     /// Season window length in per-mille of a year: at least 1 day.
     SeasonSpanPerMille,
-    /// Annual yield defined at 365 days/year: `(value * days_per_year) / 365`.
+    /// Duration in real days of nature's clock, the same share of a year of any length: see
+    /// [`crate::year`].
+    NaturalDays,
+    /// The same in hours.
+    NaturalHours,
+    /// Rate for each natural day, of which [`crate::year::REAL_DAYS`] go by in a year of any length.
+    NaturalRate,
+    /// Amount of a real year, that people use up by the day: a year of the valley has its share.
     AnnualYield365,
+    /// The same where it is too little to be counted by the year: each day of the valley brings the
+    /// 365th part.
+    DailyPart365,
     /// Annual rate per mille/percent spread over `days_per_year`.
     AnnualRate,
 }
@@ -80,10 +96,14 @@ impl TimingSpec {
             TimingScale::MilliYearsToDays | TimingScale::SeasonSpanPerMille => {
                 Some(((value * dpy) / 1_000).max(1))
             }
+            TimingScale::NaturalDays => Some(days_by_year(days_per_year, value)),
+            TimingScale::NaturalHours => Some(days_by_year(days_per_year, value / 24)),
             TimingScale::FixedMinutes
             | TimingScale::FixedHours
             | TimingScale::FixedRate
+            | TimingScale::NaturalRate
             | TimingScale::AnnualYield365
+            | TimingScale::DailyPart365
             | TimingScale::AnnualRate => None,
         }
     }
@@ -91,7 +111,7 @@ impl TimingSpec {
     /// Scales an annual yield from its 365-day baseline to the configured `days_per_year`.
     pub fn scaled_annual_365(self, value: i64, days_per_year: i32) -> Option<i64> {
         match self.scale {
-            TimingScale::AnnualYield365 => Some((value * i64::from(days_per_year)) / 365),
+            TimingScale::AnnualYield365 => Some(share_of_year(days_per_year, value)),
             _ => None,
         }
     }
@@ -230,6 +250,36 @@ pub fn integer_cholesky<const N: usize>(pairs: &[PerMille]) -> Result<[[i32; N];
     integer_cholesky_matrix(&corr)
 }
 
+/// Fish of about one weight: from `from_grams` to just under `to_grams`, and how many there are of
+/// them against the other sizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FishSize {
+    pub from_grams: i32,
+    pub to_grams: i32,
+    pub count: i32,
+}
+
+/// Counted in four Swedish lakes; see "Sizes of fish" in docs/CALIBRATION.md.
+const DEFAULT_FISH_SIZES: [FishSize; 8] = {
+    let counts = [354, 191, 106, 45, 30, 3, 3, 1];
+    let none = FishSize {
+        from_grams: 0,
+        to_grams: 0,
+        count: 0,
+    };
+    let mut out = [none; 8];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = FishSize {
+            from_grams: 50 << i,
+            to_grams: 100 << i,
+            count: counts[i],
+        };
+        i += 1;
+    }
+    out
+};
+
 /// Complete Life 19 configuration required to build and run a deterministic valley.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValleyConfig {
@@ -237,6 +287,8 @@ pub struct ValleyConfig {
     pub days_per_year: i32,
     pub founders: i32,
     pub scattered: bool,
+    /// Whether the valley has weather. Without it a night costs the same all year.
+    pub weather: bool,
 
     // World dimensions, mesh & sight
     pub valley_size_cm: Cm,
@@ -256,6 +308,12 @@ pub struct ValleyConfig {
     pub company_radius_cm: Cm,
     pub ways_remembered: u32,
     pub ties_remembered: u32,
+    /// How many tales someone holds on to.
+    pub tales_remembered: u32,
+    /// How far people trust what they are told, against what they saw. Again for each further mouth.
+    pub hearsay_trust_per_mille: PerMille,
+    /// How far off people hear that others sit at a fire of an evening.
+    pub earshot_cm: Cm,
     pub trust_per_mille: PerMille,
     pub arrival_per_mille: PerMille,
 
@@ -321,38 +379,205 @@ pub struct ValleyConfig {
     // Hydrology & fish
     pub river_catchment_m2: i32,
     pub river_depth_cm: Cm,
+    /// Time a metre takes through water up to 50 cm deep, in percent of hard flat ground.
+    pub wade_shallow_percent: i32,
+    /// The same through deeper water.
+    pub wade_deep_percent: i32,
+    /// How far a walker's middle keeps from the middle of a standing tree.
+    pub trunk_clearance_cm: Cm,
     pub drink_bank_height_cm: Cm,
+    /// Lakes smaller than this that no river meets have dried up: their hollows are bare clearings.
+    pub pool_min_area_m2: i32,
     pub fish_min_area_m2: i32,
+    /// Fish that a hectare of lake holds in life. A year of the valley has its share: see `crate::year`.
     pub fish_kg_per_hectare: i32,
     pub initial_water_deficit_ml: Ml,
 
+    // Hares
+    /// Hares the land can feed where nothing hunts them.
+    pub hares_per_km2: i32,
+    /// Ground one hare uses.
+    pub hare_range_hectares: i32,
+    /// Weight of a grown hare.
+    pub hare_grams: i32,
+    /// Young that live past weaning, for each female in a year of any length.
+    pub hare_young_per_year: i32,
+    /// Natural days until a young hare has its full weight and breeds.
+    pub hare_grown_days: i32,
+    /// The most natural days a hare can live. Any age up to it is as likely.
+    pub hare_life_days: i32,
+
+    // Deer
+    /// Red deer and roe deer in the valley at the start. Their numbers later follow from their food.
+    pub red_deer_per_km2: i32,
+    pub roe_deer_per_km2: i32,
+    /// What each kind can find to eat, dry, where nothing has fed since the growing season.
+    pub red_deer_food_kg_per_hectare: i32,
+    pub roe_deer_food_kg_per_hectare: i32,
+
+    // Traps, meat & skins
+    /// Food in one grown hare.
+    pub hare_kcal: Kcal,
+    /// Food in a kg of its meat.
+    pub hare_kcal_per_kg: Kcal,
+    /// Food in a kg of the meat of deer, with the fat on it.
+    pub venison_kcal_per_kg: Kcal,
+    /// Hours raw hare keeps in the warm and in the cold half of the year.
+    pub hare_keeps_warm_hours: i32,
+    pub hare_keeps_cold_hours: i32,
+    /// Wood in one trap: the bundle that falls, and the sticks that hold it up.
+    pub trap_wood: Kg,
+    /// Work to make a trap, and to prop it up and set it, the first time and again.
+    pub trap_build_minutes: Minute,
+    pub trap_reset_minutes: Minute,
+    /// Days a trap stands that its owner does not come to.
+    pub trap_stands_days: i32,
+    /// How often somebody who finds the run of a hare hits on the idea of a trap, in a year of 365 days.
+    /// Ideas come more readily in a short year, as skill does: see `crate::year`.
+    pub trap_idea_per_million: i32,
+    /// How often someone who walks past a closed shelter sees how it is made, by the same rule.
+    pub shelter_seen_per_mille: PerMille,
+    // Spears & hunting
+    /// Work to cut and peel a pole, and to point it and harden the point over the fire.
+    pub pole_minutes: Minute,
+    pub spear_minutes: Minute,
+    // Bows & arrows
+    /// Work to cut a stave and to shape it into a bow, to cut one shoot for a shaft, and to scrape,
+    /// straighten and point it.
+    pub stave_minutes: Minute,
+    pub bow_minutes: Minute,
+    pub shaft_minutes: Minute,
+    pub arrow_minutes: Minute,
+    /// Two-ply cord in a string of three strands with its loops.
+    pub bow_cord_cm: Cm,
+    /// Shots a bow stands on average before it breaks.
+    pub bow_lasts_shots: i32,
+    /// How often a hare that comes along the run of a set trap goes under it and trips it.
+    pub trap_catch_per_mille: PerMille,
+    /// Share of trapped hares killed at once. The others are only pinned.
+    pub trap_kill_per_mille: PerMille,
+    /// Work to skin and gut a hare.
+    pub skin_hare_minutes: Minute,
+    /// Hours a fresh skin keeps in the warm and in the cold half of the year.
+    pub skin_keeps_warm_hours: i32,
+    pub skin_keeps_cold_hours: i32,
+    /// Work to scrape a fresh skin and stretch it out.
+    pub scrape_minutes: Minute,
+    /// Days a stretched skin takes to dry.
+    pub skin_dry_days: i32,
+    /// Work to rub a dry skin with brains and smoke it soft.
+    pub soften_minutes: Minute,
+    /// Soft skins that do the work of a full bed of leaves.
+    pub bed_skins: i32,
+
+    // What people know
+    /// What people know how to do when they arrive.
+    pub founder_skills: SkillSet,
+    /// How readily each skill is found and passed on, in the order of `Skill::ALL`.
+    pub skill_rules: [SkillRule; Skill::COUNT],
+    /// The age from which children pick up what they see others do.
+    pub learns_from_age_milli: i32,
+    /// Wood in a fishing spear: a pole and what is burned and scraped off it.
+    pub spear_wood: Kg,
+    /// Work to cut a pole to length, char its end in the fire and scrape it to a point.
+    pub spear_make_minutes: Minute,
+    /// Fishing a spear lasts before its point is gone.
+    pub spear_lasts_minutes: Minute,
+
     // Places, wood, huts & axes
-    pub thicket_count: i32,
-    pub thicket_radius_cm: Cm,
-    pub hazel_thicket_count: i32,
-    pub hazel_thicket_radius_cm: Cm,
-    pub stand_count: i32,
-    pub stand_radius_cm: Cm,
-    pub outcrop_count: i32,
-    pub outcrop_radius_cm: Cm,
-    pub site_spacing_cm: Cm,
-    pub site_margin_cm: Cm,
+    /// Plants and stones per hectare of valley, lakes included. About a third of the default valley
+    /// is water, so the dry land holds half as many again: 250 trees, 30 hazels.
+    pub trees_per_hectare: i32,
+    pub hazels_per_hectare: i32,
+    pub berries_per_hectare: i32,
+    pub stones_per_hectare: i32,
     pub camp_clearing_cm: Cm,
     pub hut_ring_cm: Cm,
-    pub berry_thicket_wood_kg: Kg,
-    pub stand_wood_kg: Kg,
-    pub stand_logs: i32,
-    pub outcrop_stones: i32,
+    /// Fallen wood lying under each tree of untouched woodland in life. See `places::fallen_wood`.
+    pub tree_wood_kg: Kg,
     pub fell_wood: Kg,
+    /// All that someone of average strength can carry far, however it is held.
     pub wood_load: Kg,
+    /// Loose sticks that fit in their arms.
+    pub wood_armful: Kg,
     pub logs_per_tree: i32,
     pub log_kg: Kg,
-    pub hut_logs: i32,
+    /// A stone for flakes or an axe head.
+    pub stone_kg: Kg,
+    /// Ground under a shelter besides what its sleepers lie on, in dm².
+    pub hut_base_dm2: i32,
+    /// Ground under a shelter for each sleeper, in dm².
+    pub hut_place_dm2: i32,
+    /// Poles in the frame of a shelter for every 10 m² of ground.
+    pub hut_wood_per_10_m2: Kg,
+    /// Ties that hold the frame together, for every m².
+    pub hut_ties_per_m2: Cm,
+    /// Work of setting up and tying the frame, for every m².
+    pub hut_minutes_per_m2: Minute,
+    /// Strip of bark that weighs as much as a kilogram of it in sheets.
+    pub bark_cm_per_kg: Cm,
+    /// Poles in a bark hut for every 10 m² of ground.
+    pub bark_hut_wood_per_10_m2: Kg,
+    /// Strips or cord in a bark hut for each square metre of ground.
+    pub bark_hut_ties_per_m2: Cm,
+    /// Bark over both ends of a bark hut, as the length of strip it would have made.
+    pub bark_hut_ends_cm: Cm,
+    /// Bark over its slopes for each square metre of ground, as that length too.
+    pub bark_hut_bark_cm_per_m2: Cm,
+    /// Work in a bark hut, from the bare ground up, for each square metre.
+    pub bark_hut_minutes_per_m2: Minute,
+    /// Ground in a post house for each sleeper, in dm².
+    pub post_house_place_dm2: i32,
+    /// Logs in the posts and beams of any post house.
+    pub post_house_logs: i32,
+    /// Logs more for each sleeper.
+    pub post_house_place_logs: i32,
+    /// Poles in its walls and rafters for every 10 m² of ground.
+    pub post_house_wood_per_10_m2: Kg,
+    /// Strips or cord in it for each square metre of ground.
+    pub post_house_ties_per_m2: Cm,
+    /// Work in it for each square metre: digging in the posts, raising the beams, walls and roof.
+    pub post_house_minutes_per_m2: Minute,
+    /// Leaves that cover it whole, for every m².
+    pub hut_leaves_per_m2: Kg,
     pub axe_wood: Kg,
     pub axe_trade: bool,
     pub berry_kcal_per_kg: Kcal,
     pub nut_kcal_per_kg: Kcal,
     pub fish_kcal_per_kg: Kcal,
+    /// How heavy the fish are that people land, the lightest first.
+    pub fish_sizes: [FishSize; 8],
+    /// Share of the energy in cooked fish or meat that someone gets from it raw.
+    pub raw_yield_per_mille: PerMille,
+    /// Fish one person cooks at a time on a stick in the hand.
+    pub cook_hand_kg: Kg,
+    /// Fish one person cooks at a time on a spit.
+    pub cook_spit_kg: Kg,
+    /// Sticks in a spit.
+    pub spit_wood: Kg,
+    /// The pole and sticks in a drying rack.
+    pub rack_wood: Kg,
+    /// Fresh fish a drying rack holds.
+    pub rack_kg: Kg,
+    /// Fish one person splits and hangs in an hour.
+    pub hang_kg_per_hour: Kg,
+    /// Weight fish keeps when dried.
+    pub dried_weight_per_mille: PerMille,
+    /// Sticks in the floor under a store.
+    pub floor_wood: Kg,
+    /// Sticks in the walls that make a crib of a floor.
+    pub crib_wood: Kg,
+    /// Food that stays in a heap on the bare ground, on a floor, and in a crib.
+    pub heap_litres: i32,
+    pub floor_litres: i32,
+    pub crib_litres: i32,
+    /// Weight of a heap of nuts in their shells, and of dried fish or meat thrown together.
+    pub nut_kg_per_m3: i32,
+    pub dried_kg_per_m3: i32,
+    /// Leaves in a full bed.
+    pub bed_leaves: Kg,
+    /// Leafy twigs someone can hold in their arms.
+    pub leaf_load: Kg,
 
     // Bodies & personality
     pub woman_height_cm: Cm,
@@ -375,6 +600,14 @@ pub struct ValleyConfig {
     pub agreeableness_give_rule: TraitRule,
     pub conscientiousness_rule: TraitRule,
     pub neuroticism_rule: TraitRule,
+    /// Share of a year's food kept in store against a bad harvest, by neuroticism.
+    pub bad_year_rule: TraitRule,
+    /// How much more than a night's wood the worried and the careful want by the fire.
+    pub night_fire_rule: TraitRule,
+    /// How much of `mess_kg` someone puts up with, by conscientiousness.
+    pub mess_rule: TraitRule,
+    /// Loose sticks in camp that most people clear away.
+    pub mess_kg: Kg,
     pub openness_rule: TraitRule,
     pub openness_expect_rule: TraitRule,
     pub openness_invent_rule: TraitRule,
@@ -410,10 +643,17 @@ pub struct ValleyConfig {
     pub death_per_million_by_age: [i32; 111],
 
     // Calendar windows & daylight (Year-anchored seasons, Day-anchored clock hours)
-    pub dawn_hour: i32,
-    pub dusk_hour: i32,
+    /// How far day length follows the seasons, as a share of its swing at 56 degrees north (0 is
+    /// the equator: twelve hours all year).
+    pub daylight_swing_per_mille: PerMille,
     pub dusk_margin_minutes: Minute,
     pub berry_season: SeasonWindow,
+    /// When the trees are in leaf.
+    pub leaf_season: SeasonWindow,
+    /// When the sap rises and bark peels off trees.
+    pub bark_season: SeasonWindow,
+    /// When this year's nettles are tall enough for their fibre.
+    pub nettle_season: SeasonWindow,
     pub nut_season: SeasonWindow,
     pub poor_year_per_mille: PerMille,
     pub good_year_per_mille: PerMille,
@@ -422,20 +662,153 @@ pub struct ValleyConfig {
     pub way_recheck_minutes: Minute,
     pub pair_familiarity_minutes: Minute,
     pub kin_goodwill_minutes: Minute,
+    /// What one tale of someone's giving, or of what they can do, is worth in minutes of
+    /// acquaintance with them. One of their refusing costs as much.
+    pub said_goodwill_minutes: Minute,
+    /// About how long a tale by the fire takes.
+    pub tale_minutes: Minute,
     pub refusal_grievance_minutes: Minute,
+    /// The goodwill a stranger who asks for a place meets with, as minutes together.
+    pub welcome_minutes: Minute,
+    /// How far off the light of a camp's fire is seen at night.
+    pub fire_sight_cm: Cm,
+    /// The hunger, out of 1,000, people put up with before they go to others for help, by how much
+    /// more anxious than outgoing they are.
+    pub endure_rule: TraitRule,
     pub log_chop_minutes: Minute,
     pub practice_minutes_per_day: Minute,
     pub climb_minutes_per_metre: Minute,
     pub berry_shelf_life_hours: i32,
+    /// Real hours, a year of them. See `food::shelf_life_of` for the days of the valley.
     pub nut_shelf_life_hours: i32,
     pub fish_shelf_life_hours: i32,
+    pub cooked_fish_shelf_life_hours: i32,
+    /// Time to cook one batch of fish.
+    pub cook_minutes: Minute,
+    pub spit_build_minutes: Minute,
+    pub rack_build_minutes: Minute,
+    pub floor_build_minutes: Minute,
+    pub crib_build_minutes: Minute,
+    /// Time to strike one flake off a stone.
+    pub flake_minutes: Minute,
+    /// Minutes of cutting that blunt a flake.
+    pub flake_cut_minutes: Minute,
+    /// Time to cut one nettle and strip its fibre out.
+    pub nettle_minutes: Minute,
+    /// Time to fold a sheet of bark into a tray and tie its corners.
+    pub tray_build_minutes: Minute,
+    /// Time to fold a sheet of birch bark into a bucket, close its corners and tie on a handle.
+    pub bucket_build_minutes: Minute,
+    /// Time to knot cord into a strap for carrying.
+    pub strap_build_minutes: Minute,
+    /// Days until strips of bark are too dry to tie.
+    pub strip_days: i32,
+    /// Days a bark tray lasts.
+    pub tray_days: i32,
+    /// Days a bucket of birch bark holds water.
+    pub bucket_days: i32,
+    /// Days twisted cord lasts in use, as in a strap.
+    pub strap_days: i32,
+    /// Strip cut and peeled off a tree in a minute.
+    pub strip_cm_per_minute: Cm,
+    /// Two-ply cord twisted by hand in an hour.
+    pub cord_cm_per_hour: Cm,
+    /// Strip off a third of the way round a broad-leaved tree: all it gives if it is to live.
+    pub bark_cm_per_tree: Cm,
+    /// Flakes one axe stone gives.
+    pub flakes_per_stone: i32,
+    /// Stems of nettle that stand round one clump of berries.
+    pub nettles_per_bush: i32,
+    /// Cord the fibre of one nettle makes.
+    pub nettle_cord_cm: Cm,
+    /// Strip that ties a store floor together.
+    pub floor_ties_cm: Cm,
+    pub crib_ties_cm: Cm,
+    /// Strip that ties a drying rack together.
+    pub rack_ties_cm: Cm,
+    /// Cord that binds the head of an axe.
+    pub axe_cord_cm: Cm,
+    /// Cord that ties the corners of a bark tray.
+    pub tray_cord_cm: Cm,
+    /// Bark in the sheet of a tray, as the strip it would have made.
+    pub tray_bark_cm: Cm,
+    /// Birch bark in a bucket, as the length of strip it would have made.
+    pub bucket_bark_cm: Cm,
+    pub bucket_cord_cm: Cm,
+    /// Water a bucket holds.
+    pub bucket_ml: Ml,
+    /// Cord in a carrying strap.
+    pub strap_cord_cm: Cm,
+    /// Food someone carries with nothing to put it in.
+    pub hands_food_kg: Kg,
+    /// Food someone carries in a bark tray.
+    pub tray_kg: Kg,
+    /// Days fish takes to dry in the half of the year with the longer days, in the other half, and
+    /// in the smoke of a burning fire.
+    pub dry_days_warm: i32,
+    pub dry_days_cold: i32,
+    pub dry_days_fire: i32,
+    pub dried_fish_shelf_life_per_mille: PerMille,
+    /// Stored food lost each natural day to damp and mice, on the bare ground and on a floor of sticks.
+    pub ground_loss_per_mille: PerMille,
+    /// Loose firewood that rots each day.
+    pub damp_loss_per_mille: PerMille,
+    pub floor_loss_per_mille: PerMille,
     pub terms_memory_hours: i32,
-    pub hut_log_days: i32,
+    /// Natural days until the frame of a shelter falls in.
+    pub hut_days: i32,
+    /// Natural days until the same poles rot through under a whole skin of bark.
+    pub bark_hut_days: i32,
+    /// Natural days until the posts of a house rot through where they stand in the ground.
+    pub post_house_days: i32,
+    /// A shelter comes down once no more than this share of its poles, ties or posts is good.
+    pub hut_fall_per_mille: PerMille,
+    /// Work to dig a grave for a grown body with an antler, how much longer it takes with bare
+    /// hands, and the work to heap branches and earth over one instead.
+    pub grave_minutes: i32,
+    pub grave_bare_hands_per_mille: PerMille,
+    pub grave_cover_minutes: i32,
+    pub grave_cover_wood: Kg,
+    /// How far from where they live people bury their dead.
+    pub grave_away_cm: Cm,
+    /// A body nearer than this is bad to live beside, by so many minutes of work a day.
+    pub body_near_cm: Cm,
+    pub body_minutes_per_day: i32,
+    /// Days in which someone who lost a person close to them keeps to themselves.
+    pub mourning_days: i32,
+    /// How long people stand at a grave.
+    pub graveside_minutes: i32,
+    /// Opening the cover of a shelter and closing it again, however little is mended.
+    pub hut_mend_minutes: i32,
+    /// Work to take the sheets off a bark hut whole, as a share of building it.
+    pub hut_unlash_per_mille: PerMille,
+    /// How much of what is taken out of a shelter breaks.
+    pub hut_break_per_mille: PerMille,
+    /// Natural days in which the whole cover of a shelter rots away.
+    pub hut_cover_days: i32,
+    /// Days in which a sleeper crushes one kg of their bed.
+    pub bed_kg_days: i32,
     pub leisure_walk_days: i32,
+    /// Days between visits to another camp, for a person of average extraversion.
+    pub visit_days: i32,
+    /// Natural days ahead people look when they weigh where to live.
+    pub home_outlook_days: i32,
+    /// Days of food one gift from a store holds at most.
+    pub store_gift_days: i32,
+    /// Days of food a household keeps back when someone asks for food from its store.
+    pub store_keep_days: i32,
     pub wood_stock_nights: i32,
+    /// Days over which people notice that their reserves fall.
+    pub help_watch_days: i32,
+    /// Days before someone asks again where they were turned away.
+    pub help_again_days: i32,
+    /// Days a guest stays at least.
+    pub guest_days: i32,
 
     // Year-anchored durations
     pub tree_regrowth_years: i32,
+    /// Until the wound of a peeled tree has closed.
+    pub bark_regrowth_years: i32,
     pub experience_half_years: i32,
     pub solid_food_milli_years: i32,
     pub weaning_milli_years: i32,
@@ -450,7 +823,11 @@ pub struct ValleyConfig {
     pub sleep_kcal_per_hour: Kcal,
     pub fire_sleep_kcal_per_hour: Kcal,
     pub hut_sleep_kcal_per_hour: Kcal,
+    /// Asleep without a fire in a shelter that is closed all round.
+    pub closed_sleep_kcal_per_hour: Kcal,
     pub cold_sleep_kcal_per_hour: Kcal,
+    /// What the bare ground draws from a sleeper, on top of the cold of the night.
+    pub bare_ground_kcal_per_hour: Kcal,
     pub rest_kcal_per_hour: Kcal,
     pub walk_kcal_per_hour: Kcal,
     pub pick_kcal_per_hour: Kcal,
@@ -459,11 +836,16 @@ pub struct ValleyConfig {
     pub make_kcal_per_hour: Kcal,
     pub berry_kcal_per_hour: Kcal,
     pub nut_kcal_per_hour: Kcal,
+    /// Raw fish an hour with a spear, and with bare hands.
     pub fish_kcal_per_hour: Kcal,
+    pub hand_fish_kcal_per_hour: Kcal,
     pub store_kcal_per_hour: Kcal,
     pub store_kcal_per_day: Kcal,
     pub pregnancy_kcal_per_day: Kcal,
     pub wood_per_hour: Kg,
+    pub leaf_kg_per_hour: Kg,
+    pub leaf_lay_kg_per_hour: Kg,
+    pub stack_kg_per_hour: Kg,
     pub fire_wood_per_hour: Kg,
     pub campfire_wood_per_hour: Kg,
     pub water_base_ml_per_day: Ml,
@@ -473,16 +855,19 @@ pub struct ValleyConfig {
     pub thirst_body_per_mille: PerMille,
     pub urgent_thirst_body_per_mille: PerMille,
     pub fatal_water_loss_body_per_mille: PerMille,
+    /// Fruit on the ground that is eaten or rots each natural day.
     pub berry_loss_per_mille_per_day: PerMille,
     pub nut_loss_per_mille_per_day: PerMille,
     pub tie_fade_per_million_per_day: i32,
     pub invent_per_million_per_hour: i32,
 
     // Year-anchored biological/ecological yields & rates
-    pub berry_thicket_kcal_per_year: Kcal,
-    pub hazel_thicket_kcal_per_year: Kcal,
-    pub berry_thicket_wood_regrowth_kg_per_year: Kg,
-    pub stand_deadfall_kg_per_year: Kg,
+    pub berry_kcal_per_year: Kcal,
+    pub hazel_kcal_per_year: Kcal,
+    pub tree_deadfall_kg_per_year: Kg,
+    /// Leaves one tree grows each year within reach of the ground.
+    pub leaf_kg_per_year: Kg,
+    /// By how much a small stock of fish grows in a year of any length.
     pub fish_growth_percent_per_year: i32,
     pub berry_year_factors: CropFactors,
     pub hazel_year_factors: CropFactors,
@@ -493,6 +878,19 @@ pub struct ValleyConfig {
     pub hungry_below_kcal: Kcal,
     pub satiated_at_kcal: Kcal,
     pub fecund_reserve_kcal: Kcal,
+    /// Share of a full reserve below which hunger starts to change judgement.
+    pub weak_per_mille: PerMille,
+    /// Share of a full reserve at which hunger overrides every other caution.
+    pub starving_per_mille: PerMille,
+
+    /// Roots and whatever else grows or lives wild besides berries, hazels, fish, hares and deer.
+    pub wild: WildFoods,
+    pub bracken: crate::bracken::BrackenRules,
+    pub ducks: DuckRules,
+    /// The land outside the valley, and the animals that come from it and go to it.
+    pub outside: OutsideRules,
+    /// See [`crate::nets`].
+    pub nets: NetRules,
 }
 
 impl Default for ValleyConfig {
@@ -502,14 +900,15 @@ impl Default for ValleyConfig {
             days_per_year: 90,
             founders: 40,
             scattered: true,
+            weather: true,
 
-            valley_size_cm: Cm(400_000),
+            valley_size_cm: Cm(700_000),
             terrain_cell_cm: Cm(500),
             chunk_cm: Cm(20_000),
             mesh_max_edge_cm: Cm(4_000),
             mesh_height_tolerance_cm: Cm(100),
             shore_tolerance_cm: Cm(100),
-            start_area_cm: Cm(80_000),
+            start_area_cm: Cm(660_000),
             start_spacing_cm: Cm(5_000),
             reach_cm: Cm(100),
             perception_radius_cm: Cm(2_500),
@@ -520,6 +919,9 @@ impl Default for ValleyConfig {
             company_radius_cm: Cm(60_000),
             ways_remembered: 64,
             ties_remembered: 150,
+            tales_remembered: 60,
+            hearsay_trust_per_mille: PerMille(700),
+            earshot_cm: Cm(20_000),
             trust_per_mille: PerMille(100),
             arrival_per_mille: PerMille(330),
 
@@ -527,14 +929,14 @@ impl Default for ValleyConfig {
             relief_wavelength_cm: Cm(120_000),
             ice_flow_control_cm: Cm(100_000),
             ice_flow_turn_steps: 2,
-            moraine_belt_count: 3,
+            moraine_belt_count: 9,
             moraine_min_half_width_cm: Cm(5_000),
             moraine_max_half_width_cm: Cm(18_000),
             moraine_min_height_cm: Cm(800),
             moraine_max_height_cm: Cm(2_200),
             moraine_min_control_cm: Cm(15_000),
             moraine_max_control_cm: Cm(30_000),
-            drumlin_count: 56,
+            drumlin_count: 171,
             drumlin_min_length_cm: Cm(20_000),
             drumlin_max_length_cm: Cm(70_000),
             drumlin_min_width_cm: Cm(5_000),
@@ -542,26 +944,26 @@ impl Default for ValleyConfig {
             drumlin_min_height_cm: Cm(500),
             drumlin_max_height_cm: Cm(1_800),
             drumlin_min_aspect_per_mille: PerMille(3_000),
-            kame_count: 18,
+            kame_count: 55,
             kame_min_radius_cm: Cm(4_000),
             kame_max_radius_cm: Cm(12_000),
             kame_min_height_cm: Cm(500),
             kame_max_height_cm: Cm(1_500),
-            hummock_cluster_count: 4,
-            hummock_count: 240,
+            hummock_cluster_count: 12,
+            hummock_count: 735,
             hummock_min_width_cm: Cm(1_500),
             hummock_max_width_cm: Cm(5_000),
             hummock_min_height_cm: Cm(200),
             hummock_max_height_cm: Cm(700),
-            small_kettle_count: 64,
-            large_kettle_count: 12,
+            small_kettle_count: 196,
+            large_kettle_count: 36,
             small_kettle_min_radius_cm: Cm(1_500),
             small_kettle_max_radius_cm: Cm(5_500),
             large_kettle_min_radius_cm: Cm(6_000),
             large_kettle_max_radius_cm: Cm(20_000),
             kettle_depth_per_mille: PerMille(125),
             kettle_max_depth_cm: Cm(1_200),
-            tunnel_valley_count: 2,
+            tunnel_valley_count: 6,
             tunnel_valley_min_width_cm: Cm(12_000),
             tunnel_valley_max_width_cm: Cm(35_000),
             tunnel_valley_min_depth_cm: Cm(600),
@@ -583,37 +985,116 @@ impl Default for ValleyConfig {
 
             river_catchment_m2: 250_000,
             river_depth_cm: Cm(50),
+            wade_shallow_percent: 200,
+            wade_deep_percent: 230,
+            trunk_clearance_cm: Cm(60),
             drink_bank_height_cm: Cm(100),
+            pool_min_area_m2: 1_000,
             fish_min_area_m2: 1_000,
             fish_kg_per_hectare: 100,
             initial_water_deficit_ml: Ml(0),
 
-            thicket_count: 800,
-            thicket_radius_cm: Cm(1_200),
-            hazel_thicket_count: 800,
-            hazel_thicket_radius_cm: Cm(2_000),
-            stand_count: 300,
-            stand_radius_cm: Cm(1_500),
-            outcrop_count: 100,
-            outcrop_radius_cm: Cm(1_000),
-            site_spacing_cm: Cm(5_000),
-            site_margin_cm: Cm(3_000),
+            red_deer_per_km2: 3,
+            roe_deer_per_km2: 3,
+            red_deer_food_kg_per_hectare: 20,
+            roe_deer_food_kg_per_hectare: 8,
+
+            hares_per_km2: 25,
+            hare_range_hectares: 20,
+            hare_grams: 3_300,
+            hare_young_per_year: 5,
+            hare_grown_days: 180,
+            hare_life_days: 1_825,
+            hare_kcal: Kcal(2_000),
+            hare_kcal_per_kg: Kcal(1_300),
+            venison_kcal_per_kg: Kcal(1_050),
+            hare_keeps_warm_hours: 24,
+            hare_keeps_cold_hours: 96,
+            trap_wood: Kg(15),
+            trap_build_minutes: Minute(6),
+            trap_reset_minutes: Minute(2),
+            trap_stands_days: 30,
+            trap_idea_per_million: 150,
+            shelter_seen_per_mille: PerMille(100),
+            pole_minutes: Minute(15),
+            spear_minutes: Minute(60),
+            stave_minutes: Minute(45),
+            bow_minutes: Minute(1_500),
+            shaft_minutes: Minute(4),
+            arrow_minutes: Minute(150),
+            bow_cord_cm: Cm(540),
+            bow_lasts_shots: 1_500,
+            trap_catch_per_mille: PerMille(30),
+            trap_kill_per_mille: PerMille(750),
+            skin_hare_minutes: Minute(8),
+            skin_keeps_warm_hours: 48,
+            skin_keeps_cold_hours: 192,
+            scrape_minutes: Minute(20),
+            skin_dry_days: 2,
+            soften_minutes: Minute(60),
+            bed_skins: 10,
+
+            founder_skills: BROUGHT,
+            skill_rules: SKILL_RULES,
+            learns_from_age_milli: 4_000,
+            spear_wood: Kg(2),
+            spear_make_minutes: Minute(60),
+            spear_lasts_minutes: Minute(2_400),
+
+            trees_per_hectare: 170,
+            hazels_per_hectare: 20,
+            berries_per_hectare: 6,
+            stones_per_hectare: 20,
             camp_clearing_cm: Cm(4_000),
             hut_ring_cm: Cm(700),
-            berry_thicket_wood_kg: Kg(120),
-            stand_wood_kg: Kg(300),
-            stand_logs: 36,
-            outcrop_stones: 60,
+            tree_wood_kg: Kg(16),
             fell_wood: Kg(10),
             wood_load: Kg(30),
+            wood_armful: Kg(12),
             logs_per_tree: 3,
             log_kg: Kg(35),
-            hut_logs: 23,
+            stone_kg: Kg(2),
+            hut_base_dm2: 120,
+            hut_place_dm2: 120,
+            hut_wood_per_10_m2: Kg(60),
+            hut_ties_per_m2: Cm(200),
+            hut_minutes_per_m2: Minute(12),
+            bark_cm_per_kg: Cm(1_000),
+            bark_hut_wood_per_10_m2: Kg(100),
+            bark_hut_ties_per_m2: Cm(400),
+            bark_hut_ends_cm: Cm(12_000),
+            bark_hut_bark_cm_per_m2: Cm(7_000),
+            bark_hut_minutes_per_m2: Minute(80),
+            post_house_place_dm2: 180,
+            post_house_logs: 7,
+            post_house_place_logs: 1,
+            post_house_wood_per_10_m2: Kg(250),
+            post_house_ties_per_m2: Cm(600),
+            post_house_minutes_per_m2: Minute(300),
+            hut_leaves_per_m2: Kg(10),
             axe_wood: Kg(1),
             axe_trade: true,
             berry_kcal_per_kg: Kcal(600),
             nut_kcal_per_kg: Kcal(2_500),
             fish_kcal_per_kg: Kcal(600),
+            fish_sizes: DEFAULT_FISH_SIZES,
+            raw_yield_per_mille: PerMille(850),
+            cook_hand_kg: Kg(1),
+            cook_spit_kg: Kg(5),
+            spit_wood: Kg(3),
+            rack_wood: Kg(15),
+            rack_kg: Kg(20),
+            hang_kg_per_hour: Kg(20),
+            dried_weight_per_mille: PerMille(250),
+            floor_wood: Kg(15),
+            crib_wood: Kg(25),
+            heap_litres: 25,
+            floor_litres: 100,
+            crib_litres: 250,
+            nut_kg_per_m3: 450,
+            dried_kg_per_m3: 300,
+            bed_leaves: Kg(10),
+            leaf_load: Kg(5),
 
             woman_height_cm: Cm(154),
             man_height_cm: Cm(165),
@@ -662,6 +1143,25 @@ impl Default for ValleyConfig {
                 low: 0,
                 high: 4_000,
             },
+            bad_year_rule: TraitRule {
+                base: 250,
+                effect: 250,
+                low: 0,
+                high: 750,
+            },
+            night_fire_rule: TraitRule {
+                base: 1_000,
+                effect: 250,
+                low: 1_000,
+                high: 1_750,
+            },
+            mess_rule: TraitRule {
+                base: 1_000,
+                effect: -700,
+                low: 50,
+                high: 5_000,
+            },
+            mess_kg: Kg(25),
             openness_rule: TraitRule {
                 base: 1_000,
                 effect: 500,
@@ -702,8 +1202,8 @@ impl Default for ValleyConfig {
             founder_forage_hours: 16_425,
             founder_wood_hours: 5_475,
             founder_craft_hours: 150,
-            founder_tranchet_per_mille: PerMille(250),
-            founder_ground_per_mille: PerMille(100),
+            founder_tranchet_per_mille: PerMille(0),
+            founder_ground_per_mille: PerMille(0),
             axe_techniques: [
                 AxeTechnique {
                     name: "flaked",
@@ -769,12 +1269,23 @@ impl Default for ValleyConfig {
             fecund_per_mille_per_cycle: PerMille(200),
             death_per_million_by_age: DEFAULT_DEATH_PER_MILLION_BY_AGE,
 
-            dawn_hour: 6,
-            dusk_hour: 18,
+            daylight_swing_per_mille: PerMille(1_000),
             dusk_margin_minutes: Minute(30),
             berry_season: SeasonWindow {
                 start_per_mille: PerMille(330),
                 end_per_mille: PerMille(450),
+            },
+            leaf_season: SeasonWindow {
+                start_per_mille: PerMille(100),
+                end_per_mille: PerMille(720),
+            },
+            bark_season: SeasonWindow {
+                start_per_mille: PerMille(96),
+                end_per_mille: PerMille(438),
+            },
+            nettle_season: SeasonWindow {
+                start_per_mille: PerMille(330),
+                end_per_mille: PerMille(1_000),
             },
             nut_season: SeasonWindow {
                 start_per_mille: PerMille(450),
@@ -786,19 +1297,95 @@ impl Default for ValleyConfig {
             way_recheck_minutes: Minute(1_440),
             pair_familiarity_minutes: Minute(10_080),
             kin_goodwill_minutes: Minute(1_440),
+            said_goodwill_minutes: Minute(120),
+            tale_minutes: Minute(12),
             refusal_grievance_minutes: Minute(60),
+            welcome_minutes: Minute(120),
+            fire_sight_cm: Cm(250_000),
+            endure_rule: TraitRule {
+                base: 500,
+                effect: 250,
+                low: 100,
+                high: 1_000,
+            },
             log_chop_minutes: Minute(30),
             practice_minutes_per_day: Minute(60),
             climb_minutes_per_metre: Minute(1),
             berry_shelf_life_hours: 48,
             nut_shelf_life_hours: 8_760,
             fish_shelf_life_hours: 24,
+            cooked_fish_shelf_life_hours: 48,
+            cook_minutes: Minute(30),
+            spit_build_minutes: Minute(3),
+            rack_build_minutes: Minute(25),
+            floor_build_minutes: Minute(20),
+            crib_build_minutes: Minute(40),
+            flake_minutes: Minute(1),
+            flake_cut_minutes: Minute(60),
+            nettle_minutes: Minute(4),
+            tray_build_minutes: Minute(15),
+            bucket_build_minutes: Minute(60),
+            strap_build_minutes: Minute(10),
+            strip_days: 20,
+            tray_days: 60,
+            bucket_days: 60,
+            strap_days: 90,
+            strip_cm_per_minute: Cm(200),
+            cord_cm_per_hour: Cm(300),
+            bark_cm_per_tree: Cm(2_000),
+            flakes_per_stone: 8,
+            nettles_per_bush: 40,
+            nettle_cord_cm: Cm(16),
+            floor_ties_cm: Cm(400),
+            crib_ties_cm: Cm(800),
+            rack_ties_cm: Cm(1_200),
+            axe_cord_cm: Cm(200),
+            tray_cord_cm: Cm(100),
+            tray_bark_cm: Cm(400),
+            bucket_bark_cm: Cm(400),
+            bucket_cord_cm: Cm(100),
+            bucket_ml: Ml(4_000),
+            strap_cord_cm: Cm(400),
+            hands_food_kg: Kg(2),
+            tray_kg: Kg(8),
+            dry_days_warm: 3,
+            dry_days_cold: 10,
+            dry_days_fire: 1,
+            dried_fish_shelf_life_per_mille: PerMille(500),
+            ground_loss_per_mille: PerMille(5),
+            damp_loss_per_mille: PerMille(50),
+            floor_loss_per_mille: PerMille(1),
             terms_memory_hours: 24,
-            hut_log_days: 60,
+            hut_days: 180,
+            bark_hut_days: 360,
+            post_house_days: 900,
+            hut_fall_per_mille: PerMille(500),
+            grave_minutes: 240,
+            grave_bare_hands_per_mille: PerMille(2_000),
+            grave_cover_minutes: 120,
+            grave_cover_wood: Kg(40),
+            grave_away_cm: Cm(4_000),
+            body_near_cm: Cm(6_000),
+            body_minutes_per_day: 60,
+            mourning_days: 7,
+            graveside_minutes: 30,
+            hut_mend_minutes: 15,
+            hut_unlash_per_mille: PerMille(250),
+            hut_break_per_mille: PerMille(100),
+            hut_cover_days: 200,
+            bed_kg_days: 3,
             leisure_walk_days: 7,
+            visit_days: 10,
+            home_outlook_days: 61,
+            store_gift_days: 3,
+            store_keep_days: 10,
             wood_stock_nights: 2,
+            help_watch_days: 3,
+            help_again_days: 5,
+            guest_days: 5,
 
             tree_regrowth_years: 20,
+            bark_regrowth_years: 60,
             experience_half_years: 10,
             solid_food_milli_years: 500,
             weaning_milli_years: 3_000,
@@ -812,7 +1399,9 @@ impl Default for ValleyConfig {
             sleep_kcal_per_hour: Kcal(60),
             fire_sleep_kcal_per_hour: Kcal(70),
             hut_sleep_kcal_per_hour: Kcal(75),
+            closed_sleep_kcal_per_hour: Kcal(65),
             cold_sleep_kcal_per_hour: Kcal(90),
+            bare_ground_kcal_per_hour: Kcal(10),
             rest_kcal_per_hour: Kcal(90),
             walk_kcal_per_hour: Kcal(250),
             pick_kcal_per_hour: Kcal(200),
@@ -822,10 +1411,14 @@ impl Default for ValleyConfig {
             berry_kcal_per_hour: Kcal(1_200),
             nut_kcal_per_hour: Kcal(3_500),
             fish_kcal_per_hour: Kcal(600),
+            hand_fish_kcal_per_hour: Kcal(300),
             store_kcal_per_hour: Kcal(6_000),
             store_kcal_per_day: Kcal(2_500),
             pregnancy_kcal_per_day: Kcal(300),
-            wood_per_hour: Kg(15),
+            wood_per_hour: Kg(600),
+            leaf_kg_per_hour: Kg(60),
+            leaf_lay_kg_per_hour: Kg(300),
+            stack_kg_per_hour: Kg(900),
             fire_wood_per_hour: Kg(1),
             campfire_wood_per_hour: Kg(1),
             water_base_ml_per_day: Ml(2_000),
@@ -840,10 +1433,10 @@ impl Default for ValleyConfig {
             tie_fade_per_million_per_day: 3_844,
             invent_per_million_per_hour: 556,
 
-            berry_thicket_kcal_per_year: Kcal(5_400),
-            hazel_thicket_kcal_per_year: Kcal(150_000),
-            berry_thicket_wood_regrowth_kg_per_year: Kg(12),
-            stand_deadfall_kg_per_year: Kg(60),
+            berry_kcal_per_year: Kcal(450),
+            hazel_kcal_per_year: Kcal(3_750),
+            tree_deadfall_kg_per_year: Kg(2),
+            leaf_kg_per_year: Kg(5),
             fish_growth_percent_per_year: 40,
             berry_year_factors: CropFactors {
                 poor: PerMille(500),
@@ -861,6 +1454,14 @@ impl Default for ValleyConfig {
             hungry_below_kcal: Kcal(64_000),
             satiated_at_kcal: Kcal(68_000),
             fecund_reserve_kcal: Kcal(56_000),
+            weak_per_mille: PerMille(600),
+            starving_per_mille: PerMille(300),
+
+            wild: WildFoods::default(),
+            bracken: Default::default(),
+            ducks: DuckRules::default(),
+            outside: OutsideRules::default(),
+            nets: NetRules::default(),
         }
     }
 }
@@ -913,6 +1514,24 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| c.kin_goodwill_minutes.0,
     },
     TimingSpec {
+        name: "said_goodwill_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 10_000,
+        default: 120,
+        get: |c| c.said_goodwill_minutes.0,
+    },
+    TimingSpec {
+        name: "tale_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 2,
+        max: 60,
+        default: 12,
+        get: |c| c.tale_minutes.0,
+    },
+    TimingSpec {
         name: "refusal_grievance_minutes",
         anchor: Anchor::Day,
         scale: TimingScale::FixedMinutes,
@@ -959,8 +1578,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "nut_shelf_life_hours",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedHours,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalHours,
         min: 1,
         max: 87_600,
         default: 8_760,
@@ -974,6 +1593,141 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 720,
         default: 24,
         get: |c| i64::from(c.fish_shelf_life_hours),
+    },
+    TimingSpec {
+        name: "cooked_fish_shelf_life_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 720,
+        default: 48,
+        get: |c| i64::from(c.cooked_fish_shelf_life_hours),
+    },
+    TimingSpec {
+        name: "cook_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 240,
+        default: 30,
+        get: |c| c.cook_minutes.0,
+    },
+    TimingSpec {
+        name: "spit_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 3,
+        get: |c| c.spit_build_minutes.0,
+    },
+    TimingSpec {
+        name: "rack_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 25,
+        get: |c| c.rack_build_minutes.0,
+    },
+    TimingSpec {
+        name: "floor_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 20,
+        get: |c| c.floor_build_minutes.0,
+    },
+    TimingSpec {
+        name: "crib_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 40,
+        get: |c| c.crib_build_minutes.0,
+    },
+    TimingSpec {
+        name: "hang_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 100,
+        default: 20,
+        get: |c| i64::from(c.hang_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "dry_days_warm",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 3,
+        get: |c| i64::from(c.dry_days_warm),
+    },
+    TimingSpec {
+        name: "dry_days_cold",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 10,
+        get: |c| i64::from(c.dry_days_cold),
+    },
+    TimingSpec {
+        name: "dry_days_fire",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 60,
+        default: 1,
+        get: |c| i64::from(c.dry_days_fire),
+    },
+    TimingSpec {
+        name: "dried_fish_shelf_life_per_mille",
+        anchor: Anchor::Year,
+        scale: TimingScale::MilliYearsToDays,
+        min: 1,
+        max: 5_000,
+        default: 500,
+        get: |c| i64::from(c.dried_fish_shelf_life_per_mille.0),
+    },
+    TimingSpec {
+        name: "stack_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 1_000,
+        default: 900,
+        get: |c| i64::from(c.stack_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "damp_loss_per_mille",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 0,
+        max: 1_000,
+        default: 50,
+        get: |c| i64::from(c.damp_loss_per_mille.0),
+    },
+    TimingSpec {
+        name: "ground_loss_per_mille",
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
+        min: 0,
+        max: 1_000,
+        default: 5,
+        get: |c| i64::from(c.ground_loss_per_mille.0),
+    },
+    TimingSpec {
+        name: "floor_loss_per_mille",
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
+        min: 0,
+        max: 1_000,
+        default: 1,
+        get: |c| i64::from(c.floor_loss_per_mille.0),
     },
     TimingSpec {
         name: "terms_memory_hours",
@@ -1012,13 +1766,112 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.craft_half_hours),
     },
     TimingSpec {
-        name: "hut_log_days",
+        name: "hut_mend_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 240,
+        default: 15,
+        get: |c| i64::from(c.hut_mend_minutes),
+    },
+    TimingSpec {
+        name: "grave_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 30,
+        max: 2000,
+        default: 240,
+        get: |c| i64::from(c.grave_minutes),
+    },
+    TimingSpec {
+        name: "grave_cover_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 10,
+        max: 1000,
+        default: 120,
+        get: |c| i64::from(c.grave_cover_minutes),
+    },
+    TimingSpec {
+        name: "body_minutes_per_day",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 480,
+        default: 60,
+        get: |c| i64::from(c.body_minutes_per_day),
+    },
+    TimingSpec {
+        name: "mourning_days",
         anchor: Anchor::Day,
         scale: TimingScale::FixedDays,
         min: 1,
+        max: 60,
+        default: 7,
+        get: |c| i64::from(c.mourning_days),
+    },
+    TimingSpec {
+        name: "graveside_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 0,
+        max: 240,
+        default: 30,
+        get: |c| i64::from(c.graveside_minutes),
+    },
+    TimingSpec {
+        name: "hut_days",
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
+        min: 1,
         max: 3_650,
-        default: 60,
-        get: |c| i64::from(c.hut_log_days),
+        default: 180,
+        get: |c| i64::from(c.hut_days),
+    },
+    TimingSpec {
+        name: "bark_hut_days",
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
+        min: 1,
+        max: 3650,
+        default: 360,
+        get: |c| i64::from(c.bark_hut_days),
+    },
+    TimingSpec {
+        name: "post_house_days",
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
+        min: 1,
+        max: 3650,
+        default: 900,
+        get: |c| i64::from(c.post_house_days),
+    },
+    TimingSpec {
+        name: "closed_sleep_kcal_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 10,
+        max: 500,
+        default: 65,
+        get: |c| i64::from(c.closed_sleep_kcal_per_hour.0),
+    },
+    TimingSpec {
+        name: "bark_hut_minutes_per_m2",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1440,
+        default: 80,
+        get: |c| c.bark_hut_minutes_per_m2.0,
+    },
+    TimingSpec {
+        name: "post_house_minutes_per_m2",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 2_880,
+        default: 300,
+        get: |c| c.post_house_minutes_per_m2.0,
     },
     TimingSpec {
         name: "leisure_walk_days",
@@ -1030,6 +1883,42 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.leisure_walk_days),
     },
     TimingSpec {
+        name: "visit_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 10,
+        get: |c| i64::from(c.visit_days),
+    },
+    TimingSpec {
+        name: "home_outlook_days",
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
+        min: 1,
+        max: 365,
+        default: 61,
+        get: |c| i64::from(c.home_outlook_days),
+    },
+    TimingSpec {
+        name: "store_gift_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 3,
+        get: |c| i64::from(c.store_gift_days),
+    },
+    TimingSpec {
+        name: "store_keep_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 10,
+        get: |c| i64::from(c.store_keep_days),
+    },
+    TimingSpec {
         name: "wood_stock_nights",
         anchor: Anchor::Day,
         scale: TimingScale::FixedDays,
@@ -1037,6 +1926,33 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         max: 365,
         default: 2,
         get: |c| i64::from(c.wood_stock_nights),
+    },
+    TimingSpec {
+        name: "help_watch_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 3,
+        get: |c| i64::from(c.help_watch_days),
+    },
+    TimingSpec {
+        name: "help_again_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 5,
+        get: |c| i64::from(c.help_again_days),
+    },
+    TimingSpec {
+        name: "guest_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 5,
+        get: |c| i64::from(c.guest_days),
     },
     TimingSpec {
         name: "berry_season_span_per_mille",
@@ -1259,8 +2175,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         anchor: Anchor::Day,
         scale: TimingScale::FixedRate,
         min: 1,
-        max: 500,
-        default: 15,
+        max: 1_000,
+        default: 600,
         get: |c| i64::from(c.wood_per_hour.0),
     },
     TimingSpec {
@@ -1292,8 +2208,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "berry_loss_per_mille_per_day",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedRate,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
         min: 0,
         max: 1_000,
         default: 48,
@@ -1301,8 +2217,8 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
     },
     TimingSpec {
         name: "nut_loss_per_mille_per_day",
-        anchor: Anchor::Day,
-        scale: TimingScale::FixedRate,
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalRate,
         min: 0,
         max: 1_000,
         default: 48,
@@ -1327,40 +2243,229 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         get: |c| i64::from(c.invent_per_million_per_hour),
     },
     TimingSpec {
-        name: "berry_thicket_kcal_per_year",
+        name: "berry_kcal_per_year",
         anchor: Anchor::Year,
         scale: TimingScale::AnnualYield365,
         min: 0,
         max: 1_000_000,
-        default: 5_400,
-        get: |c| i64::from(c.berry_thicket_kcal_per_year.0),
+        default: 450,
+        get: |c| i64::from(c.berry_kcal_per_year.0),
     },
     TimingSpec {
-        name: "hazel_thicket_kcal_per_year",
+        name: "hazel_kcal_per_year",
         anchor: Anchor::Year,
         scale: TimingScale::AnnualYield365,
         min: 0,
         max: 5_000_000,
-        default: 150_000,
-        get: |c| i64::from(c.hazel_thicket_kcal_per_year.0),
+        default: 3_750,
+        get: |c| i64::from(c.hazel_kcal_per_year.0),
     },
     TimingSpec {
-        name: "berry_thicket_wood_regrowth_kg_per_year",
-        anchor: Anchor::Year,
-        scale: TimingScale::AnnualYield365,
-        min: 0,
-        max: 10_000,
+        name: "leaf_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 1000,
+        default: 60,
+        get: |c| i64::from(c.leaf_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "leaf_lay_kg_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 1,
+        max: 1000,
+        default: 300,
+        get: |c| i64::from(c.leaf_lay_kg_per_hour.0),
+    },
+    TimingSpec {
+        name: "flake_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 10,
+        default: 1,
+        get: |c| c.flake_minutes.0,
+    },
+    TimingSpec {
+        name: "flake_cut_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 5,
+        max: 600,
+        default: 60,
+        get: |c| c.flake_cut_minutes.0,
+    },
+    TimingSpec {
+        name: "nettle_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 60,
+        default: 4,
+        get: |c| c.nettle_minutes.0,
+    },
+    TimingSpec {
+        name: "bucket_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 10,
+        max: 600,
+        default: 60,
+        get: |c| c.bucket_build_minutes.0,
+    },
+    TimingSpec {
+        name: "tray_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 15,
+        get: |c| c.tray_build_minutes.0,
+    },
+    TimingSpec {
+        name: "spear_make_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 15,
+        max: 600,
+        default: 60,
+        get: |c| c.spear_make_minutes.0,
+    },
+    TimingSpec {
+        name: "spear_lasts_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 60,
+        max: 60_000,
+        default: 2_400,
+        get: |c| c.spear_lasts_minutes.0,
+    },
+    TimingSpec {
+        name: "strap_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
+        default: 10,
+        get: |c| c.strap_build_minutes.0,
+    },
+    TimingSpec {
+        name: "hut_minutes_per_m2",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 1_440,
         default: 12,
-        get: |c| i64::from(c.berry_thicket_wood_regrowth_kg_per_year.0),
+        get: |c| c.hut_minutes_per_m2.0,
     },
     TimingSpec {
-        name: "stand_deadfall_kg_per_year",
+        name: "strip_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 365,
+        default: 20,
+        get: |c| i64::from(c.strip_days),
+    },
+    TimingSpec {
+        name: "bucket_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 1_000,
+        default: 60,
+        get: |c| i64::from(c.bucket_days),
+    },
+    TimingSpec {
+        name: "tray_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 1_000,
+        default: 60,
+        get: |c| i64::from(c.tray_days),
+    },
+    TimingSpec {
+        name: "strap_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 10,
+        max: 1_000,
+        default: 90,
+        get: |c| i64::from(c.strap_days),
+    },
+    TimingSpec {
+        name: "strip_cm_per_minute",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 20,
+        max: 1_000,
+        default: 200,
+        get: |c| i64::from(c.strip_cm_per_minute.0),
+    },
+    TimingSpec {
+        name: "cord_cm_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 50,
+        max: 3_000,
+        default: 300,
+        get: |c| i64::from(c.cord_cm_per_hour.0),
+    },
+    TimingSpec {
+        name: "bark_regrowth_years",
         anchor: Anchor::Year,
-        scale: TimingScale::AnnualYield365,
+        scale: TimingScale::YearsToDays,
+        min: 1,
+        max: 200,
+        default: 60,
+        get: |c| i64::from(c.bark_regrowth_years),
+    },
+    TimingSpec {
+        name: "bed_kg_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 1000,
+        default: 3,
+        get: |c| i64::from(c.bed_kg_days),
+    },
+    TimingSpec {
+        name: "hut_cover_days",
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
+        min: 1,
+        max: 1000,
+        default: 200,
+        get: |c| i64::from(c.hut_cover_days),
+    },
+    TimingSpec {
+        name: "bare_ground_kcal_per_hour",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedRate,
+        min: 0,
+        max: 100,
+        default: 10,
+        get: |c| i64::from(c.bare_ground_kcal_per_hour.0),
+    },
+    TimingSpec {
+        name: "leaf_kg_per_year",
+        anchor: Anchor::Year,
+        scale: TimingScale::AnnualRate,
+        min: 0,
+        max: 1000,
+        default: 5,
+        get: |c| i64::from(c.leaf_kg_per_year.0),
+    },
+    TimingSpec {
+        name: "tree_deadfall_kg_per_year",
+        anchor: Anchor::Year,
+        scale: TimingScale::DailyPart365,
         min: 0,
         max: 50_000,
-        default: 60,
-        get: |c| i64::from(c.stand_deadfall_kg_per_year.0),
+        default: 2,
+        get: |c| i64::from(c.tree_deadfall_kg_per_year.0),
     },
     TimingSpec {
         name: "fish_growth_percent_per_year",
@@ -1371,6 +2476,132 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         default: 40,
         get: |c| i64::from(c.fish_growth_percent_per_year),
     },
+    TimingSpec {
+        name: "hare_young_per_year",
+        anchor: Anchor::Year,
+        scale: TimingScale::AnnualRate,
+        min: 0,
+        max: 20,
+        default: 5,
+        get: |c| i64::from(c.hare_young_per_year),
+    },
+    TimingSpec {
+        name: "hare_grown_days",
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
+        min: 30,
+        max: 365,
+        default: 180,
+        get: |c| i64::from(c.hare_grown_days),
+    },
+    TimingSpec {
+        name: "hare_life_days",
+        anchor: Anchor::Year,
+        scale: TimingScale::NaturalDays,
+        min: 365,
+        max: 5_000,
+        default: 1_825,
+        get: |c| i64::from(c.hare_life_days),
+    },
+    TimingSpec {
+        name: "hare_keeps_warm_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 240,
+        default: 24,
+        get: |c| i64::from(c.hare_keeps_warm_hours),
+    },
+    TimingSpec {
+        name: "hare_keeps_cold_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 720,
+        default: 96,
+        get: |c| i64::from(c.hare_keeps_cold_hours),
+    },
+    TimingSpec {
+        name: "trap_build_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 480,
+        default: 6,
+        get: |c| c.trap_build_minutes.0,
+    },
+    TimingSpec {
+        name: "trap_reset_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 240,
+        default: 2,
+        get: |c| c.trap_reset_minutes.0,
+    },
+    TimingSpec {
+        name: "trap_stands_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 2,
+        max: 365,
+        default: 30,
+        get: |c| i64::from(c.trap_stands_days),
+    },
+    TimingSpec {
+        name: "skin_hare_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 240,
+        default: 8,
+        get: |c| c.skin_hare_minutes.0,
+    },
+    TimingSpec {
+        name: "skin_keeps_warm_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 480,
+        default: 48,
+        get: |c| i64::from(c.skin_keeps_warm_hours),
+    },
+    TimingSpec {
+        name: "skin_keeps_cold_hours",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedHours,
+        min: 1,
+        max: 1_440,
+        default: 192,
+        get: |c| i64::from(c.skin_keeps_cold_hours),
+    },
+    TimingSpec {
+        name: "scrape_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 480,
+        default: 20,
+        get: |c| c.scrape_minutes.0,
+    },
+    TimingSpec {
+        name: "skin_dry_days",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedDays,
+        min: 1,
+        max: 30,
+        default: 2,
+        get: |c| i64::from(c.skin_dry_days),
+    },
+    TimingSpec {
+        name: "soften_minutes",
+        anchor: Anchor::Day,
+        scale: TimingScale::FixedMinutes,
+        min: 1,
+        max: 960,
+        default: 60,
+        get: |c| c.soften_minutes.0,
+    },
 ];
 
 impl ValleyConfig {
@@ -1379,10 +2610,7 @@ impl ValleyConfig {
         Self {
             founders: 8,
             valley_size_cm: Cm(80_000),
-            thicket_count: 32,
-            hazel_thicket_count: 32,
-            stand_count: 12,
-            outcrop_count: 4,
+            daylight_swing_per_mille: PerMille::ZERO,
             relief_cm: Cm(0),
             moraine_belt_count: 0,
             drumlin_count: 0,
@@ -1396,8 +2624,88 @@ impl ValleyConfig {
             micro_fine_amplitude_cm: Cm(0),
             start_area_cm: Cm(80_000),
             relief_wavelength_cm: Cm(80_000),
+            weather: false,
             ..Self::default()
         }
+    }
+
+    /// The same land, with founders who arrive as practised people: they know every craft but
+    /// trapping and hunting, and some know the better axes. For trying the crafts themselves.
+    #[must_use]
+    pub fn skilled(mut self) -> Self {
+        let left_to_find = [
+            Skill::Crib,
+            Skill::TranchetAxe,
+            Skill::GroundAxe,
+            Skill::Traps,
+            Skill::Spear,
+            Skill::Hunting,
+            Skill::Bow,
+            Skill::Arrows,
+            Skill::Shooting,
+            Skill::Baskets,
+            Skill::Nets,
+            Skill::Nooses,
+        ];
+        self.founder_skills = Skill::ALL
+            .into_iter()
+            .filter(|s| !left_to_find.contains(s))
+            .fold(SkillSet::default(), SkillSet::with);
+        self.founder_tranchet_per_mille = PerMille(250);
+        self.founder_ground_per_mille = PerMille(100);
+        self
+    }
+
+    /// The same land on a valley of another size: as many hills and lakes per km², and founders
+    /// starting no further out than its edge.
+    #[must_use]
+    pub fn sized(mut self, size: Cm) -> Self {
+        let area = |cm: Cm| i64::from(cm.0).pow(2).max(1);
+        let (old, new) = (
+            i128::from(area(self.valley_size_cm)),
+            i128::from(area(size)),
+        );
+        for count in [
+            &mut self.moraine_belt_count,
+            &mut self.drumlin_count,
+            &mut self.kame_count,
+            &mut self.hummock_cluster_count,
+            &mut self.hummock_count,
+            &mut self.small_kettle_count,
+            &mut self.large_kettle_count,
+            &mut self.tunnel_valley_count,
+        ] {
+            if *count > 0 {
+                *count = ((i128::from(*count) * new + old / 2).div_euclid(old) as i32).max(1);
+            }
+        }
+        self.valley_size_cm = size;
+        self.start_area_cm = self.start_area_cm.min(size);
+        self
+    }
+
+    /// The least and the most food in a fish of `size`.
+    pub const fn fish_kcal(&self, size: FishSize) -> (i64, i64) {
+        let per_kg = self.fish_kcal_per_kg.0 as i64;
+        let from = size.from_grams as i64 * per_kg / 1_000;
+        (from, size.to_grams as i64 * per_kg / 1_000 - 1)
+    }
+
+    /// Twice the food in all the fish of `fish_sizes`, and twice how many those are. The one by the
+    /// other is exactly what a fish holds on average.
+    pub fn fish_kcal_and_count(&self) -> (i64, i64) {
+        let kcal = self.fish_sizes.iter().map(|&size| {
+            let (least, most) = self.fish_kcal(size);
+            i64::from(size.count) * (least + most)
+        });
+        let count = self.fish_sizes.iter().map(|size| i64::from(size.count));
+        (kcal.sum(), 2 * count.sum::<i64>())
+    }
+
+    /// Food in a fish of average weight, to the nearest kcal.
+    pub fn mean_fish_kcal(&self) -> i32 {
+        let (kcal, count) = self.fish_kcal_and_count();
+        ((kcal + count / 2) / count) as i32
     }
 
     /// Validates all declarative timing/rate bounds and cross-field physical constraints.
@@ -1418,11 +2726,158 @@ impl ValleyConfig {
         self.validate_terrain_and_mesh(&mut errors);
         self.validate_places_and_work(&mut errors);
         self.validate_bodies_and_skills(&mut errors);
+        self.validate_hares(&mut errors);
+        self.validate_stores(&mut errors);
+        self.validate_lore(&mut errors);
+        self.wild.validate(&mut errors);
+        self.bracken.validate(&mut errors);
+        self.ducks.validate(&mut errors);
+        self.outside.validate(&mut errors);
 
         if errors.is_empty() {
             Ok(())
         } else {
             Err(errors)
+        }
+    }
+
+    fn validate_lore(&self, errors: &mut Vec<String>) {
+        for skill in ASSUMED.iter() {
+            if !self.founder_skills.has(skill) {
+                errors.push(format!("founders must know {}", skill.name()));
+            }
+        }
+        for skill in self.founder_skills.iter() {
+            if !self.founder_skills.allows(skill) {
+                errors.push(format!(
+                    "founders who know {} must know what it needs",
+                    skill.name()
+                ));
+            }
+        }
+        for (skill, rule) in Skill::ALL.into_iter().zip(&self.skill_rules) {
+            if !(0..=1_000_000).contains(&rule.idea_per_million)
+                || !(0..=1_000).contains(&rule.seen_per_mille.0)
+                || !(0..=1_000).contains(&rule.shown_per_mille.0)
+            {
+                errors.push(format!("the rule for {} is out of range", skill.name()));
+            }
+        }
+        for (name, value, min, max) in [
+            (
+                "learns_from_age_milli",
+                self.learns_from_age_milli,
+                0,
+                20_000,
+            ),
+            ("spear_wood", self.spear_wood.0, 1, 10),
+            // A spear is made because it catches more.
+            (
+                "hand_fish_kcal_per_hour",
+                self.hand_fish_kcal_per_hour.0,
+                100,
+                self.fish_kcal_per_hour.0,
+            ),
+        ] {
+            if value < min || value > max {
+                errors.push(format!("{name} ({value}) out of range [{min}..={max}]"));
+            }
+        }
+    }
+
+    fn validate_hares(&self, errors: &mut Vec<String>) {
+        for (name, value, min, max) in [
+            ("hares_per_km2", self.hares_per_km2, 0, 200),
+            ("red_deer_per_km2", self.red_deer_per_km2, 0, 10),
+            ("roe_deer_per_km2", self.roe_deer_per_km2, 0, 10),
+            (
+                "red_deer_food_kg_per_hectare",
+                self.red_deer_food_kg_per_hectare,
+                0,
+                500,
+            ),
+            (
+                "roe_deer_food_kg_per_hectare",
+                self.roe_deer_food_kg_per_hectare,
+                0,
+                500,
+            ),
+            ("hare_range_hectares", self.hare_range_hectares, 5, 300),
+            ("hare_grams", self.hare_grams, 1_000, 6_000),
+            ("hare_kcal", self.hare_kcal.0, 500, 10_000),
+            ("hare_kcal_per_kg", self.hare_kcal_per_kg.0, 500, 5_000),
+            (
+                "venison_kcal_per_kg",
+                self.venison_kcal_per_kg.0,
+                500,
+                5_000,
+            ),
+            ("trap_wood", self.trap_wood.0, 5, 60),
+            (
+                "trap_idea_per_million",
+                self.trap_idea_per_million,
+                0,
+                1_000_000,
+            ),
+            ("pole_minutes", self.pole_minutes.0 as i32, 5, 240),
+            ("spear_minutes", self.spear_minutes.0 as i32, 10, 1_440),
+            ("stave_minutes", self.stave_minutes.0 as i32, 5, 480),
+            ("bow_minutes", self.bow_minutes.0 as i32, 60, 6_000),
+            ("shaft_minutes", self.shaft_minutes.0 as i32, 1, 60),
+            ("arrow_minutes", self.arrow_minutes.0 as i32, 10, 1_440),
+            ("bow_cord_cm", self.bow_cord_cm.0, 150, 3_000),
+            ("bow_lasts_shots", self.bow_lasts_shots, 1, 100_000),
+            (
+                "grave_bare_hands_per_mille",
+                self.grave_bare_hands_per_mille.0,
+                1_000,
+                5_000,
+            ),
+            ("grave_cover_wood", self.grave_cover_wood.0, 1, 200),
+            ("grave_away_cm", self.grave_away_cm.0, 500, 20_000),
+            ("body_near_cm", self.body_near_cm.0, 500, 50_000),
+            ("hut_fall_per_mille", self.hut_fall_per_mille.0, 100, 900),
+            (
+                "hut_unlash_per_mille",
+                self.hut_unlash_per_mille.0,
+                0,
+                1_000,
+            ),
+            ("hut_break_per_mille", self.hut_break_per_mille.0, 0, 900),
+            (
+                "shelter_seen_per_mille",
+                self.shelter_seen_per_mille.0,
+                0,
+                1_000,
+            ),
+            (
+                "trap_catch_per_mille",
+                self.trap_catch_per_mille.0,
+                0,
+                1_000,
+            ),
+            ("trap_kill_per_mille", self.trap_kill_per_mille.0, 0, 1_000),
+            ("bed_skins", self.bed_skins, 1, 100),
+        ] {
+            if value < min || value > max {
+                errors.push(format!("{name} ({value}) out of range [{min}..={max}]"));
+            }
+        }
+    }
+
+    fn validate_stores(&self, errors: &mut Vec<String>) {
+        let sizes = [self.heap_litres, self.floor_litres, self.crib_litres];
+        if sizes[0] < 1 || sizes.windows(2).any(|s| s[1] < s[0]) {
+            errors.push("a store must hold more with each tier".to_string());
+        }
+        for (name, value, min, max) in [
+            ("crib_litres", self.crib_litres, 1, 1_000_000),
+            ("nut_kg_per_m3", self.nut_kg_per_m3, 100, 1_000),
+            ("dried_kg_per_m3", self.dried_kg_per_m3, 50, 1_000),
+        ] {
+            if value < min || value > max {
+                errors.push(format!("{name} ({value}) out of range [{min}..={max}]"));
+            }
         }
     }
 
@@ -1434,8 +2889,8 @@ impl ValleyConfig {
             errors.push("a grouped start requires at least 2 founders".to_string());
         }
 
-        if self.dawn_hour < 0 || self.dawn_hour >= self.dusk_hour || self.dusk_hour > 24 {
-            errors.push("hours must satisfy 0 <= dawn_hour < dusk_hour <= 24".to_string());
+        if self.daylight_swing_per_mille.0 < 0 || self.daylight_swing_per_mille.0 > 1_000 {
+            errors.push("daylight_swing_per_mille must be in 0..=1000".to_string());
         }
 
         if self.arrival_per_mille.0 < 0 || self.arrival_per_mille.0 > 999 {
@@ -1444,6 +2899,9 @@ impl ValleyConfig {
 
         for (name, window) in [
             ("berry_season", self.berry_season),
+            ("leaf_season", self.leaf_season),
+            ("bark_season", self.bark_season),
+            ("nettle_season", self.nettle_season),
             ("nut_season", self.nut_season),
         ] {
             if window.start_per_mille.0 < 0
@@ -1541,6 +2999,17 @@ impl ValleyConfig {
             errors.push("death_per_million_by_age entries must not be negative".to_string());
         }
 
+        if self.welcome_minutes.0 < 0 || self.fire_sight_cm.0 < 0 {
+            errors.push("welcome_minutes and fire_sight_cm must not be negative".to_string());
+        }
+        if self.starving_per_mille.0 < 0
+            || self.starving_per_mille >= self.weak_per_mille
+            || self.weak_per_mille.0 > 1_000
+        {
+            errors.push(
+                "hunger must satisfy 0 <= starving_per_mille < weak_per_mille <= 1000".to_string(),
+            );
+        }
         if self.hungry_below_kcal <= Kcal(0)
             || self.hungry_below_kcal >= self.satiated_at_kcal
             || self.satiated_at_kcal > self.reserve_max_kcal
@@ -1718,10 +3187,15 @@ impl ValleyConfig {
             ("grass_terrain_percent", self.grass_terrain_percent),
             ("dirt_terrain_percent", self.dirt_terrain_percent),
             ("stone_terrain_percent", self.stone_terrain_percent),
+            ("wade_shallow_percent", self.wade_shallow_percent),
+            ("wade_deep_percent", self.wade_deep_percent),
         ] {
             if pct < 100 {
                 errors.push(format!("{name} must be at least 100"));
             }
+        }
+        if !(0..=150).contains(&self.trunk_clearance_cm.0) {
+            errors.push("trunk_clearance_cm must be from 0 to 150".to_string());
         }
         if self.river_catchment_m2 <= 0
             || self.river_depth_cm <= Cm(0)
@@ -1734,21 +3208,16 @@ impl ValleyConfig {
             );
         }
         if self.drink_bank_height_cm < Cm(0)
+            || self.pool_min_area_m2 < 0
             || self.fish_kg_per_hectare < 0
             || self.water_extra_ml_per_kcal < Ml(0)
         {
-            errors.push("drink_bank_height_cm, fish_kg_per_hectare, and water_extra_ml_per_kcal must not be negative".to_string());
+            errors.push("drink_bank_height_cm, pool_min_area_m2, fish_kg_per_hectare, and water_extra_ml_per_kcal must not be negative".to_string());
         }
     }
 
     fn validate_places_and_work(&self, errors: &mut Vec<String>) {
-        if self.thicket_count <= 0
-            || self.thicket_radius_cm <= Cm(0)
-            || self.hazel_thicket_radius_cm <= Cm(0)
-            || self.stand_radius_cm <= Cm(0)
-            || self.outcrop_radius_cm <= Cm(0)
-            || self.site_spacing_cm <= Cm(0)
-            || self.camp_clearing_cm <= Cm(0)
+        if self.camp_clearing_cm <= Cm(0)
             || self.hut_ring_cm <= Cm(0)
             || self.walk_cm_per_second <= Cm(0)
             || self.reach_cm <= Cm(0)
@@ -1758,26 +3227,84 @@ impl ValleyConfig {
             || self.resurvey_cm <= Cm(0)
             || self.explore_range_cm <= Cm(0)
             || self.company_radius_cm <= Cm(0)
-            || self.stand_wood_kg <= Kg(0)
-            || self.stand_logs <= 0
+            || self.tree_wood_kg <= Kg(0)
             || self.logs_per_tree <= 0
+            || !(100..=20_000).contains(&self.bark_cm_per_tree.0)
             || self.log_kg <= Kg(0)
-            || self.hut_logs <= 0
+            || self.stone_kg <= Kg(0)
+            || self.hut_base_dm2 < 0
+            || self.hut_place_dm2 <= 0
+            || self.hut_wood_per_10_m2 <= Kg(0)
+            || self.hut_ties_per_m2 <= Cm(0)
+            || self.hut_leaves_per_m2 <= Kg(0)
+            || self.bark_cm_per_kg <= Cm(0)
+            || self.bark_hut_wood_per_10_m2 < self.hut_wood_per_10_m2
+            || self.bark_hut_ties_per_m2 < self.hut_ties_per_m2
+            || self.bark_hut_minutes_per_m2 < self.hut_minutes_per_m2
+            || self.bark_hut_ends_cm < Cm(0)
+            || self.bark_hut_bark_cm_per_m2 <= Cm(0)
+            || self.post_house_place_dm2 < self.hut_place_dm2
+            || self.post_house_logs < 0
+            || self.post_house_place_logs <= 0
+            || self.post_house_wood_per_10_m2 < self.bark_hut_wood_per_10_m2
+            || self.post_house_ties_per_m2 < self.bark_hut_ties_per_m2
             || self.berry_kcal_per_kg <= Kcal(0)
             || self.nut_kcal_per_kg <= Kcal(0)
             || self.fish_kcal_per_kg <= Kcal(0)
+            || self.fish_sizes.iter().any(|&size| {
+                let (least, most) = self.fish_kcal(size);
+                !(1..=1_000_000).contains(&size.count)
+                    || !(1..=100_000).contains(&size.to_grams)
+                    || least <= 0
+                    || most < least
+            })
+            || self
+                .fish_sizes
+                .windows(2)
+                .any(|s| s[0].to_grams > s[1].from_grams)
+            || !(1..=1_000).contains(&self.raw_yield_per_mille.0)
+            || self.cook_hand_kg <= Kg(0)
+            || self.cook_spit_kg <= self.cook_hand_kg
+            || self.spit_wood <= Kg(0)
+            || self.rack_wood <= Kg(0)
+            || self.rack_kg <= Kg(0)
+            || self.floor_wood <= Kg(0)
+            || self.crib_wood <= Kg(0)
+            || self.bed_leaves <= Kg(0)
+            || self.leaf_load <= Kg(0)
+            || self.wood_armful <= Kg(0)
+            || self.flakes_per_stone <= 0
+            || self.nettles_per_bush <= 0
+            || self.nettle_cord_cm <= Cm(0)
+            || self.floor_ties_cm <= Cm(0)
+            || self.crib_ties_cm <= Cm(0)
+            || self.rack_ties_cm <= Cm(0)
+            || self.axe_cord_cm <= Cm(0)
+            || self.tray_cord_cm <= Cm(0)
+            || self.tray_bark_cm <= Cm(0)
+            || self.bucket_bark_cm <= Cm(0)
+            || self.bucket_cord_cm <= Cm(0)
+            || self.bucket_ml <= Ml(0)
+            || self.strap_cord_cm <= Cm(0)
+            || self.hands_food_kg <= Kg(0)
+            || self.tray_kg <= Kg(0)
+            || self.dried_weight_per_mille <= PerMille(0)
         {
             errors.push(
                 "positive physical sizes, stocks, speeds, and counts must be > 0".to_string(),
             );
         }
+        if self.store_kcal_per_hour <= self.nut_kcal_per_hour {
+            errors.push(
+                "store_kcal_per_hour must be above nut_kcal_per_hour, which counts the cracking too"
+                    .to_string(),
+            );
+        }
 
-        if self.hazel_thicket_count < 0
-            || self.stand_count < 0
-            || self.outcrop_count < 0
-            || self.site_margin_cm < Cm(0)
-            || self.berry_thicket_wood_kg < Kg(0)
-            || self.outcrop_stones < 0
+        if self.trees_per_hectare < 0
+            || self.hazels_per_hectare < 0
+            || self.berries_per_hectare < 0
+            || self.stones_per_hectare < 0
             || self.fell_wood < Kg(0)
             || self.wood_load < Kg(0)
             || self.axe_wood < Kg(0)
@@ -1786,8 +3313,12 @@ impl ValleyConfig {
             errors.push("non-negative place/load/wood settings must be >= 0".to_string());
         }
 
-        if self.logs_per_tree > 0 && self.stand_logs % self.logs_per_tree != 0 {
-            errors.push("stand_logs must be a whole number of logs_per_tree".to_string());
+        let plants = self.trees_per_hectare
+            + self.hazels_per_hectare
+            + self.berries_per_hectare
+            + self.stones_per_hectare;
+        if plants > 380 {
+            errors.push("plants and stones must leave room in 400 cells a hectare".to_string());
         }
 
         if self.reach_cm >= self.perception_radius_cm {
@@ -1798,17 +3329,6 @@ impl ValleyConfig {
         }
         if self.resurvey_cm > self.sight_radius_cm {
             errors.push("resurvey_cm must not exceed sight_radius_cm".to_string());
-        }
-        let max_site_radius = self
-            .thicket_radius_cm
-            .max(self.hazel_thicket_radius_cm)
-            .max(self.stand_radius_cm)
-            .max(self.outcrop_radius_cm);
-        if self.perception_radius_cm <= max_site_radius {
-            errors.push("perception_radius_cm must exceed every site radius".to_string());
-        }
-        if self.site_margin_cm.0.saturating_mul(2) >= self.valley_size_cm.0 {
-            errors.push("site_margin_cm must leave room for sites".to_string());
         }
         if self.start_area_cm > self.valley_size_cm || self.start_spacing_cm <= Cm(0) {
             errors
@@ -1824,7 +3344,7 @@ impl ValleyConfig {
             }
         } else if self.founders >= 2 {
             let outer = ring_of((self.founders - 1) as usize) * self.hut_ring_cm.0;
-            let clear = self.camp_clearing_cm.0 - max_site_radius.0;
+            let clear = self.camp_clearing_cm.0;
             if outer > clear {
                 errors.push("grouped band huts must fit inside camp_clearing_cm".to_string());
             }
@@ -1833,6 +3353,8 @@ impl ValleyConfig {
         if self.fire_sleep_kcal_per_hour < self.sleep_kcal_per_hour
             || self.hut_sleep_kcal_per_hour < self.fire_sleep_kcal_per_hour
             || self.cold_sleep_kcal_per_hour < self.hut_sleep_kcal_per_hour
+            || self.closed_sleep_kcal_per_hour > self.hut_sleep_kcal_per_hour
+            || self.closed_sleep_kcal_per_hour < self.sleep_kcal_per_hour
         {
             errors.push(
                 "sleep costs must satisfy sleep <= fire_sleep <= hut_sleep <= cold_sleep"
@@ -1855,6 +3377,15 @@ impl ValleyConfig {
         }
         if self.ties_remembered == 0 || self.ties_remembered > 10_000 {
             errors.push("ties_remembered must be in 1..=10,000".to_string());
+        }
+        if self.tales_remembered == 0 || self.tales_remembered > 1_000 {
+            errors.push("tales_remembered must be in 1..=1,000".to_string());
+        }
+        if !(0..=1_000).contains(&self.hearsay_trust_per_mille.0) {
+            errors.push("hearsay_trust_per_mille must be in 0..=1,000".to_string());
+        }
+        if !(0..=100_000).contains(&self.earshot_cm.0) {
+            errors.push("earshot_cm must be in 0..=100,000".to_string());
         }
     }
 
@@ -1928,6 +3459,10 @@ impl ValleyConfig {
             ("agreeableness_give_rule", self.agreeableness_give_rule),
             ("conscientiousness_rule", self.conscientiousness_rule),
             ("neuroticism_rule", self.neuroticism_rule),
+            ("bad_year_rule", self.bad_year_rule),
+            ("night_fire_rule", self.night_fire_rule),
+            ("mess_rule", self.mess_rule),
+            ("endure_rule", self.endure_rule),
             ("openness_rule", self.openness_rule),
             ("openness_expect_rule", self.openness_expect_rule),
             ("openness_invent_rule", self.openness_invent_rule),
@@ -1951,9 +3486,6 @@ impl ValleyConfig {
         } else {
             let lowest =
                 |base: i32| (i64::from(base) * i64::from(self.skill_floor_percent)).div_euclid(100);
-            let highest = |base: i32| {
-                (i64::from(base) * i64::from(self.skill_ceiling_percent)).div_euclid(100)
-            };
             if lowest(self.wood_per_hour.0) < 1 {
                 errors.push("lowest wood gathering rate at skill floor must be >= 1".to_string());
             }
@@ -1967,20 +3499,6 @@ impl ValleyConfig {
                         "{name} at skill floor must exceed pick_kcal_per_hour"
                     ));
                 }
-            }
-            let min_wood_minute = (highest(self.wood_per_hour.0) + 59) / 60;
-            if min_wood_minute > i64::from(self.stand_wood_kg.0) {
-                errors.push(
-                    "stand_wood_kg must hold a minute of gathering at fastest rate".to_string(),
-                );
-            }
-            if self.berry_thicket_wood_kg.0 > 0
-                && min_wood_minute > i64::from(self.berry_thicket_wood_kg.0)
-            {
-                errors.push(
-                    "berry_thicket_wood_kg must hold a minute of gathering at fastest rate"
-                        .to_string(),
-                );
             }
         }
 
@@ -2087,7 +3605,11 @@ mod tests {
                 | TimingScale::YearsToDays
                 | TimingScale::MilliYearsToDays
                 | TimingScale::SeasonSpanPerMille
+                | TimingScale::NaturalDays
+                | TimingScale::NaturalHours
+                | TimingScale::NaturalRate
                 | TimingScale::AnnualYield365
+                | TimingScale::DailyPart365
                 | TimingScale::AnnualRate => {
                     assert_eq!(
                         spec.anchor,
@@ -2125,6 +3647,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_smaller_valley_keeps_its_hills_and_lakes_per_square_kilometre() {
+        let small = ValleyConfig::default().sized(Cm(280_000));
+        assert_eq!(small.valley_size_cm, Cm(280_000));
+        assert_eq!(small.start_area_cm, Cm(280_000));
+        assert_eq!(
+            (small.small_kettle_count, small.large_kettle_count),
+            (31, 6)
+        );
+        let same = ValleyConfig::default();
+        assert_eq!(same.clone().sized(same.valley_size_cm), same);
+        assert_eq!(small.validate(), Ok(()));
     }
 
     #[test]
@@ -2172,7 +3708,7 @@ mod tests {
         );
         assert!(
             ValleyConfig {
-                stand_logs: 35,
+                trees_per_hectare: 400,
                 ..ValleyConfig::default()
             }
             .validate()
@@ -2181,6 +3717,7 @@ mod tests {
         assert!(
             ValleyConfig {
                 founders: 290,
+                start_area_cm: Cm(80_000),
                 ..ValleyConfig::default()
             }
             .validate()
@@ -2189,6 +3726,7 @@ mod tests {
         assert!(
             ValleyConfig {
                 founders: 289,
+                start_area_cm: Cm(80_000),
                 ..ValleyConfig::default()
             }
             .validate()
@@ -2227,6 +3765,13 @@ mod tests {
             .validate()
             .is_err()
         );
+        for by_hand in [99, 601] {
+            let config = ValleyConfig {
+                hand_fish_kcal_per_hour: Kcal(by_hand),
+                ..ValleyConfig::default()
+            };
+            assert!(config.validate().is_err(), "{by_hand}");
+        }
         assert!(
             ValleyConfig {
                 log_kg: Kg(10_000),

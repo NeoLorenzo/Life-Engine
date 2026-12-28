@@ -4,14 +4,15 @@
 use std::collections::BTreeSet;
 
 use crate::config::ValleyConfig;
-use crate::mesh::GROUND_AREA;
-use crate::nature::{PersonNature, person_config};
+use crate::nature::PersonNature;
 use crate::routes::{
-    Knowledge, KnowledgeCache, NavMap, PlanKind, Route, SharedNavScratch, WalkEnergyRates,
-    corridor_route_with_rates_scratch, knows, line_corridor, plan_corridor_scratch,
-    route_triangle_scratch,
+    Knowledge, KnowledgeCache, NavMap, Route, SharedNavScratch, WalkEnergyRates,
+    corridor_route_with_speed_scratch, dry_corridor_scratch, known_components_ref, knows,
+    line_corridor, route_triangle_scratch, segment_time_units, standing_triangle_scratch,
 };
-use crate::units::{Kg, Minute, PointCm};
+use crate::terrain::{DEEPER, GRASS, SHALLOWS, terrain_percent_of};
+use crate::units::{Cm, Kg, Minute, PointCm};
+use crate::wading::{CLOSED, LAND, in_water, shuns_cm, wades};
 
 /// How a walk's corridor was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -89,12 +90,11 @@ pub fn way_part(way: &Way, first: usize, target: PointCm) -> Vec<usize> {
     }
 }
 
-/// True when every triangle in `way` is still walkable and known.
-pub fn way_valid(nav: &NavMap, knowledge: &Knowledge, way: &Way) -> bool {
-    let mesh = &nav.mesh;
+/// True when every triangle in `way` is known, and land or water no deeper than `wade`.
+pub fn way_valid(nav: &NavMap, knowledge: &Knowledge, wade: u8, way: &Way) -> bool {
     way.corridor
         .iter()
-        .all(|&t| mesh.area[t] == GROUND_AREA && knows(knowledge, t))
+        .all(|&t| nav.wade[t] <= wade && knows(knowledge, t))
 }
 
 /// Finds a route corridor to `target`, reusing `kcache` and `shared` scratch buffers.
@@ -113,9 +113,37 @@ pub fn find_walk_scratch(
     kcache: &mut KnowledgeCache,
     shared: &mut SharedNavScratch,
 ) -> Option<WalkFound> {
-    let first = route_triangle_scratch(nav, knowledge, from, None, shared)?;
+    let mut within = |wade| {
+        find_walk_within(
+            nav, config, nature, minute, from, knowledge, ways, target, habitual, load_kg, kcache,
+            shared, wade,
+        )
+    };
+    // Whoever has come into water too deep for them gets out by any way there is.
+    within(wades(nature)).or_else(|| in_water(nav, from).then(|| within(CLOSED))?)
+}
+
+/// [`find_walk_scratch`] through water no deeper than `wade`.
+#[allow(clippy::too_many_arguments)]
+fn find_walk_within(
+    nav: &NavMap,
+    config: &ValleyConfig,
+    nature: &PersonNature,
+    minute: Minute,
+    from: PointCm,
+    knowledge: &Knowledge,
+    ways: &[Way],
+    target: PointCm,
+    habitual: bool,
+    load_kg: Kg,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    wade: u8,
+) -> Option<WalkFound> {
+    let first = standing_triangle_scratch(nav, knowledge, wade, from, shared)?;
     let last = route_triangle_scratch(nav, knowledge, target, None, shared)?;
-    let personal = person_config(config, nature);
+    let speed =
+        crate::tasks::loaded_speed(config, nature.weight_kg, nature.walk_cm_per_second, load_kg).0;
     let rates = WalkEnergyRates::from_nature(nature);
 
     let make = |corridor: Option<Vec<usize>>,
@@ -127,8 +155,8 @@ pub fn find_walk_scratch(
         route: corridor
             .as_deref()
             .map(|c| {
-                corridor_route_with_rates_scratch(
-                    nav, &personal, rates, load_kg, c, from, target, shared,
+                corridor_route_with_speed_scratch(
+                    nav, config, rates, speed, c, from, target, shared,
                 )
             })
             .unwrap_or_else(Route::empty),
@@ -137,7 +165,8 @@ pub fn find_walk_scratch(
         way_id,
         drop_id,
         rechecked,
-        habitual,
+        // A way starts and ends on land.
+        habitual: habitual && nav.wade[first] == LAND,
         from,
         target,
     };
@@ -148,9 +177,8 @@ pub fn find_walk_scratch(
 
     let mut drop_id = None;
     let mut rechecked = false;
-    if habitual && way_to(ways, first, target).is_some() {
-        let way = way_to(ways, first, target).expect("checked");
-        let valid = way_valid(nav, knowledge, way);
+    if habitual && let Some(way) = way_to(ways, first, target) {
+        let valid = way_valid(nav, knowledge, wade, way);
         rechecked = valid
             && (minute.0 - way.planned_minute.0) >= config.way_recheck_minutes.0
             && way.revision != knowledge.revision;
@@ -174,23 +202,76 @@ pub fn find_walk_scratch(
         }
     }
 
-    let planned = plan_corridor_scratch(nav, knowledge, first, last, from, target, kcache, shared)?;
-    let plan = match planned.plan {
-        PlanKind::Straight => WalkPlan::Straight,
-        PlanKind::Steered => WalkPlan::Steered,
+    let components = known_components_ref(nav, knowledge, wade, kcache);
+    let label = components.component_of(first);
+    if label < 0 || label != components.component_of(last) {
+        return None;
+    }
+    let planned = |corridor: Vec<usize>, plan: WalkPlan, shared: &mut SharedNavScratch| {
+        make(Some(corridor), plan, None, drop_id, rechecked, shared)
     };
-    Some(make(
-        Some(planned.corridor),
-        plan,
-        None,
-        drop_id,
-        rechecked,
-        shared,
-    ))
+    let straight = line_corridor(&nav.mesh, first, last, from, target, |t| {
+        nav.wade[t] <= wade && knows(knowledge, t)
+    });
+    let mut wet = None;
+    if let Some(corridor) = straight {
+        let walk = planned(corridor, WalkPlan::Straight, shared);
+        if barely_wet(nav, config, &walk.route, speed) {
+            return Some(walk);
+        }
+        wet = Some(walk);
+    }
+    // Children who stay out of the water know only the ways round.
+    if wade == LAND {
+        return dry_corridor_scratch(nav, knowledge, first, last, from, target, kcache, shared)
+            .map(|corridor| planned(corridor, WalkPlan::Steered, shared));
+    }
+    let quickest = kcache
+        .found_ways
+        .corridor(
+            nav,
+            config,
+            knowledge,
+            wade,
+            first,
+            last,
+            from,
+            target,
+            &mut shared.search_buffers,
+        )
+        .map(|corridor| planned(corridor, WalkPlan::Steered, shared));
+    let costs =
+        |walk: &WalkFound| walk.route.time_units + shunning(nav, config, &walk.route, speed);
+    match (wet, quickest) {
+        (Some(wet), Some(other)) if costs(&other) < costs(&wet) => Some(other),
+        (wet, other) => wet.or(other),
+    }
+}
+
+/// Time that someone walks further to stay out of the water on `route`.
+fn shunning(nav: &NavMap, config: &ValleyConfig, route: &Route, speed: i32) -> i64 {
+    let further = Cm(shuns_cm(nav, route) as i32);
+    segment_time_units(config, further, 0, false, GRASS, speed)
+}
+
+/// True when the water on a walk costs no more than a twentieth of its time, so no other way could
+/// be clearly better.
+fn barely_wet(nav: &NavMap, config: &ValleyConfig, route: &Route, speed: i32) -> bool {
+    let grass = i64::from(terrain_percent_of(config, GRASS));
+    let lost: i64 = route
+        .segments
+        .iter()
+        .filter(|s| s.ground == SHALLOWS || s.ground == DEEPER)
+        .map(|s| {
+            let percent = i64::from(terrain_percent_of(config, s.ground));
+            s.time_units * (percent - grass).max(0) / percent
+        })
+        .sum();
+    (lost + shunning(nav, config, route, speed)) * 20 <= route.time_units
 }
 
 /// Finds a route corridor to `target`, reusing a remembered habitual way unless invalid or due
-/// for recheck, else planning straight or steered over known ground.
+/// for recheck, else taking the quickest of the ways straight, round on land, and by a ford.
 #[allow(clippy::too_many_arguments)]
 pub fn find_walk(
     nav: &NavMap,
@@ -288,6 +369,7 @@ pub fn way_violations(
     nav: &NavMap,
     config: &ValleyConfig,
     knowledge: &Knowledge,
+    wade: u8,
     ways: &[Way],
     straight_way_id: Option<u64>,
 ) -> Vec<String> {
@@ -314,8 +396,11 @@ pub fn way_violations(
         }
         let mut seen = BTreeSet::new();
         for (i, &t) in way.corridor.iter().enumerate() {
-            if t >= mesh.triangles || mesh.area[t] != GROUND_AREA || !knows(knowledge, t) {
-                errors.push(format!("way {} crosses unknown or wet ground", way.id));
+            if t >= mesh.triangles || nav.wade[t] > wade || !knows(knowledge, t) {
+                errors.push(format!(
+                    "way {} crosses unknown ground or deep water",
+                    way.id
+                ));
                 break;
             }
             if !seen.insert(t) {
@@ -331,7 +416,7 @@ pub fn way_violations(
         }
         if straight_way_id == Some(way.id) {
             let expected = line_corridor(mesh, first, last, way.a, way.b, |t| {
-                mesh.area[t] == GROUND_AREA && knows(knowledge, t)
+                nav.wade[t] <= wade && knows(knowledge, t)
             });
             if expected.as_deref() != Some(way.corridor.as_slice()) {
                 errors.push(format!("way {} is not the line between its ends", way.id));
@@ -346,11 +431,10 @@ mod tests {
     use super::*;
     use crate::nature::{BodyDraw, Personality, Sex, derive_nature};
     use crate::routes::{
-        build_nav, corridor_route, piece_chain, piece_of, plan_corridor, route_triangle,
+        PlanKind, build_nav, corridor_route, piece_chain, piece_of, plan_corridor, route_triangle,
         triangle_point,
     };
     use crate::terrain::generate_terrain;
-    use crate::units::Cm;
 
     const HOME: PointCm = PointCm::new(Cm(1_000), Cm(30_000));
     const THICKET: PointCm = PointCm::new(Cm(61_000), Cm(30_000));
@@ -711,6 +795,7 @@ mod tests {
                 &fx.nav,
                 &fx.config,
                 &fx.knowledge,
+                LAND,
                 &fx.ways.ways,
                 Some(fx.ways.ways[0].id)
             ),
@@ -720,16 +805,16 @@ mod tests {
         // Unknown triangle
         let mut bad_know = fx.knowledge.clone();
         bad_know.forget_triangle(fx.ways.ways[0].corridor[1]);
-        let errs = way_violations(&fx.nav, &fx.config, &bad_know, &fx.ways.ways, None);
+        let errs = way_violations(&fx.nav, &fx.config, &bad_know, LAND, &fx.ways.ways, None);
         assert!(
             errs.iter()
-                .any(|e| e.contains("crosses unknown or wet ground"))
+                .any(|e| e.contains("crosses unknown ground or deep water"))
         );
 
         // Gap
         let mut gapped = fx.ways.ways[0].clone();
         gapped.corridor.remove(1);
-        let errs = way_violations(&fx.nav, &fx.config, &fx.knowledge, &[gapped], None);
+        let errs = way_violations(&fx.nav, &fx.config, &fx.knowledge, LAND, &[gapped], None);
         assert!(
             errs.iter()
                 .any(|e| e.contains("has a gap") || e.contains("does not hold its ends"))
@@ -738,7 +823,14 @@ mod tests {
         // Too many ways
         let mut tight_cfg = fx.config.clone();
         tight_cfg.ways_remembered = 0;
-        let errs = way_violations(&fx.nav, &tight_cfg, &fx.knowledge, &fx.ways.ways, None);
+        let errs = way_violations(
+            &fx.nav,
+            &tight_cfg,
+            &fx.knowledge,
+            LAND,
+            &fx.ways.ways,
+            None,
+        );
         assert!(errs.iter().any(|e| e.contains("too many ways")));
 
         // Duplicate triangle and off straight line
@@ -748,7 +840,14 @@ mod tests {
         dup.corridor.insert(2, c0);
         dup.corridor.insert(3, c1);
         let dup_id = dup.id;
-        let errs = way_violations(&fx.nav, &fx.config, &fx.knowledge, &[dup], Some(dup_id));
+        let errs = way_violations(
+            &fx.nav,
+            &fx.config,
+            &fx.knowledge,
+            LAND,
+            &[dup],
+            Some(dup_id),
+        );
         assert!(errs.iter().any(|e| e.contains("holds a triangle twice")));
         assert!(
             errs.iter()

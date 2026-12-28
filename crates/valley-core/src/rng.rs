@@ -19,6 +19,32 @@ const AGE_STREAM_SALT: u32 = 0x4147_4553;
 const CONCEIVE_STREAM_SALT: u32 = 0x434f_4e43;
 const BIRTH_STREAM_SALT: u32 = 0x4249_5254;
 const FATE_STREAM_SALT: u32 = 0x4641_5445;
+const HARE_LAND_STREAM_SALT: u32 = 0x4841_4c41;
+const HARES_STREAM_SALT: u32 = 0x4841_5245;
+const DEER_LAND_STREAM_SALT: u32 = 0x4445_4c41;
+const DEER_STREAM_SALT: u32 = 0x4445_4552;
+const TRAPS_STREAM_SALT: u32 = 0x5452_4150;
+const SETS_STREAM_SALT: u32 = 0x5345_5453;
+const TRAP_IDEA_STREAM_SALT: u32 = 0x5452_4944;
+const FISH_STREAM_SALT: u32 = 0x4649_5348;
+const FISH_SIZE_STREAM_SALT: u32 = 0x4653_495a;
+const IDEA_STREAM_SALT: u32 = 0x4944_4541;
+const LESSON_STREAM_SALT: u32 = 0x4c45_5353;
+const EVENING_STREAM_SALT: u32 = 0x4556_454e;
+const TALK_STREAM_SALT: u32 = 0x5441_4c4b;
+const SWIM_STREAM_SALT: u32 = 0x5357_494d;
+const SHELTER_SEEN_STREAM_SALT: u32 = 0x5348_4944;
+const SHOT_STREAM_SALT: u32 = 0x5348_4f54;
+const WOUND_STREAM_SALT: u32 = 0x574f_554e;
+const STALK_STREAM_SALT: u32 = 0x5354_414c;
+const TRAIL_STREAM_SALT: u32 = 0x5452_4c53;
+const BREAKS_STREAM_SALT: u32 = 0x4252_4b53;
+const WILD_PLANTS_STREAM_SALT: u32 = 0x5749_4c44;
+const BRACKEN_STREAM_SALT: u32 = 0x4252_414b;
+const POISON_STREAM_SALT: u32 = 0x504f_4953;
+const DUCKS_STREAM_SALT: u32 = 0x4455_434b;
+const WEATHER_STREAM_SALT: u32 = 0x5754_4852;
+const OUTSIDE_STREAM_SALT: u32 = 0x4f55_5453;
 
 /// Normalizes a 32-bit seed so the linear xorshift32 state is never zero.
 #[inline]
@@ -106,18 +132,144 @@ pub fn seeded_shuffle<T>(values: &mut [T], state: u32) -> u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StreamKind {
     Layout,
-    Start { forager_id: u32 },
+    Start {
+        forager_id: u32,
+    },
     Body,
     Traits,
-    Axe { minute: Minute, forager_id: u32 },
+    Axe {
+        minute: Minute,
+        forager_id: u32,
+    },
     Talent,
-    Invent { minute: Minute, forager_id: u32 },
-    Attempt { minute: Minute, forager_id: u32 },
-    Harvest { year: u32 },
+    Invent {
+        minute: Minute,
+        forager_id: u32,
+    },
+    Attempt {
+        minute: Minute,
+        forager_id: u32,
+    },
+    Harvest {
+        year: u32,
+    },
     Age,
-    Conceive { day: u32 },
-    Birth { mother_id: u32, day: u32 },
-    Fate { day: u32 },
+    Conceive {
+        day: u32,
+    },
+    Birth {
+        mother_id: u32,
+        day: u32,
+    },
+    Fate {
+        day: u32,
+    },
+    HareLand,
+    Hares {
+        day: u32,
+    },
+    DeerLand,
+    Deer {
+        day: u32,
+    },
+    Traps {
+        minute: Minute,
+    },
+    /// What gets into the baskets, nets and nooses in the water.
+    Sets {
+        minute: Minute,
+    },
+    TrapIdea {
+        minute: Minute,
+        forager_id: u32,
+    },
+    Fish {
+        minute: Minute,
+        forager_id: u32,
+    },
+    FishSize {
+        minute: Minute,
+        forager_id: u32,
+    },
+    /// Whether a skill occurs to someone.
+    Idea {
+        minute: Minute,
+        forager_id: u32,
+        skill: u32,
+    },
+    /// What one person picks up from another.
+    Lesson {
+        minute: Minute,
+        pupil_id: u32,
+        teacher_id: u32,
+    },
+    /// How much someone feels like company on one evening.
+    Evening {
+        day: u32,
+        forager_id: u32,
+    },
+    /// How much someone feels like a swim on one day.
+    Swim {
+        day: u32,
+        forager_id: u32,
+    },
+    /// What someone at a fire would tell, how keen they are to and how long it would take.
+    Talk {
+        minute: Minute,
+        forager_id: u32,
+    },
+    /// Whether someone who passes a shelter sees how it is made.
+    ShelterSeen {
+        minute: Minute,
+        forager_id: u32,
+    },
+    /// `cs` is the hundredth of a second of the run.
+    Shot {
+        cs: i64,
+        forager_id: u32,
+    },
+    /// Whether a spear or arrow breaks where it comes down.
+    Breaks {
+        cs: i64,
+        forager_id: u32,
+    },
+    /// What a hit does to the deer.
+    Wound {
+        cs: i64,
+        deer: u32,
+    },
+    /// Whether deer notice somebody who creeps or keeps still.
+    Stalk {
+        minute: Minute,
+        forager_id: u32,
+    },
+    /// Whether somebody finds the next blood or track of a deer.
+    Trail {
+        minute: Minute,
+        forager_id: u32,
+    },
+    /// What happens among the ducks in a night. Day 0 is also for those there at the start.
+    Ducks {
+        day: u32,
+    },
+    /// Which animals cross the edges of the valley. Day 0 is also for those outside at the start.
+    Outside {
+        day: u32,
+    },
+    /// Whether the mushrooms somebody ate will kill them.
+    Poison {
+        minute: Minute,
+        forager_id: u32,
+    },
+    /// Where the plants of `wild_foods.rs` stand.
+    WildPlants,
+    /// Where bracken stands.
+    Bracken,
+    /// One knot of one of the waves the weather is made of.
+    Weather {
+        layer: u32,
+        knot: u32,
+    },
 }
 
 #[inline]
@@ -160,6 +312,89 @@ pub const fn derive_stream_seed(root_seed: u32, kind: StreamKind) -> u32 {
         }
         StreamKind::Fate { day } => {
             mix_seed(root ^ FATE_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
+        }
+        StreamKind::HareLand => mix_seed(root ^ HARE_LAND_STREAM_SALT),
+        StreamKind::Hares { day } => {
+            mix_seed(root ^ HARES_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
+        }
+        StreamKind::DeerLand => mix_seed(root ^ DEER_LAND_STREAM_SALT),
+        StreamKind::Deer { day } => {
+            mix_seed(root ^ DEER_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
+        }
+        StreamKind::Traps { minute } => {
+            mix_seed(root ^ TRAPS_STREAM_SALT ^ mix_seed(minute_person_tag(minute, 0)))
+        }
+        StreamKind::Sets { minute } => {
+            mix_seed(root ^ SETS_STREAM_SALT ^ mix_seed(minute_person_tag(minute, 0)))
+        }
+        StreamKind::TrapIdea { minute, forager_id } => {
+            mix_seed(root ^ TRAP_IDEA_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::Fish { minute, forager_id } => {
+            mix_seed(root ^ FISH_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::FishSize { minute, forager_id } => {
+            mix_seed(root ^ FISH_SIZE_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::Idea {
+            minute,
+            forager_id,
+            skill,
+        } => {
+            let who = mix_seed(minute_person_tag(minute, forager_id));
+            mix_seed(root ^ IDEA_STREAM_SALT ^ mix_seed(who ^ skill.wrapping_add(1)))
+        }
+        StreamKind::Lesson {
+            minute,
+            pupil_id,
+            teacher_id,
+        } => {
+            let who = mix_seed(minute_person_tag(minute, pupil_id));
+            mix_seed(root ^ LESSON_STREAM_SALT ^ mix_seed(who ^ teacher_id.wrapping_add(1)))
+        }
+        StreamKind::Evening { day, forager_id } => {
+            let inner = mix_seed(mix_seed(day.wrapping_add(1)) ^ forager_id.wrapping_add(1));
+            mix_seed(root ^ EVENING_STREAM_SALT ^ inner)
+        }
+        StreamKind::Swim { day, forager_id } => {
+            let inner = mix_seed(mix_seed(day.wrapping_add(1)) ^ forager_id.wrapping_add(1));
+            mix_seed(root ^ SWIM_STREAM_SALT ^ inner)
+        }
+        StreamKind::Talk { minute, forager_id } => {
+            mix_seed(root ^ TALK_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::ShelterSeen { minute, forager_id } => {
+            let tag = mix_seed(minute_person_tag(minute, forager_id));
+            mix_seed(root ^ SHELTER_SEEN_STREAM_SALT ^ tag)
+        }
+        StreamKind::Shot { cs, forager_id } => {
+            mix_seed(root ^ SHOT_STREAM_SALT ^ mix_seed(minute_person_tag(Minute(cs), forager_id)))
+        }
+        StreamKind::Breaks { cs, forager_id } => mix_seed(
+            root ^ BREAKS_STREAM_SALT ^ mix_seed(minute_person_tag(Minute(cs), forager_id)),
+        ),
+        StreamKind::Wound { cs, deer } => {
+            mix_seed(root ^ WOUND_STREAM_SALT ^ mix_seed(minute_person_tag(Minute(cs), deer)))
+        }
+        StreamKind::Stalk { minute, forager_id } => {
+            mix_seed(root ^ STALK_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::Trail { minute, forager_id } => {
+            mix_seed(root ^ TRAIL_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::Ducks { day } => {
+            mix_seed(root ^ DUCKS_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
+        }
+        StreamKind::Outside { day } => {
+            mix_seed(root ^ OUTSIDE_STREAM_SALT ^ mix_seed(day.wrapping_add(1)))
+        }
+        StreamKind::Poison { minute, forager_id } => {
+            mix_seed(root ^ POISON_STREAM_SALT ^ mix_seed(minute_person_tag(minute, forager_id)))
+        }
+        StreamKind::WildPlants => mix_seed(root ^ WILD_PLANTS_STREAM_SALT),
+        StreamKind::Bracken => mix_seed(root ^ BRACKEN_STREAM_SALT),
+        StreamKind::Weather { layer, knot } => {
+            mix_seed(root ^ WEATHER_STREAM_SALT ^ mix_seed(mix_seed(knot) ^ layer.wrapping_add(1)))
         }
     };
     normalize_seed(mixed)
@@ -415,6 +650,41 @@ mod tests {
                     forager_id: 0,
                 },
                 StreamKind::Attempt {
+                    minute: Minute(0),
+                    forager_id: 0,
+                },
+                StreamKind::Fish {
+                    minute: Minute(0),
+                    forager_id: 0,
+                },
+                StreamKind::FishSize {
+                    minute: Minute(0),
+                    forager_id: 0,
+                },
+                StreamKind::Idea {
+                    minute: Minute(0),
+                    forager_id: 0,
+                    skill: 0,
+                },
+                StreamKind::Idea {
+                    minute: Minute(0),
+                    forager_id: 0,
+                    skill: 1,
+                },
+                StreamKind::Lesson {
+                    minute: Minute(0),
+                    pupil_id: 0,
+                    teacher_id: 0,
+                },
+                StreamKind::Evening {
+                    day: 0,
+                    forager_id: 0,
+                },
+                StreamKind::Swim {
+                    day: 0,
+                    forager_id: 0,
+                },
+                StreamKind::Talk {
                     minute: Minute(0),
                     forager_id: 0,
                 },

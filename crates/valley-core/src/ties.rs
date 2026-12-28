@@ -7,10 +7,11 @@ use crate::body::{BodyRoute, energy_at, energy_at_map};
 use crate::calendar::day_of;
 use crate::config::ValleyConfig;
 use crate::food::{
-    EatenTotals, FoodLot, add_lots, carried_kcal, count_eaten, eat_carried, take_oldest,
+    EatenTotals, FoodLot, add_lots, carried_kcal, count_eaten, eat_carried, ready_kcal, take_oldest,
 };
 use crate::growth::age_milli;
 use crate::nature::Sex;
+use crate::stores::take_from_store;
 use crate::tasks::{TaskKind, TaskRecord};
 use crate::trade::{night_wood, wood_matters};
 use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, PerMille, PointCm};
@@ -24,9 +25,12 @@ pub struct Tie {
     pub familiarity: i64,
     pub credit: i64,
     pub grievance: i64,
+    /// Food in kcal that they have seen the other bring home.
+    pub seen: i64,
     pub familiarity_remainder: i64,
     pub credit_remainder: i64,
     pub grievance_remainder: i64,
+    pub seen_remainder: i64,
     pub counted_minute: Option<Minute>,
     pub asked_day: Option<i64>,
 }
@@ -36,9 +40,11 @@ pub const NO_TIE: Tie = Tie {
     familiarity: 0,
     credit: 0,
     grievance: 0,
+    seen: 0,
     familiarity_remainder: 0,
     credit_remainder: 0,
     grievance_remainder: 0,
+    seen_remainder: 0,
     counted_minute: None,
     asked_day: None,
 };
@@ -75,6 +81,8 @@ pub struct GiftEvent {
     pub giver_credit: i64,
     pub receiver_credit: i64,
     pub kin_per_mille: i32,
+    /// Given before anybody asked.
+    pub offered: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +115,8 @@ pub struct PairedEvent {
 pub struct AskResult {
     pub events: Vec<TieEvent>,
     pub ate_kcal: i64,
+    /// What they ate of it there and then.
+    pub ate: Vec<FoodLot>,
 }
 
 /// Per-day gift and refusal counters mutated by [`give`].
@@ -152,12 +162,37 @@ pub struct TiePerson {
     pub reserve_max_kcal: Kcal,
     pub satiation_kcal: Kcal,
     pub carried: Vec<FoodLot>,
+    pub store: Vec<FoodLot>,
+    /// Stored food they could hand over where they stand: zero away from their hearth.
+    pub store_spare_kcal: i64,
+    /// The most stored food they would ask one person for; zero unless hunger drives them to ask.
+    pub store_ask_kcal: i64,
+    /// Whether they are desperate enough to ask people they hardly know.
+    pub asks_strangers: bool,
+    /// Whether the asker is a child they feed, who is never refused and owes nothing.
+    pub feeds_asker: bool,
+    /// Whether that child is hungrier than they are, so that they keep nothing back.
+    pub asker_first: bool,
+    /// What they make of what they were told of the asker, in minutes of acquaintance, and what the
+    /// asker makes of what they were told of them.
+    pub regards_asker: i64,
+    pub regarded_by_asker: i64,
     pub wood: Kg,
     pub wood_stock_target: Kg,
     pub forage_rate: i32,
     pub wood_rate: i32,
     pub give_goodwill_per_mille: PerMille,
     pub ties: TieMap,
+}
+
+impl TiePerson {
+    /// Their `tie` with the asker, with what others say of the asker counted in.
+    fn as_told(&self, tie: Tie) -> Tie {
+        Tie {
+            familiarity: tie.familiarity + self.regards_asker,
+            ..tie
+        }
+    }
 }
 
 #[inline]
@@ -321,11 +356,14 @@ fn spare_of_ctx(
 ) -> i64 {
     match good {
         GiftGood::Wood => (i64::from(giver.wood.0) - i64::from(giver.wood_stock_target.0)).max(0),
+        GiftGood::Food if giver.asker_first => ready_kcal(&giver.carried),
         GiftGood::Food => {
             let need_self = (i64::from(giver.satiation_kcal.0)
                 - energy_now(giver, minute, routes, routes_map))
             .max(0);
-            (carried_kcal(&giver.carried) - need_self).max(0)
+            (carried_kcal(&giver.carried) - need_self)
+                .min(ready_kcal(&giver.carried))
+                .max(0)
         }
     }
 }
@@ -352,14 +390,26 @@ pub fn needs(
 ) -> bool {
     match good {
         GiftGood::Food => {
-            asker.hungry
-                && carried_kcal(&asker.carried) == 0
-                && age_milli(config, asker.birth_minute, minute) >= config.solid_food_milli_years
+            asker.hungry && needs_food(config, &asker.carried, asker.birth_minute, minute)
         }
-        GiftGood::Wood => {
-            wood_matters(config) && asker.wood.0 < night_wood(config).0 && !lives_with_parent
-        }
+        GiftGood::Wood => needs_wood(config, asker.wood, lives_with_parent),
     }
+}
+
+/// Whether someone hungry has nothing on them to eat and is old enough for solid food.
+pub(crate) fn needs_food(
+    config: &ValleyConfig,
+    carried: &[FoodLot],
+    birth_minute: Minute,
+    minute: Minute,
+) -> bool {
+    carried_kcal(carried) == 0
+        && age_milli(config, birth_minute, minute) >= config.solid_food_milli_years
+}
+
+/// Whether someone who keeps their own fire has less than a night's wood.
+pub(crate) const fn needs_wood(config: &ValleyConfig, wood: Kg, lives_with_parent: bool) -> bool {
+    wood_matters(config) && wood.0 < night_wood(config).0 && !lives_with_parent
 }
 
 /// Shared read/write context passed into [`give`] and [`ask`].
@@ -385,8 +435,18 @@ pub fn give(
     let giver_id = people[giver_idx].id;
     let asker_id = people[asker_idx].id;
     let tie = tie_of(&people[giver_idx].ties, asker_id);
-    let amount = spare_of_ctx(&people[giver_idx], good, minute, ctx.routes, ctx.routes_map)
-        .min(lack_of(&people[asker_idx], good));
+    let lack = lack_of(&people[asker_idx], good);
+    let in_hand =
+        spare_of_ctx(&people[giver_idx], good, minute, ctx.routes, ctx.routes_map).min(lack);
+    let from_store = match good {
+        GiftGood::Food => people[giver_idx]
+            .store_spare_kcal
+            .min(people[asker_idx].store_ask_kcal)
+            .min(lack - in_hand)
+            .max(0),
+        GiftGood::Wood => 0,
+    };
+    let amount = in_hand + from_store;
 
     let refuse =
         |people: &mut [TiePerson], day_totals: &mut TieDayTotals, reason: RefusalReason| {
@@ -422,20 +482,28 @@ pub fn give(
     if amount < 1 {
         return refuse(people, ctx.day_totals, RefusalReason::Spare);
     }
-    if !goodwill_covers(
-        config,
-        people[giver_idx].give_goodwill_per_mille,
-        tie,
-        kin_per_mille,
-    ) {
+    let feeds = people[giver_idx].feeds_asker && good == GiftGood::Food;
+    if !feeds
+        && !goodwill_covers(
+            config,
+            people[giver_idx].give_goodwill_per_mille,
+            people[giver_idx].as_told(tie),
+            kin_per_mille,
+        )
+    {
         return refuse(people, ctx.day_totals, RefusalReason::Goodwill);
     }
 
     match good {
         GiftGood::Food => {
-            let moved = take_oldest(&people[giver_idx].carried, amount);
+            let moved = take_oldest(&people[giver_idx].carried, in_hand);
             people[giver_idx].carried = moved.rest;
             people[asker_idx].carried = add_lots(&people[asker_idx].carried, &moved.taken);
+            if from_store > 0 {
+                let stored = take_from_store(&mut people[giver_idx].store, from_store);
+                people[giver_idx].store_spare_kcal -= stored.kcal;
+                people[asker_idx].carried = add_lots(&people[asker_idx].carried, &stored.lots);
+            }
             ctx.day_totals.gift_kcal_given_by_id[giver_id] += amount;
             ctx.day_totals.gift_kcal_received_by_id[asker_id] += amount;
         }
@@ -447,18 +515,15 @@ pub fn give(
         }
     }
 
-    let giver_credit = gift_minutes(
-        people[giver_idx].forage_rate,
-        people[giver_idx].wood_rate,
-        good,
-        amount,
-    );
-    let receiver_credit = -gift_minutes(
-        people[asker_idx].forage_rate,
-        people[asker_idx].wood_rate,
-        good,
-        amount,
-    );
+    let credit_of = |person: &TiePerson| {
+        if feeds {
+            0
+        } else {
+            gift_minutes(person.forage_rate, person.wood_rate, good, amount)
+        }
+    };
+    let giver_credit = credit_of(&people[giver_idx]);
+    let receiver_credit = -credit_of(&people[asker_idx]);
     put_tie(
         &mut people[giver_idx].ties,
         cap,
@@ -487,7 +552,39 @@ pub fn give(
         giver_credit,
         receiver_credit,
         kin_per_mille,
+        offered: false,
     })
+}
+
+/// Goodwill it takes to offer food unasked, against giving it when asked.
+const OFFER_GOODWILL: i32 = 2;
+
+/// The first of `pair` offers the second, who is hungry, food they can spare.
+pub fn offer(
+    ctx: &mut TieContext<'_>,
+    pair: &mut [TiePerson],
+    minute: Minute,
+    kin_per_mille: i32,
+) -> Option<GiftEvent> {
+    let (giver, guest) = (&pair[0], &pair[1]);
+    let tie = tie_of(&giver.ties, guest.id);
+    let known = tie.familiarity > 0 || kin_per_mille > 0;
+    let goodwill = PerMille(giver.give_goodwill_per_mille.0 / OFFER_GOODWILL);
+    let spare = spare_of_ctx(giver, GiftGood::Food, minute, ctx.routes, ctx.routes_map);
+    if !known
+        || spare < 1
+        || lack_of(guest, GiftGood::Food) < 1
+        || !goodwill_covers(ctx.config, goodwill, giver.as_told(tie), kin_per_mille)
+    {
+        return None;
+    }
+    match give(ctx, pair, 0, 1, GiftGood::Food, minute, kin_per_mille) {
+        TieEvent::Gift(gift) => Some(GiftEvent {
+            offered: true,
+            ..gift
+        }),
+        _ => None,
+    }
 }
 
 /// Waking person `asker_idx` asks nearby known people (kin/partners first, then strongest net tie)
@@ -518,12 +615,19 @@ pub fn ask(
                 let other = &people[other_idx];
                 let held = tie_of(&people[asker_idx].ties, other_id);
                 let has_good = match good {
-                    GiftGood::Food => carried_kcal(&other.carried) > 0,
+                    GiftGood::Food => {
+                        ready_kcal(&other.carried) > 0
+                            || (people[asker_idx].store_ask_kcal > 0 && other.store_spare_kcal > 0)
+                    }
                     GiftGood::Wood => other.wood.0 > 0,
                 };
+                let feeds = other.feeds_asker && good == GiftGood::Food;
                 if other.alive
-                    && (held.familiarity > 0 || closeness_of(asker_id, other_id) > 0)
-                    && held.asked_day != Some(today)
+                    && (feeds
+                        || held.familiarity > 0
+                        || closeness_of(asker_id, other_id) > 0
+                        || (good == GiftGood::Food && people[asker_idx].asks_strangers))
+                    && (feeds || held.asked_day != Some(today))
                     && has_good
                 {
                     Some((other_id, other_idx))
@@ -532,12 +636,19 @@ pub fn ask(
                 }
             })
             .collect();
-        asked.sort_by(|&(id_a, _), &(id_b, _)| {
+        asked.sort_by(|&(id_a, idx_a), &(id_b, idx_b)| {
             let x = tie_of(&people[asker_idx].ties, id_a);
             let y = tie_of(&people[asker_idx].ties, id_b);
-            closeness_of(asker_id, id_b)
-                .cmp(&closeness_of(asker_id, id_a))
-                .then_with(|| (y.familiarity - y.grievance).cmp(&(x.familiarity - x.grievance)))
+            people[idx_b]
+                .feeds_asker
+                .cmp(&people[idx_a].feeds_asker)
+                .then_with(|| closeness_of(asker_id, id_b).cmp(&closeness_of(asker_id, id_a)))
+                .then_with(|| {
+                    let thinks = |tie: Tie, of: &TiePerson| {
+                        tie.familiarity + of.regarded_by_asker - tie.grievance
+                    };
+                    thinks(y, &people[idx_b]).cmp(&thinks(x, &people[idx_a]))
+                })
                 .then_with(|| id_a.cmp(&id_b))
         });
 
@@ -569,6 +680,7 @@ pub fn ask(
         return AskResult {
             events,
             ate_kcal: 0,
+            ate: Vec::new(),
         };
     }
     let room = i64::from(people[asker_idx].reserve_max_kcal.0)
@@ -580,6 +692,7 @@ pub fn ask(
     AskResult {
         events,
         ate_kcal: eaten.taken_kcal,
+        ate: eaten.taken,
     }
 }
 
@@ -669,14 +782,15 @@ pub fn fade_value(value: i64, remainder: i64, per_million: i64) -> (i64, i64) {
     (value - value.signum() * whole, rem)
 }
 
-/// Fades all ties in `ties` by one day; removes entries whose familiarity, credit, and grievance reach 0.
+/// Fades all ties in `ties` by one day; removes entries in which nothing is left.
 pub fn fade_map(ties: &mut TieMap, per_million: i64) {
     let mut dropped = Vec::new();
     for (&id, tie) in ties.iter_mut() {
         let (fam, fam_r) = fade_value(tie.familiarity, tie.familiarity_remainder, per_million);
         let (cred, cred_r) = fade_value(tie.credit, tie.credit_remainder, per_million);
         let (griev, griev_r) = fade_value(tie.grievance, tie.grievance_remainder, per_million);
-        if fam == 0 && cred == 0 && griev == 0 {
+        let (seen, seen_r) = fade_value(tie.seen, tie.seen_remainder, per_million);
+        if fam == 0 && cred == 0 && griev == 0 && seen == 0 {
             dropped.push(id);
         } else {
             tie.familiarity = fam;
@@ -685,6 +799,8 @@ pub fn fade_map(ties: &mut TieMap, per_million: i64) {
             tie.credit_remainder = cred_r;
             tie.grievance = griev;
             tie.grievance_remainder = griev_r;
+            tie.seen = seen;
+            tie.seen_remainder = seen_r;
         }
     }
     for id in dropped {
@@ -732,7 +848,10 @@ pub fn tie_violations(config: &ValleyConfig, people: &[TiePerson], minute: Minut
             {
                 errors.push(format!("person {}: an impossible tie", p.id));
             }
+            // The dead forget nothing more, while the living go on forgetting them.
             if let Some(other) = people.iter().find(|o| o.id == other_id)
+                && p.alive
+                && other.alive
                 && let Some(&theirs) = other.ties.get(&p.id)
                 && theirs.familiarity_remainder == tie.familiarity_remainder
                 && (theirs.familiarity != tie.familiarity
@@ -751,7 +870,7 @@ pub fn tie_violations(config: &ValleyConfig, people: &[TiePerson], minute: Minut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::FoodKind;
+    use crate::food::{FoodByKind, FoodKind};
     use crate::nature::{BodyDraw, Personality, derive_nature};
     use crate::tasks::{ActionReason, StartTaskParams, TaskActor, Warmth, start_task};
     use crate::units::{Cm, Ml};
@@ -782,10 +901,12 @@ mod tests {
             water_time_remainder: 0,
             carried_wood: Kg::ZERO,
             trip_wood: Kg::ZERO,
-            berries_kcal: Kcal::ZERO,
-            nuts_kcal: Kcal::ZERO,
-            fish_kcal: Kcal::ZERO,
+            food: FoodByKind::default(),
             log: 0,
+            stones: 0,
+            bark: Cm(0),
+            leaves: Kg::ZERO,
+            water: crate::units::Ml(0),
             child_kg: Kg::ZERO,
         };
         start_task(
@@ -818,6 +939,14 @@ mod tests {
             reserve_max_kcal: Kcal(70_000),
             satiation_kcal: Kcal(68_000),
             carried: Vec::new(),
+            store: Vec::new(),
+            store_spare_kcal: 0,
+            store_ask_kcal: 0,
+            asks_strangers: false,
+            feeds_asker: false,
+            asker_first: false,
+            regards_asker: 0,
+            regarded_by_asker: 0,
             wood: Kg::ZERO,
             wood_stock_target: Kg(24),
             forage_rate: 1_200,
@@ -854,6 +983,60 @@ mod tests {
         let mut walk_task = again.clone();
         walk_task.kind = TaskKind::Walk;
         assert!(count_together(&c, &mut people, 0, Some(&walk_task), &[1], Minute(640)).is_empty());
+    }
+
+    #[test]
+    fn only_the_living_must_agree_on_their_time_together() {
+        let c = ValleyConfig::flat_land();
+        let mut people = vec![person(0, Sex::Female), person(1, Sex::Male)];
+        for (id, familiarity) in [(0, 58_476), (1, 104_604)] {
+            let tie = Tie {
+                familiarity,
+                familiarity_remainder: 92_408,
+                ..NO_TIE
+            };
+            know(&mut people, id, 1 - id, tie);
+        }
+        assert_eq!(tie_violations(&c, &people, Minute(600)).len(), 2);
+        people[1].alive = false;
+        assert_eq!(tie_violations(&c, &people, Minute(600)), [""; 0]);
+    }
+
+    #[test]
+    fn what_others_say_counts_for_giving_to_someone_hardly_known() {
+        let config = ValleyConfig::flat_land();
+        let gives = |regards_asker: i64| {
+            let mut people = vec![person(0, Sex::Female), person(1, Sex::Male)];
+            people[0].hungry = true;
+            people[0].energy_kcal = Kcal(60_000);
+            people[1].carried = vec![FoodLot::new(FoodKind::Berries, Kcal(3_000), Minute(600))];
+            people[1].energy_kcal = Kcal(70_000);
+            people[1].task = Some(rest_task(&config, 600, 660, Kcal(70_000)));
+            people[1].regards_asker = regards_asker;
+            let little = Tie {
+                familiarity: 30,
+                ..NO_TIE
+            };
+            // They gave the asker something once already.
+            let owed = Tie {
+                credit: 100,
+                ..little
+            };
+            know(&mut people, 1, 0, owed);
+            know(&mut people, 0, 1, little);
+            let mut totals = TieDayTotals::new(2);
+            let mut ctx = TieContext {
+                config: &config,
+                day_totals: &mut totals,
+                routes: None,
+                routes_map: None,
+            };
+            let asked = ask(&mut ctx, &mut people, 0, &[1], Minute(600), false, |_, _| 0);
+            matches!(asked.events[0], TieEvent::Gift(_))
+        };
+        assert!(!gives(0));
+        assert!(gives(1_000));
+        assert!(!gives(-1_000));
     }
 
     #[test]
@@ -1174,5 +1357,34 @@ mod tests {
         assert!(errors.contains("a tie to an impossible person"));
         assert!(errors.contains("too many ties"));
         assert!(errors.contains("time together differs"));
+    }
+
+    #[test]
+    fn a_kind_person_offers_food_where_another_waits_to_be_asked() {
+        let c = ValleyConfig::flat_land();
+        let offered = |goodwill: i32| {
+            let mut pair = vec![person(0, Sex::Female), person(1, Sex::Male)];
+            pair[0].give_goodwill_per_mille = PerMille(goodwill);
+            pair[0].energy_kcal = pair[0].satiation_kcal;
+            pair[0].carried = vec![FoodLot::new(FoodKind::Berries, Kcal(3_000), Minute(0))];
+            pair[1].energy_kcal = Kcal(pair[1].satiation_kcal.0 - 2_000);
+            // They have already had a good deal from the giver.
+            let owing = Tie {
+                familiarity: 600,
+                credit: 600 * i64::from(c.trust_per_mille.0) * 3 / 4 / 1_000,
+                ..NO_TIE
+            };
+            know(&mut pair, 0, 1, owing);
+            let mut totals = TieDayTotals::new(2);
+            let mut ctx = TieContext {
+                config: &c,
+                day_totals: &mut totals,
+                routes: None,
+                routes_map: None,
+            };
+            offer(&mut ctx, &mut pair, Minute(600), 0).map(|gift| gift.amount)
+        };
+        assert_eq!(offered(1_000), None);
+        assert_eq!(offered(2_000), Some(2_000));
     }
 }

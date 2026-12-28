@@ -1,74 +1,48 @@
-//! World layout builder: site placement, plant tables, spatial indices, founder scattered/grouped
-//! starts, and founder birth minutes ported from `archive/ts-browser-life19:src/valley/layout.ts`.
+//! World layout builder: plant and stone positions, founder scattered/grouped starts, and founder
+//! birth minutes.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::config::ValleyConfig;
-use crate::geometry::{distance_sq_xy, ring_offset};
+use crate::geometry::{distance_sq, distance_sq_xy};
+use crate::lore::Skill;
 use crate::mesh::{
     ChunkLinks, GROUND_AREA, GroundMesh, MeshSettings, build_chunk_links, build_mesh,
-    circle_walkable, on_walkable_ground, walkable_triangle,
+    circle_walkable, footprint_slope_and_spread, on_walkable_ground, walkable_triangle,
 };
 use crate::nature::{NatureDraws, PersonNature, body_factor, draw_nature, personality_factor};
-use crate::places::{PlaceTable, SpatialIndex, build_places};
+use crate::places::{PATCH_CM, PlaceTable, TreeKind, group_places, patches_across};
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
+use crate::routes::bank_points;
 use crate::terrain::{DIRT, GRASS, STONE, Terrain, cell_of, generate_terrain};
 use crate::units::{Cm, MINUTES_PER_DAY, Minute, PointCm};
 
 /// Maximum consecutive failed draws before layout placement fails.
 pub const PLACEMENT_DRAWS: usize = 10_000;
 
-/// Bitmask of allowed ground surfaces for each site/plant category.
+/// Bitmask of ground surfaces plants and people settle on, and those loose stones lie on.
 pub const BUSH_GROUNDS: u8 = (1 << GRASS) | (1 << DIRT);
-pub const HAZEL_GROUNDS: u8 = (1 << GRASS) | (1 << DIRT);
-pub const TREE_GROUNDS: u8 = (1 << GRASS) | (1 << DIRT);
-pub const OUTCROP_GROUNDS: u8 = (1 << GRASS) | (1 << DIRT) | (1 << STONE);
+pub const STONE_GROUNDS: u8 = (1 << GRASS) | (1 << DIRT) | (1 << STONE);
 
-/// Columnar list of point entities tied to parent site indices.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Plants {
-    pub count: usize,
-    pub x: Vec<i32>,
-    pub y: Vec<i32>,
-    pub site: Vec<i32>,
-}
+/// Side of the cells that hold at most one plant each.
+const PLANT_CELL_CM: i32 = 500;
+/// Plants keep this far inside their cell, so two are never closer than twice this.
+const PLANT_INSET_CM: i32 = 100;
 
 /// Complete immutable geography, navigation mesh, places, plants, and starting hearths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValleyLayout {
-    pub places: PlaceTable,
+    pub places: Arc<PlaceTable>,
     pub mesh: GroundMesh,
-    /// Ground class of each mesh triangle (with outcrops applied) at its centroid.
+    /// Ground class of each mesh triangle at its centroid.
     pub nav_ground: Vec<u8>,
     pub chunk_links: ChunkLinks,
-    pub place_index: SpatialIndex,
     pub camp: PointCm,
     pub terrain: Terrain,
-    /// Cell ground classes with outcrop stone applied.
+    /// Ground class of each terrain cell.
     pub ground: Vec<u8>,
-    pub site_points: Plants,
-    pub site_index: SpatialIndex,
-    pub food_chunks: SpatialIndex,
-    pub wood_chunks: SpatialIndex,
-    pub tree_chunks: SpatialIndex,
-    pub stone_chunks: SpatialIndex,
-    pub thickets: Vec<PointCm>,
-    pub hazel_thickets: Vec<PointCm>,
-    pub stands: Vec<PointCm>,
-    pub outcrops: Vec<PointCm>,
-    pub bushes: Plants,
-    pub hazels: Plants,
-    pub food_plants: Plants,
-    pub trees: Plants,
-    pub stones: Plants,
-    pub wood_plants: Plants,
     pub hearths: Vec<PointCm>,
-    pub bush_index: SpatialIndex,
-    pub hazel_index: SpatialIndex,
-    pub food_index: SpatialIndex,
-    pub tree_index: SpatialIndex,
-    pub wood_index: SpatialIndex,
-    pub stone_index: SpatialIndex,
 }
 
 /// Failure when terrain or layout entities cannot be placed.
@@ -126,7 +100,8 @@ pub fn draw_talents(config: &ValleyConfig) -> Vec<FounderTalent> {
         };
         let tranchet = draws.int(1_000) < config.founder_tranchet_per_mille.0;
         let ground = draws.int(1_000) < config.founder_ground_per_mille.0;
-        let known = 1u8 | if tranchet { 2 } else { 0 } | if ground { 4 } else { 0 };
+        let flaked = config.founder_skills.has(Skill::FlakedAxe);
+        let known = u8::from(flaked) | if tranchet { 2 } else { 0 } | if ground { 4 } else { 0 };
         out.push(FounderTalent { talents, known });
     }
     out
@@ -225,79 +200,6 @@ pub fn circle_on_ground(
     true
 }
 
-/// Concatenates two plant tables preserving IDs and site references.
-pub fn join_plants(first: &Plants, second: &Plants) -> Plants {
-    let count = first.count + second.count;
-    let mut x = Vec::with_capacity(count);
-    let mut y = Vec::with_capacity(count);
-    let mut site = Vec::with_capacity(count);
-    x.extend_from_slice(&first.x);
-    x.extend_from_slice(&second.x);
-    y.extend_from_slice(&first.y);
-    y.extend_from_slice(&second.y);
-    site.extend_from_slice(&first.site);
-    site.extend_from_slice(&second.site);
-    Plants { count, x, y, site }
-}
-
-#[inline]
-pub fn wood_plants_of(trees: &Plants, bushes: &Plants) -> Plants {
-    join_plants(trees, bushes)
-}
-
-#[inline]
-pub fn food_plants_of(bushes: &Plants, hazels: &Plants) -> Plants {
-    join_plants(bushes, hazels)
-}
-
-fn plants_of(sites: &[PointCm]) -> Plants {
-    let count = sites.len();
-    let mut x = Vec::with_capacity(count);
-    let mut y = Vec::with_capacity(count);
-    let mut site = Vec::with_capacity(count);
-    for (idx, &pt) in sites.iter().enumerate() {
-        x.push(pt.x.0);
-        y.push(pt.y.0);
-        site.push(idx as i32);
-    }
-    Plants { count, x, y, site }
-}
-
-/// Builds a spatial bucket index over `xs[from..to], ys[from..to]`.
-pub fn build_index_slice(
-    xs: &[i32],
-    ys: &[i32],
-    cell_cm: Cm,
-    valley_size_cm: Cm,
-    from: usize,
-    to: usize,
-) -> SpatialIndex {
-    let cells = (valley_size_cm.0 / cell_cm.0) as usize + 1;
-    let mut buckets = vec![Vec::new(); cells * cells];
-    for id in from..to {
-        let col = (xs[id] / cell_cm.0) as usize;
-        let row = (ys[id] / cell_cm.0) as usize;
-        buckets[row * cells + col].push(id);
-    }
-    SpatialIndex {
-        cell_cm: cell_cm.0,
-        cells,
-        buckets,
-    }
-}
-
-/// Builds a spatial bucket index over all plants in `plants`.
-pub fn build_plant_index(plants: &Plants, cell_cm: Cm, valley_size_cm: Cm) -> SpatialIndex {
-    build_index_slice(
-        &plants.x,
-        &plants.y,
-        cell_cm,
-        valley_size_cm,
-        0,
-        plants.count,
-    )
-}
-
 /// Draws scattered founder start points on the main land using independent per-founder streams.
 pub fn draw_starts(
     config: &ValleyConfig,
@@ -361,14 +263,473 @@ fn ceil_isqrt_i32(n: i32) -> i32 {
     }
 }
 
-/// Generates terrain, constrained mesh, resource places, outcrops, plants, and starting hearths.
+/// Smooth noise in `0..=1_000` over a grid of points, one value for each plant cell.
+fn patchy_ground(draws: &mut Draws, cells: usize, wavelength: usize) -> Vec<i32> {
+    let nodes = cells / wavelength + 2;
+    let values: Vec<i32> = (0..nodes * nodes).map(|_| draws.int(1_001)).collect();
+    let w = wavelength as i32;
+    (0..cells * cells)
+        .map(|cell| {
+            let (i, j) = (cell % cells, cell / cells);
+            let (gi, gj) = (i / wavelength, j / wavelength);
+            let (ti, tj) = ((i % wavelength) as i32, (j % wavelength) as i32);
+            let along = |row: usize| {
+                values[row * nodes + gi] * (w - ti) + values[row * nodes + gi + 1] * ti
+            };
+            (along(gj) * (w - tj) + along(gj + 1) * tj) / (w * w)
+        })
+        .collect()
+}
+
+/// Scatters berry clumps, hazels, trees, loose stones and roots over the walkable land.
+///
+/// The land is cut into 5 m cells that hold one plant at most. How likely each kind is in a cell
+/// follows its ground, slope and wetness and how patchy that kind is: trees stand nearly everywhere
+/// and thin out in glades, hazels and berries gather in patches, berries mostly where trees are
+/// thin, and stones lie on steep and stony ground and along shores. The floor of a dried-up pool
+/// stays a clearing: nothing grows or lies there. Nor does a tree grow where it would leave nobody
+/// room to stand and drink or fish.
+fn grow_plants(
+    config: &ValleyConfig,
+    terrain: &Terrain,
+    mesh: &GroundMesh,
+    draws: &mut Draws,
+) -> PlaceTable {
+    let size = config.valley_size_cm.0;
+    let cells = (size / PLANT_CELL_CM) as usize;
+    let woods = patchy_ground(draws, cells, 30);
+    let hazel_ground = patchy_ground(draws, cells, 24);
+    let berry_ground = patchy_ground(draws, cells, 16);
+    let stony = patchy_ground(draws, cells, 20);
+    let corner = |cell: usize| {
+        (
+            (cell % cells) as i32 * PLANT_CELL_CM,
+            (cell / cells) as i32 * PLANT_CELL_CM,
+        )
+    };
+    let near = |cell: usize, dx: i32, dy: i32| {
+        let (x, y) = corner(cell);
+        let c = PLANT_CELL_CM;
+        cell_of(terrain, x + c / 2 + dx * c, y + c / 2 + dy * c)
+    };
+    let wet = |at: usize| terrain.water.body[at] >= 0;
+    let weights_of = |cell: usize| -> [i64; 4] {
+        let at = near(cell, 0, 0);
+        if wet(at) || terrain.water.is_dry_pan(at) {
+            return [0; 4];
+        }
+        let shore = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .any(|(dx, dy)| wet(near(cell, dx, dy)));
+        let ground = terrain.ground[at];
+        let wood = i64::from(woods[cell]);
+        let patchy = |v: i32| (i64::from(v) - 450).max(0).pow(2) / 300;
+        let cubed = i64::from(stony[cell]).pow(3) / 1_000_000 + 20;
+        let stones = cubed
+            * match ground {
+                STONE => 8,
+                DIRT => 3,
+                _ => 1,
+            }
+            * if shore { 3 } else { 1 };
+        if (BUSH_GROUNDS >> ground) & 1 == 0 {
+            return [0, 0, 0, stones];
+        }
+        let damp = if shore { 2 } else { 1 };
+        let open = (1_200 - wood).clamp(200, 1_000);
+        [
+            patchy(berry_ground[cell]) * open / 1_000,
+            (60 + patchy(hazel_ground[cell])) / damp,
+            (100 + 2 * wood).min(1_000) / damp,
+            stones,
+        ]
+    };
+    let mut sums = [0i64; 4];
+    for cell in 0..cells * cells {
+        for (sum, weight) in sums.iter_mut().zip(weights_of(cell)) {
+            *sum += weight;
+        }
+    }
+    let per_hectare = [
+        config.berries_per_hectare,
+        config.hazels_per_hectare,
+        config.trees_per_hectare,
+        config.stones_per_hectare,
+    ];
+    // Chance per million that a cell of weight 1 holds each kind, in thousandths.
+    let hectares_e2 = (i64::from(size) / 1_000).pow(2);
+    let scale: [i64; 4] = core::array::from_fn(|k| {
+        i64::from(per_hectare[k]) * hectares_e2 * 10_000_000 / sums[k].max(1)
+    });
+    let mut plants: [Vec<PointCm>; 4] = Default::default();
+    for cell in 0..cells * cells {
+        let weights = weights_of(cell);
+        if weights == [0; 4] {
+            continue;
+        }
+        let drawn = i64::from(draws.int(1_000_000));
+        // Trees come last, so it is they that give way where everything is dense.
+        let mut reach = 0;
+        let Some(kind) = [0, 1, 3, 2].into_iter().find(|&k| {
+            reach += weights[k] * scale[k] / 1_000;
+            drawn < reach
+        }) else {
+            continue;
+        };
+        let (x, y) = corner(cell);
+        let span = (PLANT_CELL_CM - 2 * PLANT_INSET_CM + 1) as u32;
+        let point = PointCm::new(
+            Cm(x + PLANT_INSET_CM + draws.int(span)),
+            Cm(y + PLANT_INSET_CM + draws.int(span)),
+        );
+        let grounds = if kind == 3 {
+            STONE_GROUNDS
+        } else {
+            BUSH_GROUNDS
+        };
+        if on_ground(terrain, mesh, &terrain.ground, point, grounds)
+            && !terrain
+                .water
+                .is_dry_pan(cell_of(terrain, point.x.0, point.y.0))
+        {
+            plants[kind].push(point);
+        }
+    }
+    let clear = config.trunk_clearance_cm.0;
+    let clear_sq = u64::from(clear.unsigned_abs()).pow(2);
+    let bpoints = bank_points(config, terrain, mesh);
+    if !bpoints.is_empty() && clear > 0 {
+        // Flat CSR grid over 20 m cells replaces ~1.8M BTreeMap lookups on 7 km valleys.
+        const STAND_CELL_CM: i32 = 2_000;
+        let across = (size / STAND_CELL_CM + 2).max(1);
+        let cell_of = |v: i32| v.div_euclid(STAND_CELL_CM).clamp(0, across - 1);
+        let total = (across * across) as usize;
+        let mut counts = vec![0u32; total];
+        for &p in &bpoints {
+            let idx = (cell_of(p.y.0) * across + cell_of(p.x.0)) as usize;
+            counts[idx] += 1;
+        }
+        let mut starts = vec![0u32; total + 1];
+        for i in 0..total {
+            starts[i + 1] = starts[i] + counts[i];
+        }
+        let mut write = starts[..total].to_vec();
+        let mut pts = vec![PointCm::new(Cm(0), Cm(0)); bpoints.len()];
+        for p in bpoints {
+            let idx = (cell_of(p.y.0) * across + cell_of(p.x.0)) as usize;
+            pts[write[idx] as usize] = p;
+            write[idx] += 1;
+        }
+        plants[2].retain(|&tree| {
+            let c0 = cell_of(tree.x.0 - clear);
+            let c1 = cell_of(tree.x.0 + clear);
+            let r0 = cell_of(tree.y.0 - clear);
+            let r1 = cell_of(tree.y.0 + clear);
+            for r in r0..=r1 {
+                let row = (r * across) as usize;
+                for c in c0..=c1 {
+                    let cell = row + c as usize;
+                    let s = starts[cell] as usize;
+                    let e = starts[cell + 1] as usize;
+                    for &p in &pts[s..e] {
+                        if distance_sq(p, tree) < clear_sq {
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        });
+    }
+    // Roots have draws of their own and stand only where nothing else does, so that nothing else
+    // depends on them.
+    let mut wild = Draws::new(derive_stream_seed(config.seed, StreamKind::WildPlants));
+    let cell_at =
+        |p: PointCm| (p.y.0 / PLANT_CELL_CM) as usize * cells + (p.x.0 / PLANT_CELL_CM) as usize;
+    let mut bare = vec![true; cells * cells];
+    for &p in plants.iter().flatten() {
+        bare[cell_at(p)] = false;
+    }
+    let fertile = patchy_ground(&mut wild, cells, 12);
+    // How likely burdock is in a cell, which thrives in glades, and whether it is beside water.
+    let root_ground = |cell: usize| -> Option<(i64, bool)> {
+        let at = near(cell, 0, 0);
+        if !bare[cell]
+            || wet(at)
+            || terrain.water.is_dry_pan(at)
+            || (BUSH_GROUNDS >> terrain.ground[at]) & 1 == 0
+        {
+            return None;
+        }
+        let shore = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .any(|(dx, dy)| wet(near(cell, dx, dy)));
+        let open = (1_200 - i64::from(woods[cell])).clamp(200, 1_000);
+        let patchy = (i64::from(fertile[cell]) - 400).max(0).pow(2) / 300;
+        Some((patchy * open / 1_000, shore))
+    };
+    let all = (0..cells * cells)
+        .filter_map(root_ground)
+        .map(|(weight, _)| weight)
+        .sum::<i64>();
+    let each = i64::from(config.wild.burdock_per_hectare) * hectares_e2 * 10_000_000 / all.max(1);
+    let (mut burdock, mut reedmace) = (Vec::new(), Vec::new());
+    for cell in 0..cells * cells {
+        let Some((weight, shore)) = root_ground(cell) else {
+            continue;
+        };
+        let reeds = shore && wild.int(1_000) < config.wild.reedmace_per_mille.0;
+        if !reeds && i64::from(wild.int(1_000_000)) >= weight * each / 1_000 {
+            continue;
+        }
+        let (x, y) = corner(cell);
+        let span = (PLANT_CELL_CM - 2 * PLANT_INSET_CM + 1) as u32;
+        let point = PointCm::new(
+            Cm(x + PLANT_INSET_CM + wild.int(span)),
+            Cm(y + PLANT_INSET_CM + wild.int(span)),
+        );
+        if on_ground(terrain, mesh, &terrain.ground, point, BUSH_GROUNDS)
+            && !terrain
+                .water
+                .is_dry_pan(cell_of(terrain, point.x.0, point.y.0))
+        {
+            if reeds { &mut reedmace } else { &mut burdock }.push(point);
+        }
+    }
+    // Drawn last, so that where things stand does not depend on what sort of tree each one is.
+    let soil = patchy_ground(draws, cells, 26);
+    let scatter: Vec<i32> = (0..cells * cells).map(|_| draws.int(1_001)).collect();
+    let tree_at = |p: PointCm| {
+        let cell = cell_at(p);
+        match (soil[cell] * 6 + scatter[cell] * 4) / 10 {
+            ..460 => TreeKind::Pine,
+            460..540 => TreeKind::Birch,
+            _ => TreeKind::Broadleaf,
+        }
+    };
+    let oaks: Vec<PointCm> = plants[2]
+        .iter()
+        .copied()
+        .filter(|&p| {
+            tree_at(p) == TreeKind::Broadleaf && wild.int(1_000) < config.wild.oak_per_mille.0
+        })
+        .collect();
+    // Mushrooms come up among the trees, clear of everything else that is picked.
+    for &p in burdock.iter().chain(&reedmace) {
+        bare[cell_at(p)] = false;
+    }
+    let wooded = |cell: usize| {
+        let at = near(cell, 0, 0);
+        let grows = bare[cell]
+            && !wet(at)
+            && !terrain.water.is_dry_pan(at)
+            && (BUSH_GROUNDS >> terrain.ground[at]) & 1 == 1;
+        if grows {
+            i64::from(woods[cell].max(0))
+        } else {
+            0
+        }
+    };
+    let all = (0..cells * cells).map(wooded).sum::<i64>();
+    let each = i64::from(config.wild.mushrooms_per_hectare) * hectares_e2 * 10_000_000 / all.max(1);
+    let mut mushrooms = Vec::new();
+    for cell in 0..cells * cells {
+        let weight = wooded(cell);
+        if weight == 0 || i64::from(wild.int(1_000_000)) >= weight * each / 1_000 {
+            continue;
+        }
+        let (x, y) = corner(cell);
+        let span = (PLANT_CELL_CM - 2 * PLANT_INSET_CM + 1) as u32;
+        let point = PointCm::new(
+            Cm(x + PLANT_INSET_CM + wild.int(span)),
+            Cm(y + PLANT_INSET_CM + wild.int(span)),
+        );
+        if on_ground(terrain, mesh, &terrain.ground, point, BUSH_GROUNDS) {
+            mushrooms.push(point);
+        }
+    }
+    // Bracken stands where nothing else does, drawn last and from its own stream.
+    for &p in &mushrooms {
+        bare[cell_at(p)] = false;
+    }
+    let mut ferns = Draws::new(derive_stream_seed(config.seed, StreamKind::Bracken));
+    let thick = patchy_ground(&mut ferns, cells, 14);
+    let fern_ground = |cell: usize| {
+        let at = near(cell, 0, 0);
+        let dry = bare[cell]
+            && (BUSH_GROUNDS >> terrain.ground[at]) & 1 == 1
+            && !terrain.water.is_dry_pan(at)
+            && [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
+                .into_iter()
+                .all(|(dx, dy)| !wet(near(cell, dx, dy)));
+        if dry {
+            crate::bracken::likes(thick[cell], woods[cell], soil[cell], steepness(terrain, at))
+        } else {
+            0
+        }
+    };
+    let all = (0..cells * cells).map(fern_ground).sum::<i64>();
+    let each = i64::from(config.bracken.clumps_per_hectare) * hectares_e2 * 10_000_000 / all.max(1);
+    let mut bracken = Vec::new();
+    for cell in 0..cells * cells {
+        let weight = fern_ground(cell);
+        if weight == 0 || i64::from(ferns.int(1_000_000)) >= weight * each / 1_000 {
+            continue;
+        }
+        let (x, y) = corner(cell);
+        let span = (PLANT_CELL_CM - 2 * PLANT_INSET_CM + 1) as u32;
+        let point = PointCm::new(
+            Cm(x + PLANT_INSET_CM + ferns.int(span)),
+            Cm(y + PLANT_INSET_CM + ferns.int(span)),
+        );
+        if on_ground(terrain, mesh, &terrain.ground, point, BUSH_GROUNDS) {
+            bracken.push(point);
+        }
+    }
+    let (split, banks) = patch_banks(mesh, config.valley_size_cm);
+    let mut places = group_places(
+        config.valley_size_cm,
+        [
+            &plants[0], &plants[1], &plants[2], &plants[3], &burdock, &reedmace, &oaks, &mushrooms,
+            &bracken,
+        ],
+        split,
+        &|patch, p| {
+            let Some(banks) = banks.get(&patch) else {
+                return Some(0);
+            };
+            let t = walkable_triangle(mesh, p).filter(|&t| mesh.region[t] == mesh.main_region)?;
+            banks.get(&t).copied().or(Some(t as i32))
+        },
+    );
+    places.set_tree_kinds(tree_at);
+    places.set_harmful(|| wild.int(1_000) < config.wild.harmful_per_mille.0);
+    places.set_reed_waters(|p| {
+        let water = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .map(|(dx, dy)| near(cell_at(p), dx, dy))
+            .find(|&at| wet(at))?;
+        Some(terrain.water.bodies[terrain.water.body[water] as usize].id)
+    });
+    places
+}
+
+/// Rise of the ground across one cell of the terrain, in thousandths of its side.
+fn steepness(terrain: &Terrain, cell: usize) -> i32 {
+    let (col, row) = (cell % terrain.cells, cell / terrain.cells);
+    let first = row * (terrain.cells + 1) + col;
+    let corners = [
+        first,
+        first + 1,
+        first + terrain.cells + 1,
+        first + terrain.cells + 2,
+    ]
+    .map(|i| terrain.height[i]);
+    let rise = corners.iter().max().unwrap_or(&0) - corners.iter().min().unwrap_or(&0);
+    (i64::from(rise) * 1_000 / i64::from(terrain.cell_cm.0)) as i32
+}
+
+/// Which patches water divides, and for those and any that touch land off the mainland, the bank
+/// each of their ground triangles belongs to: ground connected without going round by another patch.
+fn patch_banks(mesh: &GroundMesh, size: Cm) -> (Vec<bool>, BTreeMap<usize, BTreeMap<usize, i32>>) {
+    let across = patches_across(size);
+    let mut ground: Vec<Vec<usize>> = vec![Vec::new(); across * across];
+    let cells = |of: &[i32], t: usize| {
+        let v = [0, 1, 2].map(|i| of[mesh.tv[3 * t + i] as usize]);
+        let cell = |cm: i32| cm.div_euclid(PATCH_CM).clamp(0, across as i32 - 1) as usize;
+        let (low, high) = (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]));
+        cell(low)..=cell(high)
+    };
+    for t in (0..mesh.triangles).filter(|&t| mesh.area[t] == GROUND_AREA) {
+        for row in cells(&mesh.vy, t) {
+            for col in cells(&mesh.vx, t) {
+                ground[row * across + col].push(t);
+            }
+        }
+    }
+    let mut split = vec![false; across * across];
+    let mut banks = BTreeMap::new();
+    for (patch, triangles) in ground.iter().enumerate() {
+        let mut bank: BTreeMap<usize, i32> = BTreeMap::new();
+        for &root in triangles {
+            if bank.contains_key(&root) {
+                continue;
+            }
+            split[patch] = !bank.is_empty();
+            bank.insert(root, root as i32);
+            let mut open = vec![root];
+            while let Some(t) = open.pop() {
+                for &next in &mesh.tn[3 * t..3 * t + 3] {
+                    let Ok(next) = usize::try_from(next) else {
+                        continue;
+                    };
+                    // `triangles` is in ascending order.
+                    if triangles.binary_search(&next).is_ok() && !bank.contains_key(&next) {
+                        bank.insert(next, root as i32);
+                        open.push(next);
+                    }
+                }
+            }
+        }
+        if split[patch]
+            || triangles
+                .iter()
+                .any(|&t| mesh.region[t] != mesh.main_region)
+        {
+            banks.insert(patch, bank);
+        }
+    }
+    (split, banks)
+}
+
+/// Generates terrain, constrained mesh, plants, loose stones, and starting hearths.
 pub fn generate_layout(config: &ValleyConfig) -> Result<ValleyLayout, LayoutError> {
+    let mut layout = generate_land(config)?;
+    let (camp, hearths) = settle_land(config, &layout, &layout.terrain, &layout.mesh)?;
+    layout.camp = camp;
+    layout.hearths = hearths;
+    Ok(layout)
+}
+
+/// Generates the land before anyone settles on it: the camp is its middle and there are no hearths.
+pub(crate) fn generate_land(config: &ValleyConfig) -> Result<ValleyLayout, LayoutError> {
     let mut draws = Draws::new(derive_stream_seed(config.seed, StreamKind::Layout));
     let terrain = generate_terrain(config).map_err(|e| LayoutError(e.0))?;
     let mesh = build_mesh(&terrain, &MeshSettings::from_config(config));
-    let base = &terrain.ground;
+    let places = grow_plants(config, &terrain, &mesh, &mut draws);
     let size = config.valley_size_cm.0;
-    let mut camp = PointCm::new(Cm(size / 2), Cm(size / 2));
+    let ground = terrain.ground.clone();
+    let cell_cm = terrain.cell_cm.0;
+    let mut nav_ground = vec![0u8; mesh.triangles];
+    for t in 0..mesh.triangles {
+        let col = (terrain.cells - 1).min((mesh.cx[t] / cell_cm) as usize);
+        let row = (terrain.cells - 1).min((mesh.cy[t] / cell_cm) as usize);
+        nav_ground[t] = ground[row * terrain.cells + col];
+    }
+    let chunk_links = build_chunk_links(&mesh);
+    Ok(ValleyLayout {
+        places: Arc::new(places),
+        mesh,
+        nav_ground,
+        chunk_links,
+        camp: PointCm::new(Cm(size / 2), Cm(size / 2)),
+        terrain,
+        ground,
+        hearths: Vec::new(),
+    })
+}
+
+/// Picks the camp and each founder's hearth on land from [`generate_land`].
+///
+/// The terrain and mesh are passed on their own because a finished land keeps them elsewhere.
+pub(crate) fn settle_land(
+    config: &ValleyConfig,
+    land: &ValleyLayout,
+    terrain: &Terrain,
+    mesh: &GroundMesh,
+) -> Result<(PointCm, Vec<PointCm>), LayoutError> {
+    let (places, ground) = (&land.places, &land.ground);
+    let mut camp = land.camp;
 
     if !config.scattered {
         let half_cell = terrain.cell_cm.0 / 2;
@@ -386,360 +747,83 @@ pub fn generate_layout(config: &ValleyConfig) -> Result<ValleyLayout, LayoutErro
             .collect();
         candidates.sort_unstable();
         let camp_radius = Cm(config.hut_ring_cm.0 * ceil_isqrt_i32(config.founders) + 200);
-        let valid = candidates.into_iter().find_map(|(_, id)| {
+        let mut best_camp: Option<(i64, u64, PointCm)> = None;
+        let mut checked = 0usize;
+        for (_, id) in candidates {
             let p = cell_pt(id);
-            if on_main_land(&mesh, p)
-                && circle_on_ground(&terrain, &mesh, base, p, camp_radius, BUSH_GROUNDS)
+            if on_main_land(mesh, p)
+                && places.is_clear(p, crate::social::CAMP_PLACE_CLEARANCE_CM)
+                && circle_on_ground(terrain, mesh, ground, p, camp_radius, BUSH_GROUNDS)
             {
-                Some(p)
-            } else {
-                None
+                let d_sq = distance_sq_xy(p.x.0, p.y.0, camp.x.0, camp.y.0);
+                let (slope_pm, spread_cm) =
+                    footprint_slope_and_spread(mesh, p, Cm(300)).unwrap_or((0, 0));
+                let steep_pen = if slope_pm > 250 {
+                    50_000
+                } else if slope_pm > 150 {
+                    8_000
+                } else {
+                    0
+                };
+                let dist_m = (d_sq.isqrt() as i64) / 100;
+                let score =
+                    steep_pen + i64::from(slope_pm) * 25 + i64::from(spread_cm) * 6 + dist_m * 15;
+                if best_camp.is_none_or(|(bs, bd, bp)| {
+                    (score, d_sq, p.y.0, p.x.0) < (bs, bd, bp.y.0, bp.x.0)
+                }) {
+                    best_camp = Some((score, d_sq, p));
+                }
+                checked += 1;
+                if checked >= 64 {
+                    break;
+                }
             }
-        });
-        camp = valid.ok_or_else(|| {
+        }
+        camp = best_camp.map(|(_, _, p)| p).ok_or_else(|| {
             LayoutError("No dry camp with room for the initial hearth slots".to_string())
         })?;
     }
 
-    let kinds = [
-        config.thicket_count.max(0) as usize,
-        config.hazel_thicket_count.max(0) as usize,
-        config.stand_count.max(0) as usize,
-        config.outcrop_count.max(0) as usize,
-    ];
-    let kind_grounds = [BUSH_GROUNDS, HAZEL_GROUNDS, TREE_GROUNDS, OUTCROP_GROUNDS];
-    let kind_radii = [
-        config.thicket_radius_cm,
-        config.hazel_thicket_radius_cm,
-        config.stand_radius_cm,
-        config.outcrop_radius_cm,
-    ];
-    let total: usize = kinds.iter().sum();
-    let span = u32::try_from(size - 2 * config.site_margin_cm.0 + 1).expect("positive site span");
-    let camp_clear_sq =
-        (i64::from(config.camp_clearing_cm.0) * i64::from(config.camp_clearing_cm.0)) as u64;
-    let spacing = config.site_spacing_cm.0;
-    let spacing_sq = (i64::from(spacing) * i64::from(spacing)) as u64;
-    let grid_cells = (size / spacing) as usize + 1;
-    let mut grid: Vec<Vec<PointCm>> = vec![Vec::new(); grid_cells * grid_cells];
-    let mut centres: Vec<PointCm> = Vec::with_capacity(total);
-    let mut failed = 0usize;
-
-    while centres.len() < total {
-        let x = config.site_margin_cm.0 + draws.int(span);
-        let y = config.site_margin_cm.0 + draws.int(span);
-        let pt = PointCm::new(Cm(x), Cm(y));
-        let mut idx = centres.len();
-        let mut kind = 0usize;
-        while kind < 3 && idx >= kinds[kind] {
-            idx -= kinds[kind];
-            kind += 1;
-        }
-        let clear_camp = distance_sq_xy(x, y, camp.x.0, camp.y.0) >= camp_clear_sq;
-        let gx = x / spacing;
-        let gy = y / spacing;
-        let gc = grid_cells as i32;
-        let mut clear_others = clear_camp;
-        if clear_others {
-            'check: for row in (gy - 1).max(0)..=(gy + 1).min(gc - 1) {
-                for col in (gx - 1).max(0)..=(gx + 1).min(gc - 1) {
-                    for &other in &grid[(row as usize) * grid_cells + (col as usize)] {
-                        if distance_sq_xy(x, y, other.x.0, other.y.0) < spacing_sq {
-                            clear_others = false;
-                            break 'check;
-                        }
-                    }
-                }
-            }
-        }
-        if clear_others
-            && circle_on_ground(
-                &terrain,
-                &mesh,
-                base,
-                pt,
-                kind_radii[kind],
-                kind_grounds[kind],
-            )
-        {
-            centres.push(pt);
-            grid[(gy as usize) * grid_cells + (gx as usize)].push(pt);
-            failed = 0;
-        } else {
-            failed += 1;
-            if failed >= PLACEMENT_DRAWS {
-                return Err(LayoutError(
-                    "The thickets, hazel thickets, stands and outcrops cannot all be placed"
-                        .to_string(),
-                ));
-            }
-        }
-    }
-
-    let s0 = kinds[0];
-    let s1 = s0 + kinds[1];
-    let s2 = s1 + kinds[2];
-    let thickets = centres[..s0].to_vec();
-    let hazel_thickets = centres[s0..s1].to_vec();
-    let stands = centres[s1..s2].to_vec();
-    let outcrops = centres[s2..].to_vec();
-
-    let mut ground = base.clone();
-    let half = terrain.cell_cm.0 / 2;
-    let cell_cm = terrain.cell_cm.0;
-    let cells = terrain.cells as i32;
-    let outcrop_r = config.outcrop_radius_cm.0;
-    let outcrop_r_sq = (i64::from(outcrop_r) * i64::from(outcrop_r)) as u64;
-    for &centre in &outcrops {
-        let i0 = 0.max((centre.x.0 - outcrop_r).div_euclid(cell_cm));
-        let i1 = (cells - 1).min((centre.x.0 + outcrop_r).div_euclid(cell_cm));
-        let j0 = 0.max((centre.y.0 - outcrop_r).div_euclid(cell_cm));
-        let j1 = (cells - 1).min((centre.y.0 + outcrop_r).div_euclid(cell_cm));
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                if distance_sq_xy(
-                    i * cell_cm + half,
-                    j * cell_cm + half,
-                    centre.x.0,
-                    centre.y.0,
-                ) <= outcrop_r_sq
-                {
-                    ground[(j as usize) * terrain.cells + (i as usize)] = STONE;
-                }
-            }
-        }
-    }
-    let mut stone_cells = BTreeSet::new();
-    for &stone in &outcrops {
-        let cid = cell_of(&terrain, stone.x.0, stone.y.0);
-        ground[cid] = STONE;
-        stone_cells.insert(cid);
-    }
-
-    // Grouped-start camp clearing runs after site placement so it never moves any natural site.
-    if !config.scattered {
-        for j in 0..terrain.cells {
-            for i in 0..terrain.cells {
-                let index = j * terrain.cells + i;
-                if ground[index] == STONE
-                    && !stone_cells.contains(&index)
-                    && distance_sq_xy(
-                        (i as i32) * cell_cm + half,
-                        (j as i32) * cell_cm + half,
-                        camp.x.0,
-                        camp.y.0,
-                    ) <= camp_clear_sq
-                {
-                    ground[index] = DIRT;
-                }
-            }
-        }
-    }
-
-    let bushes = plants_of(&thickets);
-    let hazels = plants_of(&hazel_thickets);
-    let food_plants = food_plants_of(&bushes, &hazels);
-    let trees = plants_of(&stands);
-    let stones = plants_of(&outcrops);
-    let wood_plants = wood_plants_of(&trees, &bushes);
-
-    let mut nav_ground = vec![0u8; mesh.triangles];
-    for t in 0..mesh.triangles {
-        let col = (terrain.cells - 1).min((mesh.cx[t] / cell_cm) as usize);
-        let row = (terrain.cells - 1).min((mesh.cy[t] / cell_cm) as usize);
-        nav_ground[t] = ground[row * terrain.cells + col];
-    }
-    let chunk_links = build_chunk_links(&mesh);
-
     let hearths = if config.scattered {
-        draw_starts(config, &terrain, &mesh, &ground)?
+        let mut starts = draw_starts(config, terrain, mesh, ground)?;
+        for s in &mut starts {
+            if !places.is_clear(*s, 100)
+                && let Some(clear_pt) =
+                    crate::social::choose_camp_flag(config, mesh, places, *s, &[], &|p| {
+                        on_main_land(mesh, p) && circle_walkable(mesh, p, Cm(100))
+                    })
+            {
+                *s = clear_pt;
+            }
+        }
+        starts
     } else {
-        (0..config.founders.max(0) as usize)
-            .map(|slot| {
-                let offset = ring_offset(config.hut_ring_cm, slot);
-                PointCm::new(camp.x + offset.x, camp.y + offset.y)
-            })
-            .collect()
+        let count = config.founders.max(0) as usize;
+        let mut placed = Vec::with_capacity(count);
+        for slot in 0..count {
+            let h = crate::social::choose_hut_site(
+                config,
+                mesh,
+                places,
+                camp,
+                0,
+                slot,
+                &placed,
+                &|p| on_main_land(mesh, p) && circle_walkable(mesh, p, Cm(100)),
+            )
+            .ok_or_else(|| {
+                LayoutError("No clear dry hut site available around initial camp".to_string())
+            })?;
+            placed.push(h);
+        }
+        placed
     };
-
-    let site_points = plants_of(&centres);
-    let places = build_places(config, [&thickets, &hazel_thickets, &stands, &outcrops]);
-    let place_index = build_index_slice(
-        &places.x,
-        &places.y,
-        config.chunk_cm,
-        config.valley_size_cm,
-        0,
-        places.count,
-    );
-    let size_cm = config.valley_size_cm;
-    let site_index = build_plant_index(&site_points, config.perception_radius_cm, size_cm);
-    let food_chunks = build_plant_index(&food_plants, config.chunk_cm, size_cm);
-    let wood_chunks = build_plant_index(&wood_plants, config.chunk_cm, size_cm);
-    let tree_chunks = build_plant_index(&trees, config.chunk_cm, size_cm);
-    let stone_chunks = build_plant_index(&stones, config.chunk_cm, size_cm);
-    let bush_index = build_index_slice(
-        &food_plants.x,
-        &food_plants.y,
-        config.perception_radius_cm,
-        size_cm,
-        0,
-        bushes.count,
-    );
-    let hazel_index = build_index_slice(
-        &food_plants.x,
-        &food_plants.y,
-        config.perception_radius_cm,
-        size_cm,
-        bushes.count,
-        food_plants.count,
-    );
-    let food_index = build_plant_index(&food_plants, config.perception_radius_cm, size_cm);
-    let tree_index = build_plant_index(&trees, config.perception_radius_cm, size_cm);
-    let wood_index = build_plant_index(&wood_plants, config.perception_radius_cm, size_cm);
-    let stone_index = build_plant_index(&stones, config.perception_radius_cm, size_cm);
-
-    Ok(ValleyLayout {
-        places,
-        mesh,
-        nav_ground,
-        chunk_links,
-        place_index,
-        camp,
-        terrain,
-        ground,
-        site_points,
-        site_index,
-        food_chunks,
-        wood_chunks,
-        tree_chunks,
-        stone_chunks,
-        thickets,
-        hazel_thickets,
-        stands,
-        outcrops,
-        bushes,
-        hazels,
-        food_plants,
-        trees,
-        stones,
-        wood_plants,
-        hearths,
-        bush_index,
-        hazel_index,
-        food_index,
-        tree_index,
-        wood_index,
-        stone_index,
-    })
+    Ok((camp, hearths))
 }
 
 /// Returns the placement failure message, or `None` when a valid layout builds cleanly.
 pub fn layout_error(config: &ValleyConfig) -> Option<String> {
     generate_layout(config).err().map(|e| e.0)
-}
-
-/// Visits every plant within `radius` of `(x, y)` cell by cell.
-pub fn for_each_plant_within(
-    index: &SpatialIndex,
-    plants: &Plants,
-    x: i32,
-    y: i32,
-    radius: i32,
-    mut visit: impl FnMut(usize),
-) {
-    let cell_cm = i64::from(index.cell_cm);
-    let cells = index.cells as i64;
-    let r = i64::from(radius);
-    let x0 = 0.max((i64::from(x) - r).div_euclid(cell_cm));
-    let x1 = (cells - 1).min((i64::from(x) + r).div_euclid(cell_cm));
-    let y0 = 0.max((i64::from(y) - r).div_euclid(cell_cm));
-    let y1 = (cells - 1).min((i64::from(y) + r).div_euclid(cell_cm));
-    let r_sq = (r * r) as u64;
-    for cy in y0..=y1 {
-        for cx in x0..=x1 {
-            for &id in &index.buckets[(cy as usize) * index.cells + (cx as usize)] {
-                if distance_sq_xy(plants.x[id], plants.y[id], x, y) <= r_sq {
-                    visit(id);
-                }
-            }
-        }
-    }
-}
-
-/// Visits indexed plants ring-by-ring outwards from the cell holding `(x, y)`.
-pub fn for_each_ring_outwards(
-    index: &SpatialIndex,
-    x: i32,
-    y: i32,
-    mut go_on: impl FnMut(i64) -> bool,
-    mut visit: impl FnMut(usize),
-) {
-    let cell_cm = i64::from(index.cell_cm);
-    let cells = index.cells as i64;
-    let cx = i64::from(x).div_euclid(cell_cm).clamp(0, cells - 1);
-    let cy = i64::from(y).div_euclid(cell_cm).clamp(0, cells - 1);
-    let rings = cx.max(cy).max(cells - 1 - cx).max(cells - 1 - cy);
-    for ring in 0..=rings {
-        let floor = 0.max((ring - 1) * cell_cm);
-        if !go_on(floor) {
-            break;
-        }
-        for row in (cy - ring)..=(cy + ring) {
-            if row < 0 || row >= cells {
-                continue;
-            }
-            let edge = row == cy - ring || row == cy + ring;
-            let step = if edge { 1 } else { 2 * ring };
-            let mut col = cx - ring;
-            while col <= cx + ring {
-                if col >= 0 && col < cells {
-                    for &id in &index.buckets[(row as usize) * index.cells + (col as usize)] {
-                        visit(id);
-                    }
-                }
-                if ring == 0 {
-                    break;
-                }
-                col += step;
-            }
-        }
-    }
-}
-
-/// Nearest plant within `range` passing `accept`, breaking ties by lowest ID.
-pub fn nearest_plant(
-    index: &SpatialIndex,
-    plants: &Plants,
-    x: i32,
-    y: i32,
-    mut accept: impl FnMut(usize) -> bool,
-    range: Option<i64>,
-) -> Option<usize> {
-    let best = core::cell::Cell::new(None::<usize>);
-    let best_sq = core::cell::Cell::new(u64::MAX);
-    let max_sq = range.map_or(u64::MAX, |r| {
-        (r.max(0) as u64).saturating_mul(r.max(0) as u64)
-    });
-    for_each_ring_outwards(
-        index,
-        x,
-        y,
-        |floor| {
-            let f_u = floor as u64;
-            range.is_none_or(|r| floor <= r) && f_u.saturating_mul(f_u) <= best_sq.get()
-        },
-        |id| {
-            let sq = distance_sq_xy(plants.x[id], plants.y[id], x, y);
-            let cur_sq = best_sq.get();
-            let better = sq < cur_sq || (sq == cur_sq && best.get().is_none_or(|b| id < b));
-            if better && sq <= max_sq && accept(id) {
-                best.set(Some(id));
-                best_sq.set(sq);
-            }
-        },
-    );
-    best.get()
 }
 
 /// Ensures nav mesh ground slice has no water triangles classified as wrong ground region.
@@ -753,57 +837,34 @@ mod tests {
     use super::*;
     use crate::geometry::distance;
     use crate::mesh::{MeshSettings, mesh_violations};
+    use crate::view::PlaceKind;
     use crate::water::water_violations;
     use std::collections::BTreeSet;
 
     #[test]
-    fn layout_is_deterministic_and_places_sites_with_spacing_and_clearings() {
+    fn layout_is_deterministic_and_files_each_plant_under_its_patch() {
         let cfg = ValleyConfig::flat_land();
         let layout = generate_layout(&cfg).expect("flat layout");
         let again = generate_layout(&cfg).expect("repeat layout");
-        assert_eq!(again.bushes.x, layout.bushes.x);
-        assert_eq!(again.trees.y, layout.trees.y);
+        assert_eq!(again.places, layout.places);
 
         let other = generate_layout(&ValleyConfig {
             seed: 1,
             ..cfg.clone()
         })
         .expect("seed 1");
-        assert_ne!(other.bushes.x, layout.bushes.x);
-
-        let mut centres = layout.thickets.clone();
-        centres.extend_from_slice(&layout.stands);
-        assert_eq!(
-            centres.len(),
-            (cfg.thicket_count + cfg.stand_count) as usize
-        );
-        let clear_sq =
-            (i64::from(cfg.camp_clearing_cm.0) * i64::from(cfg.camp_clearing_cm.0)) as u64;
-        let spacing_sq =
-            (i64::from(cfg.site_spacing_cm.0) * i64::from(cfg.site_spacing_cm.0)) as u64;
-        for (i, &c) in centres.iter().enumerate() {
-            assert!(distance_sq_xy(c.x.0, c.y.0, layout.camp.x.0, layout.camp.y.0) >= clear_sq);
-            for coord in [c.x.0, c.y.0] {
-                assert!(coord >= cfg.site_margin_cm.0);
-                assert!(coord <= cfg.valley_size_cm.0 - cfg.site_margin_cm.0);
+        assert_ne!(other.places, layout.places);
+        for id in 0..layout.places.count {
+            for plant in layout.places.plants(id) {
+                let p = layout.places.plant_point(plant);
+                assert_eq!(
+                    layout.places.patch_at(p.x.0, p.y.0),
+                    layout.places.patch[id] as usize
+                );
+                for coord in [p.x.0, p.y.0] {
+                    assert!((0..=cfg.valley_size_cm.0).contains(&coord));
+                }
             }
-            for &other_c in &centres[(i + 1)..] {
-                assert!(distance_sq_xy(c.x.0, c.y.0, other_c.x.0, other_c.y.0) >= spacing_sq);
-            }
-        }
-
-        assert_eq!(
-            layout.places.count,
-            (cfg.thicket_count + cfg.hazel_thicket_count + cfg.stand_count + cfg.outcrop_count)
-                as usize
-        );
-        let mut all_centres = layout.thickets.clone();
-        all_centres.extend_from_slice(&layout.hazel_thickets);
-        all_centres.extend_from_slice(&layout.stands);
-        all_centres.extend_from_slice(&layout.outcrops);
-        for (id, &c) in all_centres.iter().enumerate() {
-            assert_eq!(layout.places.x[id], c.x.0);
-            assert_eq!(layout.places.y[id], c.y.0);
         }
     }
 
@@ -817,19 +878,35 @@ mod tests {
         })
         .expect("grouped layout");
 
-        assert_eq!(grouped.bushes.x, scattered.bushes.x);
-        assert_eq!(grouped.trees.y, scattered.trees.y);
-        assert_eq!(
-            grouped.hearths[0],
-            PointCm::new(grouped.camp.x - Cm(494), grouped.camp.y - Cm(494))
+        assert_eq!(grouped.places, scattered.places);
+        assert!(
+            grouped
+                .places
+                .is_clear(grouped.camp, crate::social::CAMP_PLACE_CLEARANCE_CM)
         );
-        assert_eq!(
-            grouped.hearths[3],
-            PointCm::new(grouped.camp.x + Cm(700), grouped.camp.y)
-        );
-        for &h in &grouped.hearths {
-            assert!((distance(h, grouped.camp).0 - 700).abs() <= 2);
+        let mut dists = Vec::new();
+        for (i, &h) in grouped.hearths.iter().enumerate() {
+            assert!(
+                grouped
+                    .places
+                    .is_clear(h, crate::social::HUT_PLACE_CLEARANCE_CM)
+            );
+            let d = distance(h, grouped.camp).0;
+            assert!(
+                (crate::social::HUT_FIRE_CLEARANCE_CM..=1_900).contains(&d),
+                "grouped hearth {i} out of cluster range: {d} cm"
+            );
+            for &prev in &grouped.hearths[..i] {
+                assert!(distance(h, prev).0 >= crate::social::HUT_MIN_SPACING_CM);
+            }
+            dists.push(d);
         }
+        let min_d = *dists.iter().min().unwrap();
+        let max_d = *dists.iter().max().unwrap();
+        assert!(
+            max_d - min_d >= 150,
+            "expected organic grouped hearth cluster, got {dists:?}"
+        );
 
         let start_spacing_sq =
             (i64::from(cfg.start_spacing_cm.0) * i64::from(cfg.start_spacing_cm.0)) as u64;
@@ -862,85 +939,9 @@ mod tests {
     }
 
     #[test]
-    fn spatial_queries_and_wood_plants_match_brute_force() {
-        let cfg = ValleyConfig::flat_land();
-        let layout = generate_layout(&cfg).expect("flat layout");
-        assert_eq!(
-            layout.wood_plants.count,
-            layout.trees.count + layout.bushes.count
-        );
-        assert_eq!(layout.wood_plants.x[3], layout.trees.x[3]);
-        assert_eq!(
-            layout.wood_plants.y[layout.trees.count + 5],
-            layout.bushes.y[5]
-        );
-        assert_eq!(
-            layout.wood_plants.site[layout.trees.count + 5],
-            layout.bushes.site[5]
-        );
-
-        let bx = layout.bushes.x[10] + 500;
-        let by = layout.bushes.y[10] - 700;
-        let mut found = Vec::new();
-        for_each_plant_within(
-            &layout.bush_index,
-            &layout.food_plants,
-            bx,
-            by,
-            cfg.perception_radius_cm.0,
-            |id| found.push(id),
-        );
-        found.sort_unstable();
-        let r_sq =
-            (i64::from(cfg.perception_radius_cm.0) * i64::from(cfg.perception_radius_cm.0)) as u64;
-        let expected: Vec<usize> = (0..layout.bushes.count)
-            .filter(|&id| {
-                distance_sq_xy(layout.food_plants.x[id], layout.food_plants.y[id], bx, by) <= r_sq
-            })
-            .collect();
-        assert_eq!(found, expected);
-
-        for (x, y) in [
-            (0, 0),
-            (30_000, 30_000),
-            (layout.bushes.x[5], layout.bushes.y[5]),
-            (59_000, 12_345),
-        ] {
-            let accept = |id: usize| !id.is_multiple_of(7);
-            let brute = (0..layout.bushes.count)
-                .filter(|&id| accept(id))
-                .min_by_key(|&id| {
-                    (
-                        distance_sq_xy(layout.food_plants.x[id], layout.food_plants.y[id], x, y),
-                        id,
-                    )
-                });
-            assert_eq!(
-                nearest_plant(&layout.bush_index, &layout.food_plants, x, y, accept, None),
-                brute
-            );
-        }
-        assert_eq!(
-            nearest_plant(
-                &layout.bush_index,
-                &layout.food_plants,
-                0,
-                0,
-                |_| false,
-                None
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn small_moraine_layout_places_outcrops_stone_and_valid_plant_ground() {
+    fn small_moraine_layout_has_bare_stone_and_plants_only_where_they_can_grow() {
         let cfg = ValleyConfig {
             valley_size_cm: Cm(120_000),
-            thicket_count: 30,
-            hazel_thicket_count: 30,
-            stand_count: 12,
-            outcrop_count: 4,
             relief_wavelength_cm: Cm(60_000),
             start_area_cm: Cm(60_000),
             small_kettle_count: 6,
@@ -959,26 +960,20 @@ mod tests {
             ),
             Vec::<String>::new()
         );
-        for &outcrop in &layout.outcrops {
-            assert_eq!(
-                layout.ground[cell_of(&layout.terrain, outcrop.x.0, outcrop.y.0)],
-                STONE
-            );
-        }
         let kinds: BTreeSet<u8> = layout.ground.iter().copied().collect();
         assert_eq!(kinds, BTreeSet::from([GRASS, DIRT, STONE]));
-        for (plants, grounds) in [
-            (&layout.bushes, BUSH_GROUNDS),
-            (&layout.hazels, HAZEL_GROUNDS),
-            (&layout.trees, TREE_GROUNDS),
-        ] {
-            for id in 0..plants.count {
-                let p = PointCm::new(Cm(plants.x[id]), Cm(plants.y[id]));
+        for id in 0..layout.places.count {
+            let grounds = if layout.places.kind[id] == PlaceKind::StoneOutcrop {
+                STONE_GROUNDS
+            } else {
+                BUSH_GROUNDS
+            };
+            for plant in layout.places.plants(id) {
                 assert!(on_ground(
                     &layout.terrain,
                     &layout.mesh,
                     &layout.ground,
-                    p,
+                    layout.places.plant_point(plant),
                     grounds
                 ));
             }
@@ -1011,7 +1006,7 @@ mod tests {
 
     #[test]
     fn birth_minutes_are_negative_and_deterministic() {
-        let cfg = ValleyConfig::flat_land();
+        let cfg = ValleyConfig::flat_land().skilled();
         let b1 = draw_birth_minutes(&cfg);
         let b2 = draw_birth_minutes(&cfg);
         assert_eq!(b1, b2);
@@ -1021,7 +1016,7 @@ mod tests {
 
     #[test]
     fn draw_natures_and_talents_are_repeatable_prefix_stable_and_match_life13_vectors() {
-        let cfg = ValleyConfig::default();
+        let cfg = ValleyConfig::default().skilled();
         let n1 = draw_natures(&cfg, &[]).expect("natures");
         let n2 = draw_natures(&cfg, &[]).expect("natures repeat");
         assert_eq!(n1, n2);

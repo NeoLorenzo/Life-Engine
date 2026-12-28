@@ -1,12 +1,12 @@
 //! Immutable young-moraine landscape generation ported from
 //! `archive/ts-browser-life19:src/valley/terrain.ts`, using pure integer arithmetic.
 
-use crate::banks::{build_banks, triangle_height};
+use crate::banks::{build_banks, triangle_height, water_area2};
 use crate::config::ValleyConfig;
 use crate::geometry::distance_sq_xy;
 use crate::rng::{mix_seed, normalize_seed, random_int};
 use crate::units::Cm;
-use crate::water::{WaterGrid, cardinal_cells, derive_water};
+use crate::water::{WaterGrid, cardinal_cells, derive_water, dry_small_pools};
 
 const TERRAIN_STREAM_SALT: u32 = 0x5445_5252;
 const BROAD_STREAM_SALT: u32 = 0x4252_4f41;
@@ -46,6 +46,10 @@ const DIRECTIONS: [(i32, i32); 16] = [
 pub const GRASS: u8 = 0;
 pub const DIRT: u8 = 1;
 pub const STONE: u8 = 2;
+/// Water to the knee, as a step through it is timed.
+pub const SHALLOWS: u8 = 3;
+/// Water to the hip.
+pub const DEEPER: u8 = 4;
 
 /// Typed ground surface classification.
 #[repr(u8)]
@@ -916,6 +920,9 @@ pub fn generate_terrain(config: &ValleyConfig) -> Result<Terrain, TerrainError> 
         config.river_depth_cm,
     )
     .map_err(|e| TerrainError(e.0))?;
+    // Pools are judged by their true surface, which only their banks give.
+    let area2 = water_area2(&water, &height);
+    dry_small_pools(&mut water, &area2, i64::from(config.pool_min_area_m2));
     let shore = build_banks(&water, &height);
     for (index, body) in water.bodies.iter_mut().enumerate() {
         body.area_m2 = (shore.area2[index] / 20_000) as i64;
@@ -1040,6 +1047,8 @@ pub const fn terrain_percent_of(config: &ValleyConfig, ground: u8) -> i32 {
     match ground {
         DIRT => config.dirt_terrain_percent,
         STONE => config.stone_terrain_percent,
+        SHALLOWS => config.wade_shallow_percent,
+        DEEPER => config.wade_deep_percent,
         _ => config.grass_terrain_percent,
     }
 }
@@ -1052,10 +1061,6 @@ mod tests {
     fn small_config() -> ValleyConfig {
         ValleyConfig {
             valley_size_cm: Cm(120_000),
-            thicket_count: 30,
-            hazel_thicket_count: 30,
-            stand_count: 12,
-            outcrop_count: 4,
             relief_wavelength_cm: Cm(60_000),
             start_area_cm: Cm(60_000),
             small_kettle_count: 6,

@@ -2,7 +2,7 @@
 //! ported from `archive/ts-browser-life19:src/valley/trade.ts`.
 
 use crate::config::{TraitRule, ValleyConfig};
-use crate::food::{FoodLot, add_lots, carried_kcal, take_oldest};
+use crate::food::{FoodLot, add_lots, carried_kcal, ready_kcal, take_oldest};
 use crate::geometry::distance_sq;
 use crate::nature::trait_factor;
 use crate::units::{Kcal, Kg, Minute, PointCm};
@@ -75,16 +75,13 @@ pub struct TraderState {
     pub swap_totals: SwapTotals,
 }
 
-/// Dark hours per 24-hour day.
-#[inline]
-pub const fn night_hours(config: &ValleyConfig) -> i64 {
-    24 - (config.dusk_hour - config.dawn_hour) as i64
-}
+/// Dark hours in a night of average length.
+pub const NIGHT_HOURS: i32 = 12;
 
-/// Firewood burned to sleep warm through one whole night.
+/// Firewood burned to keep warm through a night of average length.
 #[inline]
 pub const fn night_wood(config: &ValleyConfig) -> Kg {
-    Kg((night_hours(config) as i32) * config.fire_wood_per_hour.0)
+    Kg(NIGHT_HOURS * config.fire_wood_per_hour.0)
 }
 
 /// Default personal firewood stock target in nights of firewood.
@@ -93,10 +90,11 @@ pub const fn wood_target(config: &ValleyConfig) -> Kg {
     Kg(config.wood_stock_nights * night_wood(config).0)
 }
 
-/// Wood matters when stands hold logs and cold sleep costs more than warm sleep.
+/// Wood matters when there are trees and cold sleep costs more than warm sleep.
 #[inline]
 pub const fn wood_matters(config: &ValleyConfig) -> bool {
-    (config.stand_count as i64) * (config.stand_logs as i64) > 0
+    config.trees_per_hectare > 0
+        && config.logs_per_tree > 0
         && config.cold_sleep_kcal_per_hour.0 > config.sleep_kcal_per_hour.0
 }
 
@@ -283,7 +281,7 @@ pub fn swap_wood(seller: &TraderState, buyer: &TraderState, kcal_per_wood: i32) 
         return Kg::ZERO;
     }
     let price = i64::from(kcal_per_wood);
-    let max_buy = carried_kcal(&buyer.carried).div_euclid(price);
+    let max_buy = ready_kcal(&buyer.carried).div_euclid(price);
     let max_room =
         room_kcal(seller.reserve_max_kcal, seller.energy_kcal, &seller.carried).div_euclid(price);
     Kg(
@@ -360,7 +358,7 @@ pub fn swap(
             traders[seller_idx].energy_kcal,
             &traders[seller_idx].carried,
         );
-        let buyer_carried = carried_kcal(&traders[buyer_idx].carried);
+        let buyer_carried = ready_kcal(&traders[buyer_idx].carried);
         let made = SwapEvent {
             seller_share_per_mille: share,
             minute,
@@ -418,7 +416,7 @@ pub fn swap(
                 traders[trader_idx].wood_stock_target,
             )
             .0 == 0
-                || carried_kcal(&traders[trader_idx].carried) == 0
+                || ready_kcal(&traders[trader_idx].carried) == 0
         };
         if done {
             break;
@@ -529,7 +527,6 @@ mod tests {
     #[test]
     fn wood_need_hysteresis_behaves_between_night_wood_and_target() {
         let c = ValleyConfig::flat_land();
-        assert_eq!(night_hours(&c), 12);
         assert_eq!(night_wood(&c), Kg(12));
         assert_eq!(wood_target(&c), Kg(24));
         assert!(next_short_of_wood(&c, Kg(11), false, Kg(24)));

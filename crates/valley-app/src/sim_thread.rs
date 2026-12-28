@@ -12,8 +12,21 @@ use valley_core::engine::{
 };
 use valley_core::units::{MINUTES_PER_DAY, Minute};
 
+use crate::feed::{News, Reporter};
+use crate::groups::{GroupTold, tell};
+use crate::plants::PlantsSeen;
 use crate::settings::RunSettings;
-use crate::snapshot::{LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world};
+use crate::snapshot::{
+    HistoryCache, LiveSnapshot, StaticWorld, extract_live_snapshot, extract_static_world, take_bed,
+};
+use crate::story::{Asked, Stories, Story};
+
+/// Simulated minutes per second when the valley runs at the speed of life.
+pub const REAL_TIME: f64 = 1.0 / 60.0;
+
+/// How long to simulate before looking at the buttons and the picture again.
+const SLICE: Duration = Duration::from_millis(14);
+const SLICE_STEP_MIN: i64 = 30;
 
 #[derive(Debug, Clone)]
 pub enum SimCommand {
@@ -22,6 +35,8 @@ pub enum SimCommand {
     StepMinute,
     SetSpeed(f64), // minutes per wall-clock second (`f64::INFINITY` for Max)
     SetFollowed(Option<usize>),
+    /// Which story to send, and to keep sending as it goes on.
+    SetStory(Asked),
     /// Fast-forward directly to `target_days` plus optional `extra_minutes` (used by `--screenshot` mode).
     FastForwardDays {
         days: u32,
@@ -37,6 +52,9 @@ pub enum SimMessage {
         snapshot: Box<LiveSnapshot>,
     },
     Snapshot(Box<LiveSnapshot>),
+    News(Vec<News>),
+    Story(Story),
+    Groups(Vec<GroupTold>),
     FastForwardDone(Box<LiveSnapshot>),
     Error(String),
 }
@@ -92,21 +110,62 @@ struct ActiveSim {
     half_cm: f32,
     state: ValleyState,
     workspace: ValleyWorkspace,
+    history: HistoryCache,
+    /// Plant states as last sent to the viewer.
+    plants_seen: PlantsSeen,
+    reporter: Reporter,
+    stories: Stories,
+}
+
+impl ActiveSim {
+    fn advance(&mut self, target: Minute) {
+        advance_valley_with_cache(&mut self.state, target, &mut self.workspace);
+        self.reporter.read(&self.state, self.half_cm);
+        self.stories.read(&self.state);
+    }
+
+    fn send_story(&self, asked: Asked, msg_tx: &Sender<SimMessage>) {
+        if let Some(story) = self.stories.tell_asked(&self.state, asked, self.half_cm) {
+            let _ = msg_tx.send(SimMessage::Story(story));
+        }
+    }
+
+    fn send_groups(&self, msg_tx: &Sender<SimMessage>) {
+        let _ = msg_tx.send(SimMessage::Groups(tell(&self.state, &self.stories)));
+    }
+
+    /// Goes on for `minutes`, or as far as it gets in one slice of time, so that pictures and
+    /// buttons do not wait for a whole day.
+    fn advance_a_slice(&mut self, minutes: i64) {
+        let start = Instant::now();
+        let end = self.state.minute.0.saturating_add(minutes);
+        while self.state.minute.0 < end && start.elapsed() < SLICE {
+            self.advance(Minute(end.min(self.state.minute.0 + SLICE_STEP_MIN)));
+        }
+    }
 }
 
 fn build_sim(run_id: u64, settings: RunSettings) -> Result<(ActiveSim, StaticWorld), String> {
     let cfg = settings.to_valley_config()?;
-    let mut state = create_valley_with_shore(cfg, false)
+    let mut state = create_valley_with_shore(cfg, true)
         .map_err(|e| format!("Failed to generate valley: {}", e.0))?;
+    let bed = take_bed(&mut state);
     state.record_events = true;
     let workspace = ValleyWorkspace::for_valley(&state);
-    let world = extract_static_world(run_id, &state);
+    let world = extract_static_world(run_id, &state, bed);
     let half_cm = state.config.valley_size_cm.0.max(1) as f32 * 0.5;
+    let plants_seen = PlantsSeen::new(&state);
+    let reporter = Reporter::new(&state);
+    let stories = Stories::new(&state);
     Ok((
         ActiveSim {
             half_cm,
             state,
             workspace,
+            history: HistoryCache::default(),
+            plants_seen,
+            reporter,
+            stories,
         },
         world,
     ))
@@ -124,13 +183,21 @@ fn load_run(
         settings.world_km, settings.seed, settings.founders
     )));
     match build_sim(id, settings) {
-        Ok((active, world)) => {
-            let snap = extract_live_snapshot(&active.state, active.half_cm, followed_id, 0.0);
-            *sim_slot = Some(active);
+        Ok((mut active, world)) => {
+            let snap = extract_live_snapshot(
+                &active.state,
+                active.half_cm,
+                followed_id,
+                0.0,
+                &mut active.history,
+                &mut active.plants_seen,
+            );
             let _ = msg_tx.send(SimMessage::WorldReady {
                 world: Box::new(world),
                 snapshot: Box::new(snap),
             });
+            active.send_groups(msg_tx);
+            *sim_slot = Some(active);
         }
         Err(err) => {
             let _ = msg_tx.send(SimMessage::Error(err));
@@ -146,8 +213,9 @@ fn sim_worker_loop(
     initial_speed: f64,
 ) {
     let mut paused = start_paused;
-    let mut speed_min_per_sec = initial_speed.max(1.0);
+    let mut speed_min_per_sec = initial_speed.max(REAL_TIME);
     let mut followed_id: Option<usize> = None;
+    let mut asked = Asked::Nothing;
     let mut run_id: u64 = 1;
     let mut sim: Option<ActiveSim> = None;
     let mut minute_accum = 0.0_f64;
@@ -156,6 +224,7 @@ fn sim_worker_loop(
     load_run(&msg_tx, run_id, initial, followed_id, &mut sim);
     let mut last_tick = Instant::now();
     let mut last_emit = Instant::now();
+    let mut last_story = Instant::now();
 
     loop {
         let mut shutdown = false;
@@ -169,6 +238,7 @@ fn sim_worker_loop(
                     SimCommand::Start(settings) => {
                         run_id += 1;
                         followed_id = None;
+                        asked = Asked::Nothing;
                         minute_accum = 0.0;
                         ewma_days_per_sec = 0.0;
                         load_run(&msg_tx, run_id, settings, followed_id, &mut sim);
@@ -182,11 +252,7 @@ fn sim_worker_loop(
                     SimCommand::StepMinute => {
                         if let Some(active) = sim.as_mut() {
                             let target = Minute(active.state.minute.0 + 1);
-                            advance_valley_with_cache(
-                                &mut active.state,
-                                target,
-                                &mut active.workspace,
-                            );
+                            active.advance(target);
                             emit_now = true;
                         }
                     }
@@ -194,12 +260,16 @@ fn sim_worker_loop(
                         speed_min_per_sec = if s.is_infinite() {
                             f64::INFINITY
                         } else {
-                            s.max(1.0)
+                            s.max(REAL_TIME)
                         };
-                        minute_accum = 0.0;
+                        minute_accum = minute_accum.fract();
                     }
                     SimCommand::SetFollowed(f) => {
                         followed_id = f;
+                        emit_now = true;
+                    }
+                    SimCommand::SetStory(what) => {
+                        asked = what;
                         emit_now = true;
                     }
                     SimCommand::FastForwardDays {
@@ -218,7 +288,8 @@ fn sim_worker_loop(
                 SimCommand::Start(settings) => {
                     run_id += 1;
                     followed_id = None;
-                    minute_accum = 0.0;
+                    asked = Asked::Nothing;
+                    minute_accum = minute_accum.fract();
                     ewma_days_per_sec = 0.0;
                     load_run(&msg_tx, run_id, settings, followed_id, &mut sim);
                     last_tick = Instant::now();
@@ -231,7 +302,7 @@ fn sim_worker_loop(
                 SimCommand::StepMinute => {
                     if let Some(active) = sim.as_mut() {
                         let target = Minute(active.state.minute.0 + 1);
-                        advance_valley_with_cache(&mut active.state, target, &mut active.workspace);
+                        active.advance(target);
                         emit_now = true;
                     }
                 }
@@ -239,12 +310,16 @@ fn sim_worker_loop(
                     speed_min_per_sec = if s.is_infinite() {
                         f64::INFINITY
                     } else {
-                        s.max(1.0)
+                        s.max(REAL_TIME)
                     };
                     minute_accum = 0.0;
                 }
                 SimCommand::SetFollowed(f) => {
                     followed_id = f;
+                    emit_now = true;
+                }
+                SimCommand::SetStory(what) => {
+                    asked = what;
                     emit_now = true;
                 }
                 SimCommand::FastForwardDays {
@@ -271,7 +346,7 @@ fn sim_worker_loop(
             while active.state.minute.0 < target_min {
                 let step = (target_min - active.state.minute.0).min(MINUTES_PER_DAY);
                 let next_min = Minute(active.state.minute.0 + step);
-                advance_valley_with_cache(&mut active.state, next_min, &mut active.workspace);
+                active.advance(next_min);
             }
             let wall = t0.elapsed().as_secs_f64().max(1e-6);
             ewma_days_per_sec = f64::from(days) / wall;
@@ -280,7 +355,12 @@ fn sim_worker_loop(
                 active.half_cm,
                 followed_id,
                 ewma_days_per_sec,
+                &mut active.history,
+                &mut active.plants_seen,
             );
+            let _ = msg_tx.send(SimMessage::News(active.reporter.take()));
+            active.send_story(asked, &msg_tx);
+            active.send_groups(&msg_tx);
             let _ = msg_tx.send(SimMessage::FastForwardDone(Box::new(snap)));
             last_tick = Instant::now();
             last_emit = Instant::now();
@@ -295,28 +375,16 @@ fn sim_worker_loop(
             let step_start = Instant::now();
             let before_min = active.state.minute.0;
             if speed_min_per_sec.is_infinite() {
-                // Max mode: run ~14 ms slices so UI controls remain instantly responsive.
-                let chunk_min = 120i64;
-                while step_start.elapsed() < Duration::from_millis(14) {
-                    let target = Minute(active.state.minute.0 + chunk_min);
-                    advance_valley_with_cache(&mut active.state, target, &mut active.workspace);
-                }
+                active.advance_a_slice(i64::MAX);
             } else {
                 minute_accum += dt * speed_min_per_sec;
                 let whole = minute_accum.floor() as i64;
                 if whole >= 1 {
-                    let max_chunk = if speed_min_per_sec >= MINUTES_PER_DAY as f64 {
-                        MINUTES_PER_DAY
-                    } else {
-                        180
-                    };
-                    let do_min = whole.min(max_chunk);
-                    minute_accum -= do_min as f64;
-                    let target = Minute(active.state.minute.0 + do_min);
-                    advance_valley_with_cache(&mut active.state, target, &mut active.workspace);
+                    active.advance_a_slice(whole);
+                    minute_accum -= (active.state.minute.0 - before_min) as f64;
                     // Avoid runaway backlog if simulation can't keep up with requested speed.
-                    if step_start.elapsed() > Duration::from_millis(20) {
-                        minute_accum = minute_accum.min(2.0);
+                    if step_start.elapsed() > SLICE {
+                        minute_accum = minute_accum.min((speed_min_per_sec * 0.1).max(2.0));
                     }
                 }
             }
@@ -333,13 +401,22 @@ fn sim_worker_loop(
         }
 
         let should_emit = emit_now || (!paused && last_emit.elapsed() >= Duration::from_millis(33));
-        if should_emit && let Some(active) = sim.as_ref() {
+        if should_emit && let Some(active) = sim.as_mut() {
             let snap = extract_live_snapshot(
                 &active.state,
                 active.half_cm,
                 followed_id,
                 ewma_days_per_sec,
+                &mut active.history,
+                &mut active.plants_seen,
             );
+            let _ = msg_tx.send(SimMessage::News(active.reporter.take()));
+            // Nobody reads a story again thirty times a second.
+            if emit_now || last_story.elapsed() >= Duration::from_millis(250) {
+                active.send_story(asked, &msg_tx);
+                active.send_groups(&msg_tx);
+                last_story = Instant::now();
+            }
             let _ = msg_tx.send(SimMessage::Snapshot(Box::new(snap)));
             last_emit = Instant::now();
         }
@@ -352,6 +429,42 @@ fn sim_worker_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the simulation thread spends on each update of the picture, at a slow and a fast speed.
+    /// `cargo test --release -p valley-app playback_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement"]
+    fn playback_cost() {
+        let (mut sim, _world) = build_sim(1, RunSettings::default()).expect("valley");
+        sim.advance(Minute(12 * 60));
+        for (name, minutes) in [("1 hour/s", 2), ("1 day/s", 48), ("1 month/s", 1_440)] {
+            let (mut advance, mut snapshot) = (Vec::new(), Vec::new());
+            let mut plants = 0;
+            for _ in 0..90 {
+                let start = Instant::now();
+                sim.advance(Minute(sim.state.minute.0 + minutes));
+                advance.push(start.elapsed());
+                let start = Instant::now();
+                let snap = extract_live_snapshot(
+                    &sim.state,
+                    sim.half_cm,
+                    None,
+                    0.0,
+                    &mut sim.history,
+                    &mut sim.plants_seen,
+                );
+                snapshot.push(start.elapsed());
+                plants = plants.max(snap.plant_changes.len());
+                sim.reporter.take();
+            }
+            let mean = |times: &[Duration]| times.iter().sum::<Duration>() / times.len() as u32;
+            println!(
+                "{name}: {:.1?} to simulate and {:.1?} to describe each update; at most {plants} plants changed at once",
+                mean(&advance),
+                mean(&snapshot)
+            );
+        }
+    }
 
     #[test]
     fn worker_starts_steps_follows_and_shuts_down() {
@@ -370,7 +483,7 @@ mod tests {
             if let Ok(msg) = handle.rx.recv_timeout(Duration::from_millis(100)) {
                 match msg {
                     SimMessage::WorldReady { world, snapshot } => {
-                        assert!(!world.triangles.is_empty());
+                        assert!(!world.terrain.mesh.corners.is_empty());
                         assert_eq!(snapshot.living, 6);
                         got_world = true;
                         break;

@@ -1,15 +1,60 @@
 //! Native Windows 3D desktop viewer for Life-Engine (Life 19).
 #![forbid(unsafe_code)]
+// No console window beside the valley when it is opened from the desktop.
+#![cfg_attr(feature = "desktop", windows_subsystem = "windows")]
 
+mod badges;
+mod bucket;
 mod camera;
+mod camp;
+mod camp_care;
+mod cape;
+mod charts;
+mod deer;
+mod ducks;
+mod evening;
+mod feed;
+mod fibre;
+mod find;
+mod flora;
+mod following;
 mod geometry;
+mod goods;
+mod graves;
+mod grip;
+mod ground;
+mod groups;
+mod hares;
+mod hunt;
+mod icons;
+mod indoors;
+mod inspect;
+mod landscape;
+mod living;
 mod metrics;
+mod people;
+mod pick;
+mod plants;
 mod renderer;
+mod ruin;
 mod season;
+mod sets;
 mod settings;
+mod shelter;
 mod sim_thread;
+mod sky_look;
 mod snapshot;
+mod snow;
+mod sound;
+mod story;
+mod story_ui;
+mod swimming;
+mod traps;
+mod tree;
 mod ui;
+mod wild;
+mod work;
+mod wound;
 
 use std::path::PathBuf;
 
@@ -19,7 +64,7 @@ use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu::PowerPreference;
 
 use crate::settings::RunSettings;
-use crate::ui::{InitialPanel, ScreenshotConfig, ValleyApp};
+use crate::ui::{AnalyticsTab, DEFAULT_PANEL_HEIGHT, InitialPanel, ScreenshotConfig, ValleyApp};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -50,9 +95,58 @@ struct Cli {
     /// Optional hour of day (0..=23) to advance to for `--screenshot` (defaults to 12:00 daylight when omitted).
     #[arg(long)]
     hour: Option<u32>,
-    /// Optional panel to open at startup (`macro` or `person`).
+    /// Optional panel to open at startup (`macro`, `food`, `people`, `work`, `skills`, `inventions`,
+    /// `person`, `story`, `dead` or `groups`).
     #[arg(long)]
     open_panel: Option<String>,
+    /// Analytics pane height for `--screenshot`.
+    #[arg(long, default_value_t = DEFAULT_PANEL_HEIGHT)]
+    panel_height: f32,
+    /// Optional playback speed preset index (0..=8, e.g. 0 = real time, 5 = `1 day/s`) for `--screenshot`.
+    #[arg(long)]
+    speed_idx: Option<usize>,
+    /// Frame the active camp close-up when capturing `--screenshot`.
+    #[arg(long, default_value_t = false)]
+    camp_closeup: bool,
+    /// Follow someone doing this task in `--screenshot` (e.g. `walking`, `berries`, `sleep`), waiting
+    /// up to a day for it.
+    #[arg(long)]
+    watch: Option<String>,
+    /// Whose story to open with `--open-panel story`, by the number they are shown with.
+    #[arg(long, default_value_t = 1)]
+    person: usize,
+    /// The group to choose with `--open-panel groups`, by the number it is shown with, or 0 for
+    /// those who live in none.
+    #[arg(long)]
+    group: Option<usize>,
+    /// Camera distance in metres for `--screenshot`.
+    #[arg(long)]
+    distance: Option<f32>,
+    /// Camera pitch in radians for `--screenshot`.
+    #[arg(long)]
+    pitch: Option<f32>,
+    /// Let the run play for this many frames before taking `--screenshot`.
+    #[arg(long, default_value_t = 0)]
+    play_frames: u32,
+    /// Take this many pictures of one run and save the middles of them as one sheet.
+    #[arg(long, default_value_t = 1)]
+    frames: u32,
+    /// Seconds of watching between the pictures of a sheet.
+    #[arg(long, default_value_t = 0.25)]
+    frame_step: f32,
+    /// Show everyday events in the events list too.
+    #[arg(long, default_value_t = false)]
+    everyday: bool,
+    /// Go to the nearest of a kind of the find list in `--screenshot`, such as `hare`, `red deer` or
+    /// `shelter`, or with `hare:3` to the third.
+    #[arg(long)]
+    find: Option<String>,
+    /// Open the find list in `--screenshot`.
+    #[arg(long, default_value_t = false)]
+    find_open: bool,
+    /// Put the pointer on what was found, or on the person nearest to the middle of the view.
+    #[arg(long, default_value_t = false)]
+    point: bool,
 }
 
 fn main() -> eframe::Result<()> {
@@ -76,16 +170,47 @@ fn main() -> eframe::Result<()> {
     settings = settings.clamped();
 
     let open_panel = match cli.open_panel.as_deref() {
-        Some("macro") => InitialPanel::Macro,
+        Some("macro") => InitialPanel::Analytics(AnalyticsTab::Macroeconomy),
+        Some("food") => InitialPanel::Analytics(AnalyticsTab::FoodSurvival),
+        Some("people") => InitialPanel::Analytics(AnalyticsTab::Demographics),
+        Some("work") => InitialPanel::Analytics(AnalyticsTab::WorkTime),
+        Some("skills") => InitialPanel::Analytics(AnalyticsTab::SkillsRelations),
+        Some("inventions") => InitialPanel::Analytics(AnalyticsTab::Inventions),
         Some("person") => InitialPanel::Person,
+        Some("story") => InitialPanel::Story,
+        Some("dead") => InitialPanel::Dead,
+        Some("groups") => InitialPanel::Groups,
         _ => InitialPanel::None,
     };
 
+    let find = cli.find.as_deref().and_then(|find| {
+        let (name, times) = find.split_once(':').unwrap_or((find, "1"));
+        let kind = find::Kind::named(name);
+        if kind.is_none() {
+            eprintln!("There is no '{name}' in the find list");
+        }
+        Some((kind?, times.parse().unwrap_or(1)))
+    });
     let screenshot = cli.screenshot.map(|path| ScreenshotConfig {
         path,
         sim_days: cli.sim_days,
         hour: cli.hour,
         open_panel,
+        panel_height: cli.panel_height,
+        speed_idx: cli.speed_idx,
+        camp_closeup: cli.camp_closeup,
+        watch: cli.watch,
+        person: cli.person.saturating_sub(1),
+        group: cli.group.map(|n| n.checked_sub(1)),
+        distance: cli.distance,
+        pitch: cli.pitch,
+        play_frames: cli.play_frames,
+        frames: cli.frames,
+        frame_step: cli.frame_step,
+        everyday: cli.everyday,
+        find,
+        find_open: cli.find_open,
+        point: cli.point,
     });
 
     let mut wgpu_cfg = WgpuConfiguration::default();
@@ -97,18 +222,22 @@ fn main() -> eframe::Result<()> {
         wgpu_cfg.wgpu_setup = WgpuSetup::CreateNew(create_new);
     }
 
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+        .expect("the icon is a valid picture");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([cli.width.max(640.0), cli.height.max(480.0)])
             .with_min_inner_size([800.0, 560.0])
-            .with_title("Life-Engine · Life 19 (3D Live Valley)"),
+            .with_active(screenshot.is_none())
+            .with_icon(icon)
+            .with_title("Life Engine"),
         wgpu_options: wgpu_cfg,
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
 
     eframe::run_native(
-        "Life-Engine Valley",
+        "Life Engine",
         options,
         Box::new(move |cc| Ok(Box::new(ValleyApp::new(cc, settings, screenshot)))),
     )

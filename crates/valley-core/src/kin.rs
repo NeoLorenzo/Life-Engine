@@ -5,6 +5,7 @@ use crate::config::ValleyConfig;
 use crate::engine::Forager;
 use crate::social::Group;
 use crate::units::PointCm;
+use crate::wading::{LAND, wades};
 
 /// Minimal parentage record needed to compute relatedness between any two individuals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +26,7 @@ impl Family {
     }
 
     #[inline]
-    fn parents(self) -> [Option<usize>; 2] {
+    pub(crate) fn parents(self) -> [Option<usize>; 2] {
         [self.mother_id, self.father_id]
     }
 }
@@ -38,7 +39,7 @@ const fn is_parent(parent: Family, child: Family) -> bool {
 
 /// Siblings' relatedness: 500 sharing both recorded parents, 250 sharing one, else 0.
 #[inline]
-const fn siblings(a: Family, b: Family) -> i32 {
+pub(crate) const fn siblings(a: Family, b: Family) -> i32 {
     if a.id == b.id {
         return 0;
     }
@@ -161,41 +162,61 @@ pub const fn can_walk(config: &ValleyConfig, person: &Forager) -> bool {
     person.nature.walk_per_mille.0 >= config.carry_below_per_mille.0
 }
 
+/// Whether others carry `child`: one who cannot walk, or, while their home moves, one too small to
+/// wade, who would have to go round every river alone.
+pub const fn is_carried(config: &ValleyConfig, child: &Forager) -> bool {
+    !can_walk(config, child) || (child.on_the_move && wades(&child.nature) == LAND)
+}
+
 #[inline]
 const fn same_hearth(a: PointCm, b: PointCm) -> bool {
     a.x.0 == b.x.0 && a.y.0 == b.y.0
 }
 
-/// Living children of `person` who share their hearth, in ID order.
+/// Whether nobody looks after `child`: they are under 18, both their parents are dead, and they
+/// have neither a partner nor anybody who took them in.
+pub(crate) fn needs_raising(foragers: &[Forager], child: &Forager) -> bool {
+    child.alive
+        && child.nature.work_per_mille.0 < 1_000
+        && child.raised_by.is_none()
+        && child.partner_id.is_none()
+        && !(child.family().parents().into_iter().flatten()).any(|id| foragers[id].alive)
+}
+
+/// Living children of `person`, their own and those they took in, who share their hearth, in ID
+/// order.
 pub fn children_at_home(foragers: &[Forager], person: &Forager) -> Vec<usize> {
     let parent = person.family();
     foragers
         .iter()
         .filter(|child| {
             child.alive
-                && is_parent(parent, child.family())
+                && (is_parent(parent, child.family()) || child.raised_by == Some(person.id))
                 && same_hearth(person.hearth, child.hearth)
         })
         .map(|child| child.id)
         .collect()
 }
 
-/// Whether `person` shares the hearth of a living parent; such a person founds and joins groups
-/// only with them.
+/// The parents of `person` and whoever took them in.
+fn raisers(person: &Forager) -> impl Iterator<Item = usize> {
+    [person.mother_id, person.father_id, person.raised_by]
+        .into_iter()
+        .flatten()
+}
+
+/// Whether `person` shares the hearth of a living parent or of whoever took them in; such a person
+/// founds and joins groups only with them.
 pub fn lives_with_parent(foragers: &[Forager], person: &Forager) -> bool {
-    person.family().parents().into_iter().flatten().any(|id| {
+    raisers(person).any(|id| {
         let parent = &foragers[id];
         parent.alive && same_hearth(parent.hearth, person.hearth)
     })
 }
 
-/// IDs of living parents who share `person`'s hearth.
+/// IDs of living parents, or of whoever took them in, who share `person`'s hearth.
 pub fn parents_at_hearth(foragers: &[Forager], person: &Forager) -> Vec<usize> {
-    person
-        .family()
-        .parents()
-        .into_iter()
-        .flatten()
+    raisers(person)
         .filter(|&id| {
             let parent = &foragers[id];
             parent.alive && same_hearth(parent.hearth, person.hearth)
@@ -203,64 +224,53 @@ pub fn parents_at_hearth(foragers: &[Forager], person: &Forager) -> Vec<usize> {
         .collect()
 }
 
-/// Whether a fire warms a sleeper: their group's, or with no group their own or that of an
-/// ungrouped living parent at their hearth.
+/// Whether a fire warms someone: the one they sit at away from home, else their group's, or with no
+/// group their own or that of an ungrouped living parent or carer at their hearth.
 pub fn fire_warms(foragers: &[Forager], groups: &[Group], person: &Forager) -> bool {
+    if !crate::forager::at_hearth(person)
+        && let Some(burns) = crate::evenings::fire_away_burns(foragers, groups, person)
+    {
+        return burns;
+    }
     match person.group_id {
         Some(group_id) => groups[group_id].fire_lit,
         None => {
             person.warm
-                || parents_at_hearth(foragers, person).into_iter().any(|id| {
+                || raisers(person).any(|id| {
                     let parent = &foragers[id];
-                    parent.group_id.is_none() && parent.warm
+                    parent.alive
+                        && same_hearth(parent.hearth, person.hearth)
+                        && parent.group_id.is_none()
+                        && parent.warm
                 })
         }
     }
 }
 
 /// Person who carries a child who cannot walk: their mother if living, else their father if
-/// living, else the living kin of highest relatedness (ties by greater age then lower ID) who
-/// can walk and whose load capacity holds the child.
+/// living, else whoever took them in. While nobody has, it is the eldest of the brothers and sisters
+/// left with them who can walk and is strong enough.
 pub fn carrier_of(config: &ValleyConfig, foragers: &[Forager], child: &Forager) -> Option<usize> {
-    if let Some(mother_id) = child.mother_id
-        && foragers[mother_id].alive
-    {
-        return Some(mother_id);
-    }
-    if let Some(father_id) = child.father_id
-        && foragers[father_id].alive
-    {
-        return Some(father_id);
-    }
-    let mut best: Option<&Forager> = None;
-    let mut best_r = 0i32;
-    for other in foragers {
-        if !other.alive
-            || other.id == child.id
-            || !can_walk(config, other)
-            || other.nature.load_capacity_kg.0 < child.nature.weight_kg.0
-        {
-            continue;
-        }
-        let r = relatedness_of(foragers, child, other);
-        if r < 125 {
-            continue;
-        }
-        let better = match best {
-            None => true,
-            Some(prev) => {
-                r > best_r
-                    || (r == best_r
-                        && (other.birth_minute < prev.birth_minute
-                            || (other.birth_minute == prev.birth_minute && other.id < prev.id)))
-            }
-        };
-        if better {
-            best = Some(other);
-            best_r = r;
-        }
-    }
-    best.map(|p| p.id)
+    let living = |id: &usize| foragers[*id].alive;
+    child
+        .mother_id
+        .filter(living)
+        .or(child.father_id.filter(living))
+        .or(child.raised_by)
+        .or_else(|| {
+            foragers
+                .iter()
+                .filter(|other| {
+                    siblings(child.family(), other.family()) > 0
+                        && other.id != child.id
+                        && same_hearth(other.hearth, child.hearth)
+                        && needs_raising(foragers, other)
+                        && can_walk(config, other)
+                        && other.nature.load_capacity_kg.0 >= child.nature.weight_kg.0
+                })
+                .min_by_key(|other| (other.birth_minute, other.id))
+                .map(|other| other.id)
+        })
 }
 
 /// IDs of living kin who share `person`'s hearth.

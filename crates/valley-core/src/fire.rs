@@ -1,11 +1,12 @@
 //! Shared group campfires: hourly burning, remaining night hours, and member feeding
 //! ported from `archive/ts-browser-life19:src/valley/fire.ts`.
 
-use crate::calendar::{is_daylight, minute_of_day};
+use crate::calendar::{dawn_minute, dusk_minute, is_daylight, minute_of_day};
 use crate::config::ValleyConfig;
+use crate::nature::{Personality, trait_factor};
 use crate::social::Group;
-use crate::trade::{night_hours, wood_target};
-use crate::units::{Kg, Minute};
+use crate::trade::wood_target;
+use crate::units::{Kg, Minute, PerMille};
 
 /// Event emitted for each standing group at the start of a night hour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,22 +47,36 @@ pub const fn campfire_burn(config: &ValleyConfig) -> Kg {
     config.campfire_wood_per_hour
 }
 
-/// Night hours remaining after the hour containing `minute`, or a whole night during daylight.
+/// Clock hours that strike in the dark after the one containing `minute`: those left of this
+/// night, or all of the coming one during daylight.
 #[inline]
 pub const fn night_hours_left(config: &ValleyConfig, minute: Minute) -> i64 {
+    let first = (dusk_minute(config, minute) + 59).div_euclid(60);
+    let past = (dawn_minute(config, minute) + 59).div_euclid(60);
     if is_daylight(config, minute) {
-        return night_hours(config);
+        return 24 - first + past;
     }
     let hour = minute_of_day(minute).div_euclid(60);
-    if hour >= config.dusk_hour as i64 {
-        24 - hour - 1 + config.dawn_hour as i64
+    if minute_of_day(minute) >= dusk_minute(config, minute) {
+        24 - hour - 1 + past
     } else {
-        config.dawn_hour as i64 - hour - 1
+        past - hour - 1
     }
 }
 
+/// Clock hours that strike in daylight after the one containing `minute`, before the night does.
+#[inline]
+pub const fn day_hours_left(config: &ValleyConfig, minute: Minute) -> i64 {
+    if !is_daylight(config, minute) {
+        return 0;
+    }
+    let first = (dusk_minute(config, minute) + 59).div_euclid(60);
+    let left = first - 1 - minute_of_day(minute).div_euclid(60);
+    if left > 0 { left } else { 0 }
+}
+
 /// Wood a member at their hearth puts into a fire burning `burn` per hour: spare wood above
-/// `target`, plus stock wood up to what the fire still lacks for the rest of the night.
+/// `target`, plus stock wood up to what the fire still lacks of `care` times the rest of the night.
 pub fn feed_amount(
     config: &ValleyConfig,
     wood: Kg,
@@ -69,8 +84,9 @@ pub fn feed_amount(
     burn: Kg,
     minute: Minute,
     target: Kg,
+    care: PerMille,
 ) -> FeedAmount {
-    let need = i64::from(burn.0) * night_hours_left(config, minute);
+    let need = i64::from(burn.0) * night_hours_left(config, minute) * i64::from(care.0) / 1_000;
     let spare = (i64::from(wood.0) - i64::from(target.0)).max(0);
     let fw = i64::from(fire_wood.0);
     let low = fw < need;
@@ -86,9 +102,23 @@ pub fn feed_amount(
     }
 }
 
+/// The share of a night's wood someone sees to it the fire has: a worried or careful person feeds it
+/// before it is low.
+pub fn fire_care(config: &ValleyConfig, traits: &Personality) -> PerMille {
+    let most = traits.neuroticism.max(traits.conscientiousness);
+    PerMille(trait_factor(config.night_fire_rule, most))
+}
+
 /// Runs all standing groups' fires at the start of an hour. At night each burns `campfire_burn`
 /// if stocked and stays lit, or goes out; during daylight all fires are unlit.
-pub fn burn_fires(config: &ValleyConfig, groups: &mut [Group], minute: Minute) -> Vec<FireEvent> {
+///
+/// `drowned` are those that rain has put out.
+pub fn burn_fires(
+    config: &ValleyConfig,
+    groups: &mut [Group],
+    minute: Minute,
+    drowned: &[usize],
+) -> Vec<FireEvent> {
     let night = !is_daylight(config, minute);
     let mut events = Vec::new();
     for group in groups.iter_mut() {
@@ -100,7 +130,7 @@ pub fn burn_fires(config: &ValleyConfig, groups: &mut [Group], minute: Minute) -
             continue;
         }
         let burn = campfire_burn(config);
-        let lit = group.fire_wood.0 >= burn.0;
+        let lit = !drowned.contains(&group.id) && group.fire_wood.0 >= burn.0;
         if lit {
             group.fire_wood = Kg(group.fire_wood.0 - burn.0);
             group.fire_burned += i64::from(burn.0);
@@ -121,6 +151,7 @@ pub fn burn_fires(config: &ValleyConfig, groups: &mut [Group], minute: Minute) -
 }
 
 /// Moves firewood from a member at their hearth into their group's fire; returns `None` if nothing is given.
+#[allow(clippy::too_many_arguments)]
 pub fn feed_fire(
     config: &ValleyConfig,
     group: &mut Group,
@@ -128,6 +159,7 @@ pub fn feed_fire(
     wood: &mut Kg,
     fire_given: &mut i64,
     wood_stock_target: Kg,
+    care: PerMille,
     minute: Minute,
 ) -> Option<FeedEvent> {
     let burn_per_hour = campfire_burn(config);
@@ -138,6 +170,7 @@ pub fn feed_fire(
         burn_per_hour,
         minute,
         wood_stock_target,
+        care,
     );
     if amount.wood.0 <= 0 {
         return None;
@@ -179,7 +212,15 @@ pub fn default_feed_amount(
     burn: Kg,
     minute: Minute,
 ) -> FeedAmount {
-    feed_amount(config, wood, fire_wood, burn, minute, wood_target(config))
+    feed_amount(
+        config,
+        wood,
+        fire_wood,
+        burn,
+        minute,
+        wood_target(config),
+        PerMille(1_000),
+    )
 }
 
 #[cfg(test)]
@@ -198,14 +239,14 @@ mod tests {
         )];
         groups[0].fire_wood = Kg(12);
         for hour in 18..30 {
-            let ev = burn_fires(&c, &mut groups, Minute(hour * 60));
+            let ev = burn_fires(&c, &mut groups, Minute(hour * 60), &[]);
             assert_eq!(ev.len(), 1);
             assert!(ev[0].lit);
         }
         assert_eq!(groups[0].fire_burned, 12);
         assert_eq!(groups[0].fire_wood, Kg::ZERO);
 
-        let dark = burn_fires(&c, &mut groups, Minute(1_200));
+        let dark = burn_fires(&c, &mut groups, Minute(1_200), &[]);
         assert!(!dark[0].lit);
         assert_eq!(dark[0].burned, Kg::ZERO);
         assert_eq!(groups[0].dark_hours, 1);
@@ -213,7 +254,7 @@ mod tests {
         // Daylight turns fire off without burning.
         groups[0].fire_wood = Kg(3);
         groups[0].fire_lit = true;
-        assert!(burn_fires(&c, &mut groups, Minute(600)).is_empty());
+        assert!(burn_fires(&c, &mut groups, Minute(600), &[]).is_empty());
         assert!(!groups[0].fire_lit);
         assert_eq!(groups[0].fire_wood, Kg(3));
     }
@@ -280,6 +321,7 @@ mod tests {
             &mut wood,
             &mut given,
             Kg(24),
+            PerMille(1_000),
             Minute(1_201),
         )
         .expect("feed event");
@@ -292,5 +334,23 @@ mod tests {
         assert_eq!(group.given[0], 6);
         assert!(sleeps_by_group_fire(Some(0)));
         assert!(!sleeps_by_group_fire(None));
+    }
+
+    #[test]
+    fn the_worried_feed_the_fire_beyond_the_night() {
+        let c = ValleyConfig::flat_land();
+        let given = |neuroticism: i32| {
+            let traits = Personality {
+                neuroticism,
+                ..Personality::default()
+            };
+            let care = fire_care(&c, &traits);
+            let burn = campfire_burn(&c);
+            feed_amount(&c, Kg(40), Kg(4), burn, Minute(1_201), Kg(40), care)
+                .wood
+                .0
+        };
+        assert!(given(2_000) > given(0));
+        assert_eq!(given(-2_000), given(0));
     }
 }

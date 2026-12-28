@@ -6,13 +6,14 @@
 use std::f32::consts::PI;
 
 use glam::Vec3;
+use valley_core::bracken::look_of;
 use valley_core::calendar::arrival_day;
 use valley_core::config::ValleyConfig;
 use valley_core::places::CropClass;
-use valley_core::units::MINUTES_PER_DAY;
+use valley_core::units::{MINUTES_PER_DAY, Minute};
 
 /// Mesolithic northern Europe latitude (North Sea plain / Star Carr).
-pub const LATITUDE_DEG: f32 = 52.0;
+pub const LATITUDE_DEG: f32 = 56.0;
 /// Axial tilt of the Earth in degrees.
 const TILT_DEG: f32 = 23.44;
 const DEG_TO_RAD: f32 = PI / 180.0;
@@ -23,35 +24,49 @@ pub const DAY_SKY: [f32; 3] = rgb_u32(0x7f_a6_b8);
 pub const WINTER_SKY: [f32; 3] = rgb_u32(0x9a_aa_b2);
 pub const LOW_SUN_GLOW: [f32; 3] = rgb_u32(0xd9_9a_6a);
 
-// Ground and entity base colours matching `valleyScene.ts`.
-pub const GRASS_BASE: [f32; 3] = rgb_u32(0x4f_7a_42);
-pub const DIRT_BASE: [f32; 3] = rgb_u32(0x78_5b_3b);
-pub const STONE_BASE: [f32; 3] = rgb_u32(0x85_82_7a);
-pub const OUTSIDE_BASE: [f32; 3] = rgb_u32(0x3e_61_36);
-pub const WATER_DEEP: [f32; 3] = rgb_u32(0x2e_5d_78);
-pub const WATER_SHALLOW: [f32; 3] = rgb_u32(0x5c_93_a8);
-pub const PINE_CROWN: [f32; 3] = rgb_u32(0x2a_62_36);
+// Entity base colours matching `valleyScene.ts`.
 pub const TRUNK_BROWN: [f32; 3] = rgb_u32(0x5a_3d_26);
 pub const BIRCH_TRUNK: [f32; 3] = rgb_u32(0xd8_d2_c8);
 pub const BERRY_RED: [f32; 3] = rgb_u32(0xc8_24_3f);
 pub const NUT_BROWN: [f32; 3] = rgb_u32(0x9a_6a_35);
 pub const ROCK_GREY: [f32; 3] = rgb_u32(0x8c_87_7c);
-pub const HUT_LOG: [f32; 3] = rgb_u32(0x7a_55_36);
-pub const FIREWOOD_BROWN: [f32; 3] = rgb_u32(0x8a_6a_48);
-pub const EMBER_DARK: [f32; 3] = rgb_u32(0x3a_33_30);
-pub const FLAME_ORANGE: [f32; 3] = rgb_u32(0xff_a0_40);
+pub const HUT_LOG: [f32; 3] = rgb_u32(0x74_52_34);
+pub const FIREWOOD_BROWN: [f32; 3] = rgb_u32(0x78_56_36);
+pub const EMBER_DARK: [f32; 3] = rgb_u32(0x32_2c_29);
+pub const EMBER_GLOW: [f32; 3] = rgb_u32(0xe0_58_1c);
+pub const FLAME_ORANGE: [f32; 3] = rgb_u32(0xff_96_36);
 pub const SKIN_TONE: [f32; 3] = rgb_u32(0xc7_9a_74);
+pub const HAIR_DARK: [f32; 3] = rgb_u32(0x3a_2c_22);
 
-/// Group colour palette shared visually with `valley-video`.
-pub const GROUP_PALETTE: [[u8; 3]; 8] = [
-    [176, 82, 45],  // terracotta
-    [42, 118, 128], // deep teal
-    [138, 72, 112], // muted plum
-    [172, 128, 38], // warm ochre
-    [68, 124, 68],  // moss green
-    [62, 92, 152],  // slate cobalt
-    [158, 56, 62],  // oxide rust
-    [112, 96, 68],  // umber bronze
+/// One colour for each group: clothes, camp rings, map dots, charts and names in the events list.
+///
+/// Bright enough to read as text on the dark panels, and ordered so that the groups alive at the
+/// same time, whose numbers lie close together, look as different as they can. It repeats after 24.
+pub const GROUP_PALETTE: [[u8; 3]; 24] = [
+    [251, 144, 106], // terracotta
+    [215, 121, 186], // raspberry
+    [63, 225, 191],  // mint
+    [88, 139, 224],  // cobalt
+    [140, 123, 218], // violet
+    [186, 120, 109], // brick
+    [185, 209, 98],  // lime
+    [190, 189, 250], // lilac
+    [22, 165, 110],  // fern
+    [80, 150, 182],  // slate
+    [232, 187, 135], // sand
+    [252, 137, 157], // rose
+    [197, 119, 15],  // rust
+    [19, 220, 246],  // cyan
+    [236, 165, 252], // orchid
+    [121, 154, 45],  // moss
+    [160, 124, 176], // plum
+    [157, 212, 167], // sage
+    [137, 207, 241], // ice
+    [152, 141, 78],  // khaki
+    [241, 174, 199], // blossom
+    [212, 172, 50],  // ochre
+    [64, 190, 253],  // sky
+    [4, 161, 155],   // teal
 ];
 
 pub const UNGROUPED_COLOR: [f32; 3] = [0.46, 0.44, 0.40];
@@ -107,8 +122,6 @@ pub const fn crop_name(crop: CropClass) -> &'static str {
 pub struct SkyParams {
     pub days_per_year: i32,
     pub arrival_day: i64,
-    pub dawn_hour: i32,
-    pub dusk_hour: i32,
 }
 
 impl SkyParams {
@@ -116,8 +129,6 @@ impl SkyParams {
         Self {
             days_per_year: config.days_per_year.max(1),
             arrival_day: arrival_day(config),
-            dawn_hour: config.dawn_hour,
-            dusk_hour: config.dusk_hour.max(config.dawn_hour + 1),
         }
     }
 }
@@ -151,12 +162,12 @@ fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
 }
 
 #[inline]
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
 #[inline]
-fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+pub fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [
         lerp(a[0], b[0], t),
         lerp(a[1], b[1], t),
@@ -171,15 +182,13 @@ pub fn year_fraction(sky: SkyParams, minute: f64) -> f32 {
     (days.rem_euclid(dpy) / dpy) as f32
 }
 
-/// Solar position at `minute` for latitude 52 deg N.
+/// Solar position at `minute` at `LATITUDE_DEG`, the latitude the engine takes day length from.
 pub fn sun_at(sky: SkyParams, minute: f64) -> SunState {
     let fraction = year_fraction(sky, minute);
     let declination = TILT_DEG * DEG_TO_RAD * (2.0 * PI * fraction).sin();
     let latitude = LATITUDE_DEG * DEG_TO_RAD;
     let hour = (minute / 60.0).rem_euclid(24.0) as f32;
-    let noon = 0.5 * (sky.dawn_hour + sky.dusk_hour) as f32;
-    let span = (sky.dusk_hour - sky.dawn_hour).max(1) as f32;
-    let hour_angle = ((hour - noon) / span) * PI;
+    let hour_angle = (hour - 12.0) / 12.0 * PI;
     let (sin_lat, cos_lat) = latitude.sin_cos();
     let (sin_dec, cos_dec) = declination.sin_cos();
     let (sin_h, cos_h) = hour_angle.sin_cos();
@@ -200,12 +209,12 @@ pub fn sun_at(sky: SkyParams, minute: f64) -> SunState {
     }
 }
 
-/// Hours of daylight on a day at `fraction` of the year at 52 deg N.
-#[allow(dead_code)]
-pub fn day_length_hours(sky: SkyParams, fraction: f32) -> f32 {
+/// Hours of daylight on a day at `fraction` of the year.
+#[cfg(test)]
+fn day_length_hours(fraction: f32) -> f32 {
     let declination = TILT_DEG * DEG_TO_RAD * (2.0 * PI * fraction).sin();
     let cos_half = (-(LATITUDE_DEG * DEG_TO_RAD).tan() * declination.tan()).clamp(-1.0, 1.0);
-    (2.0 * cos_half.acos() / PI) * (sky.dusk_hour - sky.dawn_hour) as f32
+    24.0 * cos_half.acos() / PI
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -220,7 +229,7 @@ pub struct LeafPalette {
 
 pub const BILBERRY: LeafPalette = LeafPalette {
     fresh: rgb_u32(0x5f_9a_45),
-    summer: rgb_u32(0x2f_7a_3c),
+    summer: rgb_u32(0x4b_6e_36),
     turning: rgb_u32(0xa8_40_2e),
     brown: rgb_u32(0x7a_4a_30),
     bare: rgb_u32(0x55_60_3e),
@@ -239,9 +248,9 @@ pub const HAZEL: LeafPalette = LeafPalette {
 pub const BIRCH: LeafPalette = LeafPalette {
     fresh: rgb_u32(0x8c_bf_55),
     summer: rgb_u32(0x4f_8a_3a),
-    turning: rgb_u32(0xd4_b2_3a),
+    turning: rgb_u32(0xb8_98_40),
     brown: rgb_u32(0x9a_7a_40),
-    bare: rgb_u32(0x85_7c_74),
+    bare: rgb_u32(0x6a_5e_56),
     bare_scale: 0.45,
 };
 
@@ -304,6 +313,23 @@ pub fn foliage_at(palette: LeafPalette, fraction: f32) -> FoliageState {
     }
 }
 
+/// What the shader needs to know of bracken: its colour, then how far its fronds have grown, from 0
+/// to 1, and once they are dead 1 and how far they have fallen, up to 2.
+pub fn bracken_at(config: &ValleyConfig, minute: i64) -> [f32; 4] {
+    const YOUNG: [f32; 3] = rgb_u32(0x86_b0_48);
+    const GREEN: [f32; 3] = rgb_u32(0x55_80_34);
+    const TURNED: [f32; 3] = rgb_u32(0x8c_5a_2c);
+    const OLD: [f32; 3] = rgb_u32(0x70_4c_30);
+    let (grown, brown) = look_of(config, Minute(minute));
+    let (grown, brown) = (grown.0 as f32 / 1_000.0, brown.0 as f32);
+    let green = lerp3(YOUNG, GREEN, smoothstep(0.2, 1.0, grown));
+    // The first ones turn before the frosts, and all lie flat by the middle of winter.
+    let turned = lerp3(green, TURNED, smoothstep(-60.0, 10.0, brown));
+    let fallen = smoothstep(10.0, 110.0, brown);
+    let [r, g, b] = lerp3(turned, OLD, smoothstep(40.0, 300.0, brown));
+    [r, g, b, grown + fallen]
+}
+
 /// RGB multiplier for grass across the year (fresh spring flush, muted autumn/winter).
 pub fn grass_tint(fraction: f32) -> [f32; 3] {
     let leaf = foliage_at(HAZEL, fraction).cover;
@@ -342,15 +368,15 @@ pub fn atmosphere_at(sky: SkyParams, minute: f64) -> AtmosphereState {
     // Sun colour warms near horizon, crisp pale gold at high noon.
     let noon_sun = lerp3([0.96, 0.93, 0.88], [1.0, 0.96, 0.88], sun.summer);
     let sun_color = lerp3(noon_sun, [1.0, 0.62, 0.34], sun.low_sun * 0.85);
-    let sun_intensity = 0.06 + 1.05 * sun.light * (0.45 + 0.55 * sun.up.clamp(0.0, 1.0));
+    let sun_intensity = 0.06 + 1.50 * sun.light * (0.45 + 0.55 * sun.up.clamp(0.0, 1.0));
 
     let ambient_sky = lerp3(
-        [0.09, 0.12, 0.20],
+        [0.12, 0.16, 0.26],
         lerp3([0.52, 0.56, 0.64], [0.58, 0.66, 0.74], sun.summer),
         sun.light,
     );
     let ambient_ground = lerp3(
-        [0.05, 0.05, 0.06],
+        [0.06, 0.07, 0.09],
         lerp3([0.28, 0.25, 0.21], [0.34, 0.32, 0.25], sun.summer),
         sun.light,
     );
@@ -381,33 +407,42 @@ pub fn visual_hash01(value: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use valley_core::calendar::run_day_of;
 
-    fn default_sky() -> SkyParams {
-        SkyParams {
-            days_per_year: 90,
-            arrival_day: 29,
-            dawn_hour: 6,
-            dusk_hour: 18,
+    #[test]
+    fn the_sun_drawn_rises_and_sets_when_the_engine_says() {
+        use valley_core::calendar::{dawn_minute, dusk_minute};
+        use valley_core::units::Minute;
+        let config = ValleyConfig::default();
+        let sky = SkyParams::from_config(&config);
+        for day in 0..i64::from(config.days_per_year) {
+            let at = Minute(day * MINUTES_PER_DAY);
+            let engine = (dusk_minute(&config, at) - dawn_minute(&config, at)) as f32 / 60.0;
+            let drawn = day_length_hours(year_fraction(sky, at.0 as f64));
+            assert!((engine - drawn).abs() < 0.1, "day {day}: {engine} {drawn}");
         }
+        assert!((17.0..17.6).contains(&day_length_hours(0.25)));
+        assert!((6.4..7.0).contains(&day_length_hours(0.75)));
     }
 
     #[test]
-    fn solstice_day_lengths_match_52n() {
-        let sky = default_sky();
-        let spring = day_length_hours(sky, 0.0);
-        let summer = day_length_hours(sky, 0.25);
-        let winter = day_length_hours(sky, 0.75);
-        assert!(
-            (spring - 12.0).abs() < 0.05,
-            "spring equinox ~12h, got {spring}"
-        );
-        assert!(
-            summer > 16.0 && summer < 17.0,
-            "52N summer ~16.5h, got {summer}"
-        );
-        assert!(
-            winter > 7.0 && winter < 8.0,
-            "52N winter ~7.5h, got {winter}"
+    fn bracken_is_green_in_summer_brown_in_late_autumn_flat_in_winter_and_new_in_spring() {
+        let config = ValleyConfig::default();
+        let days = f64::from(config.days_per_year);
+        let at = |share: f64| {
+            let day = run_day_of(&config, 1, (share * days) as i64);
+            bracken_at(&config, day * MINUTES_PER_DAY)
+        };
+        let is_green = |c: [f32; 4]| c[1] > c[0];
+        let (may, august, november, february) = (at(0.15), at(0.40), at(0.66), at(0.90));
+        assert!(is_green(may) && may[3] > 0.05 && may[3] < 0.5, "{may:?}");
+        assert!(is_green(august) && august[3] == 1.0, "{august:?}");
+        assert!(!is_green(november) && november[3] < 1.3, "{november:?}");
+        assert!(!is_green(february) && february[3] == 2.0, "{february:?}");
+        assert_eq!(
+            at(0.02)[3],
+            2.0,
+            "last year's still lies there at the equinox"
         );
     }
 
@@ -416,20 +451,39 @@ mod tests {
         let sky = SkyParams {
             days_per_year: 90,
             arrival_day: 0,
-            dawn_hour: 6,
-            dusk_hour: 18,
         };
         let noon = sun_at(sky, 12.0 * 60.0);
-        assert!(
-            noon.up > 0.55 && noon.up < 0.66,
-            "52N equinox noon alt=38deg"
-        );
-        assert!(noon.north < 0.0, "sun must sit south of zenith at 52N");
+        assert!(noon.up > 0.5 && noon.up < 0.6, "56N equinox noon alt=34deg");
+        assert!(noon.north < 0.0, "sun must sit south of zenith");
         assert!(noon.light > 0.99);
 
         let midnight = sun_at(sky, 0.0);
         assert!(midnight.up < -0.5);
         assert!(midnight.light < 0.01);
+    }
+
+    #[test]
+    fn every_group_colour_reads_on_the_dark_panels_and_differs_from_the_others() {
+        let brightness = |c: [u8; 3]| {
+            let [r, g, b] = c.map(|v| (f32::from(v) / 255.0).powf(2.2));
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let panel = brightness([33, 39, 49]);
+        for (i, &a) in GROUP_PALETTE.iter().enumerate() {
+            let contrast = (brightness(a) + 0.05) / (panel + 0.05);
+            assert!(contrast > 4.0, "{a:?}: {contrast}");
+            for &b in &GROUP_PALETTE[i + 1..] {
+                let apart: i32 = (0..3)
+                    .map(|k| (i32::from(a[k]) - i32::from(b[k])).abs())
+                    .sum();
+                assert!(apart > 50, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rendered_videos_give_every_group_the_same_colour() {
+        assert_eq!(GROUP_PALETTE, valley_video::renderer::GROUP_PALETTE);
     }
 
     #[test]

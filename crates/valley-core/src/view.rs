@@ -14,12 +14,48 @@ pub struct PlaceId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BankId(pub u32);
 
+/// What grows or lies at a place: all the plants or stones of one kind in one patch of land.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PlaceKind {
     BerryThicket,
     HazelThicket,
     WoodStand,
     StoneOutcrop,
+    /// Clumps of burdock and its like, dug up for their roots.
+    Burdock,
+    /// Reedmace at the edge of the water, pulled up for its rootstocks.
+    Reedmace,
+    /// The ground under oaks, where their acorns fall. The oaks themselves are in a [`Self::WoodStand`].
+    Oak,
+    /// Mushrooms that come up in the woods in autumn, fit to eat or not.
+    Mushrooms,
+    /// Bracken, pulled for beds and roofs.
+    Bracken,
+}
+
+impl PlaceKind {
+    pub const COUNT: usize = 9;
+
+    /// Whether what grows here is food.
+    #[inline]
+    pub const fn bears_food(self) -> bool {
+        !matches!(self, Self::WoodStand | Self::StoneOutcrop | Self::Bracken)
+    }
+
+    /// Whether the food here is a root, which is dug and has to be cooked.
+    #[inline]
+    pub const fn is_root(self) -> bool {
+        matches!(self, Self::Burdock | Self::Reedmace)
+    }
+
+    /// Whether it is a tree or a bush, tall enough for an animal to hide behind.
+    #[inline]
+    pub const fn is_cover(self) -> bool {
+        matches!(
+            self,
+            Self::BerryThicket | Self::HazelThicket | Self::WoodStand
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,10 +222,7 @@ fn nearest_bank(from: PointCm, banks: &[ObservedBank]) -> Option<BankId> {
 fn best_food_place(from: PointCm, places: &[ObservedPlace]) -> Option<PlaceId> {
     places
         .iter()
-        .filter(|p| {
-            matches!(p.kind, PlaceKind::BerryThicket | PlaceKind::HazelThicket)
-                && p.last_seen_stock > 0
-        })
+        .filter(|p| p.kind.bears_food() && p.last_seen_stock > 0)
         .min_by_key(|p| (from.distance_sq(p.position), p.id))
         .map(|p| p.id)
 }

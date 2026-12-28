@@ -2,28 +2,55 @@
 //! seasonal crops, fish growth, lifecycle events, campfires, and mid-sleep rate updates
 //! ported from `archive/ts-browser-life19:src/valley/world.ts`.
 
-use crate::body::first_threshold_minute_map;
+use crate::body::first_threshold_minute_for_nature_map;
 use crate::calendar::{day_of_year, is_daylight, minute_of_day, year_of};
+use crate::carcass::age_carcasses;
 use crate::clock::{WakeEntry, WakeKind, WakePhase};
+use crate::clothes::wear;
+use crate::cooking::{cooks_at, light_fire};
+use crate::cord::wear_gear;
+use crate::damp::{burn_wet, wet_and_dry};
+use crate::deer::deer_look_about;
+use crate::deer_year::deer_at_midnight;
+use crate::drying::{dry_racks, lose_to_the_ground};
+use crate::ducks::ducks_at_midnight;
 use crate::engine::{
     FireTendEvent, FishRegrowthEvent, HarvestEvent, RateChangeEvent, RegrowthEvent,
     StoreSpoiledEvent, ValleyEvent, ValleyState, ValleyWorkspace,
 };
 use crate::fire::burn_fires;
-use crate::fish::fish_growth;
+use crate::fish::grow_lake;
 use crate::forager::at_hearth;
+use crate::hares::hares_at_midnight;
+use crate::heat::feel_the_air;
+use crate::hides::age_skins;
+use crate::household::{settle, take_up};
+use crate::hunting::hunters_at_midnight;
 use crate::huts::weather_huts;
+use crate::influence::fade_own;
 use crate::kin::fire_warms;
+use crate::leaves::{crush_beds_and_covers, night_rate};
+use crate::left_food::rot;
 use crate::lifecycle::lifecycle;
-use crate::nature::person_config;
-use crate::places::{PlaceStocks, harvest_of, regrow_places};
+use crate::nets::age_sets;
+use crate::places::{harvest_of, regrow_places};
 use crate::skills::skill_day;
+use crate::staying_dry::look_at_the_sky;
+use crate::store_tiers::think_of_stores;
 use crate::stores::spoil_store;
-use crate::tasks::{RateChange, TaskKind};
+use crate::tasks::{ActionReason, RateChange};
+use crate::tidy::lose_damp_wood;
 use crate::ties::fade_ties;
+use crate::traps::{age_traps, catch_ahead};
 use crate::units::Minute;
+use crate::vessels::{stand_in_the_cold, wear_buckets};
 use crate::wake::{address, person_wake_with_workspace};
-use crate::work::{sleep_cost_of, tend_fire, warmth_of};
+use crate::warming::{
+    driven_in, drowned_groups, fire_drowns, shivers_sitting_up, wakes_from_cold, wants_a_day_fire,
+};
+use crate::weapons::age_arms;
+use crate::weather::SkyEvent;
+use crate::work::{tend_fire, warmth_at};
 
 /// Advances the world at hourly boundaries (and midnight maintenance when `minute % 1440 == 0`).
 pub fn world_wake(state: &mut ValleyState, minute: Minute) -> Vec<ValleyEvent> {
@@ -43,9 +70,46 @@ pub(crate) fn world_wake_with_workspace(
         Vec::new()
     };
 
+    if state.config.weather {
+        state
+            .sky
+            .next_hour(&state.config, state.config.seed, minute);
+        state.today.weather.hour(&state.sky);
+        if minute_of_day(minute) == 0 {
+            let past = state.days.iter().rev().map(|day| day.weather);
+            if let [day, before] = past.take(2).collect::<Vec<_>>()[..] {
+                let news = day.news(&before).into_iter();
+                events.extend(news.map(|news| ValleyEvent::Sky(SkyEvent { minute, news })));
+            }
+        }
+        if is_daylight(&state.config, minute) {
+            if !is_daylight(&state.config, Minute(minute.0 - 60)) {
+                state.felt = state.nights.prices(&state.config);
+            }
+        } else {
+            state.nights.hour(state.sky.now.air, state.sky.now.wind);
+        }
+    }
+    deer_look_about(state, minute);
+    age_traps(state, minute);
+    state.hares.go_out(minute);
+    age_sets(state, minute);
+    age_arms(state, minute);
+    age_carcasses(state, minute);
+    wear(state, minute, &mut events);
+    wet_and_dry(state, minute);
+    age_skins(state, minute);
+    stand_in_the_cold(state);
     if minute_of_day(minute) == 0 {
         // Stored lots spoil first, owners alive or dead.
         for id in 0..state.foragers.len() {
+            let lost = lose_to_the_ground(state, id, minute);
+            state.totals.spoiled_kcal += lost;
+            state.today.store_spoiled_kcal += lost;
+            think_of_stores(state, id, lost, minute, &mut events);
+            let rotted = rot(state, id, minute);
+            state.totals.spoiled_kcal += rotted;
+            state.today.store_spoiled_kcal += rotted;
             let kcal = spoil_store(&state.config, &mut state.foragers[id].store, minute);
             if kcal == 0 {
                 continue;
@@ -75,17 +139,16 @@ pub(crate) fn world_wake_with_workspace(
             let mut tie_people = state.tie_people();
             fade_ties(&state.config, &mut tie_people);
             state.apply_tie_people(tie_people);
+            fade_own(state);
         }
 
-        // Daily hut weathering.
-        for ev in weather_huts(
-            &state.config,
-            &mut state.huts,
-            &mut state.totals.rotted_logs,
-            minute,
-        ) {
-            events.push(ValleyEvent::Weather(ev));
-        }
+        weather_huts(state, minute, &mut events);
+        crush_beds_and_covers(state, minute);
+        lose_damp_wood(state);
+        crate::camp_care::age_grounds(state, minute);
+        wear_gear(state, minute);
+        wear_buckets(state, minute);
+        crate::stones::turn_the_day(state);
 
         // New year's harvest draw.
         if day_of_year(&state.config, minute) == 0 {
@@ -95,20 +158,15 @@ pub(crate) fn world_wake_with_workspace(
         }
 
         // Seasonal plant regrowth.
-        let mut stocks = PlaceStocks {
-            food_stock: std::mem::take(&mut state.food_stock),
-            wood_stock: std::mem::take(&mut state.wood_stock),
-            log_stock: std::mem::take(&mut state.log_stock),
-            log_regrowth: std::mem::take(&mut state.log_regrowth),
-        };
         let mut regrowth_events = Vec::new();
         let grown = regrow_places(
             &state.config,
             &state.layout.places,
-            &mut stocks,
+            &mut state.stocks,
             minute,
             Some(&mut |place_id, g| {
-                if g.kcal != 0 || g.lost != 0 || g.wood != 0 || g.logs != 0 {
+                if state.record_events && (g.kcal != 0 || g.lost != 0 || g.wood != 0 || g.logs != 0)
+                {
                     regrowth_events.push(ValleyEvent::Regrowth(RegrowthEvent {
                         minute,
                         place_id,
@@ -120,16 +178,15 @@ pub(crate) fn world_wake_with_workspace(
                 }
             }),
         );
-        state.food_stock = stocks.food_stock;
-        state.wood_stock = stocks.wood_stock;
-        state.log_stock = stocks.log_stock;
-        state.log_regrowth = stocks.log_regrowth;
         events.extend(regrowth_events);
 
         state.totals.regrown_kcal += grown.kcal;
-        state.totals.lost_kcal += grown.lost[0] + grown.lost[1];
+        state.totals.lost_kcal += grown.lost.iter().sum::<i64>();
         state.totals.regrown_wood += grown.wood;
         state.totals.regrown_logs += grown.logs;
+        state.totals.regrown_leaves += grown.leaves;
+        state.totals.regrown_bracken += grown.bracken;
+        state.totals.cord.bark_regrown += grown.bark;
         state.today.crop_berries_kcal += grown.crop[0];
         state.today.crop_nuts_kcal += grown.crop[1];
         state.today.lost_berries_kcal += grown.lost[0];
@@ -137,28 +194,23 @@ pub(crate) fn world_wake_with_workspace(
         state.today.overflow_berries_kcal += grown.overflow[0];
         state.today.overflow_nuts_kcal += grown.overflow[1];
 
-        // Logistic fish growth (year-anchored at 365 periods/year matching TS world.ts).
         for fish in &mut state.fish {
-            let growth = fish_growth(
-                fish.capacity,
-                fish.stock,
-                fish.remainder,
-                i64::from(state.config.fish_growth_percent_per_year),
-                365,
-            );
-            fish.stock += growth.grown;
-            fish.grown += growth.grown;
-            fish.remainder = growth.remainder;
-            state.fish_kcal += growth.grown;
-            state.totals.fish_grown_kcal += growth.grown;
-            state.today.fish_grown_kcal += growth.grown;
+            let grown = grow_lake(&state.config, fish, minute);
+            state.fish_kcal += grown;
+            state.totals.fish_grown_kcal += grown;
+            state.today.fish_grown_kcal += grown;
             events.push(ValleyEvent::FishRegrowth(FishRegrowthEvent {
                 minute,
                 body_id: fish.body_id,
-                kcal: growth.grown,
-                remainder: growth.remainder,
+                kcal: grown,
+                remainder: fish.remainder,
             }));
         }
+
+        hares_at_midnight(state, minute);
+        deer_at_midnight(state, minute);
+        ducks_at_midnight(state, minute);
+        hunters_at_midnight(state, minute);
 
         // Midnight lifecycle: growth, illness deaths, births due, conceptions.
         let lc_events = lifecycle(
@@ -176,26 +228,68 @@ pub(crate) fn world_wake_with_workspace(
     }
 
     // Shared group campfires.
-    let fires = burn_fires(&state.config, &mut state.groups, minute);
+    let drowned = drowned_groups(state);
+    let dark: Vec<usize> = state
+        .groups
+        .iter()
+        .filter(|g| !g.fire_lit)
+        .map(|g| g.id)
+        .collect();
+    let fires = burn_fires(&state.config, &mut state.groups, minute, &drowned);
     for fire in fires {
+        if fire.lit && dark.contains(&fire.group_id) {
+            // Whoever sits up sees that there is a fire to go to.
+            for id in 0..state.foragers.len() {
+                let p = &state.foragers[id];
+                let up = (p.task.as_ref()).is_some_and(|t| t.reason.sits_up());
+                if p.group_id == Some(fire.group_id) && up {
+                    address(state, id, minute);
+                }
+            }
+        }
         state.totals.burned_wood += i64::from(fire.burned.0);
         state.today.burned_wood += i64::from(fire.burned.0);
         events.push(ValleyEvent::Fire(fire));
     }
 
-    // Personal fires and sleep rate updates.
     let daylight = is_daylight(&state.config, minute);
     let count = state.foragers.len();
+    // By day a fire burns only for whoever cooks at it or is cold.
+    for id in 0..count {
+        if daylight || fire_drowns(state, id) {
+            state.foragers[id].warm = false;
+        }
+    }
+    for id in 0..count {
+        if cooks_at(&state.foragers[id], minute) && !light_fire(state, id, minute, &mut events) {
+            address(state, id, minute);
+        }
+    }
+
+    if daylight {
+        for id in 0..count {
+            if wants_a_day_fire(state, id, minute) {
+                light_fire(state, id, minute, &mut events);
+            }
+        }
+    }
+
+    // Personal fires and sleep rate updates.
     for id in 0..count {
         if !state.foragers[id].alive
-            || state.foragers[id]
-                .task
-                .as_ref()
-                .is_none_or(|t| t.kind != TaskKind::Sleep)
+            || state.foragers[id].task.as_ref().is_none_or(|t| {
+                let warms = !daylight && t.reason == ActionReason::WarmingUp;
+                !(t.feels_the_cold() || warms)
+            })
         {
             continue;
         }
-        if !daylight && state.foragers[id].group_id.is_none() && at_hearth(&state.foragers[id]) {
+        if !daylight
+            && !fire_drowns(state, id)
+            && state.foragers[id].group_id.is_none()
+            && at_hearth(&state.foragers[id])
+        {
+            take_up(state, id, minute);
             let p = &mut state.foragers[id];
             let burned = tend_fire(
                 &state.config,
@@ -212,29 +306,34 @@ pub(crate) fn world_wake_with_workspace(
                 burned,
                 lit: p.warm,
             }));
+            burn_wet(state, id, burned, None);
         }
         if state.foragers[id].nature_minute == minute {
             continue;
         }
-        let fire = fire_warms(&state.foragers, &state.groups, &state.foragers[id]);
+        let burns = fire_warms(&state.foragers, &state.groups, &state.foragers[id]);
         let sheltered = state.sheltered_at(id);
-        let pcfg = person_config(&state.config, &state.foragers[id].nature);
-        let rate = sleep_cost_of(&pcfg, Some(warmth_of(fire, sheltered)));
-        let previous = state.foragers[id]
-            .task
-            .as_ref()
-            .unwrap()
+        let task = state.foragers[id].task.as_ref().unwrap();
+        let fire = burns && task.reason != ActionReason::RestingAtHome;
+        let apart = state.foragers[id].group_id.is_some() && at_hearth(&state.foragers[id]);
+        if task.reason.sits_up() && burns != (task.reason == ActionReason::ByTheFire) && !apart {
+            // The fire went out, or somebody lit one.
+            address(state, id, minute);
+        }
+        let task = state.foragers[id].task.as_ref().unwrap();
+        let rate = night_rate(state, id, task.kind, daylight, fire);
+        let previous = task
             .rate_changes
             .last()
-            .map_or_else(
-                || state.foragers[id].task.as_ref().unwrap().energy_per_hour,
-                |c| c.energy_per_hour,
-            );
-        if rate != previous {
+            .map_or_else(|| task.energy_per_hour, |c| c.energy_per_hour);
+        let warmth = warmth_at(daylight, fire, sheltered);
+        let felt = task.rate_changes.last().map_or(task.warmth, |c| c.warmth);
+        if rate != previous || (state.config.weather && warmth != felt) {
             let task = state.foragers[id].task.as_mut().unwrap();
             task.rate_changes.push(RateChange {
                 minute,
                 energy_per_hour: rate,
+                warmth,
             });
             events.push(ValleyEvent::RateChange(RateChangeEvent {
                 minute,
@@ -242,7 +341,12 @@ pub(crate) fn world_wake_with_workspace(
                 energy_per_hour: rate,
             }));
             let end_minute = task.end_minute;
-            let threshold = first_threshold_minute_map(&pcfg, task, Some(&state.body_routes));
+            let threshold = first_threshold_minute_for_nature_map(
+                &state.config,
+                &state.foragers[id].nature,
+                state.foragers[id].task.as_ref().unwrap(),
+                Some(&state.body_routes),
+            );
             state
                 .queue
                 .cancel_person(id as u32, Some(WakeKind::Threshold));
@@ -258,6 +362,28 @@ pub(crate) fn world_wake_with_workspace(
             }
         }
     }
+    if state.config.weather {
+        for id in 0..count {
+            feel_the_air(state, id, minute);
+            let driven = daylight && driven_in(state, id, minute)
+                || wakes_from_cold(state, id)
+                || !daylight && shivers_sitting_up(state, id);
+            if state.foragers[id].alive && driven {
+                address(state, id, minute);
+            }
+            if state.foragers[id].alive && state.foragers[id].frozen(&state.config) {
+                workspace.ensure_people(id + 1);
+                let kind = WakeKind::Address;
+                events.extend(person_wake_with_workspace(
+                    state, id, minute, kind, None, workspace,
+                ));
+            }
+        }
+    }
+    look_at_the_sky(state, minute);
+    settle(state, minute);
+    dry_racks(state, minute);
+    catch_ahead(state, minute);
 
     events
 }

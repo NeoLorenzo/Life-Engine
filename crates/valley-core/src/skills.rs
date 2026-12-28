@@ -7,6 +7,7 @@ pub use crate::layout::Talents;
 use crate::nature::trait_factor;
 use crate::rng::{StreamKind, derive_stream_seed, random_int};
 use crate::units::{Minute, PerMille};
+use crate::year::REAL_DAYS;
 
 pub const SECONDS_PER_HOUR: i64 = 3_600;
 pub const FORAGE: usize = 0;
@@ -53,19 +54,6 @@ pub struct DerivedSkills {
     pub wood_rate: i32,
 }
 
-/// Complete starting skill state for a founder.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FounderSkills {
-    pub talents: Talents,
-    pub learn: Talents,
-    pub state: ExperienceState,
-    pub ideas: u32,
-    pub known: u32,
-    pub practiced_today: i64,
-    pub skills: DerivedSkills,
-    pub craft_today: Vec<i64>,
-}
-
 /// How a person acquired the idea of an axe technique.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IdeaSource {
@@ -109,6 +97,8 @@ pub struct SkillState {
     pub gain_remainder: Vec<i64>,
     pub ideas: u32,
     pub known: u32,
+    /// Whether they fish with a spear, and not with their hands.
+    pub spears_fish: bool,
     pub practiced_today: i64,
     pub craft_today: Vec<i64>,
     pub seconds_today: TaskSeconds,
@@ -167,6 +157,7 @@ pub fn skills_of(
     config: &ValleyConfig,
     experience: &[i64],
     ideas: u32,
+    spears_fish: bool,
     work: PerMille,
 ) -> DerivedSkills {
     let forage_skill = skill_of(config, experience[FORAGE], config.forage_half_hours);
@@ -192,7 +183,11 @@ pub fn skills_of(
         proficiency,
         forage_rate: forage(config.berry_kcal_per_hour.0),
         nut_rate: forage(config.nut_kcal_per_hour.0),
-        fish_rate: forage(config.fish_kcal_per_hour.0),
+        fish_rate: forage(if spears_fish {
+            config.fish_kcal_per_hour.0
+        } else {
+            config.hand_fish_kcal_per_hour.0
+        }),
         wood_rate: ((i128::from(config.wood_per_hour.0) * i128::from(wood_skill) * work_i)
             .div_euclid(100_000)) as i32,
     }
@@ -244,8 +239,9 @@ pub fn experience_day(
         let secs = i128::from(before.experience[slot]);
         let fading = secs * per_million + i128::from(before.fade_remainder[slot]);
         let faded = secs - fading.div_euclid(1_000_000);
-        let gaining = i128::from(worked[slot]) * 365 * i128::from(learn_at(learn, slot))
-            + i128::from(before.gain_remainder[slot]);
+        let gaining =
+            i128::from(worked[slot]) * i128::from(REAL_DAYS) * i128::from(learn_at(learn, slot))
+                + i128::from(before.gain_remainder[slot]);
         experience.push((faded + gaining.div_euclid(divisor)) as i64);
         fade_remainder.push(fading.rem_euclid(1_000_000) as i64);
         gain_remainder.push(gaining.rem_euclid(divisor) as i64);
@@ -281,28 +277,6 @@ pub fn founder_experience(config: &ValleyConfig, learn: Talents, known: u32) -> 
     }
 }
 
-/// Complete founder skills initialized at valley creation.
-pub fn founder_skills(
-    config: &ValleyConfig,
-    talents: Talents,
-    known: u32,
-    work: PerMille,
-) -> FounderSkills {
-    let learn = learn_of(config, talents);
-    let state = founder_experience(config, learn, known);
-    let skills = skills_of(config, &state.experience, known, work);
-    FounderSkills {
-        talents,
-        learn,
-        state,
-        ideas: known,
-        known,
-        practiced_today: 0,
-        skills,
-        craft_today: vec![0; config.axe_techniques.len()],
-    }
-}
-
 /// Seconds worked today ordered by experience slot (`forage`, `gather`, then each technique).
 pub fn worked_today(seconds_today: TaskSeconds, craft_today: &[i64]) -> Vec<i64> {
     let mut out = Vec::with_capacity(TECHNIQUE + craft_today.len());
@@ -323,7 +297,13 @@ pub fn skill_day(config: &ValleyConfig, person: &mut SkillState, minute: Minute)
     };
     let next = experience_day(config, &before, &worked, person.learn);
     let work = age_factors(config, age_milli(config, person.birth_minute, minute)).work;
-    let skills = skills_of(config, &next.experience, person.ideas, work);
+    let skills = skills_of(
+        config,
+        &next.experience,
+        person.ideas,
+        person.spears_fish,
+        work,
+    );
     person.experience = next.experience.clone();
     person.fade_remainder = next.fade_remainder;
     person.gain_remainder = next.gain_remainder;
@@ -376,7 +356,7 @@ pub fn thinkable(config: &ValleyConfig, ideas: u32, known: u32, technique: usize
 pub fn invent_chance(config: &ValleyConfig, openness_invent: PerMille, seconds: i64) -> i32 {
     let num = i128::from(seconds)
         * i128::from(config.invent_per_million_per_hour)
-        * 365
+        * i128::from(REAL_DAYS)
         * i128::from(openness_invent.0);
     let den = i128::from(SECONDS_PER_HOUR) * i128::from(config.days_per_year) * 1_000;
     (num.div_euclid(den) as i32).min(1_000_000)
@@ -481,8 +461,7 @@ pub fn skill_violations(
         errors.push(format!("person {}: invalid experience", person.id));
     }
     let all = (1u32 << tech_count) - 1;
-    if (person.ideas & !all) != 0 || (person.known & !person.ideas) != 0 || !knows(person.known, 0)
-    {
+    if (person.ideas & !all) != 0 || (person.known & !person.ideas) != 0 {
         errors.push(format!(
             "person {}: impossible ideas or techniques known",
             person.id
@@ -501,6 +480,7 @@ pub fn skill_violations(
         config,
         &person.experience,
         person.ideas,
+        person.spears_fish,
         person.work_per_mille,
     );
     for (name, matches) in [
@@ -618,7 +598,7 @@ pub fn skill_config_errors(config: &ValleyConfig) -> Vec<String> {
     let invent_safe = config.invent_per_million_per_hour >= 0
         && 86_400i64
             .checked_mul(i64::from(config.invent_per_million_per_hour))
-            .and_then(|v| v.checked_mul(365))
+            .and_then(|v| v.checked_mul(REAL_DAYS))
             .and_then(|v| v.checked_mul(3_000))
             .is_some();
     if !invent_safe {
@@ -646,7 +626,7 @@ pub fn skill_config_errors(config: &ValleyConfig) -> Vec<String> {
         errors.push("Invalid talent_rule".into());
     } else {
         let high_days = i64::from(rule.high + 999) / 1_000;
-        let lifetime = (100i64 * 365 * 86_400).checked_mul(high_days);
+        let lifetime = (100 * REAL_DAYS * 86_400).checked_mul(high_days);
         let half_denom = (i64::from(config.experience_half_years) * 8).max(1);
         let per_million = (693_147 + half_denom - 1) / half_denom;
         let span = i64::from(config.skill_ceiling_percent - config.skill_floor_percent);
@@ -655,9 +635,9 @@ pub fn skill_config_errors(config: &ValleyConfig) -> Vec<String> {
             .and_then(|v| v.checked_add(1_000_000))
             .is_some()
             && lifetime.and_then(|l| l.checked_mul(span)).is_some()
-            && (86_400i64 * 365)
+            && (86_400 * REAL_DAYS)
                 .checked_mul(i64::from(rule.high))
-                .and_then(|v| v.checked_add(365_000))
+                .and_then(|v| v.checked_add(REAL_DAYS * 1_000))
                 .is_some();
         if !fits {
             errors.push("A lifetime of experience exceeds exact integer limits".into());
@@ -858,30 +838,27 @@ mod tests {
     #[test]
     fn skill_violations_catch_inconsistent_rates_ideas_and_making_attempts() {
         let c = ValleyConfig::default();
-        let fs = founder_skills(
-            &c,
-            Talents {
-                forage: 0,
-                wood: 0,
-                craft: 0,
-            },
-            1,
-            PerMille(1_000),
-        );
+        let talents = Talents {
+            forage: 0,
+            wood: 0,
+            craft: 0,
+        };
+        let start = founder_experience(&c, learn_of(&c, talents), 1);
         let mut person = SkillState {
             id: 0,
             birth_minute: Minute(0),
-            talents: fs.talents,
-            learn: fs.learn,
-            experience: fs.state.experience,
-            fade_remainder: fs.state.fade_remainder,
-            gain_remainder: fs.state.gain_remainder,
-            ideas: fs.ideas,
-            known: fs.known,
-            practiced_today: fs.practiced_today,
-            craft_today: fs.craft_today,
+            talents,
+            learn: learn_of(&c, talents),
+            skills: skills_of(&c, &start.experience, 1, false, PerMille(1_000)),
+            experience: start.experience,
+            fade_remainder: start.fade_remainder,
+            gain_remainder: start.gain_remainder,
+            ideas: 1,
+            known: 1,
+            spears_fish: false,
+            practiced_today: 0,
+            craft_today: vec![0; c.axe_techniques.len()],
             seconds_today: no_task_seconds(),
-            skills: fs.skills,
             openness_invent: PerMille(1_000),
             conscientiousness_practice: PerMille(1_000),
             work_per_mille: PerMille(1_000),

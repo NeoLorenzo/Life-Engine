@@ -3,7 +3,11 @@
 
 use crate::body::TIME_UNITS_PER_MINUTE;
 use crate::config::ValleyConfig;
-use crate::nature::{PersonNature, person_config};
+use crate::cooking::Structure;
+use crate::food::FoodByKind;
+use crate::huts::Tier;
+use crate::nature::{EnergyRates, PersonNature};
+use crate::nets::SetKind;
 use crate::units::{Cm, Kcal, Kg, Minute, Ml, PointCm};
 
 /// Task kinds corresponding 1:1 to TypeScript `TaskKind`.
@@ -16,9 +20,47 @@ pub enum TaskKind {
     Nuts,
     Fish,
     Drink,
+    /// Filling a bucket at the shore.
+    Fill,
     Gather,
     Cut,
     Make,
+    /// Cooking raw fish over the fire at home.
+    Cook,
+    /// Splitting fish and hanging it up to dry.
+    Hang,
+    /// Picking leaves, or gathering fallen ones.
+    Leaves,
+    /// Laying leaves on a bed or over a hut.
+    Lay,
+    /// Stacking firewood that lies about.
+    Tidy,
+    /// Putting up something out of sticks at home, or tying something together there.
+    Build,
+    /// Building a trap, setting it again, or skinning what is in it.
+    Trap,
+    /// Taking the eggs out of a nest.
+    Tend,
+    /// Scraping or softening the skin of a hare.
+    Skins,
+    /// Striking a flake off a stone.
+    Knap,
+    /// Peeling strips of bark, or cutting nettles.
+    Strip,
+    /// Rolling strips or nettle fibre into cord.
+    Twist,
+    /// Pounding acorns by the water and rinsing the bitterness out of them.
+    Leach,
+    /// Cutting a pole for a spear, or working one into a spear.
+    Shape,
+    /// Keeping still and hidden for animals, or bending over the ground for a lost trail.
+    Wait,
+    /// Throwing a spear.
+    Throw,
+    /// Cutting up a deer, or a hare hit with a spear.
+    Butcher,
+    /// In the water for fun.
+    Swim,
     Store,
     EatStore,
     Carried,
@@ -30,6 +72,8 @@ pub enum Warmth {
     FireAndHut,
     Fire,
     Hut,
+    /// In a hut that is closed all round.
+    ClosedHut,
     Cold,
 }
 
@@ -37,10 +81,26 @@ pub enum Warmth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ActionReason {
     Drinking,
+    /// At home, or at a neighbour's fire.
+    DrinkingFromABucket,
     SeekingWater,
+    /// Going to the water with the bucket of the household.
+    FetchingWater,
+    FillingABucket,
+    TakingWaterHome,
     NoKnownRoute,
     GoingHome,
-    Night,
+    Sleepy,
+    /// Awake in the dark at a fire that burns, their own or one where others sit.
+    ByTheFire,
+    /// Awake in the dark by their bed, away from any fire.
+    RestingAtHome,
+    /// Awake in their bed at home, or at the fire if they have none, because of the cold.
+    WarmingUp,
+    GoingHomeToWarmUp,
+    OutOfTheRain,
+    /// On the way to a fire to sit with whoever is there.
+    GoingToTheFire,
     FillingALoad,
     Satiated,
     WaitingToSwap,
@@ -48,6 +108,19 @@ pub enum ActionReason {
     WaitingForRegrowth,
     Foraging,
     GatheringNuts,
+    /// Digging up burdock, or pulling reedmace out of the mud, for the roots.
+    DiggingRoots,
+    PickingMushrooms,
+    TakingEggs,
+    /// Weaving a basket trap, or knotting a net or nooses.
+    Making(SetKind),
+    GoingToSet(SetKind),
+    Setting(SetKind),
+    /// Going to see what is in what they have standing in the water.
+    CheckingSets,
+    Emptying(SetKind),
+    /// Down with something they ate, and fit for nothing but to lie by the fire.
+    BeingIll,
     Fishing,
     Gathering,
     SeekingFood,
@@ -57,13 +130,22 @@ pub enum ActionReason {
     Exploring,
     Searching,
     OutForAWalk,
+    GoingToSwim,
+    Swimming,
+    Visiting,
     GoingHomeToRest,
+    GoingToAskForHelp,
+    AskingForHelp,
+    /// Stopped halfway through a ford, and out of it before anything else.
+    WadingAshore,
     TakingALoadHome,
     TakingALogHome,
     MakingAnAxe,
     GoingHomeToMakeAnAxe,
     CuttingALog,
     SeekingATree,
+    /// Taking the bark off a birch in a sheet, to fold a bucket from.
+    PeelingBirch,
     WaitingForAnAxeBeingMade,
     GoingHomeToWaitForAnAxe,
     PickingFoodToBuyAnAxe,
@@ -75,12 +157,142 @@ pub enum ActionReason {
     GoingHomeToPractise,
     FetchingAStoneToPractise,
     GatheringNutsForTheStore,
+    /// Picking up acorns to make them sweet and put them by.
+    GatheringAcorns,
+    TakingAcornsToTheWater,
+    LeachingAcorns,
     TakingNutsHomeToStore,
+    FetchingFoodLeftBehind,
     EatingFromTheStore,
     GoingHomeToEatFromTheStore,
     GatheringFoodForTheFamily,
+    TakingFoodHomeToTheFamily,
+    FetchingAChild,
     WaitingToBeCarried,
     Carried,
+    /// Up and packed, waiting for the others who are moving camp.
+    WaitingToSetOff,
+    MovingCamp,
+    Cooking,
+    TakingFishHomeToCook,
+    FetchingWoodToCook,
+    Building(Structure),
+    GoingHomeToBuild(Structure),
+    FetchingWoodToBuild(Structure),
+    FishingToDry,
+    HangingFish,
+    GatheringLeaves,
+    TakingLeavesHome,
+    MakingABed,
+    CoveringTheHut,
+    StackingWood,
+    /// Carrying what lies outside under their roof before the rain gets at it.
+    BringingThingsIn,
+    GoingToStackWood,
+    /// Clearing plants and rubbish from the ground round the fire they live by.
+    ClearingTheCamp,
+    /// Laying a log by it to sit on.
+    LayingALog,
+    GoingToCare,
+    GoingToBuildATrap,
+    BuildingATrap,
+    CheckingTraps,
+    SettingATrap,
+    SkinningAHare,
+    ScrapingASkin,
+    SofteningASkin,
+    MakingClothes(crate::clothes::Making),
+    StrikingAFlake,
+    FetchingAStoneForFlakes,
+    PeelingBark,
+    PeelingSheets,
+    TakingBarkHome,
+    /// Making the shelter they have a better one.
+    ImprovingAShelter(Tier),
+    GoingHomeToImprove(Tier),
+    FetchingPolesToImprove(Tier),
+    /// Putting new poles, ties or bark in the shelter they have.
+    MendingAShelter(Tier),
+    GoingHomeToMend(Tier),
+    FetchingPolesToMend(Tier),
+    /// Getting parts for the next shelter out of one nobody uses.
+    TakingApartAShelter,
+    GoingToAnOldShelter,
+    /// What people do for their dead.
+    GoingToBuryTheDead,
+    CarryingTheDead,
+    DiggingAGrave,
+    CoveringTheDead,
+    GoingToAGrave,
+    StandingAtAGrave,
+    CuttingNettles,
+    TwistingCord,
+    GoingHomeToTwistCord,
+    CuttingAPole,
+    MakingASpear,
+    GoingHomeToMakeASpear,
+    CuttingAStave,
+    MakingABow,
+    CuttingShafts,
+    MakingAnArrow,
+    GoingHomeToMakeABow,
+    LookingForDeer,
+    StalkingDeer,
+    StalkingAHare,
+    GoingToWaitForDeer,
+    WaitingForDeer,
+    DrivingDeer,
+    ThrowingASpear,
+    PractisingThrows,
+    FetchingASpear,
+    ShootingAnArrow,
+    PractisingShooting,
+    FetchingAnArrow,
+    FollowingATrail,
+    SearchingForATrail,
+    PickingUpAHare,
+    GoingToACarcass,
+    CuttingUpADeer,
+    CarryingMeatHome,
+}
+
+impl ActionReason {
+    /// Whether somebody is awake in the dark with nothing to do.
+    pub const fn sits_up(self) -> bool {
+        matches!(self, Self::ByTheFire | Self::RestingAtHome)
+    }
+
+    /// Whether somebody does this to get at animals with a weapon.
+    pub const fn is_burial(self) -> bool {
+        matches!(
+            self,
+            Self::GoingToBuryTheDead
+                | Self::CarryingTheDead
+                | Self::DiggingAGrave
+                | Self::CoveringTheDead
+                | Self::GoingToAGrave
+                | Self::StandingAtAGrave
+        )
+    }
+
+    pub const fn is_hunting(self) -> bool {
+        matches!(
+            self,
+            Self::LookingForDeer
+                | Self::StalkingDeer
+                | Self::StalkingAHare
+                | Self::PickingUpAHare
+                | Self::GoingToWaitForDeer
+                | Self::WaitingForDeer
+                | Self::DrivingDeer
+                | Self::ThrowingASpear
+                | Self::FetchingASpear
+                | Self::ShootingAnArrow
+                | Self::FetchingAnArrow
+                | Self::FollowingATrail
+                | Self::SearchingForATrail
+        )
+    }
 }
 
 /// Mid-sleep rate transition (e.g., when a fire burns out overnight).
@@ -88,16 +300,21 @@ pub enum ActionReason {
 pub struct RateChange {
     pub minute: Minute,
     pub energy_per_hour: Kcal,
+    pub warmth: Warmth,
 }
 
 /// Carried load components in whole kg and kcal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Load {
     pub wood: Kg,
-    pub berries_kcal: Kcal,
-    pub nuts_kcal: Kcal,
-    pub fish_kcal: Kcal,
+    pub food: FoodByKind,
     pub log: i32,
+    pub stones: i32,
+    /// Sheets of bark, as the length of strip they would have made.
+    pub bark: Cm,
+    pub leaves: Kg,
+    /// Water in a bucket.
+    pub water: Ml,
     pub child_kg: Kg,
 }
 
@@ -106,6 +323,15 @@ pub struct Load {
 pub struct TaskRates {
     pub energy_per_hour: Kcal,
     pub water_per_hour: Ml,
+}
+
+/// What the weather asks of a body from `minute` on: heat it makes at least, whatever it is doing,
+/// and sweat on top of the task's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Demand {
+    pub minute: Minute,
+    pub kcal_per_hour: Kcal,
+    pub sweat_ml_per_hour: Ml,
 }
 
 /// Immutable snapshot captured at task start for lazy integration and settlement.
@@ -138,14 +364,29 @@ pub struct TaskRecord {
     pub reason: ActionReason,
     pub production_per_hour: i32,
     pub group_id: Option<usize>,
+    /// Whether they are under a roof.
     pub whole_hut: Option<bool>,
+    /// The shelter they are building.
+    pub hut: Option<usize>,
+    pub warmth: Warmth,
     pub rate_changes: Vec<RateChange>,
+    pub demands: Vec<Demand>,
     pub technique: Option<usize>,
     pub practice: Option<bool>,
     pub store_target: Option<Kcal>,
     pub family_kcal: Option<Kcal>,
     pub store_kcal: Option<Kcal>,
     pub room_kcal: Option<Kcal>,
+    /// What they drink, if it comes out of a bucket.
+    pub dipped: Option<crate::vessels::Dipped>,
+}
+
+impl TaskRecord {
+    /// Whether the task is spent at the mercy of the night's cold: asleep, or sitting up.
+    #[inline]
+    pub fn feels_the_cold(&self) -> bool {
+        self.kind == TaskKind::Sleep || self.reason.sits_up()
+    }
 }
 
 /// Read-only actor snapshot passed to [`start_task`] so starting a task never mutates its owner.
@@ -163,10 +404,12 @@ pub struct TaskActor<'a> {
     pub water_time_remainder: i64,
     pub carried_wood: Kg,
     pub trip_wood: Kg,
-    pub berries_kcal: Kcal,
-    pub nuts_kcal: Kcal,
-    pub fish_kcal: Kcal,
+    pub food: FoodByKind,
     pub log: i32,
+    pub stones: i32,
+    pub bark: Cm,
+    pub leaves: Kg,
+    pub water: Ml,
     pub child_kg: Kg,
 }
 
@@ -202,6 +445,7 @@ pub const fn sleep_cost_of(config: &ValleyConfig, warmth: Option<Warmth>) -> Kca
     match warmth {
         Some(Warmth::Fire) => config.fire_sleep_kcal_per_hour,
         Some(Warmth::Hut) => config.hut_sleep_kcal_per_hour,
+        Some(Warmth::ClosedHut) => config.closed_sleep_kcal_per_hour,
         Some(Warmth::Cold) => config.cold_sleep_kcal_per_hour,
         Some(Warmth::FireAndHut) | None => config.sleep_kcal_per_hour,
     }
@@ -224,10 +468,12 @@ pub fn food_kg(config: &ValleyConfig, berries_kcal: Kcal, nuts_kcal: Kcal, fish_
 pub fn load_of(actor: &TaskActor<'_>) -> Load {
     Load {
         wood: actor.trip_wood.min(actor.carried_wood),
-        berries_kcal: actor.berries_kcal,
-        nuts_kcal: actor.nuts_kcal,
-        fish_kcal: actor.fish_kcal,
+        food: actor.food,
         log: actor.log,
+        stones: actor.stones,
+        bark: actor.bark,
+        leaves: actor.leaves,
+        water: actor.water,
         child_kg: actor.child_kg,
     }
 }
@@ -235,20 +481,90 @@ pub fn load_of(actor: &TaskActor<'_>) -> Load {
 /// Total carried load in whole kilograms (`forager.ts:loadKg`).
 #[inline]
 pub fn load_kg(config: &ValleyConfig, load: &Load) -> Kg {
+    // Everything but berries and nuts as the fresh fish that weighs the same.
+    let food = &load.food;
+    let dried = |kcal: i64| kcal * i64::from(config.dried_weight_per_mille.0) / 1_000;
+    let as_fish =
+        |kcal: i64, per_kg: Kcal| kcal * i64::from(config.fish_kcal_per_kg.0) / i64::from(per_kg.0);
+    let hare = food.hare + food.cooked_hare + dried(food.dried_hare);
+    let venison = food.venison + food.cooked_venison + dried(food.dried_venison);
+    let roots = food.roots + food.cooked_roots + dried(food.dried_roots);
+    let duck = food.duck + food.cooked_duck + dried(food.dried_duck);
+    let fish = food.fish
+        + food.cooked_fish
+        + dried(food.dried_fish)
+        + as_fish(hare, config.hare_kcal_per_kg)
+        + as_fish(venison, config.venison_kcal_per_kg)
+        + as_fish(roots, config.wild.root_kcal_per_kg)
+        + as_fish(food.acorns, config.wild.acorn_kcal_per_kg)
+        + as_fish(food.sweet_acorns, config.wild.meal_kcal_per_kg)
+        + as_fish(food.mushrooms, config.wild.mushroom_kcal_per_kg)
+        + as_fish(duck, config.ducks.kcal_per_kg())
+        + as_fish(food.eggs, config.ducks.egg_kcal_per_kg());
+    let (berries, nuts) = (Kcal(food.berries as i32), Kcal(food.nuts as i32));
     Kg(load.wood.0
-        + food_kg(config, load.berries_kcal, load.nuts_kcal, load.fish_kcal).0
+        + food_kg(config, berries, nuts, Kcal(fish as i32)).0
         + load.log * config.log_kg.0
+        + load.stones * config.stone_kg.0
+        + (load.bark.0 + config.bark_cm_per_kg.0 - 1) / config.bark_cm_per_kg.0
+        + load.leaves.0
+        + (load.water.0 + 999) / 1_000
         + load.child_kg.0)
 }
 
 /// Walking speed under `load_mass` in cm/s, floored and clamped to at least `1` (`forager.ts:speedForLoad`).
 #[inline]
 pub fn speed_for_load(config: &ValleyConfig, load_mass: Kg) -> Cm {
-    let ref_body = i128::from(config.reference_body_kg.0);
+    loaded_speed(
+        config,
+        config.reference_body_kg,
+        config.walk_cm_per_second,
+        load_mass,
+    )
+}
+
+/// Walking speed under `load_mass` of someone who weighs `body` and walks at `unladen` without it.
+pub(crate) fn loaded_speed(config: &ValleyConfig, body: Kg, unladen: Cm, load_mass: Kg) -> Cm {
+    let ref_body = i128::from(body.0);
     let factor =
         1_000 * ref_body - i128::from(config.load_slowdown_per_mille.0) * i128::from(load_mass.0);
-    let speed = (i128::from(config.walk_cm_per_second.0) * factor).div_euclid(1_000 * ref_body);
+    let speed = (i128::from(unladen.0) * factor).div_euclid(1_000 * ref_body);
     Cm(1.max(speed as i32))
+}
+
+/// Hourly sleep energy cost for derived [`EnergyRates`] without cloning [`ValleyConfig`].
+#[inline]
+pub(crate) const fn sleep_cost_of_rates(rates: &EnergyRates, warmth: Option<Warmth>) -> Kcal {
+    match warmth {
+        Some(Warmth::Fire) => rates.fire_sleep_kcal_per_hour,
+        Some(Warmth::Hut) => rates.hut_sleep_kcal_per_hour,
+        Some(Warmth::ClosedHut) => rates.closed_sleep_kcal_per_hour,
+        Some(Warmth::Cold) => rates.cold_sleep_kcal_per_hour,
+        Some(Warmth::FireAndHut) | None => rates.sleep_kcal_per_hour,
+    }
+}
+
+/// Hourly energy cost of sleeping, or of sitting up in the dark, using derived [`EnergyRates`].
+#[inline]
+pub(crate) fn night_cost_of_rates(rates: &EnergyRates, kind: TaskKind, warmth: Warmth) -> Kcal {
+    let asleep = sleep_cost_of_rates(rates, Some(warmth));
+    if kind == TaskKind::Sleep {
+        asleep
+    } else {
+        asleep.max(rates.rest_kcal_per_hour)
+    }
+}
+
+/// Hourly energy cost of sleeping, or of sitting up in the dark, which is never cheaper than
+/// resting by day and costs as much as sleep where the cold would.
+#[inline]
+pub fn night_cost_of(config: &ValleyConfig, kind: TaskKind, warmth: Warmth) -> Kcal {
+    let asleep = sleep_cost_of(config, Some(warmth));
+    if kind == TaskKind::Sleep {
+        asleep
+    } else {
+        asleep.max(config.rest_kcal_per_hour)
+    }
 }
 
 /// Computes a person's hourly energy and water rates for `kind` and `warmth`.
@@ -258,24 +574,44 @@ pub fn task_rates(
     kind: TaskKind,
     warmth: Warmth,
 ) -> TaskRates {
-    let personal = person_config(config, nature);
+    let rates = &nature.rates;
     let energy_per_hour = match kind {
-        TaskKind::Sleep => sleep_cost_of(&personal, Some(warmth)),
-        TaskKind::Walk => personal.walk_kcal_per_hour,
+        TaskKind::Sleep => sleep_cost_of_rates(rates, Some(warmth)),
+        TaskKind::Walk => rates.walk_kcal_per_hour,
         TaskKind::Pick | TaskKind::Nuts | TaskKind::Fish | TaskKind::Store => {
-            personal.pick_kcal_per_hour
+            rates.pick_kcal_per_hour
         }
-        TaskKind::Gather => personal.gather_kcal_per_hour,
-        TaskKind::Cut => personal.chop_kcal_per_hour,
-        TaskKind::Make => personal.make_kcal_per_hour,
-        TaskKind::Rest | TaskKind::Drink | TaskKind::EatStore | TaskKind::Carried => {
-            personal.rest_kcal_per_hour
+        // Leisurely swimming takes 6 times what lying still does, and standing about in it less.
+        TaskKind::Gather | TaskKind::Leaves | TaskKind::Strip | TaskKind::Swim => {
+            rates.gather_kcal_per_hour
         }
+        TaskKind::Cut => rates.chop_kcal_per_hour,
+        TaskKind::Make
+        | TaskKind::Cook
+        | TaskKind::Hang
+        | TaskKind::Build
+        | TaskKind::Lay
+        | TaskKind::Tidy
+        | TaskKind::Trap
+        | TaskKind::Tend
+        | TaskKind::Skins
+        | TaskKind::Knap
+        | TaskKind::Twist
+        | TaskKind::Leach
+        | TaskKind::Shape
+        | TaskKind::Throw
+        | TaskKind::Butcher => rates.make_kcal_per_hour,
+        TaskKind::Rest
+        | TaskKind::Wait
+        | TaskKind::Drink
+        | TaskKind::Fill
+        | TaskKind::EatStore
+        | TaskKind::Carried => rates.rest_kcal_per_hour,
     };
-    let activity = i64::from(personal.water_extra_ml_per_kcal.0)
-        * i64::from((energy_per_hour.0 - personal.rest_kcal_per_hour.0).max(0));
+    let activity = i64::from(config.water_extra_ml_per_kcal.0)
+        * i64::from((energy_per_hour.0 - rates.rest_kcal_per_hour.0).max(0));
     let water_per_hour =
-        Ml((i64::from(personal.water_base_ml_per_day.0).div_euclid(24) + activity) as i32);
+        Ml((i64::from(nature.water_base_ml_per_day.0).div_euclid(24) + activity) as i32);
     TaskRates {
         energy_per_hour,
         water_per_hour,
@@ -291,7 +627,11 @@ pub fn start_task(
     if params.end_minute <= params.minute {
         return Err("A task must end at a later safe integer minute");
     }
-    let rates = task_rates(config, actor.nature, params.kind, params.warmth);
+    let mut rates = task_rates(config, actor.nature, params.kind, params.warmth);
+    if params.reason.sits_up() {
+        rates.energy_per_hour =
+            night_cost_of_rates(&actor.nature.rates, params.kind, params.warmth);
+    }
     let active_load = load_of(actor);
     Ok(TaskRecord {
         carrier_id: None,
@@ -322,13 +662,17 @@ pub fn start_task(
         production_per_hour: 0,
         group_id: None,
         whole_hut: None,
+        hut: None,
+        warmth: params.warmth,
         rate_changes: Vec::new(),
+        demands: Vec::new(),
         technique: None,
         practice: None,
         store_target: None,
         family_kcal: None,
         store_kcal: None,
         room_kcal: None,
+        dipped: None,
     })
 }
 
@@ -430,10 +774,12 @@ mod tests {
             water_time_remainder: 0,
             carried_wood: Kg(0),
             trip_wood: Kg(0),
-            berries_kcal: Kcal(0),
-            nuts_kcal: Kcal(0),
-            fish_kcal: Kcal(0),
+            food: FoodByKind::default(),
             log: 0,
+            stones: 0,
+            bark: Cm(0),
+            leaves: Kg::ZERO,
+            water: Ml(0),
             child_kg: Kg(0),
         }
     }
@@ -485,9 +831,9 @@ mod tests {
         actor.carried_wood = Kg(4);
         actor.trip_wood = Kg(9);
         actor.log = 1;
-        actor.berries_kcal = Kcal(1_200);
-        actor.nuts_kcal = Kcal(2_500);
-        actor.fish_kcal = Kcal(600);
+        actor.food.berries = 1_200;
+        actor.food.nuts = 2_500;
+        actor.food.fish = 600;
 
         let load = load_of(&actor);
         assert_eq!(load.wood, Kg(4));

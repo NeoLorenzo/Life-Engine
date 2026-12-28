@@ -79,7 +79,17 @@ pub struct EnergyRates {
     pub sleep_kcal_per_hour: Kcal,
     pub fire_sleep_kcal_per_hour: Kcal,
     pub hut_sleep_kcal_per_hour: Kcal,
+    pub closed_sleep_kcal_per_hour: Kcal,
     pub cold_sleep_kcal_per_hour: Kcal,
+}
+
+impl EnergyRates {
+    /// What an hour of picking or fishing costs on top of doing nothing: food that brings in more
+    /// is worth having.
+    #[inline]
+    pub const fn effort_kcal_per_hour(&self) -> i32 {
+        self.pick_kcal_per_hour.0 - self.rest_kcal_per_hour.0
+    }
 }
 
 /// Hydration deficit thresholds scaled to body mass.
@@ -120,6 +130,8 @@ pub struct PersonNature {
     pub hungry_below_kcal: Kcal,
     pub fecund_reserve_kcal: Kcal,
     pub walk_cm_per_second: Cm,
+    /// How much of that the snow underfoot leaves them, in per mille.
+    pub pace: PerMille,
     pub water_base_ml_per_day: Ml,
     pub walk_per_mille: PerMille,
     pub work_per_mille: PerMille,
@@ -140,6 +152,12 @@ pub struct PersonNature {
 }
 
 impl PersonNature {
+    /// Their walking speed without a load on the ground as it is now, in cm a second.
+    #[inline]
+    pub fn walks(&self) -> Cm {
+        Cm((self.walk_cm_per_second.0 * self.pace.0 / 1_000).max(1))
+    }
+
     #[inline]
     pub const fn body_draw(&self) -> BodyDraw {
         BodyDraw {
@@ -293,7 +311,7 @@ pub fn derive_nature(c: &ValleyConfig, body: &BodyDraw) -> PersonNature {
         c.conscientiousness_rule,
         traits.conscientiousness,
     ));
-    let night = i64::from(24 - c.dusk_hour + c.dawn_hour) * i64::from(c.fire_wood_per_hour.0);
+    let night = 12 * i64::from(c.fire_wood_per_hour.0);
     let mass = i128::from(weight_kg.0) * i128::from(age_m);
     let ref_denom = i128::from(c.reference_body_kg.0) * 1_000;
     let rate_of = |base: Kcal| {
@@ -318,6 +336,7 @@ pub fn derive_nature(c: &ValleyConfig, body: &BodyDraw) -> PersonNature {
         sleep_kcal_per_hour: rate_of(c.sleep_kcal_per_hour),
         fire_sleep_kcal_per_hour: rate_of(c.fire_sleep_kcal_per_hour),
         hut_sleep_kcal_per_hour: rate_of(c.hut_sleep_kcal_per_hour),
+        closed_sleep_kcal_per_hour: rate_of(c.closed_sleep_kcal_per_hour),
         cold_sleep_kcal_per_hour: rate_of(c.cold_sleep_kcal_per_hour),
     };
 
@@ -371,6 +390,7 @@ pub fn derive_nature(c: &ValleyConfig, body: &BodyDraw) -> PersonNature {
         hungry_below_kcal,
         fecund_reserve_kcal: scaled(c.fecund_reserve_kcal),
         walk_cm_per_second,
+        pace: PerMille(1_000),
         water_base_ml_per_day,
         walk_per_mille: age.walk,
         work_per_mille: age.work,
@@ -479,6 +499,7 @@ pub fn person_config(c: &ValleyConfig, p: &PersonNature) -> ValleyConfig {
     out.sleep_kcal_per_hour = p.rates.sleep_kcal_per_hour;
     out.fire_sleep_kcal_per_hour = p.rates.fire_sleep_kcal_per_hour;
     out.hut_sleep_kcal_per_hour = p.rates.hut_sleep_kcal_per_hour;
+    out.closed_sleep_kcal_per_hour = p.rates.closed_sleep_kcal_per_hour;
     out.cold_sleep_kcal_per_hour = p.rates.cold_sleep_kcal_per_hour;
     out.reference_body_kg = p.weight_kg;
     out.wood_load = p.load_capacity_kg;
@@ -487,9 +508,16 @@ pub fn person_config(c: &ValleyConfig, p: &PersonNature) -> ValleyConfig {
     out.initial_reserve_kcal = p.initial_reserve_kcal;
     out.hungry_below_kcal = p.hungry_below_kcal;
     out.fecund_reserve_kcal = p.fecund_reserve_kcal;
-    out.walk_cm_per_second = p.walk_cm_per_second;
+    out.walk_cm_per_second = p.walks();
     out.water_base_ml_per_day = p.water_base_ml_per_day;
     out
+}
+
+/// Loose sticks someone can carry in their arms: the stronger carry more, a child less.
+#[inline]
+pub fn wood_armful(config: &ValleyConfig, nature: &PersonNature) -> Kg {
+    let share = nature.load_capacity_kg.0 * config.wood_armful.0 / config.wood_load.0.max(1);
+    Kg(share.max(nature.load_capacity_kg.0.min(1)))
 }
 
 /// Verifies that a person's adult bounds, traits, and every derived field match `derive_nature`.

@@ -6,10 +6,12 @@ use std::collections::BTreeMap;
 use crate::body::{energy_at_map, new_hydration};
 use crate::calendar::{day_of, minute_of_day};
 use crate::config::ValleyConfig;
+use crate::digging::DiggingStick;
 use crate::engine::{Forager, Pregnancy, ValleyEvent, ValleyState};
 use crate::geometry::distance_sq;
 use crate::growth::{age_milli, age_years, death_hazard, growing};
 use crate::layout::{Talents, ValleyLayout};
+use crate::lore::{ASSUMED, Lore, Skill, SkillSet};
 use crate::nature::{
     NatureDraws, PersonNature, Sex, body_factor, derive_nature, draw_nature_shared,
     personality_factor,
@@ -20,9 +22,10 @@ use crate::routes::{NavMap, chunk_of};
 use crate::skills::{
     DerivedSkills, ExperienceState, TECHNIQUE, learn_of, no_task_seconds, skills_of,
 };
+use crate::spear::Spear;
 use crate::tasks::{TaskKind, position_at_map};
 use crate::trade::wood_matters;
-use crate::units::{Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
+use crate::units::{Cm, Kcal, Kg, MINUTES_PER_DAY, Minute, Ml, PointCm};
 use crate::ways::WayMemory;
 
 /// Event emitted when a woman conceives at midnight.
@@ -56,8 +59,7 @@ pub struct InitialSkills {
     pub experience: Vec<i64>,
     pub fade_remainder: Vec<i64>,
     pub gain_remainder: Vec<i64>,
-    pub ideas: u32,
-    pub known: u32,
+    pub lore: Lore,
     pub practiced_today: i64,
     pub skills: DerivedSkills,
     pub craft_today: Vec<i64>,
@@ -81,24 +83,32 @@ pub struct NewPersonParams {
     pub minute: Minute,
 }
 
-/// Builds an [`InitialSkills`] bundle from talents, starting experience, known bitmask, and work factor.
+/// Builds an [`InitialSkills`] bundle from talents, starting experience, what they know, and work factor.
 pub fn person_skills(
     config: &ValleyConfig,
     talents: Talents,
     start: ExperienceState,
-    known: u32,
+    known: SkillSet,
+    minute: Minute,
     work: crate::units::PerMille,
 ) -> InitialSkills {
     let craft_today = vec![0i64; config.axe_techniques.len()];
-    let skills = skills_of(config, &start.experience, known, work);
+    let lore = Lore::arriving_with(known, minute);
+    let spears_fish = known.has(Skill::FishSpear);
+    let skills = skills_of(
+        config,
+        &start.experience,
+        lore.known_axes(),
+        spears_fish,
+        work,
+    );
     InitialSkills {
         talents,
         learn: learn_of(config, talents),
         experience: start.experience,
         fade_remainder: start.fade_remainder,
         gain_remainder: start.gain_remainder,
-        ideas: known,
-        known,
+        lore,
         practiced_today: 0,
         skills,
         craft_today,
@@ -127,9 +137,14 @@ pub fn new_person(
         birth_minute: p.birth_minute,
         mother_id: p.mother_id,
         father_id: p.father_id,
+        household: p.id,
         partner_id: None,
+        raised_by: None,
         pregnancy: None,
         last_fed_minute: -1,
+        nursed_by: None,
+        sleep_pressure: crate::sleep::rested(),
+        short_of_sleep: false,
         child_kg: Kg::ZERO,
         water_deficit_ml: p.water_deficit_ml,
         water_base_remainder: hydration.water_base_remainder,
@@ -144,34 +159,88 @@ pub fn new_person(
         thirsty: hydration.thirsty,
         last_wake_minute: p.minute,
         task: None,
-        memory: PersonMemory::new_for_nav(p.id, nav, layout.places.count, p.count),
+        heat: crate::heat::Heat {
+            since: p.minute,
+            ..crate::heat::Heat::default()
+        },
+        memory: PersonMemory::new_for_nav(p.id, nav, layout.places.patches.pow(2), p.count),
         ways: WayMemory::default(),
         fish_memory: BTreeMap::new(),
+        snow_mm: 0,
+        ground_frozen: false,
+        frozen_lakes: BTreeMap::new(),
         arrival_from: vec![-1; p.count],
         leisure_minute: -1,
+        visit_minute: -1,
+        visiting: None,
+        move_to: None,
+        weighed_day: -1,
+        on_the_move: false,
+        settled: false,
+        plea: None,
+        guest: None,
+        turned_away: BTreeMap::new(),
+        searched_day: -1,
+        reserves: crate::asking::Reserves {
+            day: day_of(p.minute),
+            kcal: p.energy_kcal,
+            falling: false,
+        },
         carried: Vec::new(),
         store: Vec::new(),
         store_trip: false,
         wood: Kg::ZERO,
         short_of_wood: wood_matters(config),
         trip_wood: Kg::ZERO,
+        stacked: Kg::ZERO,
         trip: None,
         group_id: None,
         joined_minute: None,
         ties: BTreeMap::new(),
+        brought: 0,
+        brought_remainder: 0,
+        catch: 0,
         talents: p.skills.talents,
         learn: p.skills.learn,
         experience: p.skills.experience,
         fade_remainder: p.skills.fade_remainder,
         gain_remainder: p.skills.gain_remainder,
-        ideas: p.skills.ideas,
-        known: p.skills.known,
+        // Whoever arrives knowing how to fish with a spear has one, and so with a digging stick.
+        spear: p.skills.lore.knows(Skill::FishSpear).then_some(Spear {
+            made: p.minute,
+            used: 0,
+        }),
+        mushrooms: Default::default(),
+        nest: None,
+        setting: crate::nets::Setting::default(),
+        ill_until: None,
+        digging_stick: (p.skills.lore.knows(Skill::DiggingStick)).then_some(DiggingStick {
+            made: p.minute,
+            used: 0,
+        }),
+        lore: p.skills.lore,
         practiced_today: p.skills.practiced_today,
         craft_today: p.skills.craft_today,
         skills: p.skills.skills,
         log: 0,
+        bark: Cm(0),
+        bucket: None,
+        stone_pile: Default::default(),
+        in_hand: None,
+        water_walks: Default::default(),
+        leaves: Kg::ZERO,
+        bracken: Kg::ZERO,
+        bed: crate::leaves::Bed {
+            at: p.hearth,
+            leaves: Kg::ZERO,
+            bracken: Kg::ZERO,
+        },
+        bed_wet: 0,
+        kept: crate::damp::Kept::default(),
         stone: 0,
         hut_id: None,
+        under: None,
+        helps: None,
         axe: None,
         spare_axe: None,
         making: None,
@@ -184,9 +253,28 @@ pub fn new_person(
         seconds_worked: no_task_seconds(),
         heard_terms: None,
         pick_remainder: 0,
+        to_crack: 0,
         gather_remainder: 0,
         fire_hour: None,
         warm: false,
+        fire_seen: Kg::ZERO,
+        spits: 0,
+        spits_at: p.hearth,
+        building: None,
+        gear: crate::cord::Gear::default(),
+        job: None,
+        larder: crate::drying::Larder::none(p.hearth),
+        store_at: p.hearth,
+        left_food: Vec::new(),
+        trapping: crate::traps::Trapping::default(),
+        comfort: None,
+        skins: crate::hides::Skins::default(),
+        clothes: crate::clothes::Clothes::default(),
+        weapons: crate::weapons::Weapons::default(),
+        hunting: crate::hunting::Hunting::default(),
+        tales: crate::tales::Tales::default(),
+        evening: crate::evenings::EveningSoFar::default(),
+        swims: crate::swimming::Swims::default(),
         fire_given: 0,
         warm_by_fire_minutes: 0,
         swap_totals: crate::trade::SwapTotals::default(),
@@ -248,7 +336,10 @@ pub fn nature_at(config: &ValleyConfig, person: &Forager, minute: Minute) -> Per
 /// Sets a person's derived nature in place and stamps the minute its rates changed.
 #[inline]
 pub fn set_nature(person: &mut Forager, nature: PersonNature, minute: Minute) {
-    person.nature = nature;
+    person.nature = PersonNature {
+        pace: person.nature.pace,
+        ..nature
+    };
     person.nature_minute = minute;
 }
 
@@ -365,7 +456,14 @@ pub fn newborn(
         fade_remainder: vec![0; slots],
         gain_remainder: vec![0; slots],
     };
-    let skills = person_skills(config, talents, start, 1, nature.work_per_mille);
+    let skills = person_skills(
+        config,
+        talents,
+        start,
+        ASSUMED,
+        born.minute,
+        nature.work_per_mille,
+    );
     let mut child = new_person(
         config,
         layout,
@@ -501,6 +599,10 @@ pub fn lifecycle(
             continue;
         }
         set_nature(&mut state.foragers[id], next, minute);
+        if next.work_per_mille.0 >= 1_000 {
+            // They are grown, and nobody's child any more.
+            state.foragers[id].raised_by = None;
+        }
         address(state, id);
     }
 

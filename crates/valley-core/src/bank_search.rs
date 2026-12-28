@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::config::ValleyConfig;
-use crate::geometry::distance;
+use crate::geometry::{distance, distance_sq, isqrt_u64};
 use crate::mesh::GroundMesh;
 use crate::routes::{
     BankMemory, Knowledge, KnowledgeCache, NavMap, SharedNavScratch, cached_height,
-    estimate_minutes, known_components_ref,
+    estimate_milli_minutes, estimate_minutes, known_components_ref, standing_triangle_scratch,
 };
 use crate::units::{Cm, Minute, PointCm};
 
@@ -39,6 +39,8 @@ pub struct BodyBox {
     pub x1: i32,
     pub y1: i32,
     pub height: i32,
+    /// Water surface, which anyone standing on its bank can judge by eye.
+    pub area_m2: i64,
 }
 
 /// Complete bank index across all water bodies and per individual `body_id`.
@@ -91,6 +93,7 @@ fn index_banks_inner(
                 x1: tree.x1,
                 y1: tree.y1,
                 height: tree.height,
+                area_m2: 0,
             });
             bodies.insert(id, tree);
         }
@@ -315,6 +318,11 @@ impl BankMemorySet {
 
     /// Visits every remembered bank in ascending `bank.id` order (matching `BTreeMap` iteration).
     pub fn for_each_in(&self, nav: &NavMap, mut f: impl FnMut(&BankMemory)) {
+        self.for_each_slot_in(nav, |_, bank| f(bank));
+    }
+
+    /// The same, with the place of each bank in `nav.access_banks`.
+    pub fn for_each_slot_in(&self, nav: &NavMap, mut f: impl FnMut(usize, &BankMemory)) {
         match &self.storage {
             BankStorage::Bitset { bits, .. } => {
                 for (wi, &word) in bits.iter().enumerate() {
@@ -323,7 +331,7 @@ impl BankMemorySet {
                         let bit = w.trailing_zeros() as usize;
                         let slot = (wi << 6) + bit;
                         if let Some(bank) = nav.access_banks.get(slot) {
-                            f(bank);
+                            f(slot, bank);
                         }
                         w &= w - 1;
                     }
@@ -331,7 +339,7 @@ impl BankMemorySet {
             }
             BankStorage::Map(map) => {
                 for bank in map.values() {
-                    f(bank);
+                    f(nav.bank_slot_by_halfedge[bank.id] as usize, bank);
                 }
             }
         }
@@ -450,6 +458,8 @@ impl BankMemorySet {
 pub struct BankCandidate {
     pub bank: BankMemory,
     pub minutes: Minute,
+    /// The same in thousandths, which is what banks are ranked by.
+    pub milli_minutes: i64,
 }
 
 /// Per-person memoization cache for [`nearest_banks`], invalidated on position, knowledge, or bank changes.
@@ -473,6 +483,12 @@ impl BankQueryCache {
     }
 }
 
+/// Thousandths of a minute, rounded up to whole ones.
+#[inline]
+fn whole_minutes(milli: i64) -> Minute {
+    Minute((milli + 999).div_euclid(1_000))
+}
+
 #[inline]
 fn clamped_point(tree: &BankTree, from: PointCm) -> PointCm {
     PointCm::new(
@@ -488,8 +504,8 @@ fn tree_bound(
     from: PointCm,
     from_height: i32,
     speed_cm_per_minute: i32,
-) -> Minute {
-    estimate_minutes(
+) -> i64 {
+    estimate_milli_minutes(
         config,
         from,
         clamped_point(tree, from),
@@ -506,6 +522,7 @@ pub fn nearest_banks_scratch(
     config: &ValleyConfig,
     from: PointCm,
     knowledge: &Knowledge,
+    wade: u8,
     known_banks: &BankMemorySet,
     speed_cm_per_minute: i32,
     count: usize,
@@ -519,6 +536,7 @@ pub fn nearest_banks_scratch(
         config,
         from,
         knowledge,
+        wade,
         known_banks,
         speed_cm_per_minute,
         count,
@@ -541,6 +559,7 @@ pub fn nearest_banks(
     config: &ValleyConfig,
     from: PointCm,
     knowledge: &Knowledge,
+    wade: u8,
     known_banks: &BankMemorySet,
     speed_cm_per_minute: i32,
     count: usize,
@@ -562,6 +581,7 @@ pub fn nearest_banks(
         config,
         from,
         knowledge,
+        wade,
         known_banks,
         speed_cm_per_minute,
         count,
@@ -580,6 +600,7 @@ fn nearest_banks_inner(
     config: &ValleyConfig,
     from: PointCm,
     knowledge: &Knowledge,
+    wade: u8,
     known_banks: &BankMemorySet,
     speed_cm_per_minute: i32,
     count: usize,
@@ -614,12 +635,11 @@ fn nearest_banks_inner(
     let Some(root) = root else {
         return Vec::new();
     };
-    let Some(anchor) = crate::routes::route_triangle_scratch(nav, knowledge, from, None, shared)
-    else {
+    let Some(anchor) = standing_triangle_scratch(nav, knowledge, wade, from, shared) else {
         return Vec::new();
     };
 
-    let components = known_components_ref(nav, knowledge, kcache);
+    let components = known_components_ref(nav, knowledge, wade, kcache);
     let home = components.component_of(anchor);
     if home < 0 {
         return Vec::new();
@@ -649,6 +669,80 @@ fn nearest_banks_inner(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Whether any of `known_banks` is within `reach` of `from`.
+pub fn knows_bank_within(
+    nav: &NavMap,
+    known_banks: &BankMemorySet,
+    from: PointCm,
+    reach: Cm,
+) -> bool {
+    fn within(tree: &BankTree, known: &dyn Fn(&BankMemory) -> bool, at: PointCm, sq: u64) -> bool {
+        let nearest = PointCm::new(
+            Cm(at.x.0.clamp(tree.x0, tree.x1)),
+            Cm(at.y.0.clamp(tree.y0, tree.y1)),
+        );
+        distance_sq(at, nearest) <= sq
+            && (tree
+                .points
+                .iter()
+                .flatten()
+                .any(|bank| distance_sq(at, bank.point) <= sq && known(bank))
+                || [&tree.left, &tree.right]
+                    .into_iter()
+                    .flatten()
+                    .any(|part| within(part, known, at, sq)))
+    }
+    let reach_sq = i64::from(reach.0).pow(2) as u64;
+    let known = |bank: &BankMemory| known_banks.contains_in(nav, bank.id);
+    nav.bank_index
+        .all
+        .as_ref()
+        .is_some_and(|tree| within(tree, &known, from, reach_sq))
+}
+
+/// How far the nearest of `known_banks` is from `from`, as the crow flies.
+pub(crate) fn nearest_bank_cm(
+    nav: &NavMap,
+    known_banks: &BankMemorySet,
+    from: PointCm,
+) -> Option<i32> {
+    fn look(
+        tree: &BankTree,
+        known: &dyn Fn(&BankMemory) -> bool,
+        at: PointCm,
+        best: &mut Option<u64>,
+    ) {
+        let to_box = |tree: &BankTree| {
+            let nearest = PointCm::new(
+                Cm(at.x.0.clamp(tree.x0, tree.x1)),
+                Cm(at.y.0.clamp(tree.y0, tree.y1)),
+            );
+            distance_sq(at, nearest)
+        };
+        if best.is_some_and(|sq| to_box(tree) >= sq) {
+            return;
+        }
+        for bank in tree.points.iter().flatten() {
+            let sq = distance_sq(at, bank.point);
+            if best.is_none_or(|least| sq < least) && known(bank) {
+                *best = Some(sq);
+            }
+        }
+        let mut parts = [tree.left.as_deref(), tree.right.as_deref()];
+        parts.sort_by_key(|part| part.map(to_box));
+        for part in parts.into_iter().flatten() {
+            look(part, known, at, best);
+        }
+    }
+    let known = |bank: &BankMemory| known_banks.contains_in(nav, bank.id);
+    let mut best = None;
+    if let Some(tree) = &nav.bank_index.all {
+        look(tree, &known, from, &mut best);
+    }
+    best.map(|sq| isqrt_u64(sq) as i32)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn visit_tree(
     tree: &BankTree,
     nav: &NavMap,
@@ -665,7 +759,7 @@ fn visit_tree(
 ) {
     if results.len() == count
         && let Some(last) = results.last()
-        && tree_bound(config, tree, from, from_height, speed_cm_per_minute) > last.minutes
+        && tree_bound(config, tree, from, from_height, speed_cm_per_minute) > last.milli_minutes
     {
         return;
     }
@@ -691,7 +785,7 @@ fn visit_tree(
             if components.component_of(bank.triangle) != home {
                 continue;
             }
-            let minutes = estimate_minutes(
+            let milli = estimate_milli_minutes(
                 config,
                 from,
                 bank.point,
@@ -700,15 +794,16 @@ fn visit_tree(
             );
             if results.len() == count
                 && let Some(last) = results.last()
-                && (minutes > last.minutes || (minutes == last.minutes && bank.id > last.bank.id))
+                && (milli, bank.id) > (last.milli_minutes, last.bank.id)
             {
                 continue;
             }
             let cand = BankCandidate {
                 bank: memory,
-                minutes,
+                minutes: whole_minutes(milli),
+                milli_minutes: milli,
             };
-            let pos = results.partition_point(|e| (e.minutes, e.bank.id) <= (minutes, bank.id));
+            let pos = results.partition_point(|e| (e.milli_minutes, e.bank.id) <= (milli, bank.id));
             results.insert(pos, cand);
             if results.len() > count {
                 results.pop();
@@ -791,12 +886,12 @@ pub struct BodyGrid {
     pub size_cm: i32,
     pub columns: usize,
     pub cells: Vec<Vec<i32>>,
-    /// Dense slot indices into `BankIndex::body_boxes` aligned with `cells`.
-    pub slot_cells: Vec<Vec<u32>>,
+    /// Slots in `BankIndex::body_boxes` of the waters in each cell that are large enough for fish.
+    pub fishing_cells: Vec<Vec<u32>>,
 }
 
-/// Builds the 32x32 [`BodyGrid`] for a [`BankIndex`].
-pub fn build_body_grid(bank_index: &BankIndex) -> BodyGrid {
+/// Builds the 32x32 [`BodyGrid`] for a [`BankIndex`]; fish live in waters of `fish_min_area_m2`.
+pub fn build_body_grid(bank_index: &BankIndex, fish_min_area_m2: i64) -> BodyGrid {
     const COLUMNS: usize = 32;
     let Some(all) = &bank_index.all else {
         return BodyGrid {
@@ -805,13 +900,13 @@ pub fn build_body_grid(bank_index: &BankIndex) -> BodyGrid {
             size_cm: 1,
             columns: COLUMNS,
             cells: vec![Vec::new(); COLUMNS * COLUMNS],
-            slot_cells: vec![Vec::new(); COLUMNS * COLUMNS],
+            fishing_cells: vec![Vec::new(); COLUMNS * COLUMNS],
         };
     };
     let span = i64::from(all.x1 - all.x0).max(i64::from(all.y1 - all.y0)) + 1;
     let size_cm = 1.max((span + COLUMNS as i64 - 1) / COLUMNS as i64) as i32;
     let mut cells = vec![Vec::new(); COLUMNS * COLUMNS];
-    let mut slot_cells = vec![Vec::new(); COLUMNS * COLUMNS];
+    let mut fishing_cells = vec![Vec::new(); COLUMNS * COLUMNS];
     let cell = |v: i32, origin: i32| -> usize {
         (COLUMNS - 1).min(((v - origin).div_euclid(size_cm)).max(0) as usize)
     };
@@ -823,7 +918,9 @@ pub fn build_body_grid(bank_index: &BankIndex) -> BodyGrid {
         for row in r0..=r1 {
             for col in c0..=c1 {
                 cells[row * COLUMNS + col].push(b.id);
-                slot_cells[row * COLUMNS + col].push(slot as u32);
+                if b.area_m2 >= fish_min_area_m2 {
+                    fishing_cells[row * COLUMNS + col].push(slot as u32);
+                }
             }
         }
     }
@@ -833,7 +930,7 @@ pub fn build_body_grid(bank_index: &BankIndex) -> BodyGrid {
         size_cm,
         columns: COLUMNS,
         cells,
-        slot_cells,
+        fishing_cells,
     }
 }
 
@@ -851,6 +948,14 @@ pub fn body_box(nav: &NavMap, body_id: i32) -> Option<(i32, i32, i32, i32, i32)>
     let idx = boxes.binary_search_by_key(&body_id, |b| b.id).ok()?;
     let b = boxes[idx];
     Some((b.x0, b.y0, b.x1, b.y1, b.height))
+}
+
+/// Whether a water body is plainly too small to hold fish worth trying for.
+pub fn is_puddle(nav: &NavMap, config: &ValleyConfig, body_id: i32) -> bool {
+    let boxes = &nav.bank_index.body_boxes;
+    boxes
+        .binary_search_by_key(&body_id, |b| b.id)
+        .is_ok_and(|idx| boxes[idx].area_m2 < i64::from(config.fish_min_area_m2))
 }
 
 /// Single-lookup distance and minute lower bounds for fishing body `body_id` (reuses `from_height`).
@@ -892,13 +997,13 @@ pub fn body_minutes_bound_scratch(
 ) -> Option<Minute> {
     let tree = nav.bank_index.bodies.get(&body_id)?;
     let from_height = cached_height(&nav.mesh, from, &mut shared.height_cache);
-    Some(tree_bound(
+    Some(whole_minutes(tree_bound(
         config,
         tree,
         from,
         from_height,
         speed_cm_per_minute,
-    ))
+    )))
 }
 
 /// Lower bound in minutes from `from` to any bank of `body_id`, or `None` if it has no banks.
@@ -912,13 +1017,13 @@ pub fn body_minutes_bound(
     let tree = nav.bank_index.bodies.get(&body_id)?;
     let mut height_cache = BTreeMap::new();
     let from_height = cached_height(&nav.mesh, from, &mut height_cache);
-    Some(tree_bound(
+    Some(whole_minutes(tree_bound(
         config,
         tree,
         from,
         from_height,
         speed_cm_per_minute,
-    ))
+    )))
 }
 
 #[cfg(test)]
@@ -927,6 +1032,7 @@ mod tests {
     use crate::banks::build_banks;
     use crate::routes::{build_nav, route_triangle};
     use crate::terrain::generate_terrain;
+    use crate::wading::LAND;
     use crate::water::derive_water;
 
     fn test_lake_nav() -> (ValleyConfig, NavMap, Knowledge, BankMemorySet) {
@@ -963,11 +1069,33 @@ mod tests {
     }
 
     #[test]
+    fn the_nearest_bank_is_the_one_a_look_at_all_of_them_finds() {
+        let (_, nav, _, all) = test_lake_nav();
+        assert_eq!(
+            nearest_bank_cm(&nav, &BankMemorySet::new(), nav.access_banks[0].point),
+            None
+        );
+        for every in [1, 7, 40] {
+            let mut some = BankMemorySet::new();
+            for bank in nav.access_banks.iter().step_by(every) {
+                some.learn(*bank);
+            }
+            assert!(every == 1 || some.len() < all.len());
+            for (x, y) in [(0, 0), (1_500, 90), (4_000, 9_000), (25_000, 300)] {
+                let from = PointCm::new(Cm(x), Cm(y));
+                let mut least = i32::MAX;
+                some.for_each_in(&nav, |bank| least = least.min(distance(from, bank.point).0));
+                assert_eq!(nearest_bank_cm(&nav, &some, from), Some(least));
+            }
+        }
+    }
+
+    #[test]
     fn matches_exhaustive_estimate_ordering_around_obstructing_water() {
         let (config, nav, knowledge, known_banks) = test_lake_nav();
         let person_pos = PointCm::new(Cm(250), Cm(750));
         let mut kcache = KnowledgeCache::default();
-        let components = known_components_ref(&nav, &knowledge, &mut kcache);
+        let components = known_components_ref(&nav, &knowledge, LAND, &mut kcache);
         let home =
             components.component_of(route_triangle(&nav, &knowledge, person_pos, None).unwrap());
         let mut hcache = BTreeMap::new();
@@ -984,10 +1112,17 @@ mod tests {
                 BankCandidate {
                     bank,
                     minutes: estimate_minutes(&config, person_pos, bank.point, 7_500, h - from_h),
+                    milli_minutes: estimate_milli_minutes(
+                        &config,
+                        person_pos,
+                        bank.point,
+                        7_500,
+                        h - from_h,
+                    ),
                 }
             })
             .collect();
-        expected.sort_by_key(|entry| (entry.minutes, entry.bank.id));
+        expected.sort_by_key(|entry| (entry.milli_minutes, entry.bank.id));
         expected.truncate(3);
 
         assert_eq!(expected.len(), 3);
@@ -997,6 +1132,7 @@ mod tests {
             &config,
             person_pos,
             &knowledge,
+            LAND,
             &known_banks,
             7_500,
             3,
@@ -1011,6 +1147,7 @@ mod tests {
             &config,
             person_pos,
             &knowledge,
+            LAND,
             &known_banks,
             7_500,
             3,
@@ -1044,6 +1181,7 @@ mod tests {
             &config,
             PointCm::new(Cm(250), Cm(750)),
             &knowledge,
+            LAND,
             &cloned,
             7_500,
             3,
