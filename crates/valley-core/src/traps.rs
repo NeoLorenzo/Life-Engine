@@ -296,7 +296,14 @@ pub(crate) fn catch_ahead(state: &mut ValleyState, minute: Minute) {
     let mut sprung = vec![false; state.traps.list.len()];
     for (second, hare, trap) in passing {
         let hare = &mut state.hares.list[hare];
-        let trips = rng.chance_in(config.trap_catch_per_mille.0 as u64, 1_000);
+        // Where it stands on the run and how lightly it goes off is the work of whoever set it.
+        let skill = i64::from(
+            state.foragers[state.traps.list[trap].owner]
+                .skills
+                .trap_skill,
+        );
+        let catches = (i64::from(config.trap_catch_per_mille.0) * skill / 100).clamp(0, 1_000);
+        let trips = rng.chance_in(catches as u64, 1_000);
         let killed = rng.chance_in(config.trap_kill_per_mille.0 as u64, 1_000);
         if trips && !sprung[trap] && hare.snare.is_none() {
             sprung[trap] = true;

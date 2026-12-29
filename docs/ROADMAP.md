@@ -81,6 +81,8 @@ The previous roadmap's individual animals, predators as agents, heat balance, il
 
 ## Deferred: conflict
 
+**Decided by the owner on 2026-12-28:** fights come back, up to rare killings, after roles, deals and chiefs ([chiefs](DELTA_SPEC_CHIEFS.md), [fights](DELTA_SPEC_FIGHTS.md)). Building began that day with [roles](DELTA_SPEC_ROLES_AND_DEALS.md). What follows is the earlier reasoning.
+
 Conflict was step 18: disputes over a thicket, a bank, a hut or an axe; fights decided by strength, health and who is nearby; injuries, yielding, fear and grudges; checked against violence in forager societies, where disputes are frequent and deaths rare. The owner took it out of the numbered steps on 2026-11-02 because the valley has no scarcity to fight over: in Life 17's canonical year all forty people are alive at day 365, and people seldom carry food beyond what they eat. Built now, fights would almost never happen.
 
 It returns as a step when scarcity appears in the valley, most likely once seasons bring lean months and stores give people something to dispute (step 18), or once pairing gives rivals (step 19). When it does, dominance from fights seen won joins prestige in influence, a dominance route to leadership exists and is resisted, and agreeableness's yielding and neuroticism's flight get their dispute jobs.

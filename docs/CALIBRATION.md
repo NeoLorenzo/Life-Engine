@@ -1990,3 +1990,26 @@ No number changed. [The spec](DELTA_SPEC_BERRIES.md) has what the choices were w
 233. Questions about bracken, with the survey of 1990; read as a search summary. https://www.moorlandassociation.org/post/faqs-bracken-management-in-great-britain
 234. Pitman & Webber, 1998: bracken as a peat alternative (Forestry Commission). https://cdn.forestresearch.gov.uk/1998/01/fcin003.pdf
 235. Cutting bracken with a scythe for bedding. https://www.scythecymru.co.uk/2019/01/18/in-praise-of-bracken/ and https://www.scythecymru.co.uk/2020/03/17/late-bracken-harvest/
+
+## A skill for each kind of work, 2026-12-28
+
+`skills.rs`. What used to be one experience of all food work is now four: picking and digging, fishing, hunting, trapping. Building is a fifth, beside wood and axes. Each is learned by the hours really spent at it.
+
+| Setting | Value | Why | Quality |
+|---|---|---|---|
+| `transfer_per_mille` between picking, fishing and hunting | 300, as between axe techniques | All of them take knowing the land and its seasons | Estimate, no source for these pairs |
+| The same between trapping and building, and from axe making to both, not back | 300 | Work with sticks, cord and an edge | Estimate |
+| `forage_half_hours` | 8,530, was 16,000 for all food work together | 16,000 × (1/3 + 0.3 × 2/3). Whoever spreads their hours evenly over the three is exactly as able as before, so splitting the skill alone makes nobody better or worse. The curve itself is that of [32] | Derived |
+| Half hours of trapping and building | `craft_half_hours`, 300 | No learning curve for either was found. Both are handwork like making axes | Estimate |
+| `founder_forage_hours` | 16,425, a third to each of picking, fishing and hunting | Founders arrive knowing all three | Estimate |
+| `founder_build_hours` | 255 | Grown-ups who arrive have built lean-tos before | Estimate |
+| Talents for fishing, hunting and handwork | Drawn as the others are | | Estimate |
+
+What each skill does: fishing and picking set the food an hour brings. Building sets how much of a shelter, rack or frame an hour finishes. Hunting sets how close people get and how seldom they lose a trail. Trapping sets how often a trap that is visited catches.
+
+**Couples.** Two who share a stock compare what each gives up: if the partner loses less food by fetching the wood, or by building, this person gets food instead. It holds only when nobody is hungry or cold and tonight's fire is not at stake, and only for a partner who is grown, well and fed. Nothing is assigned or stored. People so far know how well their partner works without having to watch them first.
+
+**What came of it, measured 2026-12-29.** Twelve valleys of 270 days with and without it: 377 alive against 391 (a mean difference of -1.2 a valley, give or take 1.7), 170 births against 161, 273 deaths against 250, and as much in store. No difference that chance does not explain. In four valleys, days 90 to 180 (`cargo run --release -p valley-cli --example work_shares -- 180 1 2 3 4`):
+
+- **People specialise modestly.** A grown-up spends 51 to 60% of their work on one kind and still does the others.
+- **Couples hardly divide anything.** The two spend their days a little more alike (0.13 to 0.16 apart, where 1 is nothing in common) than two others of their camp (0.18 to 0.25). Gathering firewood takes them about a minute a day and building about six, against some six hours for food, so there is little to leave to each other. The rest of a trip for wood is the walk, which is not counted.

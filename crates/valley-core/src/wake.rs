@@ -18,8 +18,8 @@ use crate::clothes;
 use crate::comfort::feel_the_night;
 use crate::config::ValleyConfig;
 use crate::cooking::{
-    COOK_MINUTES, CookedEvent, Structure, begin_building, by_hand_per_hour, cook_carried, eats_raw,
-    inherit_spits, light_fire, spent_before_eating, wood_seen, work_on_building,
+    COOK_MINUTES, CookedEvent, Structure, at_pace, begin_building, by_hand_per_hour, cook_carried,
+    eats_raw, inherit_spits, light_fire, spent_before_eating, wood_seen, work_on_building,
 };
 use crate::cord::{
     ask_for_gear, bind_axe, cut, food_room_kcal, knap, pass_on_gear, stick_load, strip, twist,
@@ -85,7 +85,9 @@ use crate::routes::{chunk_of, estimate_minutes, nearest_frontier_scratch, route_
 use crate::shelter_ideas::{
     look_round_at_home, notice_shelters, wake_with_an_idea, work_gives_an_idea,
 };
-use crate::skills::{InventTarget, invent_after, practice_budget};
+use crate::skills::{
+    BUILD, FISH, FORAGE, HUNT, InventTarget, TRAP, WOOD, invent_after, practice_budget,
+};
 use crate::sleep::{next_change, pressure_now, sleepy};
 use crate::social::{GroupEvent, MeetHooks, dissolve_if_alone, meet};
 use crate::spear::{pass_on_spear, wear};
@@ -910,7 +912,8 @@ fn schedule_task(
         }
         begin_building(state, id, what);
         let worked = state.foragers[id].building.map_or(0, |b| b.worked_minutes);
-        end = minute.0 + (what.minutes(&state.config) - worked).max(1);
+        let left = what.minutes(&state.config) - worked;
+        end = minute.0 + at_pace(left, state.foragers[id].skills.build_pace);
     }
     if choice.kind == TaskKind::Make {
         if state.foragers[id].making.is_none() {
@@ -1171,6 +1174,27 @@ fn digs_roots(state: &ValleyState, kind: TaskKind, place: Option<usize>) -> bool
     kind == TaskKind::Pick && place.is_some_and(|id| state.layout.places.kind[id].is_root())
 }
 
+/// The kind of work somebody gets better at with such a task. Gathering wood and making axes are
+/// counted where they are done.
+const fn practises(kind: TaskKind, reason: ActionReason) -> Option<usize> {
+    if reason.is_hunting() {
+        return Some(HUNT);
+    }
+    match kind {
+        TaskKind::Pick | TaskKind::Nuts | TaskKind::Store => Some(FORAGE),
+        TaskKind::Tend if matches!(reason, ActionReason::TakingEggs) => Some(FORAGE),
+        TaskKind::Tend if !matches!(reason, ActionReason::Making(_)) => Some(FISH),
+        TaskKind::Fish => Some(FISH),
+        TaskKind::Trap => Some(TRAP),
+        TaskKind::Build
+            if !reason.is_burial() && !matches!(reason, ActionReason::TakingApartAShelter) =>
+        {
+            Some(BUILD)
+        }
+        _ => None,
+    }
+}
+
 fn credit_task(
     state: &mut ValleyState,
     id: usize,
@@ -1279,8 +1303,6 @@ fn credit_task(
             }
             _ => {}
         }
-        state.foragers[id].seconds_today.forage += elapsed * 60;
-        state.foragers[id].seconds_worked.forage += elapsed * 60;
     }
 
     if task.kind == TaskKind::EatStore {
@@ -1427,6 +1449,9 @@ fn credit_task(
         events.push(hunt_news(minute, id, news));
     }
     count_hunting(state, id, task.reason, elapsed, minute);
+    if let Some(slot) = practises(task.kind, task.reason) {
+        state.foragers[id].has_worked(slot, elapsed);
+    }
     if task.kind == TaskKind::Knap && elapsed > 0 {
         knap(state, id);
     }
@@ -1592,8 +1617,7 @@ fn credit_task(
         state.totals.gathered_wood += i64::from(taken);
         state.today.gathered_wood += i64::from(taken);
         state.today.gathered_wood_by_id[id] += i64::from(taken);
-        state.foragers[id].seconds_today.gather += elapsed * 60;
-        state.foragers[id].seconds_worked.gather += elapsed * 60;
+        state.foragers[id].has_worked(WOOD, elapsed);
     }
 
     if crate::stones::from_a_pile(task.kind, task.reason, task.place_id) {

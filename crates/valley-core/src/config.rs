@@ -616,14 +616,18 @@ pub struct ValleyConfig {
     // Skills & axe techniques
     pub skill_floor_percent: i32,
     pub skill_ceiling_percent: i32,
+    /// Of picking, fishing and hunting each. Whoever divides their time evenly between the three is
+    /// halfway after 16,000 hours of food work in all, as each helps the others.
     pub forage_half_hours: i32,
     pub wood_half_hours: i32,
+    /// Of each axe technique, of building with sticks and of trapping.
     pub craft_half_hours: i32,
     pub transfer_per_mille: PerMille,
     pub talent_rule: TraitRule,
     pub founder_forage_hours: i32,
     pub founder_wood_hours: i32,
     pub founder_craft_hours: i32,
+    pub founder_build_hours: i32,
     pub founder_tranchet_per_mille: PerMille,
     pub founder_ground_per_mille: PerMille,
     pub axe_techniques: [AxeTechnique; 3],
@@ -1189,7 +1193,7 @@ impl Default for ValleyConfig {
 
             skill_floor_percent: 50,
             skill_ceiling_percent: 150,
-            forage_half_hours: 16_000,
+            forage_half_hours: 8_530,
             wood_half_hours: 5_000,
             craft_half_hours: 300,
             transfer_per_mille: PerMille(300),
@@ -1202,6 +1206,7 @@ impl Default for ValleyConfig {
             founder_forage_hours: 16_425,
             founder_wood_hours: 5_475,
             founder_craft_hours: 150,
+            founder_build_hours: 255,
             founder_tranchet_per_mille: PerMille(0),
             founder_ground_per_mille: PerMille(0),
             axe_techniques: [
@@ -1744,7 +1749,7 @@ pub const TIMING_SPECS: &[TimingSpec] = &[
         scale: TimingScale::FixedHours,
         min: 1,
         max: 200_000,
-        default: 16_000,
+        default: 8_530,
         get: |c| i64::from(c.forage_half_hours),
     },
     TimingSpec {
@@ -3508,6 +3513,7 @@ impl ValleyConfig {
         if self.founder_forage_hours < 0
             || self.founder_wood_hours < 0
             || self.founder_craft_hours < 0
+            || self.founder_build_hours < 0
         {
             errors.push("founder skill hours must not be negative".to_string());
         }

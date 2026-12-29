@@ -20,6 +20,9 @@ fn someone_who_uses(used: i32) -> ValleyState {
         forget(&mut s.foragers[0], shelter);
     }
     s.foragers[0].stone_pile.used[1] = used;
+    // They build at the usual pace, so that what comes after it falls on the same minutes and has
+    // the same luck.
+    s.foragers[0].skills.build_pace = 100;
     s
 }
 

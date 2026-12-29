@@ -2,6 +2,8 @@
 
 The owner agreed on 2026-12-22 that nobody should be given a role. Roles should grow from what people are good at and from what they can trade. What is missing is a deal that lasts, such as "I fish for both of us, you build". The step gets its number when it is built.
 
+**Built on 2026-12-28:** a skill for each kind of work, the couple's division of work, and the display (`skills.rs`, `couples.rs`, `forager.rs`; figures in [CALIBRATION](CALIBRATION.md)). Lasting deals are next.
+
 ## Why it cannot happen today
 
 - **All food work is one skill.** `skills.rs` keeps a single forage experience, used for berries, nuts and fish alike. Someone who fishes every day becomes just as good at picking nuts, so nobody can become the fisher.

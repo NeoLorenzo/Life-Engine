@@ -217,8 +217,7 @@ pub(crate) fn take_apart(
     person.wood.0 += keeps;
     person.trip_wood.0 += keeps;
     person.bark.0 += sheets;
-    person.seconds_today.gather += elapsed * 60;
-    person.seconds_worked.gather += elapsed * 60;
+    person.has_worked(crate::skills::WOOD, elapsed);
     if stood && wood + bark > 0 {
         events.push(ValleyEvent::TookApart(TookApartEvent {
             minute,

@@ -272,8 +272,9 @@ impl Quiet {
     }
 
     /// At what part of the usual distance animals notice them, in thousandths. It is the same for
-    /// one group and one person for two hours: the wind, the light and the ground decide it.
-    fn hush(self, seed: u32, id: usize, herd: u32, minute: Minute) -> i64 {
+    /// one group and one person for two hours: the wind, the light and the ground decide it, and
+    /// how well the person hunts.
+    fn hush(self, seed: u32, id: usize, skill: i32, herd: u32, minute: Minute) -> i64 {
         let (low, high) = match self {
             Self::Looking => (500, 1_000),
             Self::Creeping => (50, 1_000),
@@ -283,7 +284,8 @@ impl Quiet {
             minute: Minute(minute.0.div_euclid(120) * 4_096 + i64::from(herd % 4_096)),
             forager_id: id as u32,
         };
-        i64::from(low + RngStream::for_substream(seed, kind).int(high - low))
+        let usual = i64::from(low + RngStream::for_substream(seed, kind).int(high - low));
+        (usual * 100 / i64::from(skill.max(1))).min(1_000)
     }
 }
 
@@ -700,7 +702,8 @@ pub(crate) fn walk_among_deer(
 ) -> Option<Minute> {
     let quiet = Quiet::of(reason);
     let seed = state.config.seed;
-    let hush = |herd: u32| quiet.map_or(1_000, |q| q.hush(seed, id, herd, minute));
+    let skill = state.foragers[id].skills.hunt_skill;
+    let hush = |herd: u32| quiet.map_or(1_000, |q| q.hush(seed, id, skill, herd, minute));
     let met = walk_past_quietly(state, minute, way, &hush);
     let person = &state.foragers[id];
     if person.nature.work_per_mille.0 < 1_000 || !person.knows(Skill::Spear) {
@@ -744,7 +747,8 @@ pub(crate) fn watch(state: &mut ValleyState, id: usize, minute: Minute, until: M
     let mut leave: Vec<(i64, u32)> = Vec::new();
     let whole = (minute.0 * 60, ends.max(minute.0 * 60));
     for herd in state.deer.herds_near(here, 8_000, whole) {
-        let hush = Quiet::Hidden.hush(state.config.seed, id, herd.id, minute);
+        let skill = state.foragers[id].skills.hunt_skill;
+        let hush = Quiet::Hidden.hush(state.config.seed, id, skill, herd.id, minute);
         let flight_cm = herd.species.flight_cm();
         let members: Vec<&crate::deer::Deer> = herd
             .members
@@ -868,8 +872,10 @@ pub(crate) fn read_trail(state: &mut ValleyState, id: usize, minute: Minute) -> 
     };
     let mut rng = RngStream::for_substream(state.config.seed, kind);
     let tracks_show = state.foragers[id].tracks_show();
+    let skill = state.foragers[id].skills.hunt_skill.max(1) as u32;
+    let loses = (100 - by_blood) * 100 / skill;
     let trail = state.foragers[id].hunting.trail.as_mut()?;
-    trail.lost = rng.int(100) >= by_blood && !tracks_show;
+    trail.lost = rng.int(100) >= 100 - loses.min(100) && !tracks_show;
     trail.misses += i32::from(trail.lost);
     if gone || trail.misses > MOST_MISSES {
         state.foragers[id].hunting.trail = None;

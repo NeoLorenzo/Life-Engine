@@ -10,7 +10,7 @@ use valley_core::calendar::{day_of, in_window, minute_of_day, season_of, year_of
 use valley_core::camp_care::is_care;
 use valley_core::clothes::{Garment, Making};
 use valley_core::config::ValleyConfig;
-use valley_core::cooking::Structure;
+use valley_core::cooking::{Structure, done_at};
 use valley_core::cord::Gear;
 use valley_core::deer::Deers;
 use valley_core::ducks::Ducks;
@@ -248,9 +248,9 @@ fn frame_up(state: &ValleyState, h: &Hut) -> f32 {
         .foragers
         .iter()
         .filter(|p| p.alive)
-        .filter_map(|p| p.task.as_ref())
-        .filter(|t| t.kind == TaskKind::Build && t.hut == Some(h.id))
-        .map(|t| (state.minute.0 - t.start_minute.0).max(0))
+        .filter_map(|p| Some((p.task.as_ref()?, p.skills.build_pace)))
+        .filter(|(t, _)| t.kind == TaskKind::Build && t.hut == Some(h.id))
+        .map(|(t, pace)| done_at(t.start_minute.min(state.minute), state.minute, pace))
         .sum();
     let done = (h.worked_minutes + now).min(brought) as f32;
     (done / h.frame_minutes(config).max(1) as f32).clamp(0.0, 1.0)
@@ -312,12 +312,10 @@ pub struct FollowedDetail {
     pub pregnant: bool,
     pub nursing: bool,
     pub carried_by: Option<usize>,
-    pub forage_skill: i32,
-    pub wood_skill: i32,
-    pub craft_skill: i32,
-    pub forage_talent: i32,
-    pub wood_talent: i32,
-    pub craft_talent: i32,
+    /// What each kind of work is called, how good they are at it and their talent for it.
+    pub skills: [(&'static str, i32, i32); 7],
+    /// What they mostly worked at in the last days.
+    pub mostly: Option<String>,
     pub axe_known_mask: u32,
     pub axe_ideas_mask: u32,
     pub axe_proficiency: [i32; 3],
@@ -355,6 +353,10 @@ pub struct SkillPoint {
     pub group_id: Option<usize>,
     pub age_years: f32,
     pub forage: f32,
+    pub fish: f32,
+    pub hunt: f32,
+    pub trap: f32,
+    pub build: f32,
     pub wood: f32,
     pub craft: f32,
 }
@@ -1085,6 +1087,10 @@ pub fn extract_live_snapshot(
             group_id: p.group_id,
             age_years: am as f32 / 1_000.0,
             forage: p.skills.forage_skill.max(0) as f32,
+            fish: p.skills.fish_skill.max(0) as f32,
+            hunt: p.skills.hunt_skill.max(0) as f32,
+            trap: p.skills.trap_skill.max(0) as f32,
+            build: p.skills.build_skill.max(0) as f32,
             wood: p.skills.wood_skill.max(0) as f32,
             craft: p.skills.craft_skill.max(0) as f32,
         });
@@ -1431,12 +1437,20 @@ fn extract_followed_detail(
         pregnant: p.pregnancy.is_some(),
         nursing,
         carried_by,
-        forage_skill: p.skills.forage_skill,
-        wood_skill: p.skills.wood_skill,
-        craft_skill: p.skills.craft_skill,
-        forage_talent: p.talents.forage,
-        wood_talent: p.talents.wood,
-        craft_talent: p.talents.craft,
+        skills: [
+            (
+                "Picking and digging",
+                p.skills.forage_skill,
+                p.talents.forage,
+            ),
+            ("Fishing", p.skills.fish_skill, p.talents.fish),
+            ("Hunting", p.skills.hunt_skill, p.talents.hunt),
+            ("Trapping", p.skills.trap_skill, p.talents.build),
+            ("Building", p.skills.build_skill, p.talents.build),
+            ("Firewood", p.skills.wood_skill, p.talents.wood),
+            ("Making axes", p.skills.craft_skill, p.talents.craft),
+        ],
+        mostly: None,
         axe_known_mask: p.known(),
         axe_ideas_mask: p.ideas(),
         axe_proficiency: prof,

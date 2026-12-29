@@ -183,6 +183,15 @@ impl Score {
     }
 }
 
+/// What somebody has seen of the work of the partner they share a stock with: what the partner
+/// brings home in an hour of looking for food and of gathering wood, and how fast they build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Partner {
+    pub food: i32,
+    pub wood: i32,
+    pub building: i32,
+}
+
 /// Read-only local projection for a single agent deciding its next task.
 /// Fields are private so decision logic can never read unshared world state.
 pub struct ForagerView<'a> {
@@ -214,6 +223,7 @@ pub struct ForagerView<'a> {
     clothes_work: Option<Making>,
     household_day_kcal: i64,
     wood_target: Kg,
+    partner: Option<Partner>,
     /// Whether somebody they live with is building at the store, and at a rack.
     others_build: [bool; 2],
     roof: Roof,
@@ -278,6 +288,7 @@ impl<'a> ForagerView<'a> {
             skin_work: None,
             clothes_work: None,
             household_day_kcal: day_kcal(config, person.nature.weight_kg) + family_day_kcal,
+            partner: None,
             wood_target: person.nature.wood_stock_target,
             others_build: [false; 2],
             roof: Roof::default(),
@@ -335,6 +346,13 @@ impl<'a> ForagerView<'a> {
         self.household_day_kcal = day_kcal;
         self.wood_target = wood_target;
         self.others_build = others_build;
+        self
+    }
+
+    /// How well their partner works, if the two share a stock and the partner is up to it.
+    #[inline]
+    pub fn with_partner(mut self, partner: Option<Partner>) -> Self {
+        self.partner = partner;
         self
     }
 
@@ -2534,6 +2552,36 @@ fn store_to_build(view: &ForagerView<'_>, days: i64) -> Option<Structure> {
     .then_some(step)
 }
 
+/// How fast this person and their partner build.
+fn building_paces(view: &ForagerView<'_>) -> Option<[i32; 2]> {
+    let partner = view.partner.as_ref()?;
+    Some([view.person.skills.build_pace, partner.building])
+}
+
+/// Whether a couple gets more done when the partner does the work at which the two do `mine` and
+/// `theirs` in an hour, and this person sees to the food: the partner gives up less food for it.
+fn better_left_to(partner: &Partner, my_food: i32, mine: i32, theirs: i32) -> bool {
+    i64::from(theirs) * i64::from(my_food) > i64::from(mine) * i64::from(partner.food)
+}
+
+/// Food to get for the household instead of fetching the firewood or building, if that is better
+/// left to the partner. Without any such food they do the work themselves.
+fn food_instead(
+    view: &ForagerView<'_>,
+    [mine, theirs]: [i32; 2],
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let partner = view.partner.as_ref()?;
+    let food = food_per_hour(view.config, &view.person.skills, view.minute);
+    if !better_left_to(partner, food, mine, theirs) || !racks_have_room(view) && dries_fish(view) {
+        return None;
+    }
+    food_for_store(view, speed, kcache, shared, first_tri)
+}
+
 /// Work for the store: building it better, nuts to gather, or fish to catch and a rack to dry it on.
 fn store_work(
     view: &ForagerView<'_>,
@@ -2554,6 +2602,18 @@ fn store_work(
     {
         return Some(build);
     }
+    food_for_store(view, speed, kcache, shared, first_tri)
+}
+
+/// Nuts to gather for the store, or fish to catch and a rack to dry it on.
+fn food_for_store(
+    view: &ForagerView<'_>,
+    speed: i32,
+    kcache: &mut KnowledgeCache,
+    shared: &mut SharedNavScratch,
+    first_tri: &mut Option<Option<usize>>,
+) -> Option<TaskChoice> {
+    let person = view.person;
     if !has_store_need(view) && !dries_fish(view) {
         return None;
     }
@@ -4803,6 +4863,13 @@ pub fn decide_task_with_workspace(
         && !raw
         && let Some(roof) = shelter_work(view, speed, kcache, shared, &mut first_tri)
     {
+        if !cold
+            && !person.hungry
+            && let Some(paces) = building_paces(view)
+            && let Some(food) = food_instead(view, paces, speed, kcache, shared, &mut first_tri)
+        {
+            return food;
+        }
         return roof;
     }
     if ((person.hungry && cold && runs_low) || (!person.hungry && !person.short_of_wood))
@@ -4820,6 +4887,11 @@ pub fn decide_task_with_workspace(
             .into_iter()
             .find_map(|roof| better_work(view, roof, speed, kcache, shared, &mut first_tri))
     {
+        if let Some(paces) = building_paces(view)
+            && let Some(food) = food_instead(view, paces, speed, kcache, shared, &mut first_tri)
+        {
+            return food;
+        }
         return better;
     }
     if !person.hungry
@@ -5028,6 +5100,17 @@ pub fn decide_task_with_workspace(
         let mut r = TaskChoice::rest(ActionReason::Satiated);
         r.promote_spare_axe = promote_spare_axe;
         return r;
+    }
+
+    if !person.hungry
+        && person.short_of_wood
+        && family == 0
+        && !raw
+        && let Some(partner) = &view.partner
+        && let rates = [person.skills.wood_rate, partner.wood]
+        && let Some(food) = food_instead(view, rates, speed, kcache, shared, &mut first_tri)
+    {
+        return food;
     }
 
     if person.hungry || person.short_of_wood {

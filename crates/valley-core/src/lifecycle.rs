@@ -449,6 +449,9 @@ pub fn newborn(
         forage: draws.normal(),
         wood: draws.normal(),
         craft: draws.normal(),
+        fish: draws.normal(),
+        hunt: draws.normal(),
+        build: draws.normal(),
     };
     let slots = TECHNIQUE + config.axe_techniques.len();
     let start = ExperienceState {
