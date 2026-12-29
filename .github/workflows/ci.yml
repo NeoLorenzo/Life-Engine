@@ -34,6 +34,8 @@ jobs:
         run: command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Install the sound library the app plays through
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run workspace tests
