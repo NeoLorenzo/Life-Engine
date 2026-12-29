@@ -615,7 +615,7 @@ fn skill_strips(
             let small = FontId::proportional(10.5);
             let plot = Rect::from_min_max(
                 rect.min + Vec2::new(72.0, 10.0),
-                rect.max - Vec2::new(8.0, 20.0),
+                rect.max - Vec2::new(8.0, 32.0),
             );
             for (value, label) in [(150.0, "150 best"), (100.0, "100"), (50.0, "50 untrained")] {
                 let y = plot.bottom() - skill_height(value) * plot.height();
@@ -641,9 +641,9 @@ fn skill_strips(
                 let values: Vec<f64> = people.iter().map(|s| f64::from(get(s))).collect();
                 let (_, median, _) = min_median_max(&values);
                 painter.text(
-                    Pos2::new(cx, rect.bottom() - 8.0),
+                    Pos2::new(cx, rect.bottom() - 14.0),
                     Align2::CENTER_CENTER,
-                    format!("{name} {median:.0}"),
+                    format!("{name}\n{median:.0}"),
                     small.clone(),
                     INK_MAIN,
                 );
