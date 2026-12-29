@@ -304,15 +304,4 @@ turns it off.
 A skill for each kind of work, and couples who divide theirs ([spec](docs/DELTA_SPEC_ROLES_AND_DEALS.md)). Nobody has a role
 stored on them: the viewer's `roles.rs` reads it off the hours of the last 20 days. Lasting deals come next, then group
 work, chiefs and fights.
-
-**Paused 28 December 2026, not merged.** All of it is on the branch `claude/roles` (worktree `next-plans`).
-
-- Checked: the unit tests of `valley-core` and those of `valley-app` pass. Of its `all` tests, 554 passed and 4 failed: three
-  recorded histories, which roles change and which must be recorded anew, and
-  `whoever_learned_from_someone_learned_from_one_who_knew`. That one now runs 30 days instead of 20, because the first new
-  idea came after day 20; the edited test itself has not run yet.
-- Not done: merging the newest `main` into the branch, the valleys with and without roles (stopped before any result), a
-  look at the person's panel and the Skills chart on screen, clippy, the long tests, the histories, the pull request.
-- To go on, from the worktree: `bash ../test-setups/target/ship/roles.sh` compares 12 valleys and prints how far people
-  specialise (`work_shares`); then `bash target/ship/final3.sh` runs every check and records the histories. Both scripts are
-  only on the owner's PC, outside git.
+People specialise modestly and couples divide little; the measurements are at the end of the calibration of skills.

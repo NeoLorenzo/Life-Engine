@@ -2008,3 +2008,8 @@ No number changed. [The spec](DELTA_SPEC_BERRIES.md) has what the choices were w
 What each skill does: fishing and picking set the food an hour brings. Building sets how much of a shelter, rack or frame an hour finishes. Hunting sets how close people get and how seldom they lose a trail. Trapping sets how often a trap that is visited catches.
 
 **Couples.** Two who share a stock compare what each gives up: if the partner loses less food by fetching the wood, or by building, this person gets food instead. It holds only when nobody is hungry or cold and tonight's fire is not at stake, and only for a partner who is grown, well and fed. Nothing is assigned or stored. People so far know how well their partner works without having to watch them first.
+
+**What came of it, measured 2026-12-29.** Twelve valleys of 270 days with and without it: 377 alive against 391 (a mean difference of -1.2 a valley, give or take 1.7), 170 births against 161, 273 deaths against 250, and as much in store. No difference that chance does not explain. In four valleys, days 90 to 180 (`cargo run --release -p valley-cli --example work_shares -- 180 1 2 3 4`):
+
+- **People specialise modestly.** A grown-up spends 51 to 60% of their work on one kind and still does the others.
+- **Couples hardly divide anything.** The two spend their days a little more alike (0.13 to 0.16 apart, where 1 is nothing in common) than two others of their camp (0.18 to 0.25). Gathering firewood takes them about a minute a day and building about six, against some six hours for food, so there is little to leave to each other. The rest of a trip for wood is the walk, which is not counted.
